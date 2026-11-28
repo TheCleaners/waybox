@@ -39,7 +39,7 @@ META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
 EXPECTED = {"waybox__list_windows", "waybox__window_titles", "waybox__list_desktops",
             "waybox__list_outputs", "waybox__get_version", "waybox__window_process",
-            "waybox__check_config", "waybox__check_window"}
+            "waybox__check_config", "waybox__check_window"}  # (kill_window: destroy, not under "safe")
 
 
 def run_waybox(work, waybox, hub, data_dirs):
@@ -131,8 +131,8 @@ def main():
         if sock is None:
             print("SKIP: headless backend did not bring up a display", file=sys.stderr)
             return SKIP
-        if not wait_for(lambda: "org.waybox.Waybox: 15 tools" in text()):
-            failures.append("the hub didn't take the compositor's 15 tools")
+        if not wait_for(lambda: "org.waybox.Waybox: 16 tools" in text()):
+            failures.append("the hub didn't take the compositor's 16 tools")
         win = subprocess.Popen([activate_client, "wb-agent-test"], env=dict(env, WAYLAND_DISPLAY=sock),
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         procs.append(win)
@@ -237,7 +237,7 @@ def main():
         pid = int(re.findall(r"started the hub \((\d+)\)", text())[-1])
         if pid > 1:
             os.kill(pid, signal.SIGKILL)
-        if not wait_for(lambda: text().count("org.waybox.Waybox: 15 tools") >= 2, 10):
+        if not wait_for(lambda: text().count("org.waybox.Waybox: 16 tools") >= 2, 10):
             failures.append("the restarted hub didn't take the compositor's tools")
         elif call("waybox__get_version").get("result", {}).get("structuredContent", {}).get("name") != "waybox":
             failures.append("the compositor's tools after a hub restart")

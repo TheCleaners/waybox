@@ -123,6 +123,8 @@ void AskCard::layout() {
 		y += line_h + 2;
 	if (!q.reason.empty() || q.remote)
 		y += line_h + 2;
+	if (!q.consequence.empty())
+		y += line_h + 2;
 	y += kGap;
 	size_t arg_rows = model_.expanded()
 			? std::min(kExpandedRows, std::max<size_t>(1, model_.argument_lines(64).size()))
@@ -234,6 +236,14 @@ void AskCard::render() {
 			std::string extra = q.remote ? "Connected from another device. " : "";
 			extra += AskModel::escaped(q.reason, 120);
 			paint_text(cr, kPad, y, extra, normal.fg, font, w);
+			y += line_h + 2;
+		}
+		/* What it takes with it (the compositor's own words; app ids
+		 * escaped). */
+		if (!q.consequence.empty()) {
+			FontSpec bold = font;
+			bold.weight = 700;
+			paint_text(cr, kPad, y, AskModel::escaped(q.consequence, 200), normal.fg, bold, w);
 			y += line_h + 2;
 		}
 	}

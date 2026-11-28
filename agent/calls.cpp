@@ -351,7 +351,19 @@ std::string target_of(const Call &c) {
 	return it != c.args.end() && it->second.string() ? *it->second.string() : std::string();
 }
 
+/* A call no grant covers, answered once at a time: its tool's OnceOnly
+ * argument set (kill_window's force). */
+bool once_only(const Call &c) {
+	const std::string &arg = c.tool.manifest.once_only;
+	if (arg.empty())
+		return false;
+	auto it = c.args.find(arg);
+	return it != c.args.end() && it->second.boolean() != nullptr && *it->second.boolean();
+}
+
 bool covered(const Call &c) {
+	if (once_only(c))
+		return false;
 	auto it = g->asking.find(c.who.conn);
 	if (it == g->asking.end())
 		return false;
@@ -416,7 +428,7 @@ json::Object question_for(const Call &c) {
 	}
 	arguments += first ? "}" : "\n}";
 	scopes.push_back("once");
-	if (s != "exec" && s != "ui") {
+	if (s != "exec" && s != "ui" && !once_only(c)) {
 		scopes.push_back("session");
 		scopes.push_back("timed");
 	}
@@ -661,7 +673,7 @@ void calls_answered(uint32_t question, const std::string &answer, const AnswerDe
 	if (answer == "once" || answer == "session" || answer == "timed") {
 		c.decision = "asked-allowed";
 		c.why = "asked";
-		if (answer != "once") {
+		if (answer != "once" && !once_only(c)) {
 			auto until = std::chrono::steady_clock::time_point::max();
 			if (answer == "timed") {
 				auto left = d.until > 0 ? d.until - static_cast<int64_t>(time(nullptr))

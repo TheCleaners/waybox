@@ -25,8 +25,12 @@ questions (asking is agent_questions' and agent_ask's).
    marks the window urgent and raises it instead of focusing it;
    switch_desktop and minimizing or sending away the focused window are
    refused; once the user pauses, focus_window focuses;
-7. at "trusted": close_window offered, marked as asked about; at "safe":
-   none of these offered.
+6c. kill_window: force refused before a first call; a program asked to
+   end goes (SIGTERM); one that ignores it stays, then goes with force
+   (SIGKILL); an X11 window refused;
+7. at "trusted": close_window offered, marked as asked about; kill_window's
+   question names what it takes with it (the program, its windows); at
+   "safe": none of these offered.
 
 Usage: agent_act_test.py <waybox> <hub> <shim> <activate_client> <source root>
 """
@@ -117,8 +121,8 @@ def main():
         if sock is None:
             print("SKIP: headless backend did not bring up a display", file=sys.stderr)
             return SKIP
-        if not wait_for(lambda: "org.waybox.Waybox: 15 tools" in text()):
-            failures.append("the hub didn't take the compositor's 15 tools")
+        if not wait_for(lambda: "org.waybox.Waybox: 16 tools" in text()):
+            failures.append("the hub didn't take the compositor's 16 tools")
         clients = {}
         for app in ("wb-act-a", "wb-act-b"):
             w = subprocess.Popen([activate_client, app], env=dict(env, WAYLAND_DISPLAY=sock),
@@ -266,6 +270,10 @@ def main():
                 r = call("waybox__check_window", {"window": xp})
                 if r.get("result", {}).get("structuredContent", {}).get("answers") is not True:
                     failures.append(f"check_window, an X11 window back: {r}")
+                r = call("waybox__kill_window", {"window": xp})
+                if r.get("result", {}).get("isError") is not True or "X11" not in str(r) or \
+                        x11.poll() is not None:
+                    failures.append(f"kill_window, an X11 window: {r}")
             x11.stdin.close()
             x11.wait(timeout=10)
         # 6b (keys from a virtual keyboard count as typing too)
@@ -302,6 +310,34 @@ def main():
         line = clients["wb-act-b"].stdout.readline().strip() if ready else ""
         if not ok(r) or line != "close requested":
             failures.append(f"close_window: {r}, the client said {line!r}")
+        # 6c
+        def spawn(app):
+            w = subprocess.Popen([activate_client, app], env=dict(env, WAYLAND_DISPLAY=sock),
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            procs.append(w)
+            w.stdout.readline()
+            wait_for(lambda: app in {x["app_id"] for x in windows().values()}, 5)
+            return w, {x["app_id"]: i for i, x in windows().items()}.get(app)
+        k1, k1id = spawn("wb-kill-1")
+        r = call("waybox__kill_window", {"window": k1id, "force": True})
+        if r.get("result", {}).get("isError") is not True or k1.poll() is not None:
+            failures.append(f"force before a first call: {r}")
+        r = call("waybox__kill_window", {"window": k1id})
+        res = r.get("result", {}).get("structuredContent", {})
+        if not ok(r) or res.get("signal") != "SIGTERM" or res.get("windows") != [k1id] or \
+                not wait_for(lambda: k1.poll() is not None, 5):
+            failures.append(f"kill_window, SIGTERM: {r}, still running: {k1.poll() is None}")
+        k2, k2id = spawn("wb-kill-2")
+        k2.stdin.write("ignore-term\n")
+        k2.stdin.flush()
+        k2.stdout.readline()
+        call("waybox__kill_window", {"window": k2id})
+        time.sleep(0.5)
+        alive = k2.poll() is None
+        r = call("waybox__kill_window", {"window": k2id, "force": True})
+        if not alive or r.get("result", {}).get("structuredContent", {}).get("signal") != "SIGKILL" or \
+                not wait_for(lambda: k2.poll() is not None, 5):
+            failures.append(f"kill_window, force: alive after TERM {alive}, {r}")
         proc.send_signal(signal.SIGTERM)
         proc.wait(timeout=15)
         log.close()
@@ -310,7 +346,7 @@ def main():
             pw = os.path.join(work, preset)
             extra.append(pw)
             p2, l2, lp2, e2, run2 = start(waybox, hub, root, pw, preset)
-            wait_for(lambda: "org.waybox.Waybox: 15 tools" in text(lp2))
+            wait_for(lambda: "org.waybox.Waybox: 16 tools" in text(lp2))
             tools = {t["name"]: t for t in agent([("tools/list", {})], e2).get(0, {})
                      .get("result", {}).get("tools", [])}
             close = tools.get("waybox__close_window")
@@ -320,6 +356,28 @@ def main():
                 failures.append(f"{preset}: close_window {close}")
             if preset == "safe" and any(n in tools for n in ("waybox__move_window", "waybox__focus_window")):
                 failures.append(f"safe offers act tools: {sorted(tools)}")
+            if preset == "trusted":
+                # (asked: the card's line seen in the log; the agent leaves)
+                s2 = next((n for n in os.listdir(run2) if n.startswith("wayland-") and not n.endswith(".lock")), None)
+                kc = subprocess.Popen([activate_client, "wb-kill-3"], env=dict(e2, WAYLAND_DISPLAY=s2),
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                procs.append(kc)
+                kc.stdout.readline()
+                ws2 = agent([("tools/call", {"name": "waybox__list_windows", "arguments": {}})], e2)
+                kid = next((w["id"] for w in ws2.get(0, {}).get("result", {}).get("structuredContent", {})
+                            .get("windows", []) if w["app_id"] == "wb-kill-3"), None)
+                shim2 = subprocess.Popen([shim], env=e2, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                         text=True)
+                procs.append(shim2)
+                shim2.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                    "name": "waybox__kill_window", "arguments": {"window": kid}, "_meta": META}}) + "\n")
+                shim2.stdin.flush()
+                if not wait_for(lambda: re.search(r"wb-ask consequence \d+ It ends that window's program "
+                                                  r"\(process \d+\)", text(lp2)), 5):
+                    failures.append("kill_window's question didn't name what it ends")
+                shim2.kill()
+                if kc.poll() is not None:
+                    failures.append("kill_window ran without its question answered")
             p2.send_signal(signal.SIGTERM)
             p2.wait(timeout=15)
             l2.close()

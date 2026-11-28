@@ -259,6 +259,10 @@ Description=Play or pause the current media player
   `openWorldHint`, and the flow guard keys on it.
 - **Secret:** argument names whose values are redacted in the audit
   (`Secret=password,token`).
+- **OnceOnly:** a boolean argument's name: a call with it set to true is
+  never covered by a grant, and its question offers "once" only (as
+  `exec`'s does). For a step stronger than the tool's usual call, such as
+  `kill_window`'s `force`.
 - **Untrusted:** `yes` (the default) or `no`: whether its results can carry
   text an application or another party controls; the flow guard keys on
   it (see "Where data comes from").
@@ -1187,7 +1191,7 @@ as an example:
 | `check_config` | read | Waybox's parser on a proposed rc.xml, without applying it |
 | `focus_window`, `move_window`, `resize_window`, `set_window_state`, `send_to_desktop`, `switch_desktop` | act | as their actions do |
 | `close_window` | destroy | asks the window to close, as its close button |
-| `kill_window` | destroy | ends the process that owns a window (Waybox's Kill), for one that doesn't answer: every window of that process goes, with any unsaved work; the question names them. A first call asks the process to end (`SIGTERM`); calling it again within a few seconds forces it (`SIGKILL`), which always asks afresh, whatever grant covered the first |
+| `kill_window` | destroy | ends the process that owns a window (Waybox's Kill), for one that doesn't answer: every window of that process goes, with any unsaved work; the question names them. A first call asks the process to end (`SIGTERM`); calling it again within a few seconds with `force` ends it (`SIGKILL`), which always asks afresh, whatever grant covered the first (`OnceOnly=force`). Not for X11 windows, whose process id is the program's own claim |
 | `run_action` | exec | any rc.xml action by name (Execute among them) |
 | `run_command` | exec | a command, as Execute runs it |
 | `write_config` | exec | rc.xml replaced (backed up, checked first, then Reconfigure): it can run commands |

@@ -9,6 +9,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "waybox/agent_compositor.hpp"
+#include "waybox/agent_tools_provider.hpp"
 #include "waybox/seat.h"
 #include "waybox/ask_card.hpp"
 #include "waybox/server.h"
@@ -108,6 +109,11 @@ void ask_update(struct wb_server *server) {
 
 void ask_enqueue(struct wb_server *server, wb::AskQuestion q, double input_pause_ms) {
 	wlr_log(WLR_INFO, "wb-ask queued %u", q.id);
+	/* Ending a program ends all its windows: the question names them. */
+	if (q.provider_id == kCompositorProviderId && q.tool == "kill_window")
+		q.consequence = agent_tools_kill_note(server, q.window);
+	if (!q.consequence.empty())
+		wlr_log(WLR_INFO, "wb-ask consequence %u %s", q.id, q.consequence.c_str());
 	asks().waiting.emplace_back(std::move(q), wb::ask_now_ms(), input_pause_ms);
 	ask_update(server);
 }

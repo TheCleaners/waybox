@@ -75,6 +75,7 @@ Manifest read_manifest(std::string_view ini_text) {
 		}
 		t.untrusted = yes(doc.get(section, "Untrusted").value_or(""), true);
 		t.reach = doc.get(section, "Reach").value_or("local");
+		t.once_only = doc.get(section, "OnceOnly").value_or("");
 		std::string secret = doc.get(section, "Secret").value_or("");
 		for (size_t at = 0; at <= secret.size();) {
 			size_t comma = secret.find(',', at);

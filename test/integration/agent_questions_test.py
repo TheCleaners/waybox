@@ -10,7 +10,8 @@ and exec at ask); small tunables keep it quick.
    denied: the agent told "declined", nothing run;
 3. once: runs; the next call asks again;
 4. this session: runs, and covers the next call for the same window, not
-   another window;
+   another window; a call with its OnceOnly argument set (force) is asked
+   each time anyway, "once" its only scope;
 5. exec: offered once only; a secret shown as a placeholder;
 6. two calls at once: one question at a time, the second asked after;
 7. unanswered: progress meanwhile, withdrawn at QuestionTimeout, denied;
@@ -115,6 +116,17 @@ def main():
         r6 = a.answer(6)
         if asked != 1 or r5 is None or r5.get("result", {}).get("isError") or "declined" not in result_text(r6):
             failures.append(f"a session grant, per window: asked {asked}, {r5}, {r6}")
+        # 4b (OnceOnly: force asked each time, once only, whatever the grant)
+        n = len(h.questions)
+        h.answers = ["once", "once"]
+        a.call(41, "harness__zap", {"window": "w-2", "force": True})
+        r41 = a.answer(41)
+        a.call(42, "harness__zap", {"window": "w-2", "force": True})
+        r42 = a.answer(42)
+        qs = h.questions[n:]
+        if len(qs) != 2 or any(q.get("scopes") != ["once"] for q in qs) or \
+                (r41 or {}).get("result", {}).get("isError") or (r42 or {}).get("result", {}).get("isError"):
+            failures.append(f"OnceOnly: {[q.get('scopes') for q in qs]}, {r41}, {r42}")
         # 5
         n = len(h.questions)
         h.answers = ["deny"]
