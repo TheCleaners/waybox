@@ -2,10 +2,16 @@
 # supervised by the compositor; GIO only.
 agent_hub_src = files('mcp_agent.cpp', 'tunables.cpp', 'mcp_client.cpp', 'catalog.cpp', 'audit.cpp',
     'levels.cpp')
+agent_hub_xml_h = configure_file(
+  input: 'agent_hub_xml.h.in',
+  output: 'agent_hub_xml.h',
+  configuration: {'AGENT_HUB_XML':
+      import('fs').read(meson.project_source_root() / 'doc' / 'dbus' / 'org.waybox.AgentHub1.xml')},
+)
 agent_hub_exe = executable(
   'waybox-agent-hub',
   ['hub_main.cpp', 'agents.cpp', 'providers.cpp', 'calls.cpp', 'compositor_link.cpp', 'settings.cpp',
-   agent_hub_src,
+   'hub_state.cpp', agent_hub_xml_h, agent_hub_src,
    json_src, ini_doc_src],
   include_directories: [inc_dir],
   dependencies: [dependency('gio-unix-2.0')],

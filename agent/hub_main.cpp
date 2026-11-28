@@ -27,6 +27,7 @@
 #include "compositor_link.hpp"
 #include "levels.hpp"
 #include "settings.hpp"
+#include "hub_state.hpp"
 #include "providers.hpp"
 #include "tunables.hpp"
 
@@ -290,6 +291,8 @@ int main() {
 			wb::agent::settings_confirmed(id, yes, closed);
 		});
 		wb::agent::settings_start(tunables, &audit, true);
+		/* The state for surfaces, on the session bus (if there's one). */
+		wb::agent::hub_state_start(&audit, 100);
 		/* The compositor's own tools, if it offers any. */
 		if (tools_fd >= 0 && !hub.provider.empty())
 			wb::agent::providers_start_compositor(tools_fd, hub.provider, WB_HUB_VERSION, tunables);
@@ -299,6 +302,7 @@ int main() {
 	} else {
 		status = 1;
 	}
+	wb::agent::hub_state_stop();
 	wb::agent::settings_stop();
 	wb::agent::agents_stop();
 	wb::agent::providers_stop();

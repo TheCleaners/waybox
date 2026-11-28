@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <ctime>
 
+#include "hub_state.hpp"
 #include "providers.hpp"
 
 namespace wb::agent {
@@ -30,6 +31,7 @@ struct Call {
 	CallSink sink;          /* cleared once the agent's told, or gone */
 	State state = State::Waiting;
 	std::chrono::steady_clock::time_point received, dispatched;
+	int64_t since_unix = 0;  /* received, for surfaces */
 	unsigned handle = 0;
 	guint timeout = 0, deadline = 0;
 	bool high_impact = false;
@@ -58,6 +60,8 @@ struct Call {
 struct Grant {
 	std::string provider, tool, target;  /* target "" : any */
 	std::chrono::steady_clock::time_point until;  /* max(): the session */
+	std::string id, sensitivity, profile;  /* for surfaces: an id to revoke it by */
+	int64_t until_unix = 0;       /* 0: the session */
 };
 
 /* One agent connection's questions. */
@@ -93,6 +97,15 @@ bool high_impact(const OfferedTool &t) {
 			t.manifest.reach == "outside";
 }
 
+/* A call as surfaces see it: who called what, never its arguments. */
+json::Object meta_of(const Call &c) {
+	return json::Object{
+		{"call", c.id}, {"agent", std::to_string(c.who.conn)}, {"profile", c.who.profile},
+		{"provider", c.tool.provider}, {"tool", c.tool.tool},
+		{"sensitivity", c.tool.manifest.sensitivity}, {"since", static_cast<double>(c.since_unix)},
+	};
+}
+
 json::Object line_for(const Call &c, const char *event) {
 	std::unordered_set<std::string> secrets(c.tool.manifest.secret.begin(), c.tool.manifest.secret.end());
 	json::Object agent{{"conn", static_cast<double>(c.who.conn)}, {"profile", c.who.profile}};
@@ -121,6 +134,14 @@ void end(Call &c, const char *outcome, const char *why, json::Object extra = {})
 	if (c.state == State::Ended)
 		return;
 	c.state = State::Ended;
+	{
+		json::Object e = meta_of(c);
+		std::string w = why != nullptr ? why : c.why;
+		e["outcome"] = outcome;
+		e["message"] = hub_state_message(outcome, w);
+		e["ended"] = static_cast<double>(g_get_real_time() / 1000000);
+		hub_state_call_ended(e);
+	}
 	/* (its slot stays taken until the provider answers: see release) */
 	if (g->audit != nullptr) {
 		json::Object line = line_for(c, "call");
@@ -222,6 +243,7 @@ void dispatch(Call &c) {
 	}
 	c.state = State::Dispatched;
 	c.dispatched = std::chrono::steady_clock::now();
+	hub_state_call_started(meta_of(c));
 	++g->by_agent[c.who.conn];
 	++g->by_provider[c.tool.provider];
 	c.holds_slot = true;
@@ -495,6 +517,7 @@ void ask(Call &c) {
 	a.asked.push_back(now);
 	a.up = c.id;
 	c.state = State::Asking;
+	hub_state_changed();
 	if (g->audit != nullptr) {
 		json::Object line = line_for(c, "question");
 		g->audit->write(std::move(line));
@@ -624,6 +647,7 @@ std::string calls_begin(const Caller &who, const OfferedTool &tool, const json::
 	c->args = args;
 	c->sink = std::move(sink);
 	c->received = std::chrono::steady_clock::now();
+	c->since_unix = g_get_real_time() / 1000000;
 	c->level = level;
 	c->purpose = purpose;
 	std::string id = c->id;
@@ -694,7 +718,20 @@ void calls_answered(uint32_t question, const std::string &answer, const AnswerDe
 						: g->t.timed_grant.count() / 1000;
 				until = std::chrono::steady_clock::now() + std::chrono::seconds(std::max<int64_t>(left, 0));
 			}
-			g->asking[conn].grants.push_back(Grant{c.tool.provider, c.tool.tool, target_of(c), until});
+			Grant gr;
+			gr.provider = c.tool.provider;
+			gr.tool = c.tool.tool;
+			gr.target = target_of(c);
+			gr.until = until;
+			gr.profile = c.who.profile;
+			gr.id = "g-" + std::to_string(g->next++);
+			gr.sensitivity = c.tool.manifest.sensitivity;
+			if (answer == "timed")
+				gr.until_unix = g_get_real_time() / 1000000 +
+						std::chrono::duration_cast<std::chrono::seconds>(
+								until - std::chrono::steady_clock::now()).count();
+			g->asking[conn].grants.push_back(std::move(gr));
+			hub_state_changed();
 			if (g->audit != nullptr) {
 				json::Object line = line_for(c, "grant");
 				line["scope"] = answer;
@@ -712,6 +749,62 @@ void calls_answered(uint32_t question, const std::string &answer, const AnswerDe
 	deny(c, d.closed.empty() ? "The user declined this call; nothing was done."
 			: "The question was closed (" + d.closed + "); nothing was done.", "denied",
 			d.closed.empty() ? "asked" : d.closed.c_str());
+}
+
+json::Array calls_grants_state() {
+	json::Array out;
+	if (g == nullptr)
+		return out;
+	auto now = std::chrono::steady_clock::now();
+	for (const auto &[conn, a] : g->asking)
+		for (const Grant &gr : a.grants) {
+			if (now >= gr.until)
+				continue;
+			out.push_back(json::Object{{"id", gr.id}, {"agent", std::to_string(conn)},
+					{"profile", gr.profile}, {"provider", gr.provider}, {"tool", gr.tool},
+					{"sensitivity", gr.sensitivity}, {"until", static_cast<double>(gr.until_unix)}});
+		}
+	return out;
+}
+
+json::Array calls_active_state() {
+	json::Array out;
+	if (g != nullptr)
+		for (const auto &[id, c] : g->calls)
+			if (c->state == State::Dispatched || c->state == State::CancellationRequested)
+				out.push_back(meta_of(*c));
+	return out;
+}
+
+json::Array calls_pending_state() {
+	json::Array out;
+	if (g != nullptr)
+		for (const auto &[id, c] : g->calls)
+			if (c->state == State::Asking || c->state == State::AskWait)
+				out.push_back(meta_of(*c));
+	return out;
+}
+
+bool calls_revoke(const std::string &grant) {
+	if (g == nullptr)
+		return false;
+	for (auto &[conn, a] : g->asking) {
+		auto n = std::erase_if(a.grants, [&](const Grant &gr) { return gr.id == grant; });
+		if (n > 0)
+			return true;
+	}
+	return false;
+}
+
+size_t calls_revoke_all() {
+	size_t n = 0;
+	if (g == nullptr)
+		return n;
+	for (auto &[conn, a] : g->asking) {
+		n += a.grants.size();
+		a.grants.clear();
+	}
+	return n;
 }
 
 void calls_set_away(bool away) {
@@ -766,6 +859,7 @@ void calls_set_stopped(bool stopped) {
 		a.up.clear();
 		a.behind.clear();
 	}
+	hub_state_changed();
 	if (g->audit != nullptr)
 		g->audit->write(json::Object{{"event", "stop"}, {"what", "stopped"},
 				{"calls", static_cast<double>(ended)}, {"grants", static_cast<double>(grants)}}, true);

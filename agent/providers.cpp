@@ -251,6 +251,30 @@ const std::vector<OfferedTool> &offered_tools() {
 	return g_offered;
 }
 
+json::Array providers_state() {
+	json::Array out;
+	Provider *p = g_compositor;
+	if (p == nullptr)
+		return out;
+	static const char *order[] = {"read", "content", "ui", "act", "destroy", "capture", "input", "exec"};
+	size_t tools = 0, highest = 0;
+	for (const OfferedTool &t : g_offered) {
+		if (t.provider != p->id)
+			continue;
+		++tools;
+		for (size_t i = 0; i < std::size(order); ++i)
+			if (t.manifest.sensitivity == order[i])
+				highest = std::max(highest, i);
+	}
+	/* (the compositor's own: approved by being the compositor's) */
+	out.push_back(json::Object{
+		{"id", p->id}, {"name", p->manifest.name}, {"state", "approved"},
+		{"connected", p->sc != nullptr}, {"tools", static_cast<double>(tools)},
+		{"highest", tools > 0 ? order[highest] : ""},
+	});
+	return out;
+}
+
 void providers_on_change(std::function<void()> f) {
 	g_on_change = std::move(f);
 }
