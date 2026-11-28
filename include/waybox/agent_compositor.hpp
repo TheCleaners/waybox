@@ -25,6 +25,9 @@
  * stopped state above all) is the compositor's, kept through restarts.
  */
 
+#include <cstdint>
+#include <string>
+
 struct wb_server;
 
 /* Starts the hub, if agent tools are on. */
@@ -39,5 +42,11 @@ void agent_compositor_reconfigure(struct wb_server *server);
 void agent_compositor_state_changed(struct wb_server *server);
 /* SIGCHLD: the hub, if it exited. */
 void agent_compositor_reap(struct wb_server *server);
+/* A question's answer (Answered): "deny", "once", "session" or "timed"
+ * (`timed_for` seconds); `closed`: the compositor closed it (why), as denied. */
+void agent_compositor_answered(struct wb_server *server, uint32_t id, const std::string &answer,
+		uint32_t timed_for, const char *closed);
+/* The user became busy, or stopped being (the Busy property). */
+void agent_compositor_busy_changed(struct wb_server *server, bool busy);
 
 #endif /* WB_AGENT_COMPOSITOR_HPP */

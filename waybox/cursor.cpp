@@ -4,6 +4,7 @@
 
 #include "waybox/switcher_widget.hpp"
 #include "waybox/about_card.hpp"
+#include "waybox/ask.hpp"
 #include "waybox/confirm_card.hpp"
 #include <vector>
 
@@ -319,6 +320,8 @@ static void process_cursor_motion(struct wb_server *server, uint32_t time) {
 
 	/* A question asked: its buttons shown under the pointer, nothing for
 	 * the windows below. */
+	if (ask_showing())
+		ask_motion(server, server->cursor->cursor->x, server->cursor->cursor->y);
 	if (server->confirm != nullptr) {
 		server->confirm->on_motion(server->cursor->cursor->x, server->cursor->cursor->y);
 		server->cursor->show_xcursor("default");
@@ -863,6 +866,18 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 		wlr_seat_pointer_notify_button(seat, event->time_msec, event->button,
 				event->state);
 	locked_done:
+		idle_activity(server, seat);
+		return;
+	}
+
+	/* A consent question up (ask.hpp): a physical pointer's press on a
+	 * button answers it; elsewhere, or a virtual pointer's, nothing; the
+	 * windows below get nothing meanwhile. */
+	if (ask_showing()) {
+		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+			release_owed();
+			ask_pointer(server, &event->pointer->base, true, cursor->x, cursor->y);
+		}
 		idle_activity(server, seat);
 		return;
 	}

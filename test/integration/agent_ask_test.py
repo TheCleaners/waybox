@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Integration test: consent questions drawn by Waybox (the compositor
+interface's Ask; doc/agent-tools.md, "Consent"), answered by physical
+input only.
+
+Waybox runs on the X11 backend inside Xvfb, so keys sent through XTEST
+reach it as a real keyboard's; a stand-in hub (agent_ask_standin.py) asks.
+1. Deny is the default: Enter denies; keys within InputPause do nothing;
+2. once, the session, a set time (with "until" about TimedGrant away);
+3. a virtual keyboard (wtype) can't answer; Escape denies;
+4. a question withdrawn (CloseQuestion): gone, no answer;
+5. questions queue, one shown at a time;
+6. busy (a fullscreen window focused): questions wait (Busy true), and
+   show when it ends (Busy false);
+7. the screen locked: the question closed, denied, "closed": "locked".
+
+Skips (exit 77) without Xvfb, python3-xlib or the Python GObject bindings.
+
+Usage: agent_ask_test.py <waybox> <lock_client>
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import wbtest
+
+SKIP = 77
+HERE = os.path.dirname(os.path.abspath(__file__))
+QUESTION = {"profile": "trusted", "label": "laptop", "agent_claim": "Claude Code",
+            "provider": "Waybox", "provider_id": "org.waybox.Waybox", "tool": "close_window",
+            "sensitivity": "destroy", "summary": ["window: \"wb-1\""], "arguments": "window: \"wb-1\"",
+            "digest": "sha256:x", "scopes": ["once", "session", "timed"], "timed_for": 900,
+            "input_pause_ms": 300}
+
+
+def main():
+    waybox, lock_client = sys.argv[1:3]
+    if shutil.which("Xvfb") is None:
+        print("SKIP: Xvfb not found", file=sys.stderr)
+        return SKIP
+    try:
+        from Xlib import X, XK, display as xdisplay
+        from Xlib.ext import xtest
+        import gi
+        gi.require_version("Gio", "2.0")
+    except (ImportError, ValueError):
+        print("SKIP: python3-xlib or the GObject bindings not found", file=sys.stderr)
+        return SKIP
+    work = tempfile.mkdtemp(prefix="waybox-ask-", dir="/tmp")
+    run = os.path.join(work, "run")
+    os.makedirs(run, 0o700)
+    tools = os.path.join(work, "config", "agents", "tools")
+    os.makedirs(tools)
+    with open(os.path.join(tools, "settings.ini"), "w") as f:
+        f.write("[Agent Tools]\nEnabled=true\n")
+    cmd = os.path.join(work, "cmd")
+    out = os.path.join(work, "out")
+    open(cmd, "w").close()
+    open(out, "w").close()
+
+    rfd, wfd = os.pipe()
+    xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(wfd), "-screen", "0", "1600x1000x24",
+                             "-nolisten", "tcp", "-noreset"], pass_fds=[wfd],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.close(wfd)
+    num = os.read(rfd, 16).decode().strip()
+    os.close(rfd)
+    if not num:
+        xvfb.kill()
+        print("SKIP: Xvfb did not start", file=sys.stderr)
+        return SKIP
+    x_display = f":{num}"
+    d = None
+    for _ in range(30):
+        try:
+            d = xdisplay.Display(x_display)
+            break
+        except Exception:
+            time.sleep(0.1)
+    if d is None:
+        xvfb.kill()
+        print("SKIP: could not connect to Xvfb", file=sys.stderr)
+        return SKIP
+    for atom in ("WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_NAME", "UTF8_STRING", "_NET_WM_PID"):
+        d.intern_atom(atom)
+    d.sync()
+
+    env = dict(os.environ, DISPLAY=x_display, WLR_BACKENDS="x11", WLR_RENDERER="pixman",
+               WLR_X11_OUTPUTS="1", XDG_RUNTIME_DIR=run,
+               XDG_CONFIG_HOME=os.path.join(work, "config"),
+               XDG_CONFIG_DIRS=os.path.join(work, "etc"),
+               XDG_DATA_HOME=os.path.join(work, "data"),
+               WB_RC_XML="", WB_MENU_XML="", STANDIN_CMD=cmd, STANDIN_OUT=out,
+               WAYBOX_AGENT_HUB=f"{sys.executable} {os.path.join(HERE, 'agent_ask_standin.py')}")
+    for k in ("WAYLAND_DISPLAY", "WAYBOX_SOCK", "WAYBOX_PID"):
+        env.pop(k, None)
+    log_path = os.path.join(work, "waybox.log")
+    log = open(log_path, "w")
+    proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
+    wbtest.reap_on_exit(proc)
+    failures = []
+    procs = []
+
+    def text():
+        log.flush()
+        with open(log_path, errors="replace") as f:
+            return f.read()
+
+    def events():
+        with open(out) as f:
+            return [l.rstrip("\n") for l in f]
+
+    def wait_for(pred, timeout=10.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            if pred():
+                return True
+            time.sleep(0.03)
+        return pred()
+
+    asked = [0]
+
+    def ask(**over):
+        q = dict(QUESTION, **over)
+        n = len([e for e in events() if e.startswith("asked ")])
+        with open(cmd, "a") as f:
+            f.write(json.dumps({"ask": q}) + "\n")
+        wait_for(lambda: len([e for e in events() if e.startswith("asked ")]) > n)
+        qid = int([e for e in events() if e.startswith("asked ")][-1].split()[1])
+        asked[0] = qid
+        return qid
+
+    def answer_of(qid, timeout=5.0):
+        found = []
+
+        def has():
+            found[:] = [e for e in events() if e.startswith(f"answered {qid} ")]
+            return bool(found)
+        wait_for(has, timeout)
+        if not found:
+            return None, None
+        parts = found[0].split(" ", 3)
+        return parts[2], json.loads(parts[3])
+
+    def shown(qid, timeout=5.0):
+        return wait_for(lambda: f"wb-ask open {qid} " in text(), timeout)
+
+    # Keys as a real keyboard's (XTEST into Waybox's X window).
+    def key(name):
+        code = d.keysym_to_keycode(XK.string_to_keysym(name))
+        xtest.fake_input(d, X.KeyPress, code)
+        xtest.fake_input(d, X.KeyRelease, code)
+        d.sync()
+        time.sleep(0.08)
+
+    try:
+        if not wait_for(lambda: "ready" in events()):
+            failures.append("the stand-in hub didn't connect")
+            return 1
+        root = d.screen().root
+        wins = root.query_tree().children
+        if wins:
+            w = wins[-1]
+            g = w.get_geometry()
+            xtest.fake_input(d, X.MotionNotify, x=g.x + g.width // 2, y=g.y + g.height // 2)
+            w.set_input_focus(X.RevertToParent, X.CurrentTime)
+            d.sync()
+        sock = next(n for n in os.listdir(run) if n.startswith("wayland-") and not n.endswith(".lock"))
+        wenv = dict(env, WAYLAND_DISPLAY=sock)
+        wenv.pop("DISPLAY", None)
+        # 1
+        q = ask()
+        if not shown(q):
+            failures.append("the question wasn't shown")
+        key("Return")  # (within InputPause: nothing)
+        time.sleep(0.1)
+        if answer_of(q, 0.1)[0] is not None:
+            failures.append("a key within InputPause answered")
+        time.sleep(0.4)
+        key("Return")
+        if answer_of(q)[0] != "deny":
+            failures.append(f"Enter by default: {answer_of(q)}")
+        # 2
+        for presses, want in ((1, "once"), (2, "session"), (3, "timed")):
+            q = ask()
+            shown(q)
+            time.sleep(0.45)
+            for _ in range(presses):
+                key("Right")
+            key("Return")
+            a, det = answer_of(q)
+            if a != want:
+                failures.append(f"{presses} Right then Enter: {a} (wanted {want})")
+            if want == "timed" and not (det and abs(det.get("until", 0) - (time.time() + 900)) < 30):
+                failures.append(f"a timed answer's until: {det}")
+        # 3
+        q = ask()
+        shown(q)
+        time.sleep(0.45)
+        if shutil.which("wtype"):
+            subprocess.run(["wtype", "-k", "Return"], env=wenv, capture_output=True, timeout=10)
+            time.sleep(0.4)
+            if answer_of(q, 0.2)[0] is not None:
+                failures.append("a virtual keyboard answered the question")
+        key("Escape")
+        if answer_of(q)[0] != "deny":
+            failures.append("Escape didn't deny")
+        # 4
+        q = ask()
+        shown(q)
+        with open(cmd, "a") as f:
+            f.write(json.dumps({"close": q}) + "\n")
+        if not wait_for(lambda: f"wb-ask withdrawn {q}" in text()) or answer_of(q, 0.3)[0] is not None:
+            failures.append("a withdrawn question")
+        # 5
+        q1, q2 = ask(), ask()
+        shown(q1)
+        if f"wb-ask open {q2} " in text():
+            failures.append("two questions shown at once")
+        time.sleep(0.45)
+        key("Escape")
+        if not shown(q2):
+            failures.append("the next question didn't follow")
+        time.sleep(0.45)
+        key("Escape")
+        answer_of(q2)
+        # 6
+        if shutil.which("foot"):
+            foot = subprocess.Popen(["foot", "-F", "-e", "sleep", "30"], env=wenv,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            procs.append(foot)
+            if not wait_for(lambda: "changed Busy=True" in events(), 10):
+                failures.append("a fullscreen window focused: not busy")
+            q = ask()
+            time.sleep(0.6)
+            if f"wb-ask open {q} " in text():
+                failures.append("a question shown over a fullscreen window")
+            foot.kill()
+            foot.wait()
+            if not wait_for(lambda: "changed Busy=False" in events(), 10):
+                failures.append("the fullscreen window gone: still busy")
+            if not shown(q):
+                failures.append("the held question didn't show after")
+            time.sleep(0.45)
+            key("Escape")
+            answer_of(q)
+        # 7
+        q = ask()
+        shown(q)
+        locker = subprocess.Popen([lock_client], env=wenv, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        procs.append(locker)
+        a, det = answer_of(q)
+        if a != "deny" or (det or {}).get("closed") != "locked":
+            failures.append(f"the screen locked: {a} {det}")
+        locker.stdin.write("unlock\n")
+        locker.stdin.flush()
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=15)
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+        if proc.poll() is None:
+            proc.kill()
+        log.close()
+        xvfb.kill()
+    if failures:
+        for f in failures:
+            print("FAIL:", f, file=sys.stderr)
+        print("events:", events(), file=sys.stderr)
+        print(text()[-2500:], file=sys.stderr)
+        shutil.rmtree(work, ignore_errors=True)
+        return 1
+    shutil.rmtree(work, ignore_errors=True)
+    print("ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

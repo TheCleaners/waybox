@@ -11,6 +11,7 @@
 #include "about.h"
 #include "waybox/cycle_outline.hpp"
 #include "waybox/about_card.hpp"
+#include "waybox/ask.hpp"
 #include "waybox/confirm_card.hpp"
 #include "waybox/geometry_actions.hpp"
 #include "color_pick.h"
@@ -1225,6 +1226,21 @@ void wb_keyboard::on_key(void *data) {
 		wlr_seat_set_keyboard(seat, keyboard);
 		wlr_seat_keyboard_notify_key(seat, event->time_msec,
 			event->keycode, event->state);
+		idle_activity(server, seat);
+		return;
+	}
+
+	/* A consent question up (ask.hpp): a physical keyboard's presses answer
+	 * it; a virtual keyboard's go nowhere; no binding fires. Releases pass
+	 * on, so a key held when it appeared doesn't stick in a client. */
+	if (ask_showing()) {
+		if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+			for (int i = 0; i < nsyms && ask_showing(); i++)
+				ask_key(server, &keyboard->base, syms[i]);
+		} else if (!wb_input_is_virtual(&keyboard->base)) {
+			wlr_seat_set_keyboard(seat, keyboard);
+			wlr_seat_keyboard_notify_key(seat, event->time_msec, event->keycode, event->state);
+		}
 		idle_activity(server, seat);
 		return;
 	}

@@ -803,6 +803,15 @@ surfaces and above all the stop key keep working. Questions waiting for an
 answer are listed in the state (`Pending`). The stop key closes them
 (`org.freedesktop.impl.portal.Request.Close`), and they count as denied.
 
+**Questions don't interrupt a busy user.** While the compositor reports
+the user busy (`Busy`: present, but in something that mustn't be
+interrupted, such as a fullscreen game or a presentation; what counts is
+the compositor's policy), it shows no question: they wait, in order, and
+appear when it ends, each with its `InputPause` anew. A question held
+back still ends at `QuestionTimeout`, denied, as any unanswered one. Away
+is different: no one is there, so nothing waits (see "Unattended
+agents").
+
 **What the question shows is chosen by what can be trusted:**
 - **The profile** comes from the user's settings, so it's shown as fact.
 - **The agent's name** is self-declared, so it's shown as a claim: "an
@@ -1054,8 +1063,13 @@ returns `a{sv}` for what may grow; unknown keys are ignored. The sketch:
   The question carries the profile, the agent's claimed name, the
   provider's name, the tool, its sensitivity, the arguments' summary, and
   the scopes to offer. `answer` is `deny`, `once`, `session` or `timed`
-  (with `until` in the details). **`CloseQuestion(u id)`** withdraws one;
-  it counts as denied.
+  (with `until` in the details); the question carries the time a timed
+  grant would last (`timed_for`, from `TimedGrant`) for its answer's label.
+  **`CloseQuestion(u id)`** withdraws one; it counts as denied. A question
+  the compositor closes itself (the screen locked) is answered `deny`, with
+  `closed` in the details.
+- **Properties,** their changes as `PropertiesChanged`: `Locked`, `Away`,
+  `Busy` (questions held back, see "Consent") and `AssistantsStopped`.
 - **`Confirm(a{sv} change) → u id`**, answered by **`Confirmed(u id, b yes,
   a{sv} details)`**: a change that raises power (a level, a guard, the
   audit, approving a provider, binding a profile), with what it is, shown
@@ -1754,6 +1768,7 @@ interoperability, not taste.
 | `MaxInFlight` | 8 per agent, 8 per provider | calls running at once; more wait: higher suits busy agents, but lets one flood a provider |
 | `MaxShownArgs` | 64 KiB | arguments longer than this can't be shown in a question, so such calls are refused rather than asked |
 | `CallTimeout` | 30 s, reset by each progress notification | how long a provider may take before the call fails: longer suits slow tools, but an agent waits that long on a stuck one |
+| `TimedGrant` | 15 min | how long a "for a set time" answer grants: longer asks less often, but a grant outlives the task it was for |
 | `QuestionTimeout` | 2 min | an unanswered question closes as denied: longer leaves room to decide, but the agent waits |
 | `ProgressInterval` | 10 s | progress sent for a call waiting on a question: shorter keeps more clients waiting, at a little traffic |
 | `AwayAfter` | the compositor's idle time | when the user counts as away (questions not shown) |
@@ -1833,6 +1848,9 @@ log; "state" means the hub's D-Bus state (`PropertiesChanged`).
 7. The user away (`Away`): no question at all; the call is denied at once,
    and listed in the notice shown on return. A question already up when
    the user goes away closes, denied, the same way.
+8. The user busy (`Busy`): the question is asked, but the compositor holds
+   it back until it ends; meanwhile the call waits as in 6, and
+   `QuestionTimeout` still applies.
 
 ### The stop key
 
