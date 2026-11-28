@@ -247,6 +247,9 @@ struct wb_server {
 	/* <idle screenOff>: */
 	struct wl_event_source *idle_timer = nullptr;
 	int64_t idle_last_activity_ms = 0;  /* <startup> programs */
+	/* A key or a pointer button last pressed (wb::ask_now_ms's clock): the
+	 * user typing or clicking, as the agent tools' focus guard sees it. */
+	double pressed_ms = -1e12;
 
 	/* Window capture requests (see init_window_capture). */
 	wb::Listener new_window_capture;

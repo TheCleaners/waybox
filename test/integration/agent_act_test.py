@@ -14,6 +14,10 @@ questions (asking is agent_questions' and agent_ask's).
 5. typed arguments: a string for x, an unknown state, no such window,
    no such desktop: refused, nothing done;
 6. close_window: the window asked to close (the client says so);
+6b. the focus guard (with wtype, a key pressed just before): focus_window
+   marks the window urgent and raises it instead of focusing it;
+   switch_desktop and minimizing or sending away the focused window are
+   refused; once the user pauses, focus_window focuses;
 7. at "trusted": close_window offered, marked as asked about; at "safe":
    none of these offered.
 
@@ -179,6 +183,31 @@ def main():
         after = windows()[a]
         if (after["x"], after["y"], after["desktop"]) != (before["x"], before["y"], before["desktop"]):
             failures.append("a refused call changed the window")
+        # 6b (keys from a virtual keyboard count as typing too)
+        if shutil.which("wtype"):
+            wenv = dict(env, WAYLAND_DISPLAY=sock)
+            call("waybox__focus_window", {"window": a})
+            time.sleep(1.7)
+            subprocess.run(["wtype", "-k", "Shift_L"], env=wenv, capture_output=True, timeout=10)
+            r = call("waybox__focus_window", {"window": b})
+            w = windows()
+            if not ok(r) or "held" not in r["result"].get("structuredContent", {}) or \
+                    w[b]["focused"] or not w[b]["urgent"] or not w[a]["focused"]:
+                failures.append(f"focus while typing: {r}, b {w[b]}, a focused {w[a]['focused']}")
+            for name, args in (("waybox__switch_desktop", {"desktop": 2}),
+                               ("waybox__set_window_state", {"window": a, "state": "minimized", "on": True}),
+                               ("waybox__send_to_desktop", {"window": a, "desktop": 2})):
+                subprocess.run(["wtype", "-k", "Shift_L"], env=wenv, capture_output=True, timeout=10)
+                r = call(name, args)
+                if r.get("result", {}).get("isError") is not True or "typing" not in str(r):
+                    failures.append(f"{name} while typing: {r}")
+            w = windows()
+            if not w[a]["focused"] or w[a]["desktop"] != 1 or w[a]["minimized"]:
+                failures.append(f"a refused call changed the focused window: {w[a]}")
+            time.sleep(1.7)
+            r = call("waybox__focus_window", {"window": b})
+            if not ok(r) or not windows()[b]["focused"]:
+                failures.append(f"focus once the user paused: {r}")
         # 6
         # (a close is a request: the client says it got one)
         r = call("waybox__close_window", {"window": b})

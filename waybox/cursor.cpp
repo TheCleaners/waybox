@@ -5,6 +5,7 @@
 #include "waybox/switcher_widget.hpp"
 #include "waybox/about_card.hpp"
 #include "waybox/ask.hpp"
+#include "waybox/ask_card.hpp"
 #include "waybox/confirm_card.hpp"
 #include <vector>
 
@@ -804,6 +805,8 @@ void wb_cursor::on_button(void *data) {
 }
 
 void wb_cursor::button_event(struct wlr_pointer_button_event *event) {
+	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
+		server->pressed_ms = wb::ask_now_ms();
 	if (color_pick_button(server, event->button,
 			event->state == WL_POINTER_BUTTON_STATE_PRESSED))
 		return;

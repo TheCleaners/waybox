@@ -12,6 +12,7 @@
 #include "waybox/cycle_outline.hpp"
 #include "waybox/about_card.hpp"
 #include "waybox/ask.hpp"
+#include "waybox/ask_card.hpp"
 #include "waybox/confirm_card.hpp"
 #include "waybox/geometry_actions.hpp"
 #include "color_pick.h"
@@ -1195,6 +1196,8 @@ void wb_keyboard::on_key(void *data) {
 
 	if (wb_input_blocked(server, &keyboard->base))
 		return;
+	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED)
+		server->pressed_ms = wb::ask_now_ms();
 	/* Any key event ends a binding's repeat: its key let go, another
 	 * pressed, a modifier changed. */
 	stop_repeat();
