@@ -11,6 +11,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <deque>
@@ -28,6 +29,7 @@ extern char **environ;
 #include "waybox/server.h"
 #include "waybox/session_lock.h"
 #include "waybox/agent_tools_provider.hpp"
+#include "waybox/ask.hpp"
 #include "waybox/async.hpp"
 #include "waybox/glib_thread.hpp"
 #include "waybox/threads.hpp"
@@ -47,8 +49,10 @@ constexpr std::chrono::milliseconds kHubRestartDelay{1000};
  * main thread. */
 struct Snapshot {
 	std::mutex mutex;
-	bool locked = false, away = false, stopped = false;
+	bool locked = false, away = false, stopped = false, busy = false;
 	GDBusConnection *conn = nullptr;  /* set once connected; ref held */
+	std::atomic<uint32_t> next_question{1};
+	std::weak_ptr<wb::MainQueue> queue;  /* where Ask's questions go */
 };
 
 /* The connection, on the shared GLib thread: only ever touched there. */
@@ -83,7 +87,7 @@ AgentCompositor *g_ac = nullptr;  /* one per compositor */
 GVariant *bool_prop(bool v) { return g_variant_new_boolean(v); }
 
 void on_method(GDBusConnection *, const char *, const char *, const char *,
-		const char *method, GVariant *, GDBusMethodInvocation *invocation, gpointer data) {
+		const char *method, GVariant *params, GDBusMethodInvocation *invocation, gpointer data) {
 	auto *snap = static_cast<Snapshot *>(data);
 	if (g_strcmp0(method, "Hello") == 0) {
 		bool locked;
@@ -106,6 +110,72 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 				g_variant_new("(ua{sv})", kVersion, &b));
 		return;
 	}
+	if (g_strcmp0(method, "Ask") == 0) {
+		/* Read here (the GLib thread), shown on the main thread. */
+		GVariant *q = nullptr;
+		g_variant_get(params, "(@a{sv})", &q);
+		wb::AskQuestion question;
+		question.id = snap->next_question++;
+		auto str = [&](const char *k) {
+			const char *v = nullptr;
+			return g_variant_lookup(q, k, "&s", &v) && v != nullptr ? std::string(v) : std::string();
+		};
+		question.profile = str("profile");
+		question.label = str("label");
+		question.agent_claim = str("agent_claim");
+		question.provider = str("provider");
+		question.provider_id = str("provider_id");
+		question.tool = str("tool");
+		question.sensitivity = str("sensitivity");
+		question.arguments = str("arguments");
+		question.digest = str("digest");
+		question.window = str("window");
+		question.reason = str("reason");
+		gboolean b = FALSE;
+		if (g_variant_lookup(q, "expanded", "b", &b))
+			question.expanded = b;
+		if (g_variant_lookup(q, "remote", "b", &b))
+			question.remote = b;
+		guint32 u = 0;
+		if (g_variant_lookup(q, "timed_for", "u", &u))
+			question.timed_for = u;
+		guint32 pause = 500;
+		g_variant_lookup(q, "input_pause_ms", "u", &pause);
+		/* (a floor and a ceiling, whatever the hub sends) */
+		double pause_ms = std::clamp<double>(pause, 100, 5000);
+		GVariantIter *it = nullptr;
+		const char *line = nullptr;
+		if (g_variant_lookup(q, "summary", "as", &it)) {
+			while (g_variant_iter_next(it, "&s", &line))
+				question.summary.emplace_back(line);
+			g_variant_iter_free(it);
+		}
+		if (g_variant_lookup(q, "scopes", "as", &it)) {
+			while (g_variant_iter_next(it, "&s", &line))
+				question.scopes.emplace_back(line);
+			g_variant_iter_free(it);
+		}
+		g_variant_unref(q);
+		uint32_t id = question.id;
+		if (auto qu = snap->queue.lock())
+			qu->post([question = std::move(question), pause_ms] {
+				if (g_ac != nullptr)
+					ask_enqueue(g_ac->server, question, pause_ms);
+			});
+		g_dbus_method_invocation_return_value(invocation, g_variant_new("(u)", id));
+		return;
+	}
+	if (g_strcmp0(method, "CloseQuestion") == 0) {
+		guint32 id = 0;
+		g_variant_get(params, "(u)", &id);
+		if (auto qu = snap->queue.lock())
+			qu->post([id] {
+				if (g_ac != nullptr)
+					ask_close(g_ac->server, id);
+			});
+		g_dbus_method_invocation_return_value(invocation, nullptr);
+		return;
+	}
 	g_dbus_method_invocation_return_dbus_error(invocation,
 			"org.freedesktop.DBus.Error.NotSupported",
 			"not supported by this version of the compositor");
@@ -123,6 +193,8 @@ GVariant *on_get(GDBusConnection *, const char *, const char *, const char *,
 		return bool_prop(snap->away);
 	if (g_strcmp0(prop, "AssistantsStopped") == 0)
 		return bool_prop(snap->stopped);
+	if (g_strcmp0(prop, "Busy") == 0)
+		return bool_prop(snap->busy);
 	g_set_error(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_PROPERTY, "no property %s", prop);
 	return nullptr;
 }
@@ -368,6 +440,8 @@ void start_hub(AgentCompositor *ac) {
 void end_conn(AgentCompositor *ac, bool wait) {
 	agent_tools_provider_stop(ac->tools);
 	ac->tools = nullptr;
+	/* (its questions go with it: no one to answer to) */
+	ask_finish(ac->server);
 	if (!ac->conn)
 		return;
 	std::shared_ptr<Conn> c = std::move(ac->conn);
@@ -451,6 +525,7 @@ void agent_compositor_init(struct wb_server *server) {
 	auto *ac = new AgentCompositor;
 	ac->server = server;
 	ac->command = std::move(command);
+	ac->snap->queue = server->main_queue;
 	{
 		std::lock_guard lock(ac->snap->mutex);
 		ac->snap->locked = session_locked(server);
@@ -493,6 +568,46 @@ void agent_compositor_reconfigure(struct wb_server *server) {
 	}
 }
 
+static void emit_signal(const char *name, GVariant *args) {
+	AgentCompositor *ac = g_ac;
+	GDBusConnection *conn = nullptr;
+	if (ac != nullptr) {
+		std::lock_guard lock(ac->snap->mutex);
+		if (ac->snap->conn != nullptr)
+			conn = G_DBUS_CONNECTION(g_object_ref(ac->snap->conn));
+	}
+	if (conn == nullptr) {
+		g_variant_unref(g_variant_ref_sink(args));
+		return;
+	}
+	/* (thread-safe: GDBus sends from its own thread) */
+	g_dbus_connection_emit_signal(conn, nullptr, kPath, kIface, name, args, nullptr);
+	g_object_unref(conn);
+}
+
+void agent_compositor_answered(struct wb_server *, uint32_t id, const std::string &answer,
+		uint32_t timed_for, const char *closed) {
+	GVariantBuilder d;
+	g_variant_builder_init(&d, G_VARIANT_TYPE("a{sv}"));
+	if (answer == "timed")
+		g_variant_builder_add(&d, "{sv}", "until",
+				g_variant_new_int64(static_cast<gint64>(time(nullptr)) + timed_for));
+	if (closed != nullptr)
+		g_variant_builder_add(&d, "{sv}", "closed", g_variant_new_string(closed));
+	emit_signal("Answered", g_variant_new("(usa{sv})", id, answer.c_str(), &d));
+}
+
+void agent_compositor_busy_changed(struct wb_server *, bool busy) {
+	AgentCompositor *ac = g_ac;
+	if (ac == nullptr)
+		return;
+	{
+		std::lock_guard lock(ac->snap->mutex);
+		ac->snap->busy = busy;
+	}
+	emit_changed(ac->snap.get(), "Busy", busy);
+}
+
 void agent_compositor_state_changed(struct wb_server *server) {
 	AgentCompositor *ac = g_ac;
 	if (ac == nullptr)
@@ -509,6 +624,11 @@ void agent_compositor_state_changed(struct wb_server *server) {
 	}
 	if (locked != was_locked)
 		emit_changed(ac->snap.get(), "Locked", locked);
+	/* Locked: every question closed, denied (no one can answer one). */
+	if (locked && !was_locked)
+		ask_close_all(server, "locked");
+	else
+		ask_update(server);
 	if (away != was_away)
 		emit_changed(ac->snap.get(), "Away", away);
 }

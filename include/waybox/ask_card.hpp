@@ -1,0 +1,76 @@
+#ifndef WB_ASK_CARD_HPP
+#define WB_ASK_CARD_HPP
+
+/*
+ * A consent question (the compositor interface's Ask), drawn by Waybox
+ * above everything, in the on-screen displays' style, in the middle of the
+ * monitor under the pointer: what an assistant asks to do, who asks (the
+ * user's facts plainly, the agent's claims set apart), the arguments in
+ * monospace (cut visibly, or all of them with Show All), and the answers,
+ * Deny first. Its logic is AskModel's (ask_model.hpp): this draws it and
+ * maps clicks to its buttons.
+ *
+ * Only physical input reaches it (seat.cpp, cursor.cpp drop virtual
+ * keyboards and pointers while it's up), and only after InputPause; the
+ * buttons are drawn dimmed until then.
+ */
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "waybox/ask_model.hpp"
+#include "waybox/geometry.hpp"
+#include "waybox/scene_buffer.h"
+#include "waybox/style.hpp"
+
+struct wb_server;
+struct wlr_scene_tree;
+struct wl_event_source;
+
+namespace wb {
+
+class AskCard {
+public:
+	AskCard(struct wb_server *server, const SwitcherStyle &style, AskModel model);
+	~AskCard();
+	AskCard(const AskCard &) = delete;
+	AskCard &operator=(const AskCard &) = delete;
+
+	uint32_t id() const { return model_.question().id; }
+	/* A key, by its xkb name ("Return", "Left"…). */
+	AskModel::Answer on_key(const std::string &name);
+	void on_motion(double x, double y);
+	/* A press at layout (x, y): a button's answer; elsewhere, nothing (a
+	 * stray click doesn't decide). */
+	AskModel::Answer on_press(double x, double y);
+	/* How many more questions wait behind this one. */
+	void set_waiting(size_t n);
+	/* Its question, to wait again (held back while the user is busy). */
+	AskModel take_model() { return std::move(model_); }
+
+private:
+	void layout();
+	void render();
+	int button_at(double x, double y) const;
+
+	struct wb_server *server_;
+	SwitcherStyle style_;
+	AskModel model_;
+	struct wlr_scene_tree *tree_ = nullptr;
+	std::unique_ptr<SceneCanvas> canvas_;
+	struct wl_event_source *pause_timer_ = nullptr;
+	Rect rect_{0, 0, 0, 0};
+	struct wlr_box output_{0, 0, 1920, 1080};
+	float scale_ = 1.0f;
+	std::vector<Rect> buttons_;  /* card-local, AskModel's order (Show All: a link in the well) */
+	int well_y_ = 0, well_h_ = 0, footer_y_ = 0;
+	int hover_ = -1;
+	size_t waiting_ = 0;
+};
+
+/* The time, in milliseconds, the cards and their model count in. */
+double ask_now_ms();
+
+}  // namespace wb
+
+#endif /* WB_ASK_CARD_HPP */

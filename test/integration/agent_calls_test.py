@@ -116,10 +116,20 @@ def main():
                 break
             time.sleep(0.05)
         before = len(h.cancelled)
-        a.call(20, "harness__sleep", {"ms": 400})
-        time.sleep(0.1)
+        a.call(20, "harness__sleep", {"ms": 1200, "progress_ms": 100})  # (alive past CallTimeout)
+        # (cancelled once the provider has it, whatever the machine's load:
+        # a fixed delay let the call finish first under load)
+        for _ in range(200):
+            if h.running > 0:
+                break
+            time.sleep(0.01)
         a.cancel(20)
-        time.sleep(0.6)
+        # (its line comes when the provider answers it: before the provider
+        # is taken away below)
+        for _ in range(100):
+            if any(l.get("outcome") == "cancellation-requested" for l in audit_for("sleep")):
+                break
+            time.sleep(0.05)
         if a.answer(20, 0.1) is not None:
             failures.append("an answer after the agent cancelled")
         if len(h.cancelled) <= before:

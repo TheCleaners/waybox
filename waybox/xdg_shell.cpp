@@ -15,6 +15,7 @@
 #include "waybox/geometry.hpp"
 #include "waybox/xdg_shell.h"
 #include "waybox/xdg_session.h"
+#include "waybox/ask.hpp"
 #include "ipc.h"
 #include "decoration.h"
 #include "waybox/workspace.h"
@@ -596,6 +597,7 @@ void focus_toplevel(struct wb_toplevel *toplevel) {
 	end_show_desktop(server);
 	if (toplevel->mapped)
 		ipc_window_event(toplevel, "focus");
+	ask_update(server);  /* (a fullscreen window focused, or no longer) */
 }
 
 /* ---- Virtual desktops ---- */
@@ -1582,6 +1584,7 @@ void unmap_toplevel(struct wb_toplevel *toplevel) {
 
 	/* Focus the next most-recently-used toplevel, if any. */
 	focus_next_after(toplevel->server, toplevel);
+	ask_update(toplevel->server);  /* (none left to focus: not busy) */
 }
 
 static void xdg_toplevel_commit(struct wb_toplevel *toplevel, void *data) {
@@ -1980,6 +1983,8 @@ void set_toplevel_fullscreen(struct wb_toplevel *toplevel, bool fullscreen) {
 	if (fullscreen == toplevel->fullscreen)
 		return;
 	toplevel->fullscreen = fullscreen;
+	/* (the user may be busy now, or no longer: questions held or shown) */
+	ask_update(toplevel->server);
 
 	if (fullscreen) {
 		toplevel->restore_fullscreen = toplevel->geometry;

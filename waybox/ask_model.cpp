@@ -1,0 +1,150 @@
+/*
+ * A consent question's content and its answering (ask_model.hpp).
+ */
+#include "waybox/ask_model.hpp"
+
+#include <algorithm>
+#include <cstdio>
+
+#include "../agent/mcp_agent.hpp"
+
+namespace wb {
+
+namespace {
+
+/* One UTF-8 character's length at `i`, 0 if it isn't one. */
+size_t char_len(const std::string &s, size_t i, uint32_t &cp) {
+	unsigned char b = static_cast<unsigned char>(s[i]);
+	size_t len = b < 0x80 ? 1 : (b >> 5) == 0x6 ? 2 : (b >> 4) == 0xe ? 3 : (b >> 3) == 0x1e ? 4 : 0;
+	if (len == 0 || i + len > s.size())
+		return 0;
+	cp = len == 1 ? b : b & (0xff >> (len + 1));
+	for (size_t k = 1; k < len; ++k) {
+		unsigned char c = static_cast<unsigned char>(s[i + k]);
+		if ((c & 0xc0) != 0x80)
+			return 0;
+		cp = (cp << 6) | (c & 0x3f);
+	}
+	static const uint32_t least[] = {0, 0, 0x80, 0x800, 0x10000};
+	if (cp < least[len] || (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff)
+		return 0;
+	return len;
+}
+
+}  // namespace
+
+AskModel::AskModel(AskQuestion q, double now_ms, double input_pause_ms)
+	: q_(std::move(q)), expanded_(q_.expanded), pause_ms_(input_pause_ms),
+	  accept_from_(now_ms + input_pause_ms) {
+	buttons_.push_back(Button::ShowAll);
+	buttons_.push_back(Button::Deny);
+	for (const std::string &s : q_.scopes) {
+		if (s == "once")
+			buttons_.push_back(Button::Once);
+		else if (s == "session")
+			buttons_.push_back(Button::Session);
+		else if (s == "timed" && q_.timed_for > 0)
+			buttons_.push_back(Button::Timed);
+	}
+	focus_ = 1;  /* Deny */
+}
+
+void AskModel::shown(double now_ms) {
+	accept_from_ = now_ms + pause_ms_;
+	focus_ = 1;
+}
+
+AskModel::Answer AskModel::choose(Button b) {
+	Answer a;
+	switch (b) {
+	case Button::ShowAll:
+		expanded_ = !expanded_;
+		scroll_ = 0;
+		return a;
+	case Button::Deny: a.answer = "deny"; break;
+	case Button::Once: a.answer = "once"; break;
+	case Button::Session: a.answer = "session"; break;
+	case Button::Timed: a.answer = "timed"; a.timed_for = q_.timed_for; break;
+	}
+	a.given = true;
+	return a;
+}
+
+AskModel::Answer AskModel::key(const std::string &name, double now_ms) {
+	if (!accepting(now_ms))
+		return {};
+	size_t n = buttons_.size();
+	if (name == "Escape")
+		return choose(Button::Deny);
+	if (name == "Right" || name == "Tab") {
+		focus_ = (focus_ + 1) % n;
+	} else if (name == "Left" || name == "ISO_Left_Tab") {
+		focus_ = (focus_ + n - 1) % n;
+	} else if (name == "Down" && expanded_) {
+		++scroll_;
+	} else if (name == "Up" && expanded_ && scroll_ > 0) {
+		--scroll_;
+	} else if (name == "Return" || name == "KP_Enter" || name == "space") {
+		return choose(buttons_[focus_]);
+	}
+	return {};
+}
+
+AskModel::Answer AskModel::press(size_t button, double now_ms) {
+	if (!accepting(now_ms) || button >= buttons_.size())
+		return {};
+	focus_ = button;
+	return choose(buttons_[button]);
+}
+
+std::string AskModel::label_for(Button b, uint32_t timed_for) {
+	switch (b) {
+	case Button::ShowAll: return "Show all";
+	case Button::Deny: return "Deny";
+	case Button::Once: return "Allow Once";
+	case Button::Session: return "Allow This Session";
+	case Button::Timed: {
+		uint32_t min = (timed_for + 59) / 60;
+		if (min < 60)
+			return "Allow for " + std::to_string(min) + (min == 1 ? " Minute" : " Minutes");
+		uint32_t h = (min + 59) / 60;
+		return "Allow for " + std::to_string(h) + (h == 1 ? " Hour" : " Hours");
+	}
+	}
+	return {};
+}
+
+/* The hub's own escaping: one rule for every surface that shows an
+ * agent's text. */
+std::string AskModel::escaped(const std::string &s, size_t max) {
+	return wb::agent::display_name(s, max);
+}
+
+std::vector<std::string> AskModel::argument_lines(size_t width) const {
+	std::vector<std::string> out;
+	size_t start = 0;
+	const std::string &a = q_.arguments;
+	while (start <= a.size()) {
+		size_t nl = a.find('\n', start);
+		std::string line = escaped(a.substr(start, nl == std::string::npos ? std::string::npos : nl - start),
+				static_cast<size_t>(-1));
+		/* Wrapped by characters (UTF-8 aware), never cut. */
+		while (!line.empty()) {
+			size_t at = 0, chars = 0;
+			while (at < line.size() && chars < width) {
+				uint32_t cp;
+				size_t l = char_len(line, at, cp);
+				at += l == 0 ? 1 : l;
+				++chars;
+			}
+			out.push_back(line.substr(0, at));
+			line.erase(0, at);
+		}
+		if (nl == std::string::npos)
+			break;
+		start = nl + 1;
+	}
+	return out;
+}
+
+}  // namespace wb

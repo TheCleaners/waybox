@@ -24,6 +24,12 @@
          (the compositor's idle time). Questions aren't asked while away. -->
     <property name="Away" type="b" access="read"/>
 
+    <!-- Whether the user is busy: present, but in something that mustn't be
+         interrupted (the compositor's policy: a fullscreen window focused,
+         say). Questions are held back meanwhile and shown when it ends; the
+         hub's QuestionTimeout still applies. -->
+    <property name="Busy" type="b" access="read"/>
+
     <!-- Whether assistants are stopped (the stop key, until the user resumes):
          the compositor's state, so it holds for new and reconnecting agents
          and across a hub restart. -->
@@ -51,8 +57,9 @@
       ignored for a moment after it appears (the InputPause tunable), Deny the
       default.
       Returns at once; the answer comes as Answered.
-      question: "profile" (s), "agent_claim" (s, the agent's self-declared
-      name, shown as a claim), "provider" (s, its approved Name), "provider_id" (s, its full Id,
+      question: "profile" (s), "label" (s, the user's own name for the agent,
+      from its binding: shown as fact), "agent_claim" (s, the agent's
+      self-declared name, shown as a claim), "provider" (s, its approved Name), "provider_id" (s, its full Id,
       shown under the Name, copyable), "tool" (s),
       "sensitivity" (s), "summary" (as, lines summarizing the arguments,
       already sanitized; shown as literal text, anything cut marked so),
@@ -60,7 +67,9 @@
       placeholders with their length: the scrollable view), "digest" (s, of
       the canonical arguments: what an answer approves), "expanded" (b,
       open with the full arguments shown), "scopes" (as: "once",
-      "session", "timed"), "window" (s, the target, if any), "reason" (s,
+      "session", "timed"), "timed_for" (u, seconds: how long a "timed"
+      answer grants, from the hub's TimedGrant, for its label),
+      "input_pause_ms" (u, the hub's InputPause), "window" (s, the target, if any), "reason" (s,
       why it's asked when the level alone wouldn't: the flow guard's "this
       assistant has read window contents"), "remote" (b, the agent is
       connected from another device, through a bridge).
@@ -71,7 +80,9 @@
     </method>
     <!-- answer: "deny", "once", "session", "timed"; details: "until" (x, unix
          seconds, for "timed"), "stop_asking" (b, the user asked not to be
-         asked again by this agent). -->
+         asked again by this agent), "closed" (s: the compositor closed the
+         question itself, why: the screen locked; the answer is then
+         "deny"). -->
     <!-- An answer approves the call whose digest the question carried, and no
          other. -->
     <signal name="Answered">

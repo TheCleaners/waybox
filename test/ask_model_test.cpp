@@ -1,0 +1,112 @@
+#include "wb_test.hpp"
+
+#include "waybox/ask_model.hpp"
+
+using wb::AskModel;
+using wb::AskQuestion;
+using B = AskModel::Button;
+
+namespace {
+
+AskQuestion question() {
+	AskQuestion q;
+	q.id = 7;
+	q.tool = "close_window";
+	q.scopes = {"once", "session", "timed"};
+	q.timed_for = 900;
+	q.arguments = "window: \"abc\"";
+	return q;
+}
+
+}  // namespace
+
+WB_TEST(ask_buttons_by_scope) {
+	AskModel m(question(), 0, 500);
+	WB_CHECK((m.buttons() == std::vector<B>{B::ShowAll, B::Deny, B::Once, B::Session, B::Timed}));
+	AskQuestion once = question();
+	once.scopes = {"once"};
+	AskModel m2(once, 0, 500);
+	WB_CHECK((m2.buttons() == std::vector<B>{B::ShowAll, B::Deny, B::Once}));
+	/* "timed" without a time: not offered. */
+	AskQuestion t = question();
+	t.timed_for = 0;
+	WB_CHECK(AskModel(t, 0, 500).buttons().size() == 4);
+	/* Unknown scopes: ignored, never a button. */
+	AskQuestion u = question();
+	u.scopes = {"forever"};
+	WB_CHECK(AskModel(u, 0, 500).buttons().size() == 2);
+}
+
+WB_TEST(ask_deny_is_the_default) {
+	AskModel m(question(), 0, 500);
+	WB_CHECK(m.buttons()[m.focus()] == B::Deny);
+	auto a = m.key("Return", 600);
+	WB_CHECK(a.given && a.answer == "deny");
+	AskModel e(question(), 0, 500);
+	WB_CHECK(e.key("Escape", 600).answer == "deny");
+}
+
+WB_TEST(ask_input_pause) {
+	AskModel m(question(), 1000, 500);
+	/* Before InputPause is over: nothing counts, Escape and clicks too. */
+	WB_CHECK(!m.key("Right", 1200).given && m.focus() == 1);
+	WB_CHECK(!m.key("Return", 1499).given);
+	WB_CHECK(!m.key("Escape", 1499).given);
+	WB_CHECK(!m.press(2, 1300).given);
+	WB_CHECK(m.accepting(1500));
+	m.key("Right", 1500);
+	auto a = m.key("Return", 1501);
+	WB_CHECK(a.given && a.answer == "once");
+	/* Shown again (after another question): the pause again, Deny again. */
+	AskModel n(question(), 0, 500);
+	n.key("Right", 600);
+	n.shown(2000);
+	WB_CHECK(!n.accepting(2400) && n.buttons()[n.focus()] == B::Deny);
+}
+
+WB_TEST(ask_keys_and_presses) {
+	AskModel m(question(), 0, 0);
+	m.key("Right", 1);
+	m.key("Right", 1);
+	m.key("Right", 1);
+	auto a = m.key("space", 1);
+	WB_CHECK(a.answer == "timed" && a.timed_for == 900);
+	AskModel w(question(), 0, 0);
+	/* Left from Deny: Show All, which opens the full view, no answer. */
+	w.key("Left", 1);
+	WB_CHECK(w.buttons()[w.focus()] == B::ShowAll);
+	WB_CHECK(!w.key("Return", 1).given && w.expanded());
+	w.key("Down", 1);
+	WB_CHECK(w.scroll() == 1);
+	/* A press: that button's answer. */
+	AskModel p(question(), 0, 0);
+	WB_CHECK(p.press(3, 1).answer == "session");
+	WB_CHECK(!p.press(99, 1).given);
+}
+
+WB_TEST(ask_labels) {
+	WB_CHECK(AskModel::label_for(B::Timed, 900) == "Allow for 15 Minutes");
+	WB_CHECK(AskModel::label_for(B::Timed, 60) == "Allow for 1 Minute");
+	WB_CHECK(AskModel::label_for(B::Timed, 7200) == "Allow for 2 Hours");
+	WB_CHECK(AskModel::label_for(B::Deny, 0) == "Deny");
+	WB_CHECK(AskModel::label_for(B::ShowAll, 0) == "Show all");
+}
+
+WB_TEST(ask_agent_text_escaped) {
+	/* A claim that tries to look like the compositor's own words. */
+	WB_CHECK(AskModel::escaped("Claude\n\xe2\x80\xae" "evil", 64) == "Claude\\x0a\\u202eevil");
+	AskQuestion q = question();
+	q.arguments = std::string("cmd: rm -rf ~\x1b[2K\nnext: ") + std::string(30, 'x');
+	AskModel m(q, 0, 0);
+	auto lines = m.argument_lines(20);
+	/* Escaped, and wrapped (never cut): every character is there. */
+	WB_CHECK(lines[0] == "cmd: rm -rf ~\\x1b[2K");
+	size_t total = 0;
+	for (const std::string &l : lines)
+		total += l.size();
+	WB_CHECK(total == std::string("cmd: rm -rf ~\\x1b[2K").size() + 6 + 30);
+	/* An opened-up question starts expanded. */
+	AskQuestion x = question();
+	x.expanded = true;
+	WB_CHECK(AskModel(x, 0, 0).expanded());
+}

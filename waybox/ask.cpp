@@ -1,0 +1,162 @@
+/*
+ * Consent questions from the hub (ask.hpp).
+ */
+#include "waybox/ask.hpp"
+
+#include <deque>
+#include <memory>
+
+#include <xkbcommon/xkbcommon.h>
+
+#include "waybox/agent_compositor.hpp"
+#include "waybox/seat.h"
+#include "waybox/ask_card.hpp"
+#include "waybox/server.h"
+#include "waybox/session_lock.h"
+#include "waybox/xdg_shell.h"
+
+namespace {
+
+struct Asks {
+	std::deque<wb::AskModel> waiting;
+	std::unique_ptr<wb::AskCard> card;
+	bool busy = false;  /* as last told to the hub */
+};
+
+Asks &asks() {
+	static Asks a;
+	return a;
+}
+
+bool is_virtual(struct wlr_input_device *device) {
+	return device == nullptr || wb_input_is_virtual(device);
+}
+
+void answered(struct wb_server *server, const wb::AskModel::Answer &a) {
+	Asks &s = asks();
+	uint32_t id = s.card->id();
+	wlr_log(WLR_INFO, "wb-ask answer %u %s", id, a.answer.c_str());
+	s.card.reset();
+	agent_compositor_answered(server, id, a.answer, a.timed_for, nullptr);
+	ask_update(server);
+}
+
+}  // namespace
+
+/* The window with the keyboard focus, as the IPC finds it. */
+struct wb_toplevel *focused_window(struct wb_server *server) {
+	struct wlr_surface *f = server->seat->seat->keyboard_state.focused_surface;
+	struct wb_toplevel *t;
+	wl_list_for_each(t, &server->toplevels, link)
+		if (t->mapped && f != nullptr && view_surface(t) == f)
+			return t;
+	return nullptr;
+}
+
+bool ask_user_busy(struct wb_server *server) {
+	struct wb_toplevel *t = focused_window(server);
+	return t != nullptr && t->fullscreen;
+}
+
+void ask_update(struct wb_server *server) {
+	Asks &s = asks();
+	bool busy = ask_user_busy(server);
+	if (busy != s.busy) {
+		s.busy = busy;
+		agent_compositor_busy_changed(server, busy);
+	}
+	bool can_show = !busy && !session_locked(server);
+	if (!can_show && s.card) {
+		/* Held back (a fullscreen window took the focus): it waits again,
+		 * first in line, its pause anew when it's shown. */
+		wlr_log(WLR_INFO, "wb-ask hold %u", s.card->id());
+		s.waiting.push_front(s.card->take_model());
+		s.card.reset();
+		return;
+	}
+	if (can_show && !s.card && !s.waiting.empty()) {
+		wb::AskModel m = std::move(s.waiting.front());
+		s.waiting.pop_front();
+		m.shown(wb::ask_now_ms());
+		s.card = std::make_unique<wb::AskCard>(server, wb_osd_style(server), std::move(m));
+	}
+	if (s.card)
+		s.card->set_waiting(s.waiting.size());
+}
+
+void ask_enqueue(struct wb_server *server, wb::AskQuestion q, double input_pause_ms) {
+	wlr_log(WLR_INFO, "wb-ask queued %u", q.id);
+	asks().waiting.emplace_back(std::move(q), wb::ask_now_ms(), input_pause_ms);
+	ask_update(server);
+}
+
+void ask_close(struct wb_server *server, uint32_t id) {
+	Asks &s = asks();
+	if (s.card && s.card->id() == id) {
+		wlr_log(WLR_INFO, "wb-ask withdrawn %u", id);
+		s.card.reset();
+	}
+	std::erase_if(s.waiting, [id](const wb::AskModel &m) { return m.question().id == id; });
+	ask_update(server);
+}
+
+void ask_close_all(struct wb_server *server, const char *why) {
+	Asks &s = asks();
+	std::deque<uint32_t> ids;
+	if (s.card)
+		ids.push_back(s.card->id());
+	for (const wb::AskModel &m : s.waiting)
+		ids.push_back(m.question().id);
+	s.card.reset();
+	s.waiting.clear();
+	for (uint32_t id : ids) {
+		wlr_log(WLR_INFO, "wb-ask closed %u (%s)", id, why);
+		agent_compositor_answered(server, id, "deny", 0, why);
+	}
+}
+
+bool ask_key(struct wb_server *server, struct wlr_input_device *device, uint32_t keysym) {
+	Asks &s = asks();
+	if (!s.card)
+		return false;
+	/* Taken either way: a virtual keyboard's keys go nowhere while it's up. */
+	if (is_virtual(device))
+		return true;
+	char name[64];
+	if (xkb_keysym_get_name(keysym, name, sizeof(name)) <= 0)
+		return true;
+	wb::AskModel::Answer a = s.card->on_key(name);
+	if (a.given)
+		answered(server, a);
+	return true;
+}
+
+bool ask_pointer(struct wb_server *server, struct wlr_input_device *device, bool pressed,
+		double x, double y) {
+	Asks &s = asks();
+	if (!s.card)
+		return false;
+	if (is_virtual(device) || !pressed)
+		return true;
+	wb::AskModel::Answer a = s.card->on_press(x, y);
+	if (a.given)
+		answered(server, a);
+	return true;
+}
+
+void ask_motion(struct wb_server *server, double x, double y) {
+	(void)server;
+	if (asks().card)
+		asks().card->on_motion(x, y);
+}
+
+bool ask_showing() {
+	return asks().card != nullptr;
+}
+
+void ask_finish(struct wb_server *) {
+	Asks &s = asks();
+	s.card.reset();
+	s.waiting.clear();
+	s.busy = false;
+}

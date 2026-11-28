@@ -501,6 +501,16 @@ shim_session_test = executable(
   )
 test('shim_session', shim_session_test, suite: 'unit')
 
+# A consent question's answering: buttons, the default, the pause, escaping.
+ask_model_test = executable(
+  'ask_model_test',
+  ['ask_model_test.cpp', 'wb_test_main.cpp', json_src,
+   meson.project_source_root() / 'waybox' / 'ask_model.cpp',
+   meson.project_source_root() / 'agent' / 'mcp_agent.cpp'],
+  include_directories: [inc_dir],
+  )
+test('ask_model', ask_model_test, suite: 'unit')
+
 # What a process is doing (window_process's), on this test's own.
 proc_info_test = executable(
   'proc_info_test',
@@ -1082,6 +1092,7 @@ if python.found() and not get_option('tests_only')
     ['robustness', 'robustness_test.py', [layer_client, nested_popup_client], 90],
     ['sandbox', 'sandbox_test.py', [sandbox_client], 60],
     ['agent_compositor', 'agent_compositor_test.py', [lock_client], 60],
+    ['agent_ask', 'agent_ask_test.py', [lock_client], 90],
     ['agent_hub', 'agent_hub_test.py', [agent_hub_exe, lock_client], 90],
     ['agent_shim', 'agent_shim_test.py', [agent_hub_exe, agent_shim_exe], 90],
     ['agent_backpressure', 'agent_backpressure_test.py', [agent_hub_exe, agent_shim_exe], 120],
