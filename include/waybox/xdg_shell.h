@@ -89,7 +89,7 @@ struct wb_toplevel {
 	wb::Listener request_resize;
 	wb::Listener set_app_id;
 	wb::Listener set_title;
-	wb::Listener ping_timeout;  /* xdg: a ping (to see if it answers) unanswered */
+	wb::Listener ping_timeout;  /* a ping (to see if it answers) unanswered */
 	/* Xwayland only. */
 	wb::Listener associate;
 	wb::Listener dissociate;
@@ -153,7 +153,7 @@ struct wb_toplevel {
 	 * (CLOCK_MONOTONIC, ms). */
 	enum class Ping { Unknown, Waiting, Answers, NotResponding };
 	Ping ping = Ping::Unknown;
-	double ping_settled_ms = 0;
+	double ping_sent_ms = 0, ping_settled_ms = 0;
 	/* Minimized by ToggleShowDesktop: shown again when it's toggled off. */
 	bool hidden_by_show_desktop = false;
 
@@ -304,10 +304,13 @@ void desktop_action_state(struct wb_server *server, int *current, int *last);
  * input (a click, a key), not by the program on its own. */
 void toplevel_request_activation(struct wb_toplevel *toplevel, bool from_user);
 void set_toplevel_urgent(struct wb_toplevel *toplevel, bool urgent);
-/* Ask the window's program whether it's responding (xdg's ping; unanswered
- * in 2.5 s: not_responding); `ping` says how it went. A ping already out
- * isn't sent again. X11 windows: nothing (ping stays Unknown). */
+/* Ask the window's program whether it's responding (xdg's ping, or X11's
+ * _NET_WM_PING for a window that takes one; unanswered in 2.5 s:
+ * not_responding); `ping` says how it went. A ping already out isn't sent
+ * again. An X11 window that takes none: nothing (ping stays Unknown). */
 void toplevel_ping(struct wb_toplevel *toplevel);
+/* Its ping went unanswered (the timeout). */
+void toplevel_ping_unanswered(struct wb_toplevel *toplevel);
 /* The clock pings are settled on (CLOCK_MONOTONIC, ms). */
 double toplevel_ping_now_ms();
 /* ToggleShowDesktop: the current desktop's windows minimized, or (on again)

@@ -136,11 +136,12 @@ void check_window(struct wb_server *server, const std::string &id, Tool::Done do
 		done({}, "no such window (its id, from list_windows)");
 		return;
 	}
-	if (t->kind != wb_view_kind::Xdg) {
-		done({}, "an X11 window: whether it answers can't be checked");
+	toplevel_ping(t);
+	if (t->ping != wb_toplevel::Ping::Waiting) {
+		/* (an X11 window that takes no ping, _NET_WM_PING) */
+		done({}, "this X11 window takes no ping: whether it answers can't be checked");
 		return;
 	}
-	toplevel_ping(t);
 	g_checks.push_back({id, toplevel_ping_now_ms(), std::move(done)});
 	if (g_check_timer == nullptr)
 		g_check_timer = wl_event_loop_add_timer(wl_display_get_event_loop(server->wl_display),

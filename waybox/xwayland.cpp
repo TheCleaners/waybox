@@ -302,6 +302,9 @@ void new_managed(struct wb_server *server, struct wlr_xwayland_surface *xs) {
 	});
 	t->request_configure.connect(&xs->events.request_configure,
 			[t](void *data) { x11_request_configure(t, data); });
+	/* (wlroots' own timeout, 10 s: Waybox settles X11 pings at 2.5 s, as
+	 * Wayland's; this only for one still out by then) */
+	t->ping_timeout.connect(&xs->events.ping_timeout, [t](void *) { toplevel_ping_unanswered(t); });
 	/* Only from a held button (a press on its own titlebar), and not when
 	 * fullscreen: as for Wayland windows. */
 	t->request_move.connect(&xs->events.request_move, [t](void *) {
@@ -409,6 +412,42 @@ void init_xwayland(struct wb_server *server) {
 			server->xwayland->display_name);
 }
 
+/* _NET_WM_PING's atom, asked of the X server once. */
+static xcb_atom_t net_wm_ping(struct wb_server *server) {
+	static xcb_atom_t atom = XCB_ATOM_NONE;
+	if (atom != XCB_ATOM_NONE || server->xwayland == nullptr)
+		return atom;
+	xcb_connection_t *c = wlr_xwayland_get_xwm_connection(server->xwayland);
+	if (c == nullptr)
+		return atom;
+	xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(c,
+			xcb_intern_atom(c, 1, 12, "_NET_WM_PING"), nullptr);
+	if (r != nullptr) {
+		atom = r->atom;
+		free(r);
+	}
+	return atom;
+}
+
+bool x11_ping(struct wb_toplevel *t) {
+	struct wlr_xwayland_surface *xs = t->xsurface;
+	if (xs == nullptr)
+		return false;
+	xcb_atom_t ping = net_wm_ping(t->server);
+	if (ping == XCB_ATOM_NONE)
+		return false;
+	for (size_t i = 0; i < xs->protocols_len; ++i)
+		if (xs->protocols[i] == ping) {
+			wlr_xwayland_surface_ping(xs);
+			return true;
+		}
+	return false;
+}
+
+bool x11_pinging(struct wb_toplevel *t) {
+	return t->xsurface != nullptr && t->xsurface->pinging;
+}
+
 void finish_xwayland(struct wb_server *server) {
 	if (server->xwayland == nullptr)
 		return;
@@ -425,5 +464,7 @@ void finish_xwayland(struct wb_server *server) {
 void init_xwayland(struct wb_server *) {}
 void finish_xwayland(struct wb_server *) {}
 void xwayland_update_cursor(struct wb_server *) {}
+bool x11_ping(struct wb_toplevel *) { return false; }
+bool x11_pinging(struct wb_toplevel *) { return false; }
 
 #endif

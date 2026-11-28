@@ -14,5 +14,12 @@ void finish_xwayland(struct wb_server *server);
 /* The default cursor of X11 programs (the root window's), from the cursor
  * theme in use: when Xwayland is ready, and when the theme changes. */
 void xwayland_update_cursor(struct wb_server *server);
+/* An X11 window's ping (_NET_WM_PING), if it says it takes one (in its
+ * WM_PROTOCOLS): sent, true; else nothing sent, false (one that doesn't
+ * would never answer, and look hung). */
+struct wb_toplevel;
+bool x11_ping(struct wb_toplevel *toplevel);
+/* Whether an X11 window's ping is still out. */
+bool x11_pinging(struct wb_toplevel *toplevel);
 
 #endif /* _WB_XWAYLAND_H */

@@ -103,6 +103,7 @@ wb_dep = [
   libevdev,
   libinput,
   libxml2,
+  xcb,
   pango,
   pangocairo,
   rsvg,
