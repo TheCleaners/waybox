@@ -3,7 +3,8 @@
  * line. Prints "configured" once shown. On stdin, "activate" gets a token
  * with no input behind it (no serial: as a program on its own, a link handed
  * to an open browser), asks to be activated with it, then prints "asked".
- * Runs until killed.
+ * Prints "close requested" when asked to close (and stays). Runs until
+ * killed.
  */
 #define _GNU_SOURCE
 #include <poll.h>
@@ -85,7 +86,11 @@ static const struct xdg_activation_token_v1_listener token_listener = {.done = t
 
 static void tl_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t h,
 		struct wl_array *states) {}
-static void tl_close(void *data, struct xdg_toplevel *t) {}
+/* Asked to close: said so (and it stays: a close is a request). */
+static void tl_close(void *data, struct xdg_toplevel *t) {
+	printf("close requested\n");
+	fflush(stdout);
+}
 static const struct xdg_toplevel_listener tl_listener = {.configure = tl_configure,
 	.close = tl_close};
 
