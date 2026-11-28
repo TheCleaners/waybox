@@ -10,6 +10,10 @@
 name: build
 on: [push, pull_request]
 
+# (the token only reads: nothing here writes to the repository)
+permissions:
+    contents: read
+
 # Compiles are cached with ccache (named in CC and CXX: meson adds it on its
 # own only when it picks the compiler itself). The
 # cache lives in the workspace (.ccache), so a container, or a VM job that
@@ -47,9 +51,9 @@ jobs:
                 apk add tar zstd ccache clang g++ gcc luajit-dev cairo-dev pango-dev font-dejavu fontconfig libevdev-dev libinput-dev libxkbcommon-dev libxml2-dev meson musl-dev wayland-dev wayland-protocols wlroots wlroots-dev xwayland foot wtype wlrctl python3 grim imagemagick xvfb py3-xlib wlr-randr wayland-utils scdoc texinfo
                 fc-cache -f || true
             # actions/checkout@v7 clones the repository
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
             - name: ccache
-              uses: actions/cache@v6
+              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
               with:
                   path: .ccache
                   key: ccache-${{ github.job }}-${{ join(matrix.*, '-') }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -72,9 +76,9 @@ jobs:
     sanitized-tests:
         runs-on: ubuntu-latest
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
             - name: ccache
-              uses: actions/cache@v6
+              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
               with:
                   path: .ccache
                   key: ccache-${{ github.job }}-${{ join(matrix.*, '-') }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -97,9 +101,9 @@ jobs:
     thread-sanitized-tests:
         runs-on: ubuntu-latest
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
             - name: ccache
-              uses: actions/cache@v6
+              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
               with:
                   path: .ccache
                   key: ccache-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
