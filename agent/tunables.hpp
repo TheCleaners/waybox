@@ -30,6 +30,13 @@ struct Tunables {
 	std::chrono::milliseconds call_deadline{600000}; /* from dispatch, absolute */
 	size_t max_in_flight = 8;                         /* per agent, and per provider */
 	size_t call_rate = 600;                           /* calls a minute per agent */
+	/* Questions (doc/agent-tools.md, "Consent"). */
+	std::chrono::milliseconds input_pause{500};       /* higher is the stricter */
+	std::chrono::milliseconds question_timeout{120000};
+	std::chrono::milliseconds progress_interval{10000};
+	size_t question_rate = 6;                         /* questions a minute per agent */
+	size_t max_shown_args = 64 * 1024;
+	std::chrono::milliseconds timed_grant{900000};
 	/* The audit (a distribution's to set: what's evidence isn't the user's
 	 * to weaken unconfirmed, and the file is theirs either way). */
 	size_t audit_cut = 4096;

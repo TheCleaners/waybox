@@ -29,6 +29,8 @@ void agents_stop();
 void agents_set_locked(bool locked);
 /* Where connections are recorded (the hub's audit). */
 void agents_set_audit(class Audit *audit);
+/* The levels the settings give tools. */
+void agents_set_levels(const class LevelSettings &levels);
 
 }  // namespace wb::agent
 

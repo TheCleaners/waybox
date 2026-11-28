@@ -7,7 +7,12 @@ Its tools (manifest org.test.Harness, short name "harness"):
 - sleep(ms, progress_ms?): answers after `ms`, reporting progress every
   `progress_ms` if given; counts how many run at once.
 - echo(text?, password?): answers at once (password is a Secret).
-- zap: a destroy tool ("safe" never offers it).
+- zap(window?): a destroy tool ("safe" never offers it);
+- run(command): an exec tool.
+As the compositor it also asks the user: each Ask is recorded
+(`questions`) and answered from `answers` (a list, taken in order: an
+answer, or (answer, details); None or an empty list: never answered),
+CloseQuestion recorded (`closed`); `set_away()` sets Away.
 The hub's cancellations are recorded (`cancelled`), and `drop_tools()`
 closes the tools socket mid-call (a provider going away).
 """
@@ -43,6 +48,10 @@ Description=Echoes.
 [Tool zap]
 Sensitivity=destroy
 Description=Zaps.
+[Tool run]
+Sensitivity=exec
+Secret=token
+Description=Runs.
 """
 
 
@@ -50,6 +59,11 @@ class Harness:
     def __init__(self, hub, work, xml_path, env_extra=None):
         self.work = work
         self.locked = False
+        self.away = False
+        self.questions = []      # Ask's questions, as dicts, in order
+        self.closed = []         # CloseQuestion's ids
+        self.answers = []        # what the "user" answers, in order
+        self._next_q = 1
         self.calls = []          # (name, arguments) as received
         self.cancelled = []      # request ids the hub cancelled
         self.running = 0
@@ -129,6 +143,32 @@ class Harness:
         self.loop.run()
 
     def _method(self, conn, sender, path, iface, method, params, inv):
+        if method == "Ask":
+            q = params.unpack()[0]
+            qid = self._next_q
+            self._next_q += 1
+            self.questions.append(dict(q, id=qid))
+            inv.return_value(GLib.Variant("(u)", (qid,)))
+            if self.answers:
+                a = self.answers.pop(0)
+                if a is not None:
+                    answer, details = a if isinstance(a, tuple) else (a, {})
+                    det = {k: GLib.Variant("x" if k == "until" else ("b" if isinstance(v, bool) else "s"), v)
+                           for k, v in details.items()}
+
+                    def emit(qid=qid, answer=answer, det=det):
+                        self.conn.emit_signal(None, PATH, IFACE, "Answered",
+                                              GLib.Variant("(usa{sv})", (qid, answer, det)))
+                        return False
+                    # (on the harness's own context, where its D-Bus runs)
+                    src = GLib.timeout_source_new(50)
+                    src.set_callback(lambda *_: emit())
+                    src.attach(self.ctx)
+            return
+        if method == "CloseQuestion":
+            self.closed.append(params.unpack()[0])
+            inv.return_value(None)
+            return
         if method == "Hello":
             inv.return_value(GLib.Variant("(ua{sv})", (1, {
                 "name": GLib.Variant("s", "harness"),
@@ -142,7 +182,20 @@ class Harness:
             return GLib.Variant("u", 1)
         if prop == "Locked":
             return GLib.Variant("b", self.locked)
+        if prop == "Away":
+            return GLib.Variant("b", self.away)
         return GLib.Variant("b", False)
+
+    def set_away(self, away):
+        self.away = away
+
+        def emit():
+            self.conn.emit_signal(None, PATH, "org.freedesktop.DBus.Properties",
+                                  "PropertiesChanged",
+                                  GLib.Variant("(sa{sv}as)", (IFACE, {
+                                      "Away": GLib.Variant("b", away)}, [])))
+            return False
+        self.ctx.invoke_full(GLib.PRIORITY_DEFAULT, emit)
 
     def set_locked(self, locked):
         self.locked = locked
@@ -189,7 +242,7 @@ class Harness:
                 pass
             elif method == "tools/list":
                 tools = [{"name": n, "description": "x", "inputSchema": {"type": "object"}}
-                         for n in ("sleep", "echo", "zap")]
+                         for n in ("sleep", "echo", "zap", "run")]
                 self._result(rid, {"tools": tools, "ttlMs": 0, "cacheScope": "private"})
             elif method == "tools/call":
                 name, args = params.get("name"), params.get("arguments", {})

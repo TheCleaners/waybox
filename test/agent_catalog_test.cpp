@@ -1,6 +1,7 @@
 #include "wb_test.hpp"
 
 #include "../agent/catalog.hpp"
+#include "../agent/levels.hpp"
 #include "../agent/mcp_agent.hpp"
 #include "../agent/mcp_client.hpp"
 
@@ -217,7 +218,8 @@ struct Later : ToolSource {
 	std::vector<json::Value> pending;
 	std::vector<json::Value> cancelled;
 	json::Array list_tools() override { return json::Array{json::Object{{"name", "t"}}}; }
-	void call(McpServer &, const json::Value &id, const std::string &, const json::Object &) override {
+	void call(McpServer &, const json::Value &id, const std::string &, const json::Object &,
+			const json::Object &) override {
 		pending.push_back(id);
 	}
 	void cancel(const json::Value &id) override { cancelled.push_back(id); }
@@ -271,4 +273,65 @@ WB_TEST(server_tools_changed) {
 	/* Only on the stream that asked for it, with its id. */
 	WB_CHECK(out.size() == 1 && json::parse(out[0])->get("params")->get("_meta")->str(
 			"io.modelcontextprotocol/subscriptionId") == "l1");
+}
+
+namespace {
+
+OfferedTool tool_of(const char *provider, const char *tool, const char *sensitivity) {
+	OfferedTool t;
+	t.provider = provider;
+	t.tool = tool;
+	t.name = std::string("x__") + tool;
+	t.manifest.sensitivity = sensitivity;
+	return t;
+}
+
+}  // namespace
+
+WB_TEST(levels_system_layer) {
+	LevelSettings s;
+	std::vector<std::string> notes;
+	OfferedTool close = tool_of("org.waybox.Waybox", "close_window", "destroy");
+	OfferedTool focus = tool_of("org.waybox.Waybox", "focus_window", "act");
+	WB_CHECK(s.level_for(close) == Level::Off);  /* safe, by default */
+	s.apply("[Agent Tools]\nPreset=trusted\n", true, notes);
+	WB_CHECK(s.level_for(close) == Level::Ask && s.level_for(focus) == Level::Allow);
+	s.apply("[Levels]\nact=ask\n[Tool org.waybox.Waybox close_window]\nLevel=allow\n", true, notes);
+	WB_CHECK(s.level_for(focus) == Level::Ask && s.level_for(close) == Level::Allow);
+	/* Per provider, between the two. */
+	LevelSettings p;
+	p.apply("[Agent Tools]\nPreset=full\n[Provider org.waybox.Waybox]\ndestroy=ask\n", true, notes);
+	WB_CHECK(p.level_for(close) == Level::Ask);
+	WB_CHECK(p.level_for(tool_of("org.other.Thing", "zap", "destroy")) == Level::Allow);
+	WB_CHECK(notes.empty());
+}
+
+WB_TEST(levels_user_layer_only_lowers) {
+	LevelSettings s;
+	std::vector<std::string> notes;
+	OfferedTool close = tool_of("org.waybox.Waybox", "close_window", "destroy");
+	OfferedTool list = tool_of("org.waybox.Waybox", "list_windows", "read");
+	s.apply("[Agent Tools]\nPreset=trusted\n", true, notes);
+	/* The user raising: ignored (noted); lowering: applied. */
+	s.apply("[Agent Tools]\nPreset=full\n[Levels]\ndestroy=allow\nread=off\n", false, notes);
+	WB_CHECK(s.level_for(close) == Level::Ask);
+	WB_CHECK(s.level_for(list) == Level::Off);
+	WB_CHECK(!notes.empty());
+	/* A user's tool entry lowers too, never raises. */
+	LevelSettings t;
+	t.apply("[Agent Tools]\nPreset=safe\n", true, notes);
+	t.apply("[Tool org.waybox.Waybox close_window]\nLevel=allow\n", false, notes);
+	WB_CHECK(t.level_for(close) == Level::Off);
+}
+
+WB_TEST(levels_unknown_and_refused) {
+	LevelSettings s;
+	std::vector<std::string> notes;
+	s.apply("[Agent Tools]\nPreset=everything\n[Levels]\nmagic=allow\nread=sometimes\n", true, notes);
+	WB_CHECK(notes.size() == 3 && s.preset() == "safe");
+	/* An unknown sensitivity is off, even under "full". */
+	LevelSettings f;
+	f.apply("[Agent Tools]\nPreset=full\n", true, notes);
+	WB_CHECK(f.level_for(tool_of("a.b", "c", "telepathy")) == Level::Off);
+	WB_CHECK(parse_level("ask") == Level::Ask && !parse_level("maybe"));
 }

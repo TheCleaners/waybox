@@ -143,6 +143,7 @@ std::vector<OfferedTool> merge_tools(const Manifest &m, const json::Array &live,
 		}
 		OfferedTool t;
 		t.provider = m.id;
+		t.provider_name = m.name;
 		t.tool = tool;
 		t.name = name;
 		t.manifest = mt;

@@ -453,6 +453,11 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 60)
+  test('integration_agent_questions', find_program('python3'),
+    args: [files('integration' / 'agent_questions_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 60)
   test('integration_agent_reconnect', find_program('python3'),
     args: [files('integration' / 'agent_reconnect_test.py'), agent_hub_exe, agent_shim_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
@@ -476,6 +481,7 @@ agent_catalog_test = executable(
   'agent_catalog_test',
   ['agent_catalog_test.cpp', 'wb_test_main.cpp', json_src, ini_doc_src,
    meson.project_source_root() / 'agent' / 'catalog.cpp',
+   meson.project_source_root() / 'agent' / 'levels.cpp',
    meson.project_source_root() / 'agent' / 'mcp_client.cpp',
    meson.project_source_root() / 'agent' / 'mcp_agent.cpp'],
   include_directories: [inc_dir],

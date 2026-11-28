@@ -123,6 +123,7 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		question.profile = str("profile");
 		question.label = str("label");
 		question.agent_claim = str("agent_claim");
+		question.agent_purpose = str("agent_purpose");
 		question.provider = str("provider");
 		question.provider_id = str("provider_id");
 		question.tool = str("tool");

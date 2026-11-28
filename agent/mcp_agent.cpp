@@ -324,7 +324,9 @@ json::Value McpServer::begin_call(const json::Value &id, const json::Value *para
 		if (const json::Value *tok = meta->get("progressToken");
 				tok != nullptr && (tok->string() != nullptr || tok->number() != nullptr))
 			tokens_[json::dump(id)] = *tok;
-	tools_->call(*this, id, *name->string(), args != nullptr ? *args->object() : json::Object{});
+	const json::Value *m = params->get("_meta");
+	tools_->call(*this, id, *name->string(), args != nullptr ? *args->object() : json::Object{},
+			m != nullptr && m->object() != nullptr ? *m->object() : json::Object{});
 	return nullptr;  /* (answered through complete or fail) */
 }
 

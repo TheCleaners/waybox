@@ -25,6 +25,7 @@ namespace wb {
 struct AskQuestion {
 	uint32_t id = 0;
 	std::string profile, label, agent_claim, provider, provider_id, tool, sensitivity;
+	std::string agent_purpose;  /* what the agent says it's for: its words */
 	std::vector<std::string> summary;  /* lines, as sent (escaped here too) */
 	std::string arguments;             /* the full view */
 	std::string digest;

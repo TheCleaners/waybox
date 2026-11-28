@@ -28,6 +28,7 @@
 
 #include "mcp_agent.hpp"
 #include "calls.hpp"
+#include "levels.hpp"
 #include "providers.hpp"
 #include "tunables.hpp"
 #include "waybox/platform.hpp"
@@ -91,6 +92,7 @@ struct Agents {
 
 Agents *g_agents = nullptr;
 Audit *g_audit = nullptr;
+LevelSettings g_levels;  /* what the settings give tools */
 
 /* What agents are told of the hub, in MCP's instructions. */
 constexpr const char *kInstructions =
@@ -138,13 +140,21 @@ public:
 	explicit HubTools(Conn *c) : conn_id_(c->id), profile_(c->profile) {}
 	json::Array list_tools() override {
 		json::Array out;
-		for (const OfferedTool &t : offered_tools())
-			if (allowed(t))
-				out.push_back(t.definition);
+		for (const OfferedTool &t : offered_tools()) {
+			Level l = level(t);
+			if (l == Level::Off)
+				continue;
+			json::Object def = t.definition;
+			/* Tools the hub asks about are marked, so a frontend may skip
+			 * its own question for them (the compositor asks anyway). */
+			if (l == Level::Ask)
+				def["_meta"] = json::Object{{"org.freedesktop.agent/asks", true}};
+			out.push_back(std::move(def));
+		}
 		return out;
 	}
 	void call(McpServer &server, const json::Value &id, const std::string &name,
-			const json::Object &args) override {
+			const json::Object &args, const json::Object &meta) override {
 		const OfferedTool *tool = nullptr;
 		for (const OfferedTool &t : offered_tools())
 			if (t.name == name && allowed(t))
@@ -202,7 +212,11 @@ public:
 			flush_endpoint(c);
 		};
 		calls_[key] = "";
-		std::string call = calls_begin(who, *tool, args, std::move(sink));
+		/* What the agent says the call is for: its own words, bounded. */
+		std::string purpose;
+		if (auto p = meta.find("org.freedesktop.agent/purpose"); p != meta.end() && p->second.string())
+			purpose = p->second.string()->substr(0, 800);
+		std::string call = calls_begin(who, *tool, args, std::move(sink), level(*tool), purpose);
 		/* (it may have ended already: refused) */
 		if (calls_.count(key))
 			calls_[key] = call;
@@ -220,7 +234,10 @@ public:
 
 private:
 	/* Until consent exists, "ask" acts as "off". */
-	bool allowed(const OfferedTool &t) const { return preset_level(profile_, t) == Level::Allow; }
+	/* Offered at allow and at ask (asked when called); off isn't offered:
+	 * the model never sees what it's denied. */
+	bool allowed(const OfferedTool &t) const { return level(t) != Level::Off; }
+	Level level(const OfferedTool &t) const { return g_levels.level_for(t); }
 	unsigned conn_id_;
 	std::string profile_;
 };
@@ -399,7 +416,8 @@ void on_line(Conn *c, std::string_view line) {
 			c->deadline = 0;
 		}
 		Handshake hs = read_handshake(line);
-		const std::string profile = "safe";
+		/* (no bindings yet: every agent gets the settings' preset) */
+		const std::string profile = g_levels.preset();
 		send(c, handshake_answer(hs, profile, "waybox-agent-hub " + g_agents->hub_version));
 		if (!hs.ok) {
 			say("%s: handshake refused: %s", c->who.c_str(), hs.error.c_str());
@@ -590,6 +608,10 @@ void agents_set_locked(bool locked) {
 
 void agents_set_audit(Audit *audit) {
 	g_audit = audit;
+}
+
+void agents_set_levels(const LevelSettings &levels) {
+	g_levels = levels;
 }
 
 void agents_stop() {

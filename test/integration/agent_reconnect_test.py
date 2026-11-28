@@ -70,7 +70,7 @@ class ShimAgent:
 def wait_tools(h, n, timeout=10):
     end = time.time() + timeout
     while time.time() < end:
-        if h.hub_log().count("org.test.Harness: 3 tools") >= n:
+        if h.hub_log().count("org.test.Harness: 4 tools") >= n:
             return True
         time.sleep(0.05)
     return False

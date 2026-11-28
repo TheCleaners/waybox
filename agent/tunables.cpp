@@ -63,12 +63,18 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 		Kind kind;
 		uint64_t least;  /* a value below this would stop the hub working */
 		uint64_t *value;
+		bool higher_guards = false;  /* (InputPause: a longer pause is the safer) */
 	};
 	uint64_t frame = t.max_frame, queued = t.max_queued, agents = t.max_agents,
 			listens = t.max_listens, wait = static_cast<uint64_t>(t.handshake_wait.count()),
 			timeout = static_cast<uint64_t>(t.call_timeout.count()),
 			deadline = static_cast<uint64_t>(t.call_deadline.count()),
-			in_flight = t.max_in_flight, rate = t.call_rate;
+			in_flight = t.max_in_flight, rate = t.call_rate,
+			pause = static_cast<uint64_t>(t.input_pause.count()),
+			qtimeout = static_cast<uint64_t>(t.question_timeout.count()),
+			progress = static_cast<uint64_t>(t.progress_interval.count()),
+			qrate = t.question_rate, shown = t.max_shown_args,
+			timed = static_cast<uint64_t>(t.timed_grant.count());
 	Key keys[] = {
 		{"MaxFrame", Kind::Size, 4096, &frame},
 		{"MaxQueued", Kind::Size, 4096, &queued},
@@ -79,6 +85,12 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 		{"CallDeadline", Kind::Duration, 100, &deadline},
 		{"MaxInFlight", Kind::Count, 1, &in_flight},
 		{"CallRate", Kind::Count, 1, &rate},
+		{"InputPause", Kind::Duration, 100, &pause, true},
+		{"QuestionTimeout", Kind::Duration, 1000, &qtimeout},
+		{"ProgressInterval", Kind::Duration, 100, &progress},
+		{"QuestionRate", Kind::Count, 1, &qrate},
+		{"MaxShownArgs", Kind::Size, 1024, &shown},
+		{"TimedGrant", Kind::Duration, 1000, &timed},
 	};
 	for (const Key &k : keys) {
 		auto raw = doc.get("Tunables", k.name);
@@ -90,8 +102,9 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 					std::to_string(*k.value));
 			continue;
 		}
-		/* Each of these guards by being low: higher weakens it. */
-		if (!system && *v > *k.value) {
+		/* Each guards by being low (InputPause by being high): the other
+		 * way weakens it. */
+		if (!system && (k.higher_guards ? *v < *k.value : *v > *k.value)) {
 			notes.push_back(std::string(k.name) + "=" + *raw +
 					": raising a guard needs the compositor's confirmation (not yet); kept " +
 					std::to_string(*k.value));
@@ -99,6 +112,12 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 		}
 		*k.value = *v;
 	}
+	t.input_pause = std::chrono::milliseconds(pause);
+	t.question_timeout = std::chrono::milliseconds(qtimeout);
+	t.progress_interval = std::chrono::milliseconds(progress);
+	t.question_rate = qrate;
+	t.max_shown_args = shown;
+	t.timed_grant = std::chrono::milliseconds(timed);
 	t.call_timeout = std::chrono::milliseconds(timeout);
 	t.call_deadline = std::chrono::milliseconds(deadline);
 	t.max_in_flight = in_flight;
