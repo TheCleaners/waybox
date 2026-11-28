@@ -10,6 +10,7 @@
 #include <time.h>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <string>
@@ -292,6 +293,15 @@ Object after(struct wb_toplevel *t) {
 	return Object{{"window", w}};
 }
 
+/* A JSON number that's a whole number in range: checked as a double,
+ * before any conversion (one past an integer type's range is undefined). */
+constexpr double kMaxWhole = 1e6;
+
+bool whole_number(const Value &v) {
+	const double *n = v.number();
+	return n != nullptr && std::isfinite(*n) && std::trunc(*n) == *n && std::fabs(*n) <= kMaxWhole;
+}
+
 int whole(const Value &v) {
 	return static_cast<int>(std::clamp(*v.number(), -1e6, 1e6));
 }
@@ -538,13 +548,13 @@ public:
 			std::string want = type != nullptr && type->string() ? *type->string() : "string";
 			bool fits = want == "string" ? v.string() != nullptr
 					: want == "boolean" ? v.boolean() != nullptr
-					: want == "integer" ? v.number() != nullptr && *v.number() == static_cast<double>(static_cast<long long>(*v.number()))
+					: want == "integer" ? whole_number(v)
 					: false;
 			if (const Value *e = tool.input.at(k).get("enum"); fits && e != nullptr && e->array())
 				fits = std::ranges::find(*e->array(), v) != e->array()->end();
 			if (!fits) {
 				server.fail(id, -32602, name + ": " + k + " must be " +
-						(want == "integer" ? "a whole number" : "a " + want) +
+						(want == "integer" ? "a whole number, at most a million either way" : "a " + want) +
 						(tool.input.at(k).get("enum") ? " (one of its values)" : ""));
 				return;
 			}

@@ -176,6 +176,9 @@ def main():
         before = windows()[a]
         for name, args, kind in (
                 ("waybox__move_window", {"window": a, "x": "120", "y": 0}, "error"),
+                ("waybox__move_window", {"window": a, "x": 1e100, "y": 0}, "error"),
+                ("waybox__resize_window", {"window": a, "width": 2.5, "height": 100}, "error"),
+                ("waybox__switch_desktop", {"desktop": -1e300}, "error"),
                 ("waybox__set_window_state", {"window": a, "state": "sideways", "on": True}, "error"),
                 ("waybox__move_window", {"window": a}, "error"),
                 ("waybox__focus_window", {"window": "nope"}, "isError"),

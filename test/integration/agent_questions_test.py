@@ -14,7 +14,8 @@ and exec at ask); small tunables keep it quick.
 5. exec: offered once only; a secret shown as a placeholder;
 6. two calls at once: one question at a time, the second asked after;
 7. unanswered: progress meanwhile, withdrawn at QuestionTimeout, denied;
-8. the agent cancels while asked: the question withdrawn;
+8. the agent cancels while asked: the question withdrawn; also before
+   the compositor's Ask has replied (withdrawn once it does);
 9. the user away: denied at once, not asked;
 10. "stop asking": that tool denied unasked from then on;
 11. QuestionRate: past it, refused unasked;
@@ -147,6 +148,15 @@ def main():
         a.cancel(9)
         if not wait(lambda: len(h.closed) > closed, 2):
             failures.append("a cancelled call's question wasn't withdrawn")
+        # 8b (cancelled before the compositor's Ask even replied)
+        h.ask_delay_ms = 500
+        n = len(h.questions)
+        a.call(91, "harness__zap", {"window": "w-91"})
+        wait(lambda: len(h.questions) > n, 2)
+        a.cancel(91)
+        if not wait(lambda: h.questions[n]["id"] in h.closed, 3):
+            failures.append("a question whose call was cancelled before Ask replied stayed up")
+        h.ask_delay_ms = 0
         # 9
         h.set_away(True)
         time.sleep(0.2)

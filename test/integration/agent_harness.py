@@ -67,6 +67,7 @@ class Harness:
         self.questions = []      # Ask's questions, as dicts, in order
         self.closed = []         # CloseQuestion's ids
         self.answers = []        # what the "user" answers, in order
+        self.ask_delay_ms = 0    # Ask's reply held back this long (a slow compositor)
         self.confirms = []       # Confirm's changes, as dicts, in order
         self.confirm_answers = []
         self._next_q = 1
@@ -155,7 +156,15 @@ class Harness:
             qid = self._next_q
             self._next_q += 1
             self.questions.append(dict(q, id=qid))
-            inv.return_value(GLib.Variant("(u)", (qid,)))
+            if self.ask_delay_ms:
+                def reply(inv=inv, qid=qid):
+                    inv.return_value(GLib.Variant("(u)", (qid,)))
+                    return False
+                src = GLib.timeout_source_new(self.ask_delay_ms)
+                src.set_callback(lambda *_: reply())
+                src.attach(self.ctx)
+            else:
+                inv.return_value(GLib.Variant("(u)", (qid,)))
             if self.answers:
                 a = self.answers.pop(0)
                 if a is not None:
