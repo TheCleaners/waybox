@@ -37,6 +37,7 @@ struct AskQuestion {
 	std::vector<std::string> scopes;   /* "once", "session", "timed" */
 	uint32_t timed_for = 0;            /* seconds, for "timed" */
 	std::string window, reason;
+	std::string consequence;  /* the compositor's own, what it takes with it (kill_window) */
 	bool remote = false;
 	/* A confirmation: its kind ("level"); summary holds its lines. */
 	bool confirm = false;

@@ -3,6 +3,7 @@
  * line. Prints "configured" once shown. On stdin, "activate" gets a token
  * with no input behind it (no serial: as a program on its own, a link handed
  * to an open browser), asks to be activated with it, then prints "asked".
+ * "ignore-term" on stdin: SIGTERM ignored from then on ("ignoring").
  * "hang MS" on stdin: no events read for MS milliseconds (pings go
  * unanswered), "hanging" then "back" printed.
  * Prints "close requested" when asked to close (and stays). Runs until
@@ -11,6 +12,7 @@
 #define _GNU_SOURCE
 #include <poll.h>
 #include <stdint.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -131,7 +133,12 @@ int main(int argc, char **argv) {
 		if (fds[1].revents & POLLIN) {
 			if (fgets(line, sizeof(line), stdin) == NULL)
 				break;
-			if (strncmp(line, "hang ", 5) == 0) {
+			if (strncmp(line, "ignore-term", 11) == 0) {
+				/* As a program that won't end when asked. */
+				signal(SIGTERM, SIG_IGN);
+				printf("ignoring\n");
+				fflush(stdout);
+			} else if (strncmp(line, "hang ", 5) == 0) {
 				/* Hung: no events read (pings unanswered) for N ms. */
 				printf("hanging\n");
 				fflush(stdout);

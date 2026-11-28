@@ -7,7 +7,8 @@ Its tools (manifest org.test.Harness, short name "harness"):
 - sleep(ms, progress_ms?): answers after `ms`, reporting progress every
   `progress_ms` if given; counts how many run at once.
 - echo(text?, password?): answers at once (password is a Secret).
-- zap(window?): a destroy tool ("safe" never offers it);
+- zap(window?, force?): a destroy tool ("safe" never offers it); force
+  set: answered once at a time (OnceOnly=force);
 - run(command): an exec tool.
 As the compositor it also asks the user: each Ask is recorded
 (`questions`) and answered from `answers` (a list, taken in order: an
@@ -51,6 +52,7 @@ Description=Echoes.
 Sensitivity=destroy
 Title=Zap a window
 Title[de]=Ein Fenster zappen
+OnceOnly=force
 Description=Zaps.
 [Tool run]
 Sensitivity=exec

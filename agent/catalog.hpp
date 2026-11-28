@@ -35,6 +35,9 @@ struct ManifestTool {
 	bool untrusted = true;
 	std::string reach = "local";
 	std::vector<std::string> secret;  /* arguments redacted in the audit */
+	/* OnceOnly=ARG: a call with this boolean argument true is allowed once
+	 * at a time, never by a grant (kill_window's force). */
+	std::string once_only;
 };
 
 struct Manifest {

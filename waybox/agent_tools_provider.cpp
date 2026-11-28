@@ -307,6 +307,70 @@ int whole(const Value &v) {
 	return static_cast<int>(std::clamp(*v.number(), -1e6, 1e6));
 }
 
+/* kill_window: as Waybox's Kill, its program asked to end (SIGTERM);
+ * forced (SIGKILL) only within kKillForceMs of that, for the same
+ * process. Only a Wayland window's: an X11 window's process id is the
+ * program's own claim, so a wrong one could name another program. */
+constexpr double kKillForceMs = 5000;
+
+std::unordered_map<pid_t, double> &asked_to_end() {
+	static std::unordered_map<pid_t, double> m;  /* pid → when SIGTERM went */
+	return m;
+}
+
+/* The windows a process has, by id. */
+std::vector<struct wb_toplevel *> windows_of(struct wb_server *server, pid_t pid) {
+	std::vector<struct wb_toplevel *> out;
+	struct wb_toplevel *t;
+	wl_list_for_each(t, &server->toplevels, link) {
+		uid_t uid = 0;
+		if (t->mapped && t->kind == wb_view_kind::Xdg && view_pid(t, &uid) == pid)
+			out.push_back(t);
+	}
+	return out;
+}
+
+Object kill_window(struct wb_server *server, const Object &args, std::string *error) {
+	struct wb_toplevel *t = target(server, args, error);
+	if (t == nullptr)
+		return {};
+	if (t->kind != wb_view_kind::Xdg) {
+		*error = "an X11 window: its process id is the program's own claim, so Waybox doesn't "
+				"signal it (close_window asks it to close)";
+		return {};
+	}
+	uid_t uid = 0;
+	pid_t pid = view_pid(t, &uid);
+	if (pid <= 1 || pid == getpid() || uid != getuid()) {
+		*error = "its process isn't one of the user's programs Waybox may end";
+		return {};
+	}
+	bool force = args.count("force") && *args.at("force").boolean();
+	double now = toplevel_ping_now_ms();
+	auto &asked = asked_to_end();
+	std::erase_if(asked, [now](const auto &e) { return now - e.second > kKillForceMs; });
+	if (force && !asked.count(pid)) {
+		*error = "force only within " + std::to_string(static_cast<int>(kKillForceMs / 1000)) +
+				" seconds of a first call that asked the program to end (without force)";
+		return {};
+	}
+	Array ids;
+	for (struct wb_toplevel *w : windows_of(server, pid))
+		if (w->foreign_toplevel_handle != nullptr)
+			ids.push_back(std::string(w->foreign_toplevel_handle->identifier));
+	if (kill(pid, force ? SIGKILL : SIGTERM) != 0) {
+		*error = std::string("the signal wasn't sent: ") + strerror(errno);
+		return {};
+	}
+	wlr_log(WLR_INFO, "wb-kill %d %s (an agent's)", pid, force ? "KILL" : "TERM");
+	if (force)
+		asked.erase(pid);
+	else
+		asked[pid] = now;
+	return Object{{"pid", static_cast<double>(pid)}, {"signal", force ? "SIGKILL" : "SIGTERM"},
+			{"windows", ids}};
+}
+
 const std::map<std::string, Tool> &tools() {
 	static const std::map<std::string, Tool> t = {
 		{"list_windows", {"The open windows, without their titles.",
@@ -492,6 +556,11 @@ const std::map<std::string, Tool> &tools() {
 				nullptr, [](struct wb_server *s, const Object &a, Tool::Done done) {
 					check_window(s, *a.at("window").string(), std::move(done));
 				}}},
+		{"kill_window", {"Ends a window's program: SIGTERM, or SIGKILL with force.",
+				Object{{"window", prop("string", "the window's id, from list_windows")},
+						{"force", prop("boolean", "end it at once (SIGKILL): only within "
+								"a few seconds of a first call that asked it to end")}},
+				{"window"}, kill_window}},
 		{"window_process", {"What a window's process is doing.",
 				Object{{"window", prop("string", "the window's id, from list_windows")}},
 				{"window"}, window_process}},
@@ -702,6 +771,29 @@ AgentToolsProvider *agent_tools_provider_start(struct wb_server *server, int fd)
 			WL_EVENT_READABLE, on_fd, p);
 	g_provider = p;
 	return p;
+}
+
+std::string agent_tools_kill_note(struct wb_server *server, const std::string &window) {
+	struct wb_toplevel *t = window_by_id(server, window);
+	if (t == nullptr || t->kind != wb_view_kind::Xdg)
+		return {};
+	uid_t uid = 0;
+	pid_t pid = view_pid(t, &uid);
+	if (pid <= 1)
+		return {};
+	auto all = windows_of(server, pid);
+	std::string apps;
+	for (size_t i = 0; i < all.size() && i < 6; ++i) {
+		const char *a = view_app_id(all[i]);
+		apps += (i ? ", " : "") + std::string(a != nullptr && *a ? a : "(no app id)");
+	}
+	if (all.size() > 6)
+		apps += ", \u2026";
+	std::string prog = "It ends that window's program (process " + std::to_string(pid) + ")";
+	if (all.size() <= 1)
+		return prog + ", with any unsaved work.";
+	return prog + " and all " + std::to_string(all.size()) + " of its windows (" + apps +
+			"), with any unsaved work.";
 }
 
 namespace {

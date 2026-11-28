@@ -19,6 +19,12 @@ AgentToolsProvider *agent_tools_provider_start(struct wb_server *server, int fd)
 /* Stops serving and closes the socket. */
 void agent_tools_provider_stop(AgentToolsProvider *p);
 
+/* For kill_window's question: what ending the window's program takes with
+ * it (its process, its windows by app id), in the compositor's words; ""
+ * if the window isn't there or isn't a Wayland window. */
+#include <string>
+std::string agent_tools_kill_note(struct wb_server *server, const std::string &window);
+
 /* The manifest's Id, which the compositor names to the hub in Hello. */
 inline constexpr const char *kCompositorProviderId = "org.waybox.Waybox";
 
