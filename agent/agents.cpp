@@ -28,6 +28,7 @@
 
 #include "mcp_agent.hpp"
 #include "calls.hpp"
+#include "hub_state.hpp"
 #include "levels.hpp"
 #include "providers.hpp"
 #include "tunables.hpp"
@@ -68,6 +69,7 @@ struct Conn {
 	std::unique_ptr<McpServer> endpoint;
 	std::string profile = "safe";
 	std::string label;
+	gint64 since = 0;  /* when it connected (Unix seconds) */
 	std::string who;  /* for the log: "agent 3" */
 	std::string peer; /* for the audit: "pid 12, agent /usr/bin/node" */
 	~Conn() {
@@ -116,6 +118,7 @@ void close_conn(unsigned id, const char *why) {
 		g_audit->write(json::Object{{"event", "disconnect"},
 				{"agent", json::Object{{"conn", static_cast<double>(id)}}}, {"why", why}});
 	g_agents->conns.erase(id);
+	hub_state_changed();
 }
 
 void read_more(Conn *c);
@@ -426,6 +429,8 @@ void on_line(Conn *c, std::string_view line) {
 		}
 		c->handshaken = true;
 		c->profile = profile;
+		c->since = g_get_real_time() / 1000000;
+		hub_state_changed();
 		c->tools = std::make_unique<HubTools>(c);
 		c->endpoint = std::make_unique<McpServer>("waybox-agent-hub", g_agents->hub_version,
 				g_agents->t.max_listens, c->tools.get(), kInstructions);
@@ -606,7 +611,25 @@ void agents_set_levels(const LevelSettings &levels) {
 	g_levels = levels;
 }
 
+json::Array agents_state() {
+	json::Array out;
+	if (g_agents == nullptr)
+		return out;
+	for (const auto &[id, c] : g_agents->conns) {
+		if (!c->handshaken)
+			continue;
+		out.push_back(json::Object{
+			{"id", std::to_string(id)}, {"profile", c->profile},
+			{"client", c->endpoint ? display_name(c->endpoint->claimed_name(), 64) : std::string()},
+			{"label", display_name(c->label, 64)}, {"app_id", ""}, {"remote", false},
+			{"seen", json::Array{}}, {"since", static_cast<double>(c->since)},
+		});
+	}
+	return out;
+}
+
 void agents_tools_changed() {
+	hub_state_changed();  /* (a provider came or went, or the levels changed) */
 	if (g_agents == nullptr)
 		return;
 	for (auto &[id, c] : g_agents->conns)

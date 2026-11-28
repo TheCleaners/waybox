@@ -132,6 +132,13 @@ void compositor_confirm(const json::Object &change, std::function<void(uint32_t 
 	call_for_id("Confirm", change, std::move(asked));
 }
 
+void compositor_stop_assistants() {
+	if (g_conn == nullptr)
+		return;
+	g_dbus_connection_call(g_conn, nullptr, kPath, kIface, "StopAssistants", nullptr, nullptr,
+			G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, nullptr, nullptr);
+}
+
 void compositor_close_question(uint32_t id) {
 	if (g_conn == nullptr)
 		return;

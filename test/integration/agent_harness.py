@@ -73,6 +73,7 @@ class Harness:
         self.answers = []        # what the "user" answers, in order
         self.ask_delay_ms = 0    # Ask's reply held back this long (a slow compositor)
         self.confirms = []       # Confirm's changes, as dicts, in order
+        self.stop_requests = 0   # StopAssistants calls
         self.confirm_answers = []
         self._next_q = 1
         self.calls = []          # (name, arguments) as received
@@ -195,6 +196,10 @@ class Harness:
                 yes = self.confirm_answers.pop(0)
                 if yes is not None:
                     self.confirm_answer(qid, yes)
+            return
+        if method == "StopAssistants":
+            self.stop_requests += 1
+            inv.return_value(None)
             return
         if method == "CloseQuestion":
             self.closed.append(params.unpack()[0])

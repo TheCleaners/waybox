@@ -15,6 +15,7 @@
 #include <string>
 
 #include "tunables.hpp"
+#include "waybox/json.hpp"
 
 namespace wb::agent {
 
@@ -31,6 +32,8 @@ void agents_set_locked(bool locked);
 void agents_set_audit(class Audit *audit);
 /* The levels the settings give tools. */
 void agents_set_levels(const class LevelSettings &levels);
+/* The connected agents, for surfaces (AgentHub1's Agents). */
+json::Array agents_state();
 /* What's offered changed (a provider, the levels): each agent is told. */
 void agents_tools_changed();
 

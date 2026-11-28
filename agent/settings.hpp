@@ -18,6 +18,8 @@
 #include <cstdint>
 #include <string>
 
+#include "waybox/json.hpp"
+
 namespace wb::agent {
 
 class Audit;
@@ -33,6 +35,9 @@ void settings_confirmed(uint32_t id, bool yes, const std::string &closed);
 /* Read again now (the screen was unlocked: a closed confirmation asked
  * anew). */
 void settings_reload();
+/* Values the file raises, unconfirmed, for surfaces (AgentHub1's
+ * Unconfirmed). */
+json::Array settings_unconfirmed_state();
 /* The stop key: the compositor closed its confirmation with no answer;
  * what it showed waits, not asked again until the file changes. */
 void settings_stopped();

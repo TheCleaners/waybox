@@ -1,0 +1,43 @@
+#ifndef WB_AGENT_HUB_STATE_HPP
+#define WB_AGENT_HUB_STATE_HPP
+
+/*
+ * The hub's state for surfaces (doc/agent-tools.md, "State for surfaces";
+ * doc/dbus/org.waybox.AgentHub1.xml): org.waybox.AgentHub1 on the session
+ * bus, for panels and settings to show, and to take away from (revoke,
+ * stop), never to give.
+ *
+ * Properties come from the hub's parts (agents, providers, calls,
+ * settings), each its own as JSON; a change anywhere is coalesced (an idle
+ * callback) and sent as PropertiesChanged for the properties that did
+ * change. Calls are signalled as they start and end, metadata only: never
+ * arguments, never a provider's own text (CallEnded's message is the
+ * hub's). No session bus: nothing published, said in the log.
+ *
+ * So far: Version, Deprecated, Agents, Providers, Grants, Active, Pending,
+ * Unconfirmed, Watching (Bindings empty until bindings come); CallStarted,
+ * CallEnded; RecentCalls, Revoke, RevokeAll, Stop. Propose and
+ * RefuseProvider answer "not supported" until the steps that bring them.
+ */
+#include "waybox/json.hpp"
+
+namespace wb::agent {
+
+class Audit;
+
+/* Owns the bus name, once connected; `audit` records what surfaces do. */
+void hub_state_start(Audit *audit, size_t recent_max);
+void hub_state_stop();
+/* Something shown may have changed: properties looked at again (soon,
+ * once). */
+void hub_state_changed();
+/* A call about to run, and one that ended (as the audit has them: no
+ * arguments are taken from these). */
+void hub_state_call_started(const json::Object &call);
+void hub_state_call_ended(const json::Object &call);
+/* CallEnded's message: the hub's own words for an outcome. */
+std::string hub_state_message(const std::string &outcome, const std::string &why);
+
+}  // namespace wb::agent
+
+#endif /* WB_AGENT_HUB_STATE_HPP */

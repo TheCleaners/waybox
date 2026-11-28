@@ -25,6 +25,8 @@ void providers_stop();
 
 /* What's offered now (any level: agents filter by theirs). */
 const std::vector<OfferedTool> &offered_tools();
+/* The providers, for surfaces (AgentHub1's Providers). */
+json::Array providers_state();
 /* Told whenever that changes. */
 void providers_on_change(std::function<void()> f);
 

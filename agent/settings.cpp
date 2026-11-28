@@ -14,6 +14,7 @@
 #include "agents.hpp"
 #include "audit.hpp"
 #include "compositor_link.hpp"
+#include "hub_state.hpp"
 #include "levels.hpp"
 #include "tunables.hpp"
 
@@ -170,6 +171,7 @@ void load() {
 		agents_tools_changed();
 	g->loaded = true;
 	ask_if_needed();
+	hub_state_changed();
 }
 
 void on_changed(GFileMonitor *, GFile *file, GFile *other, GFileMonitorEvent ev, gpointer) {
@@ -233,6 +235,16 @@ void settings_stop() {
 	}
 	delete g;
 	g = nullptr;
+}
+
+json::Array settings_unconfirmed_state() {
+	json::Array out;
+	if (g == nullptr)
+		return out;
+	for (const Unconfirmed &u : g->levels.unconfirmed())
+		out.push_back(json::Object{{"key", LevelSettings::shown_key(u.key)},
+				{"file", u.file_value}, {"confirmed", u.confirmed_value}});
+	return out;
 }
 
 void settings_stopped() {

@@ -72,6 +72,15 @@ void calls_set_away(bool away);
  * refused, those sent outcome unknown), every grant revoked, recorded;
  * meanwhile, only read and content calls run. Off: resumed. */
 void calls_set_stopped(bool stopped);
+
+/* For surfaces (AgentHub1): standing grants, calls running, calls asked
+ * about or waiting to be: metadata only, never arguments. */
+json::Array calls_grants_state();
+json::Array calls_active_state();
+json::Array calls_pending_state();
+/* A grant ended by its id (false: none such), or all of them (how many). */
+bool calls_revoke(const std::string &grant);
+size_t calls_revoke_all();
 /* The agent cancelled it. */
 void calls_cancel(const std::string &call);
 /* The agent left: each of its calls as if cancelled, nothing sent to it. */
