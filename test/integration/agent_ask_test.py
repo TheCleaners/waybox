@@ -17,7 +17,8 @@ reach it as a real keyboard's; a stand-in hub (agent_ask_standin.py) asks.
    refused;
 7b. the stop key (Super+Escape): AssistantsStopped, Stopped; the
    question up closed with no answer; pressed again: the resume card
-   (Stay Stopped the default: still stopped); again, Resume: Resumed;
+   (Stay Stopped the default: still stopped); the indicator shows the
+   stop, and clicking it asks again; Resume: Resumed, the indicator gone;
 8. answered: the outcome shown briefly ("Kept as is", "Allowed",
    "Allowed once"), then gone, the next question after it;
 9. the screen locked: the question and a waiting confirmation closed,
@@ -326,13 +327,37 @@ def main():
         if "resumed" in events() or "changed AssistantsStopped=False" in events():
             failures.append("resumed by the default answer")
         wait_for(lambda: text().count("wb-ask done 0") >= 1, 5)
-        combo("Super_L", "Escape")
-        wait_for(lambda: text().count("wb-ask open 0 confirm resume") >= 2)
+        if "wb-indicator stopped" not in text():
+            failures.append("the indicator didn't show the stop")
+        # (the indicator, clicked: top right of the monitor; a click
+        # elsewhere is the windows', not a request to resume)
+        if wins:
+            g = wins[-1].get_geometry()
+            xtest.fake_input(d, X.MotionNotify, x=g.x + g.width // 3, y=g.y + g.height // 2)
+            d.sync()
+            xtest.fake_input(d, X.ButtonPress, 1)
+            xtest.fake_input(d, X.ButtonRelease, 1)
+            d.sync()
+            time.sleep(0.4)
+            if text().count("wb-ask open 0 confirm resume") != 1:
+                failures.append("a click away from the indicator asked to resume")
+            xtest.fake_input(d, X.MotionNotify, x=g.x + g.width - 24, y=g.y + 16)
+            d.sync()
+            time.sleep(0.1)
+            xtest.fake_input(d, X.ButtonPress, 1)
+            xtest.fake_input(d, X.ButtonRelease, 1)
+            d.sync()
+            xtest.fake_input(d, X.MotionNotify, x=g.x + g.width // 2, y=g.y + g.height // 2)
+            d.sync()
+        if not wait_for(lambda: text().count("wb-ask open 0 confirm resume") >= 2):
+            failures.append("clicking the indicator didn't ask to resume")
         time.sleep(0.6)
         key("Right")
         key("Return")
         if not wait_for(lambda: "changed AssistantsStopped=False" in events() and "resumed" in events()):
             failures.append("resume: not resumed")
+        if not wait_for(lambda: text().rfind("wb-indicator hidden") > text().rfind("wb-indicator stopped")):
+            failures.append("the indicator stayed after resuming")
         wait_for(lambda: text().count("wb-ask done 0") >= 2, 5)
         # 8 (the outcome, then gone; checked on the log, in order)
         for qid, want in ((c_no, "Kept as is"), (c, "Allowed")):

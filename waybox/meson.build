@@ -85,6 +85,7 @@ wb_src = [
     'window_icon.cpp',
     'xdg_shell.cpp',
     'xwayland.cpp',
+    'agent_indicator.cpp',
   ),
   ]
 

@@ -35,7 +35,7 @@ extern char **environ;
 #include "waybox/async.hpp"
 #include "waybox/glib_thread.hpp"
 #include "waybox/threads.hpp"
-#include "waybox/desktop_popup.hpp"
+#include "waybox/agent_indicator.hpp"
 #include "waybox/xdg_shell.h"
 
 namespace {
@@ -88,11 +88,28 @@ struct AgentCompositor {
 	uint32_t stop_sym = XKB_KEY_Escape;
 	std::string stop_name = "Super+Escape";
 	bool resume_asked = false;
-	std::unique_ptr<wb::DesktopPopup> notice;
+	std::unique_ptr<wb::AgentIndicator> indicator;
 	wb::TaskScope restarts;  /* a restart waiting its delay (dropped with this) */
 };
 
 AgentCompositor *g_ac = nullptr;  /* one per compositor */
+
+/* The indicator's state: stopped first, then a hub that isn't there (down,
+ * between restarts, given up on), else nothing. */
+void refresh_indicator(AgentCompositor *ac) {
+	bool stopped;
+	{
+		std::lock_guard lock(ac->snap->mutex);
+		stopped = ac->snap->stopped;
+	}
+	using S = wb::AgentIndicator::State;
+	S s = stopped ? S::Stopped : (ac->hub <= 0 || ac->given_up) ? S::Unavailable : S::Hidden;
+	if (s == S::Hidden && ac->indicator == nullptr)
+		return;
+	if (ac->indicator == nullptr)
+		ac->indicator = std::make_unique<wb::AgentIndicator>(ac->server, wb_osd_style(ac->server));
+	ac->indicator->set(s, ac->stop_name);
+}
 
 GVariant *bool_prop(bool v) { return g_variant_new_boolean(v); }
 
@@ -535,6 +552,7 @@ void start_hub(AgentCompositor *ac) {
 	close(sv[1]);
 	close(tv[1]);
 	ac->hub = pid;
+	refresh_indicator(ac);
 	agent_tools_provider_stop(ac->tools);
 	ac->tools = agent_tools_provider_start(ac->server, tv[0]);
 	auto c = std::make_shared<Conn>();
@@ -655,6 +673,7 @@ void agent_compositor_init(struct wb_server *server) {
 	g_ac = ac;
 	read_stop_key(ac);
 	start_hub(ac);
+	refresh_indicator(ac);
 }
 
 void agent_compositor_finish(struct wb_server *) {
@@ -689,6 +708,7 @@ void agent_compositor_reconfigure(struct wb_server *server) {
 		if (ac->hub <= 0)
 			start_hub(ac);
 	}
+	refresh_indicator(ac);
 }
 
 static void emit_signal(const char *name, GVariant *args) {
@@ -731,9 +751,19 @@ void agent_compositor_confirmed(struct wb_server *, uint32_t id, bool yes, const
 
 namespace {
 
-void tell(AgentCompositor *ac, const std::string &text) {
-	ac->notice = std::make_unique<wb::DesktopPopup>(ac->server, wb_osd_style(ac->server));
-	ac->notice->show(text, 2500);
+/* Resuming raises power again, so the user confirms it, on a card of the
+ * compositor's own (never while locked: the card waits). */
+void ask_resume(AgentCompositor *ac) {
+	if (ac->resume_asked)
+		return;
+	ac->resume_asked = true;
+	wb::AskQuestion q;
+	q.local = true;
+	q.confirm = true;
+	q.kind = "resume";
+	q.summary = {"what the agent tools settings let them do", "questions, where those ask"};
+	q.arguments = q.summary[0] + "\n" + q.summary[1];
+	ask_enqueue(ac->server, std::move(q), 500);
 }
 
 }  // namespace
@@ -754,7 +784,7 @@ void agent_compositor_stop(struct wb_server *server) {
 	 * Waybox offers them) */
 	ask_drop_hubs(server, "stopped");
 	emit_signal("Stopped", nullptr);
-	tell(ac, "Assistants stopped \u2014 " + ac->stop_name + " again to resume");
+	refresh_indicator(ac);
 }
 
 bool agent_compositor_stop_key(struct wb_server *server, uint32_t modifiers, uint32_t keysym) {
@@ -773,19 +803,22 @@ bool agent_compositor_stop_key(struct wb_server *server, uint32_t modifiers, uin
 		agent_compositor_stop(server);
 		return true;
 	}
-	/* Stopped: resuming raises power again, so the user confirms it, on a
-	 * card of the compositor's own (never while locked: the card waits). */
-	if (!ac->resume_asked) {
-		ac->resume_asked = true;
-		wb::AskQuestion q;
-		q.local = true;
-		q.confirm = true;
-		q.kind = "resume";
-		q.summary = {"what the agent tools settings let them do", "questions, where those ask"};
-		q.arguments = q.summary[0] + "\n" + q.summary[1];
-		ask_enqueue(server, std::move(q), 500);
-	}
+	ask_resume(ac);
 	return true;
+}
+
+bool agent_compositor_indicator_press(struct wb_server *, double x, double y) {
+	AgentCompositor *ac = g_ac;
+	if (ac == nullptr || ac->indicator == nullptr || !ac->indicator->hit(x, y))
+		return false;
+	if (ac->indicator->state() == wb::AgentIndicator::State::Stopped)
+		ask_resume(ac);
+	return true;  /* (taken either way: it's the compositor's own) */
+}
+
+void agent_compositor_outputs_changed(struct wb_server *) {
+	if (g_ac != nullptr && g_ac->indicator != nullptr)
+		g_ac->indicator->relayout();
 }
 
 void agent_compositor_local_answer(struct wb_server *, const std::string &kind, bool yes) {
@@ -802,7 +835,7 @@ void agent_compositor_local_answer(struct wb_server *, const std::string &kind, 
 	wlr_log(WLR_INFO, "wb-agents resumed");
 	emit_changed(ac->snap.get(), "AssistantsStopped", false);
 	emit_signal("Resumed", nullptr);
-	tell(ac, "Assistants resumed");
+	refresh_indicator(ac);
 }
 
 void agent_compositor_busy_changed(struct wb_server *, bool busy) {
@@ -853,5 +886,6 @@ void agent_compositor_reap(struct wb_server *) {
 			wlr_log(WLR_ERROR, "agent tools: the hub exited (status %d)", WEXITSTATUS(status));
 		ac->hub = -1;
 		hub_lost(ac);
+		refresh_indicator(ac);
 	}
 }

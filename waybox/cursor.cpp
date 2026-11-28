@@ -4,6 +4,7 @@
 
 #include "waybox/switcher_widget.hpp"
 #include "waybox/about_card.hpp"
+#include "waybox/agent_compositor.hpp"
 #include "waybox/ask.hpp"
 #include "waybox/ask_card.hpp"
 #include "waybox/confirm_card.hpp"
@@ -869,6 +870,15 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 		wlr_seat_pointer_notify_button(seat, event->time_msec, event->button,
 				event->state);
 	locked_done:
+		idle_activity(server, seat);
+		return;
+	}
+
+	/* The agent tools' indicator: the compositor's own (a press while
+	 * stopped asks whether to resume). */
+	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED && !ask_showing() &&
+			agent_compositor_indicator_press(server, cursor->x, cursor->y)) {
+		release_owed();
 		idle_activity(server, seat);
 		return;
 	}

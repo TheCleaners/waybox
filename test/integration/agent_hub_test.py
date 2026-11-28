@@ -8,8 +8,10 @@ A headless Waybox with the real hub (WAYBOX_AGENT_HUB names the built one):
    user's;
 3. the hub follows the state: the session locked, then unlocked;
 4. the hub killed: restarted after a second, and connects again; killed
-   twice more within the minute: not restarted again (given up);
-5. reconfigured: a hub given up on gets another go;
+   twice more within the minute: not restarted again (given up); the
+   indicator says "unavailable" while the hub is down, and stays so once
+   given up on;
+5. reconfigured: a hub given up on gets another go (the indicator gone);
 6. turned off and reconfigured: the hub ends;
 7. SIGTERM, turned on again first: Waybox exits cleanly, the hub with it.
 
@@ -65,6 +67,12 @@ def main():
 
     def count(s):
         return text().count(s)
+
+    def indicator():
+        """The indicator's state, as last logged."""
+        states = [l.split("wb-indicator ", 1)[1].strip() for l in text().splitlines()
+                  if "wb-indicator " in l]
+        return states[-1] if states else "hidden"
 
     def wait_for(pred, timeout=10.0):
         end = time.time() + timeout
@@ -157,8 +165,12 @@ def main():
         os.kill(first, signal.SIGKILL)
         if not wait_for(lambda: "restarting the hub in 1000 ms" in text()):
             failures.append("no restart after a crash")
+        if "wb-indicator unavailable" not in text():
+            failures.append("the indicator didn't say the hub was down")
         if not wait_for(lambda: count("waybox-agent-hub: connected to waybox") == 2, 5):
             failures.append("the restarted hub didn't connect")
+        if indicator() != "hidden":
+            failures.append(f"the indicator after the restart: {indicator()}")
         second = hub_pid()
         if second == first:
             failures.append("no new hub")
@@ -173,10 +185,14 @@ def main():
         time.sleep(1.5)
         if count("started the hub") != 3:
             failures.append(f"restarted after giving up: {count('started the hub')} starts")
+        if indicator() != "unavailable":
+            failures.append(f"the indicator once given up on: {indicator()}")
         # 5
         ipc({"request": "reconfigure"})
         if not wait_for(lambda: count("waybox-agent-hub: connected to waybox") == 4):
             failures.append("reconfiguring didn't give the hub another go")
+        if not wait_for(lambda: indicator() == "hidden", 3):
+            failures.append(f"the indicator after another go: {indicator()}")
         # 6
         last = hub_pid()
         turn(False)

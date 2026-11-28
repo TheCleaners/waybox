@@ -10,6 +10,7 @@
 #include "waybox/wlroots.hpp"
 
 #include "waybox/output.h"
+#include "waybox/agent_compositor.hpp"
 #include "waybox/xdg_shell.h"
 #include "waybox/output_rules.hpp"
 #include "waybox/session_lock.h"
@@ -702,6 +703,7 @@ void init_output(struct wb_server *server) {
 		struct wb_output *output;
 		wl_list_for_each(output, &server->outputs, link)
 			arrange_layers(output);
+		agent_compositor_outputs_changed(server);
 		/* A monitor gone (unplugged, switched off): its windows are brought
 		 * onto one still there, maximized and fullscreen ones re-fitted. */
 		windows_return_home(server);
