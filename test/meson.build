@@ -487,6 +487,14 @@ agent_audit_test = executable(
   )
 test('agent_audit', agent_audit_test, suite: 'unit')
 
+# What a process is doing (window_process's), on this test's own.
+proc_info_test = executable(
+  'proc_info_test',
+  ['proc_info_test.cpp', 'wb_test_main.cpp', meson.project_source_root() / 'waybox' / 'proc_info.cpp'],
+  include_directories: [inc_dir],
+  )
+test('proc_info', proc_info_test, suite: 'unit')
+
 # Code that depends on the system names each one, and says so on any
 # other (include/waybox/platform.hpp).
 test('platform_branches', find_program('python3'),

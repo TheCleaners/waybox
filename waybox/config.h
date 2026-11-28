@@ -176,6 +176,9 @@ bool init_config(struct wb_server *server);
  * broken, so the caller keeps the current one. */
 struct wb_config *reload_config(struct wb_server *server, std::string *problem_out = nullptr);
 void deinit_config(struct wb_config *config);
+/* A proposed rc.xml, read as Reconfigure would read it, without applying
+ * anything: true if it would load; else why not in `problem`. */
+bool check_config_text(const std::string &text, std::string *problem);
 /* "W-S-Return" (rc.xml's key syntax) into a keysym and modifier mask;
  * sym 0 if it isn't one. */
 void wb_parse_key_combo(const char *spec, uint32_t *sym, uint32_t *modifiers);

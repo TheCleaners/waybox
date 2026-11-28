@@ -7,11 +7,16 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <time.h>
+
 #include <functional>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "../agent/mcp_agent.hpp"
+#include "config.h"
+#include "waybox/proc_info.hpp"
 #include "ipc.h"
 #include "version.h"
 #include "waybox/output.h"
@@ -27,10 +32,81 @@ namespace {
 /* What the hub may send at once (its MaxFrame). */
 constexpr size_t kMaxFrame = 4 * 1024 * 1024;
 
+/* A tool's run: its result, or "" and an error in `error` (a bad
+ * argument: the call's error, not a result). */
 struct Tool {
 	const char *description;  /* (the hub gives agents the manifest's) */
-	std::function<Object(struct wb_server *)> run;
+	Object input;             /* its arguments' schema's properties */
+	std::vector<std::string> required;
+	std::function<Object(struct wb_server *, const Object &, std::string *)> run;
 };
+
+struct wb_toplevel *window_by_id(struct wb_server *server, const std::string &id) {
+	struct wb_toplevel *t;
+	wl_list_for_each(t, &server->toplevels, link)
+		if (t->mapped && t->foreign_toplevel_handle != nullptr &&
+				id == t->foreign_toplevel_handle->identifier)
+			return t;
+	return nullptr;
+}
+
+/* CPU time at the last look, by process: use since then shows what it's
+ * doing now (spinning, or blocked). */
+std::map<pid_t, std::pair<double, double>> &last_looks() {
+	static std::map<pid_t, std::pair<double, double>> m;  /* pid → (when, cpu seconds) */
+	return m;
+}
+
+double now_seconds() {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) / 1e9;
+}
+
+Object window_process(struct wb_server *server, const Object &args, std::string *error) {
+	const Value *id = args.count("window") ? &args.at("window") : nullptr;
+	struct wb_toplevel *t = id != nullptr && id->string() ? window_by_id(server, *id->string()) : nullptr;
+	if (t == nullptr) {
+		*error = "no such window (its id, from list_windows)";
+		return {};
+	}
+	Object out{{"window", *id->string()}};
+	out["answers"] = t->kind == wb_view_kind::Xwayland ? Value() : Value(!t->not_responding);
+	uid_t uid = 0;
+	pid_t pid = view_pid(t, &uid);
+	if (pid <= 0) {
+		/* (an X11 window's process is only its own say: not taken) */
+		out["process"] = Value();
+		out["why"] = t->kind == wb_view_kind::Xwayland ? "an X11 window: its process isn't known for certain"
+				: "its process isn't known";
+		return out;
+	}
+	wb::ProcInfo p = wb::proc_info(pid);
+	if (!p.found) {
+		out["process"] = Value();
+		out["why"] = "its process isn't readable here";
+		return out;
+	}
+	Object proc{{"pid", static_cast<double>(p.pid)}, {"name", p.name}, {"state", p.state},
+			{"cpu_seconds", p.cpu_seconds}, {"threads", static_cast<double>(p.threads)}};
+	if (!p.waiting_on.empty())
+		proc["waiting_on"] = p.waiting_on;
+	double now = now_seconds();
+	auto &looks = last_looks();
+	if (auto it = looks.find(pid); it != looks.end() && now > it->second.first)
+		proc["cpu_percent_since_last_look"] =
+				100.0 * (p.cpu_seconds - it->second.second) / (now - it->second.first);
+	looks[pid] = {now, p.cpu_seconds};
+	if (looks.size() > 256)
+		looks.erase(looks.begin());
+	Array children;
+	for (const wb::ProcChild &c : p.children)
+		children.push_back(Object{{"pid", static_cast<double>(c.pid)}, {"name", c.name},
+				{"state", c.state}});
+	proc["children"] = children;
+	out["process"] = proc;
+	return out;
+}
 
 Object windows(struct wb_server *server, bool titles) {
 	Array list;
@@ -57,18 +133,18 @@ Object windows(struct wb_server *server, bool titles) {
 const std::map<std::string, Tool> &tools() {
 	static const std::map<std::string, Tool> t = {
 		{"list_windows", {"The open windows, without their titles.",
-				[](struct wb_server *s) { return windows(s, false); }}},
+				{}, {}, [](struct wb_server *s, const Object &, std::string *) { return windows(s, false); }}},
 		{"window_titles", {"Each open window's id and title.",
-				[](struct wb_server *s) { return windows(s, true); }}},
-		{"list_desktops", {"The desktops and which each monitor shows.",
-				[](struct wb_server *s) {
+				{}, {}, [](struct wb_server *s, const Object &, std::string *) { return windows(s, true); }}},
+		{"list_desktops", {"The desktops and which each monitor shows.", {}, {},
+				[](struct wb_server *s, const Object &, std::string *) {
 					Array list;
 					for (int i = 0; i < desktop_count(s); ++i)
 						list.push_back(ipc_desktop_json(s, i));
 					return Object{{"desktops", list}, {"monitors", ipc_monitors_json(s)}};
 				}}},
-		{"list_outputs", {"The monitors.",
-				[](struct wb_server *s) {
+		{"list_outputs", {"The monitors.", {}, {},
+				[](struct wb_server *s, const Object &, std::string *) {
 					Array list;
 					struct wb_output *o;
 					wl_list_for_each(o, &s->outputs, link) {
@@ -87,10 +163,26 @@ const std::map<std::string, Tool> &tools() {
 					}
 					return Object{{"outputs", list}};
 				}}},
-		{"get_version", {"The compositor's name and version.",
-				[](struct wb_server *) {
+		{"get_version", {"The compositor's name and version.", {}, {},
+				[](struct wb_server *, const Object &, std::string *) {
 					return Object{{"name", "waybox"}, {"version", WB_BUILD_VERSION},
 							{"release", PACKAGE_VERSION}};
+				}}},
+		{"window_process", {"What a window's process is doing.",
+				Object{{"window", Object{{"type", "string"},
+						{"description", "the window's id, from list_windows"}}}},
+				{"window"}, window_process}},
+		{"check_config", {"Waybox's parser on a proposed rc.xml, nothing applied.",
+				Object{{"rc_xml", Object{{"type", "string"},
+						{"description", "the whole rc.xml, as it would be written"}}}},
+				{"rc_xml"},
+				[](struct wb_server *, const Object &args, std::string *) {
+					std::string problem;
+					bool ok = check_config_text(*args.at("rc_xml").string(), &problem);
+					Object out{{"ok", ok}};
+					if (!ok)
+						out["problem"] = problem;
+					return out;
 				}}},
 	};
 	return t;
@@ -102,13 +194,17 @@ public:
 	explicit Tools(struct wb_server *server) : server_(server) {}
 	Array list_tools() override {
 		Array out;
-		for (const auto &[name, tool] : tools())
-			out.push_back(Object{
-				{"name", name},
-				{"description", tool.description},
-				{"inputSchema", Object{{"type", "object"}, {"properties", Object{}},
-						{"additionalProperties", false}}},
-			});
+		for (const auto &[name, tool] : tools()) {
+			Array required;
+			for (const std::string &r : tool.required)
+				required.push_back(r);
+			Object schema{{"type", "object"}, {"properties", tool.input},
+					{"additionalProperties", false}};
+			if (!required.empty())
+				schema["required"] = required;
+			out.push_back(Object{{"name", name}, {"description", tool.description},
+					{"inputSchema", schema}});
+		}
 		return out;
 	}
 	void call(wb::agent::McpServer &server, const Value &id, const std::string &name,
@@ -118,11 +214,28 @@ public:
 			server.fail(id, -32602, "unknown tool: " + name);
 			return;
 		}
-		if (!args.empty()) {
-			server.fail(id, -32602, name + " takes no arguments");
+		/* The arguments its schema names, as their type: nothing else. */
+		const Tool &tool = it->second;
+		for (const auto &[k, v] : args)
+			if (!tool.input.count(k)) {
+				server.fail(id, -32602, name + ": no argument " + k);
+				return;
+			}
+		for (const std::string &r : tool.required)
+			if (!args.count(r) || args.at(r).string() == nullptr) {
+				server.fail(id, -32602, name + ": " + r + " (a string) is needed");
+				return;
+			}
+		std::string error;
+		Object result = tool.run(server_, args, &error);
+		if (!error.empty()) {
+			/* A result marked as an error: the tool ran, and says why not. */
+			server.complete(id, Object{
+				{"content", Array{Object{{"type", "text"}, {"text", error}}}},
+				{"isError", true},
+			});
 			return;
 		}
-		Object result = it->second.run(server_);
 		server.complete(id, Object{
 			{"content", Array{Object{{"type", "text"}, {"text", wb::json::dump(result)}}}},
 			{"structuredContent", std::move(result)},

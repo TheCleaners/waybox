@@ -37,7 +37,8 @@ SKIP = 77
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
 EXPECTED = {"waybox__list_windows", "waybox__window_titles", "waybox__list_desktops",
-            "waybox__list_outputs", "waybox__get_version"}
+            "waybox__list_outputs", "waybox__get_version", "waybox__window_process",
+            "waybox__check_config"}
 
 
 def run_waybox(work, waybox, hub, data_dirs):
@@ -129,8 +130,8 @@ def main():
         if sock is None:
             print("SKIP: headless backend did not bring up a display", file=sys.stderr)
             return SKIP
-        if not wait_for(lambda: "org.waybox.Waybox: 5 tools" in text()):
-            failures.append("the hub didn't take the compositor's 5 tools")
+        if not wait_for(lambda: "org.waybox.Waybox: 7 tools" in text()):
+            failures.append("the hub didn't take the compositor's 7 tools")
         win = subprocess.Popen([activate_client, "wb-agent-test"], env=dict(env, WAYLAND_DISPLAY=sock),
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         procs.append(win)
@@ -176,6 +177,35 @@ def main():
         r = call("waybox__list_desktops").get("result", {})
         if not r.get("structuredContent", {}).get("desktops"):
             failures.append(f"list_desktops: {r}")
+        # window_process: the test window's process, as it is; a window
+        # that isn't there
+        wid = wins[0]["id"] if wins else ""
+        r = call("waybox__window_process", {"window": wid}).get("result", {})
+        p = r.get("structuredContent", {}).get("process") or {}
+        if r.get("structuredContent", {}).get("answers") is not True or \
+                p.get("pid") != wins[0].get("pid") or p.get("state") not in ("sleeping", "running") or \
+                "activate_client" not in p.get("name", "") or "children" not in p or \
+                r.get("_meta", {}).get("org.freedesktop.agent/untrusted") is not True:
+            failures.append(f"window_process: {r}")
+        again = call("waybox__window_process", {"window": wid}).get("result", {})
+        if "cpu_percent_since_last_look" not in again.get("structuredContent", {}).get("process", {}):
+            failures.append(f"window_process, looked at again: {again}")
+        r = call("waybox__window_process", {"window": "not-a-window"}).get("result", {})
+        if r.get("isError") is not True:
+            failures.append(f"window_process on no window: {r}")
+        r = call("waybox__window_process", {}).get("error", {})
+        if r.get("code") != -32602:
+            failures.append(f"window_process without its argument: {r}")
+        # check_config: Waybox's own rc.xml loads; a broken one says where
+        with open(os.path.join(root, "data", "rc.xml")) as f:
+            good = f.read()
+        r = call("waybox__check_config", {"rc_xml": good}).get("result", {})
+        if r.get("structuredContent", {}) != {"ok": True}:
+            failures.append(f"check_config on the default rc.xml: {r}")
+        r = call("waybox__check_config", {"rc_xml": "<openbox_config>\n<broken"}).get("result", {})
+        sc = r.get("structuredContent", {})
+        if sc.get("ok") is not False or "line" not in sc.get("problem", ""):
+            failures.append(f"check_config on a broken rc.xml: {r}")
         # 3
         for name in ("waybox__run_command", "list_windows", "waybox__nothing"):
             e = call(name).get("error", {})
@@ -200,7 +230,7 @@ def main():
         pid = int(re.findall(r"started the hub \((\d+)\)", text())[-1])
         if pid > 1:
             os.kill(pid, signal.SIGKILL)
-        if not wait_for(lambda: text().count("org.waybox.Waybox: 5 tools") >= 2, 10):
+        if not wait_for(lambda: text().count("org.waybox.Waybox: 7 tools") >= 2, 10):
             failures.append("the restarted hub didn't take the compositor's tools")
         elif call("waybox__get_version").get("result", {}).get("structuredContent", {}).get("name") != "waybox":
             failures.append("the compositor's tools after a hub restart")
