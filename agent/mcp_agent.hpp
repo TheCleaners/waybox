@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "waybox/json.hpp"
@@ -118,7 +119,7 @@ private:
 	ToolSource *tools_;
 	std::string instructions_;
 	std::vector<json::Value> calls_;        /* calls under way, by id */
-	std::map<std::string, json::Value> tokens_;  /* their progress tokens, by id */
+	std::unordered_map<std::string, json::Value> tokens_;  /* their progress tokens, by id */
 	std::vector<json::Value> tool_listens_; /* listens that asked for tool changes */
 	std::vector<std::string> outbox_;
 	Era era_ = Era::Unknown;

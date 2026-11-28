@@ -14,6 +14,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "waybox/json.hpp"
@@ -67,8 +68,8 @@ private:
 	bool listing_now_ = false, relist_ = false, tools_changed_ = false;
 	std::string error_, last_call_;
 	unsigned next_ = 1;
-	std::map<std::string, Done> calls_;  /* by request id */
-	std::map<std::string, Progress> progress_;
+	std::unordered_map<std::string, Done> calls_;  /* by request id */
+	std::unordered_map<std::string, Progress> progress_;
 
 	std::string id();
 	json::Object meta() const;

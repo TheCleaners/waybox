@@ -15,7 +15,7 @@ agent_hub_exe = executable(
 # MCP to the hub. Plain C++: every assistant starts one.
 agent_shim_exe = executable(
   'waybox-mcp',
-  ['shim_main.cpp', json_src],
+  ['shim_main.cpp', 'shim_session.cpp', json_src],
   include_directories: [inc_dir],
   cpp_args: ['-DWB_SHIM_VERSION="' + meson.project_version() + '"'],
   install: true,

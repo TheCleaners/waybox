@@ -453,6 +453,11 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 60)
+  test('integration_agent_reconnect', find_program('python3'),
+    args: [files('integration' / 'agent_reconnect_test.py'), agent_hub_exe, agent_shim_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 60)
 endif
 
 # The hub's MCP endpoint toward agents and the shim's handshake (pure).
@@ -486,6 +491,15 @@ agent_audit_test = executable(
   include_directories: [inc_dir],
   )
 test('agent_audit', agent_audit_test, suite: 'unit')
+
+# What the shim keeps of a session to pick it up on a restarted hub.
+shim_session_test = executable(
+  'shim_session_test',
+  ['shim_session_test.cpp', 'wb_test_main.cpp', json_src,
+   meson.project_source_root() / 'agent' / 'shim_session.cpp'],
+  include_directories: [inc_dir],
+  )
+test('shim_session', shim_session_test, suite: 'unit')
 
 # What a process is doing (window_process's), on this test's own.
 proc_info_test = executable(

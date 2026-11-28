@@ -10,6 +10,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <unordered_map>
 
 namespace wb::agent {
 
@@ -41,7 +42,7 @@ struct Provider {
 	bool writing = false;
 	guint discover_wait = 0;
 	size_t max_frame = 0;
-	std::map<unsigned, std::string> calls;  /* handle → the client's call id */
+	std::unordered_map<unsigned, std::string> calls;  /* handle → the client's call id */
 	~Provider() {
 		if (discover_wait != 0)
 			g_source_remove(discover_wait);

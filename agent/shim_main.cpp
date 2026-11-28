@@ -14,8 +14,11 @@
  * - Then MCP, line by line, untouched. The agent done sending (stdin
  *   ends): the shim half-closes the socket and passes on what's still to
  *   come, until the hub closes.
- *
- * Reconnecting to a restarted hub comes with the call states.
+ * - The hub restarting (its socket closes while the agent's still there):
+ *   the shim reconnects, a growing delay apart, and picks up the session
+ *   (shim_session.hpp): calls that were running end as outcome unknown,
+ *   the agent's initialize or listen streams are replayed, and the agent
+ *   is told its tools may have changed.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -26,16 +29,24 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <time.h>
+
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 
+#include "shim_session.hpp"
 #include "waybox/json.hpp"
 
 namespace {
 
 constexpr int kAnswerWaitMs = 10000;
+/* Reconnecting: from 100 ms, doubling to 2 s, for at most a minute. */
+constexpr int kRetryFirstMs = 100, kRetryMaxMs = 2000, kRetryForMs = 60000;
+/* A line longer than this from either side: not MCP. */
+constexpr size_t kMaxLine = 64 * 1024 * 1024;
 
 [[noreturn]] void fail(const std::string &why) {
 	fprintf(stderr, "waybox-mcp: %s\n", why.c_str());
@@ -100,19 +111,75 @@ bool write_all(int fd, const char *p, size_t n) {
 	return true;
 }
 
-int connect_hub(const std::string &path) {
+/* Connected and through the handshake: the socket, and what came after
+ * the hub's answer (MCP already), or -1 and why not. */
+int open_session(const std::string &path, const std::string &handshake, std::string &rest,
+		std::string &why, bool quiet) {
 	struct sockaddr_un addr {};
 	addr.sun_family = AF_UNIX;
 	if (path.size() >= sizeof(addr.sun_path))
 		fail(path + ": too long a path");
 	memcpy(addr.sun_path, path.c_str(), path.size() + 1);
-	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-	if (fd < 0)
+	int sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (sock < 0)
 		fail(std::string("socket: ") + strerror(errno));
-	if (connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0)
-		fail("the desktop's agent hub isn't running (" + path + ": " + strerror(errno) +
-				"): agent tools may be off in the desktop's settings");
-	return fd;
+	if (connect(sock, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0) {
+		why = "the desktop's agent hub isn't running (" + path + ": " + strerror(errno) +
+				"): agent tools may be off in the desktop's settings";
+		close(sock);
+		return -1;
+	}
+	if (!write_all(sock, handshake.data(), handshake.size())) {
+		why = "the hub closed the connection";
+		close(sock);
+		return -1;
+	}
+	/* Its answer: one line (anything after it is MCP already). */
+	std::string got;
+	size_t nl;
+	while ((nl = got.find('\n')) == std::string::npos) {
+		struct pollfd p = {sock, POLLIN, 0};
+		int r = poll(&p, 1, kAnswerWaitMs);
+		if (r < 0 && errno == EINTR)
+			continue;
+		char buf[4096];
+		ssize_t n = r > 0 ? read(sock, buf, sizeof(buf)) : 0;
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (r <= 0 || n <= 0 || got.size() > 65536) {
+			why = r <= 0 ? "the hub didn't answer the handshake"
+					: "the hub closed the connection during the handshake";
+			close(sock);
+			return -1;
+		}
+		got.append(buf, static_cast<size_t>(n));
+	}
+	auto answer = wb::json::parse(std::string_view(got).substr(0, nl));
+	if (!answer || answer->get("ok") == nullptr || answer->get("ok")->boolean() == nullptr)
+		fail("the hub's answer isn't one this shim understands");
+	if (!*answer->get("ok")->boolean())
+		fail("the hub refused: " + answer->str("error", "no reason given"));
+	if (!quiet)
+		fprintf(stderr, "waybox-mcp: connected to %s, profile %s\n",
+				answer->str("hub", "the hub").c_str(), answer->str("profile", "?").c_str());
+	rest = got.substr(nl + 1);
+	return sock;
+}
+
+/* Whole lines out of `buf`, in turn. */
+template <typename F>
+void each_line(std::string &buf, F f) {
+	size_t start = 0;
+	for (size_t nl; (nl = buf.find('\n', start)) != std::string::npos; start = nl + 1)
+		f(std::string_view(buf).substr(start, nl - start));
+	buf.erase(0, start);
+	if (buf.size() > kMaxLine)
+		fail("a line too long to be MCP");
+}
+
+void sleep_ms(int ms) {
+	struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
+	while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
 }
 
 }  // namespace
@@ -157,44 +224,29 @@ int main(int argc, char **argv) {
 		hs["ask"] = std::string(ask);
 	unsetenv("AGENT_TOOLS_ASK");  /* (one use) */
 
-	int sock = connect_hub(socket_path());
-	std::string line = wb::json::dump(hs) + "\n";
-	if (!write_all(sock, line.data(), line.size()))
-		fail("the hub closed the connection");
+	const std::string path = socket_path();
+	const std::string handshake = wb::json::dump(hs) + "\n";
+	std::string why, from_hub;
+	int sock = open_session(path, handshake, from_hub, why, false);
+	if (sock < 0)
+		fail(why);
 
-	/* Its answer: one line (anything after it is MCP already). */
-	std::string got;
-	size_t nl;
-	while ((nl = got.find('\n')) == std::string::npos) {
-		struct pollfd p = {sock, POLLIN, 0};
-		int r = poll(&p, 1, kAnswerWaitMs);
-		if (r < 0 && errno == EINTR)
-			continue;
-		if (r <= 0)
-			fail("the hub didn't answer the handshake");
-		char buf[4096];
-		ssize_t n = read(sock, buf, sizeof(buf));
-		if (n < 0 && errno == EINTR)
-			continue;
-		if (n <= 0)
-			fail("the hub closed the connection during the handshake");
-		got.append(buf, static_cast<size_t>(n));
-		if (got.size() > 65536)
-			fail("the hub's answer is too long");
-	}
-	auto answer = wb::json::parse(std::string_view(got).substr(0, nl));
-	if (!answer || answer->get("ok") == nullptr || answer->get("ok")->boolean() == nullptr)
-		fail("the hub's answer isn't one this shim understands");
-	if (!*answer->get("ok")->boolean())
-		fail("the hub refused: " + answer->str("error", "no reason given"));
-	fprintf(stderr, "waybox-mcp: connected to %s, profile %s\n",
-			answer->str("hub", "the hub").c_str(), answer->str("profile", "?").c_str());
-	std::string rest = got.substr(nl + 1);
-	if (!rest.empty() && !write_all(STDOUT_FILENO, rest.data(), rest.size()))
-		return 0;
-
-	/* MCP both ways, untouched. */
+	wb::agent::ShimSession session;
+	std::string from_agent;
 	bool stdin_open = true;
+	auto to_agent = [](std::string_view line) {
+		std::string l(line);
+		l += '\n';
+		if (!write_all(STDOUT_FILENO, l.data(), l.size()))
+			exit(0);  /* the agent stopped reading: it's gone */
+	};
+	auto hub_lines = [&] {
+		each_line(from_hub, [&](std::string_view line) {
+			if (!line.empty() && session.from_hub(line))
+				to_agent(line);
+		});
+	};
+	hub_lines();
 	char buf[65536];
 	for (;;) {
 		struct pollfd p[2] = {{sock, POLLIN, 0}, {stdin_open ? STDIN_FILENO : -1, POLLIN, 0}};
@@ -203,6 +255,7 @@ int main(int argc, char **argv) {
 				continue;
 			fail(std::string("poll: ") + strerror(errno));
 		}
+		bool hub_gone = false;
 		if (p[1].revents != 0) {
 			ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
 			if (n < 0 && errno == EINTR)
@@ -211,21 +264,57 @@ int main(int argc, char **argv) {
 				/* The agent is done sending: the hub answers what's left. */
 				stdin_open = false;
 				shutdown(sock, SHUT_WR);
-			} else if (!write_all(sock, buf, static_cast<size_t>(n))) {
-				fail("the desktop's hub closed the connection");
+			} else {
+				from_agent.append(buf, static_cast<size_t>(n));
+				each_line(from_agent, [&](std::string_view line) {
+					if (hub_gone || line.empty())
+						return;
+					session.from_agent(line);
+					std::string l(line);
+					l += '\n';
+					if (!write_all(sock, l.data(), l.size()))
+						hub_gone = true;
+				});
 			}
 		}
-		if (p[0].revents != 0) {
+		if (!hub_gone && p[0].revents != 0) {
 			ssize_t n = read(sock, buf, sizeof(buf));
 			if (n < 0 && errno == EINTR)
 				continue;
-			if (n <= 0) {
-				if (stdin_open)
-					fail("the desktop's hub closed the connection");
-				return 0;
+			if (n > 0) {
+				from_hub.append(buf, static_cast<size_t>(n));
+				hub_lines();
+				continue;
 			}
-			if (!write_all(STDOUT_FILENO, buf, static_cast<size_t>(n)))
-				return 0;  /* the agent stopped reading: it's gone */
+			if (!stdin_open)
+				return 0;  /* (done: every answer passed on) */
+			hub_gone = true;
 		}
+		if (!hub_gone)
+			continue;
+		/* The hub went with the agent still there: what it's owed now,
+		 * then the session picked up on the hub that comes back. */
+		for (const std::string &line : session.lost())
+			to_agent(line);
+		close(sock);
+		from_hub.clear();
+		fprintf(stderr, "waybox-mcp: the desktop's hub went away; reconnecting\n");
+		sock = -1;
+		for (int waited = 0, delay = kRetryFirstMs; sock < 0 && waited < kRetryForMs;
+				waited += delay, delay = std::min(delay * 2, kRetryMaxMs)) {
+			sleep_ms(delay);
+			sock = open_session(path, handshake, from_hub, why, true);
+		}
+		if (sock < 0)
+			fail("the desktop's hub didn't come back: " + why);
+		fprintf(stderr, "waybox-mcp: reconnected\n");
+		for (const std::string &line : session.replay()) {
+			std::string l = line + "\n";
+			if (!write_all(sock, l.data(), l.size()))
+				break;  /* (gone again: the next read says so) */
+		}
+		hub_lines();
+		for (const std::string &line : session.after_replay())
+			to_agent(line);
 	}
 }
