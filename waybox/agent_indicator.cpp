@@ -9,6 +9,7 @@
 #include "waybox/server.h"
 #include "waybox/session_lock.h"
 #include "waybox/output.h"
+#include "waybox/xdg_shell.h"
 
 namespace wb {
 
@@ -67,7 +68,9 @@ void AgentIndicator::relayout() {
 }
 
 bool AgentIndicator::hit(double x, double y) const {
-	if (state_ == State::Hidden)
+	/* Only while stopped (a click asks to resume); otherwise clicks go to
+	 * what's under it. */
+	if (state_ != State::Stopped)
 		return false;
 	return std::ranges::any_of(rects_, [&](const Rect &r) {
 		return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
@@ -106,13 +109,14 @@ void AgentIndicator::draw() {
 	wl_list_for_each(o, &server_->outputs, link) {
 		if (!o->wlr_output->enabled)
 			continue;
-		struct wlr_box box = {};
-		wlr_output_layout_get_box(server_->output_layout, o->wlr_output, &box);
-		if (box.width <= 0)
+		/* The bottom right of what panels leave free: clear of them, and of
+		 * titlebars and their buttons (still above every window). */
+		struct wlr_box box = output_usable_area(server_, o->wlr_output);
+		if (box.width <= 0 || box.height <= 0)
 			continue;
 		float scale = o->wlr_output->scale > 0 ? o->wlr_output->scale : 1.0f;
 		auto canvas = std::make_unique<SceneCanvas>(tree_, w, ht, scale);
-		Rect r{box.x + box.width - w - kMargin, box.y + kMargin, w, ht};
+		Rect r{box.x + box.width - w - kMargin, box.y + box.height - ht - kMargin, w, ht};
 		canvas->set_position(r.x, r.y);
 		cairo_t *cr = canvas->cr();
 		paint_panel(cr, w, ht, style_.panel);

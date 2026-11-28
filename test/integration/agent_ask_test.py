@@ -329,7 +329,7 @@ def main():
         wait_for(lambda: text().count("wb-ask done 0") >= 1, 5)
         if "wb-indicator stopped" not in text():
             failures.append("the indicator didn't show the stop")
-        # (the indicator, clicked: top right of the monitor; a click
+        # (the indicator, clicked: bottom right of the monitor; a click
         # elsewhere is the windows', not a request to resume)
         if wins:
             g = wins[-1].get_geometry()
@@ -341,7 +341,7 @@ def main():
             time.sleep(0.4)
             if text().count("wb-ask open 0 confirm resume") != 1:
                 failures.append("a click away from the indicator asked to resume")
-            xtest.fake_input(d, X.MotionNotify, x=g.x + g.width - 24, y=g.y + 16)
+            xtest.fake_input(d, X.MotionNotify, x=g.x + g.width - 24, y=g.y + g.height - 16)
             d.sync()
             time.sleep(0.1)
             xtest.fake_input(d, X.ButtonPress, 1)

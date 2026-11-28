@@ -61,7 +61,8 @@ void agent_compositor_stop(struct wb_server *server);
 /* A press on the agent tools' indicator: true if it was (taken); while
  * stopped, it asks whether to resume. */
 bool agent_compositor_indicator_press(struct wb_server *server, double x, double y);
-/* Monitors added, removed or moved: the indicator follows. */
+/* Monitors added, removed or moved, or a panel's space changed: the
+ * indicator follows. */
 void agent_compositor_outputs_changed(struct wb_server *server);
 /* A confirmation the compositor asked itself (kind "resume") answered. */
 void agent_compositor_local_answer(struct wb_server *server, const std::string &kind, bool yes);

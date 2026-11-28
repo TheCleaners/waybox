@@ -3,12 +3,14 @@
 
 /*
  * The agent tools' indicator (doc/agent-tools.md, "The indicator"): drawn
- * by Waybox above everything (but the lock screen), at the top right of
- * every monitor, so no program can cover or imitate it. It shows the
+ * by Waybox above everything (but the lock screen), at the bottom right of
+ * what panels leave free on every monitor (clear of panels, titlebars and
+ * their buttons), so no program can cover or imitate it. It shows the
  * first state that applies:
  * - stopped (the stop key), until the user resumes: clicking it asks to
  *   resume, as the stop key pressed again does;
- * - unavailable, while the hub is down or given up on;
+ * - unavailable, while the hub is down or given up on (clicks go through
+ *   it);
  * - otherwise nothing (capture and input, when they come, add theirs).
  */
 #include <memory>
@@ -38,7 +40,8 @@ public:
 	State state() const { return state_; }
 	/* Monitors added, removed or moved: drawn again where they are. */
 	void relayout();
-	/* A press at layout (x, y): true if it was on the indicator. */
+	/* A press at layout (x, y): true if it's the indicator's (only while
+	 * stopped). */
 	bool hit(double x, double y) const;
 
 	/* Its two lines for a state (the compositor's words). */
