@@ -21,6 +21,8 @@ constexpr int kButtonGap = 10;
 constexpr int kWidth = 560;          /* the content's width, logical px */
 constexpr size_t kSummaryRows = 6;   /* argument lines shown folded */
 constexpr size_t kExpandedRows = 14; /* and unfolded (scrolled) */
+constexpr int kFadeSteps = 6;        /* the fade after an answer, */
+constexpr int kFadeStepMs = 35;      /* about 200 ms */
 
 Color dimmed(Color c, double by) {
 	c.a = static_cast<uint8_t>(c.a * by);
@@ -65,6 +67,10 @@ AskCard::AskCard(struct wb_server *server, const SwitcherStyle &style, AskModel 
 AskCard::~AskCard() {
 	if (pause_timer_ != nullptr)
 		wl_event_source_remove(pause_timer_);
+	if (ack_timer_ != nullptr)
+		wl_event_source_remove(ack_timer_);
+	if (ack_idle_ != nullptr)
+		wl_event_source_remove(ack_idle_);
 	canvas_.reset();
 	if (tree_ != nullptr)
 		wlr_scene_node_destroy(&tree_->node);
@@ -183,8 +189,10 @@ void AskCard::render() {
 		y += measure_text("Ag", title).height + kGap;
 		paint_text(cr, kPad, y, "The agent tools settings now allow more:", normal.fg, font, w);
 		y += line_h + 2;
-		paint_text(cr, kPad, y, "Until you allow it, the current values stay in force.",
-				dimmed(normal.fg, 0.65), small, w);
+		/* (it can't know who edited the file: an assistant with a shell
+		 * can too; the user's own judgment is the check) */
+		paint_text(cr, kPad, y, "Allow only a change you made yourself. Otherwise, keep it as is.",
+				dimmed(normal.fg, 0.8), small, w);
 		y += line_h + 2;
 	} else {
 		/* The compositor's own words; the tool, an identifier, in monospace. */
@@ -254,6 +262,19 @@ void AskCard::render() {
 		paint_text(cr, kPad, footer_y_, std::to_string(waiting_) + " more waiting",
 				dimmed(normal.fg, 0.6), small);
 
+	/* Answered: the outcome where the answers were, right-aligned, a
+	 * check mark when allowed. */
+	if (acknowledged()) {
+		const Rect &last = buttons_.back();
+		std::string text = (ack_.allowed ? "\xe2\x9c\x93  " : "") + ack_.text;
+		TextExtents t = measure_text(text, title);
+		Color fg = ack_.allowed ? normal.fg : dimmed(normal.fg, 0.7);
+		paint_text(cr, last.x + last.width - t.width, last.y + (last.height - t.height) / 2.0, text, fg,
+				title);
+		canvas_->commit();
+		wlr_scene_buffer_set_opacity(canvas_->node(), 1.0f);
+		return;
+	}
 	/* The buttons: dimmed, and taking nothing, until the pause is over. */
 	bool live = model_.accepting(ask_now_ms());
 	const auto &bs = model_.buttons();
@@ -292,6 +313,39 @@ void AskCard::render() {
 	}
 	canvas_->commit();
 	wlr_scene_buffer_set_opacity(canvas_->node(), 1.0f);  /* (never see-through: it's trusted) */
+}
+
+void AskCard::acknowledge(const AskModel::Answer &a, double hold_ms, std::function<void()> done) {
+	ack_ = AskModel::outcome_of(a, confirm());
+	done_ = std::move(done);
+	hover_ = -1;
+	wlr_log(WLR_INFO, "wb-ask acknowledged %u %s", id(), ack_.text.c_str());
+	render();
+	ack_timer_ = wl_event_loop_add_timer(wl_display_get_event_loop(server_->wl_display),
+			on_ack_timer, this);
+	wl_event_source_timer_update(ack_timer_, std::max(1, static_cast<int>(hold_ms)));
+}
+
+/* The hold over: the fade, a step at a time; then `done`, from an idle
+ * callback (the card may be destroyed there, not inside its own timer). */
+int AskCard::on_ack_timer(void *data) {
+	auto *card = static_cast<AskCard *>(data);
+	if (++card->fade_step_ <= kFadeSteps) {
+		wlr_scene_buffer_set_opacity(card->canvas_->node(),
+				1.0f - static_cast<float>(card->fade_step_) / (kFadeSteps + 1));
+		wl_event_source_timer_update(card->ack_timer_, kFadeStepMs);
+		return 0;
+	}
+	wlr_scene_node_set_enabled(&card->tree_->node, false);
+	card->ack_idle_ = wl_event_loop_add_idle(wl_display_get_event_loop(card->server_->wl_display),
+			[](void *d) {
+				auto *c = static_cast<AskCard *>(d);
+				c->ack_idle_ = nullptr;  /* (an idle source is gone once it ran) */
+				std::function<void()> done = std::move(c->done_);
+				if (done)
+					done();
+			}, card);
+	return 0;
 }
 
 int AskCard::button_at(double x, double y) const {

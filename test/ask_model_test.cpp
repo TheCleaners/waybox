@@ -92,6 +92,23 @@ WB_TEST(ask_labels) {
 	WB_CHECK(AskModel::label_for(B::ShowAll, 0) == "Show all");
 }
 
+WB_TEST(ask_outcomes) {
+	auto out = [](const char *answer, uint32_t timed_for, bool confirm) {
+		AskModel::Answer a;
+		a.given = true;
+		a.answer = answer;
+		a.timed_for = timed_for;
+		return AskModel::outcome_of(a, confirm);
+	};
+	WB_CHECK(out("once", 0, false).text == "Allowed once" && out("once", 0, false).allowed);
+	WB_CHECK(out("session", 0, false).text == "Allowed for this session");
+	WB_CHECK(out("timed", 900, false).text == "Allowed for 15 minutes");
+	WB_CHECK(out("timed", 3600, false).text == "Allowed for 1 hour");
+	WB_CHECK(out("deny", 0, false).text == "Denied" && !out("deny", 0, false).allowed);
+	WB_CHECK(out("yes", 0, true).text == "Allowed" && out("yes", 0, true).allowed);
+	WB_CHECK(out("deny", 0, true).text == "Kept as is" && !out("deny", 0, true).allowed);
+}
+
 WB_TEST(ask_agent_text_escaped) {
 	/* A claim that tries to look like the compositor's own words. */
 	WB_CHECK(AskModel::escaped("Claude\n\xe2\x80\xae" "evil", 64) == "Claude\\x0a\\u202eevil");

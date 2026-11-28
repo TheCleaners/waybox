@@ -15,8 +15,11 @@ reach it as a real keyboard's; a stand-in hub (agent_ask_standin.py) asks.
 7. confirmations (Confirm, kind "level"): Keep As Is is the default
    (Enter: no); Right then Enter: yes; a kind this version doesn't draw:
    refused;
-8. the screen locked: the question and a waiting confirmation closed,
-   denied, "closed": "locked".
+8. answered: the outcome shown briefly ("Kept as is", "Allowed",
+   "Allowed once"), then gone, the next question after it;
+9. the screen locked: the question and a waiting confirmation closed,
+   denied, "closed": "locked"; one showing its answer isn't answered
+   again.
 
 Skips (exit 77) without Xvfb, python3-xlib or the Python GObject bindings.
 
@@ -282,6 +285,7 @@ def main():
         key("Return")
         if confirmed_of(c)[0] != "no":
             failures.append(f"a confirmation's default: {confirmed_of(c)}")
+        c_no = c
         c = confirm()
         shown(c)
         time.sleep(0.45)
@@ -291,9 +295,35 @@ def main():
             failures.append(f"a confirmation allowed: {confirmed_of(c)}")
         if confirm(kind="provider") is not None:
             failures.append("a kind this version doesn't draw wasn't refused")
-        # 8
+        # 8 (the outcome, then gone; checked on the log, in order)
+        for qid, want in ((c_no, "Kept as is"), (c, "Allowed")):
+            if f"wb-ask acknowledged {qid} {want}" not in text():
+                failures.append(f"{qid}: the outcome {want!r} wasn't shown")
+            if not wait_for(lambda qid=qid: f"wb-ask done {qid}" in text(), 5):
+                failures.append(f"{qid}: the outcome didn't close")
         q = ask()
         shown(q)
+        time.sleep(0.45)
+        key("Right")
+        key("Return")
+        answer_of(q)
+        q2 = ask()
+        time.sleep(0.3)
+        if f"wb-ask open {q2} " in text() and f"wb-ask done {q}" not in text():
+            failures.append("the next question over the outcome")
+        if f"wb-ask acknowledged {q} Allowed once" not in text() or not shown(q2):
+            failures.append("allowed once, then the next question")
+        time.sleep(0.45)
+        key("Escape")
+        answer_of(q2)
+        # 9 (one showing its answer, then two waiting, then the lock)
+        wait_for(lambda: f"wb-ask done {q2}" in text(), 5)
+        q0 = ask()
+        shown(q0)
+        time.sleep(0.45)
+        key("Escape")
+        answer_of(q0)
+        q = ask()
         c = confirm()
         locker = subprocess.Popen([lock_client], env=wenv, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
@@ -304,6 +334,8 @@ def main():
         a, det = confirmed_of(c)
         if a != "no" or (det or {}).get("closed") != "locked":
             failures.append(f"the screen locked, a confirmation: {a} {det}")
+        if len([e for e in events() if e.startswith(f"answered {q0} ")]) != 1:
+            failures.append("a question showing its answer was answered again at the lock")
         locker.stdin.write("unlock\n")
         locker.stdin.flush()
         proc.send_signal(signal.SIGTERM)

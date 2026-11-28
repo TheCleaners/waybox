@@ -32,17 +32,33 @@ bool is_virtual(struct wlr_input_device *device) {
 	return device == nullptr || wb_input_is_virtual(device);
 }
 
+constexpr double kAckMs = 1200;       /* the outcome shown after an answer, */
+constexpr double kAckQueuedMs = 500;  /* shorter while more are waiting */
+
+/* Answered: sent at once; the card shows the outcome briefly, taking no
+ * input, then the next question follows. */
 void answered(struct wb_server *server, const wb::AskModel::Answer &a) {
 	Asks &s = asks();
 	uint32_t id = s.card->id();
 	bool confirm = s.card->confirm();
 	wlr_log(WLR_INFO, "wb-ask answer %u %s", id, a.answer.c_str());
-	s.card.reset();
 	if (confirm)
 		agent_compositor_confirmed(server, id, a.answer == "yes", nullptr);
 	else
 		agent_compositor_answered(server, id, a.answer, a.timed_for, nullptr);
-	ask_update(server);
+	s.card->acknowledge(a, s.waiting.empty() ? kAckMs : kAckQueuedMs, [server] {
+		Asks &s = asks();
+		if (s.card && s.card->acknowledged()) {
+			wlr_log(WLR_INFO, "wb-ask done %u", s.card->id());
+			s.card.reset();
+		}
+		ask_update(server);
+	});
+}
+
+/* A card up and still asking (not showing an answer). */
+bool asking() {
+	return asks().card && !asks().card->acknowledged();
 }
 
 }  // namespace
@@ -70,6 +86,8 @@ void ask_update(struct wb_server *server) {
 		agent_compositor_busy_changed(server, busy);
 	}
 	bool can_show = !busy && !session_locked(server);
+	if (s.card && s.card->acknowledged())
+		return;  /* (answered: it closes itself, then the next) */
 	if (!can_show && s.card) {
 		/* Held back (a fullscreen window took the focus): it waits again,
 		 * first in line, its pause anew when it's shown. */
@@ -96,7 +114,7 @@ void ask_enqueue(struct wb_server *server, wb::AskQuestion q, double input_pause
 
 void ask_close(struct wb_server *server, uint32_t id) {
 	Asks &s = asks();
-	if (s.card && s.card->id() == id) {
+	if (asking() && s.card->id() == id) {
 		wlr_log(WLR_INFO, "wb-ask withdrawn %u", id);
 		s.card.reset();
 	}
@@ -107,7 +125,7 @@ void ask_close(struct wb_server *server, uint32_t id) {
 void ask_close_all(struct wb_server *server, const char *why) {
 	Asks &s = asks();
 	std::deque<std::pair<uint32_t, bool>> ids;  /* (and whether a confirmation) */
-	if (s.card)
+	if (asking())  /* (one showing its answer was answered already) */
 		ids.emplace_back(s.card->id(), s.card->confirm());
 	for (const wb::AskModel &m : s.waiting)
 		ids.emplace_back(m.question().id, m.question().confirm);
@@ -124,7 +142,7 @@ void ask_close_all(struct wb_server *server, const char *why) {
 
 bool ask_key(struct wb_server *server, struct wlr_input_device *device, uint32_t keysym) {
 	Asks &s = asks();
-	if (!s.card)
+	if (!asking())
 		return false;
 	/* Taken either way: a virtual keyboard's keys go nowhere while it's up. */
 	if (is_virtual(device))
@@ -141,7 +159,7 @@ bool ask_key(struct wb_server *server, struct wlr_input_device *device, uint32_t
 bool ask_pointer(struct wb_server *server, struct wlr_input_device *device, bool pressed,
 		double x, double y) {
 	Asks &s = asks();
-	if (!s.card)
+	if (!asking())
 		return false;
 	if (is_virtual(device) || !pressed)
 		return true;
@@ -153,12 +171,12 @@ bool ask_pointer(struct wb_server *server, struct wlr_input_device *device, bool
 
 void ask_motion(struct wb_server *server, double x, double y) {
 	(void)server;
-	if (asks().card)
+	if (asking())
 		asks().card->on_motion(x, y);
 }
 
 bool ask_showing() {
-	return asks().card != nullptr;
+	return asking();
 }
 
 void ask_finish(struct wb_server *) {
