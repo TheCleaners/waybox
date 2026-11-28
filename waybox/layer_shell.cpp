@@ -11,6 +11,7 @@
 
 #include "waybox/xdg_shell.h"
 #include "waybox/session_lock.h"
+#include "waybox/agent_compositor.hpp"
 
 void assign_scene_descriptor(struct wlr_scene_node *node,
 		enum wb_scene_descriptor_type type, void *data) {
@@ -93,6 +94,8 @@ void arrange_layers(struct wb_output *output) {
 	bool changed = memcmp(&output->usable_area, &usable_area,
 			sizeof(struct wlr_box)) != 0;
 	output->usable_area = usable_area;
+	if (changed)
+		agent_compositor_outputs_changed(output->server);  /* (the indicator follows) */
 
 	/* A panel appeared, moved or went away: re-fit existing windows, so one
 	 * opened before the panel started doesn't keep its titlebar underneath
