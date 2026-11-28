@@ -38,6 +38,9 @@ void settings_reload();
 /* Values the file raises, unconfirmed, for surfaces (AgentHub1's
  * Unconfirmed). */
 json::Array settings_unconfirmed_state();
+/* A surface proposed it (Propose, kind "level"): the waiting raises asked
+ * about again, even those kept as they were; false if none wait. */
+bool settings_propose();
 /* The stop key: the compositor closed its confirmation with no answer;
  * what it showed waits, not asked again until the file changes. */
 void settings_stopped();

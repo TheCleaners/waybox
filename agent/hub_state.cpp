@@ -26,6 +26,7 @@ namespace {
 constexpr const char *kName = "org.waybox.AgentHub1";
 constexpr const char *kPath = "/org/waybox/AgentHub1";
 constexpr const char *kIface = "org.waybox.AgentHub1";
+constexpr size_t kProposeRate = 3;  /* a minute (the ProposeRate tunable's suggestion) */
 
 struct State {
 	Audit *audit = nullptr;
@@ -35,6 +36,7 @@ struct State {
 	GDBusNodeInfo *node = nullptr;
 	std::map<std::string, GVariant *> last;  /* each property as last sent */
 	std::deque<json::Object> recent;          /* CallEnded's, newest last */
+	std::deque<gint64> proposed;              /* Propose calls shown (ProposeRate) */
 };
 
 State *g = nullptr;
@@ -185,6 +187,39 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 		/* (the compositor does what the key does, then says Stopped) */
 		note("stop", json::Object{{"what", "asked"}});
 		compositor_stop_assistants();
+		g_dbus_method_invocation_return_value(inv, nullptr);
+		return;
+	}
+	if (m == "Propose") {
+		GVariant *change = nullptr;
+		g_variant_get(params, "(@a{sv})", &change);
+		const char *k = nullptr;
+		std::string kind = g_variant_lookup(change, "kind", "&s", &k) && k != nullptr ? k : "";
+		g_variant_unref(change);
+		/* ProposeRate: what's past it is refused (each would show the user
+		 * a question). */
+		gint64 now = g_get_monotonic_time();
+		while (!g->proposed.empty() && now - g->proposed.front() > G_USEC_PER_SEC * 60)
+			g->proposed.pop_front();
+		if (g->proposed.size() >= kProposeRate) {
+			note("propose", json::Object{{"kind", kind}, {"refused", "rate"}});
+			g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.LimitsExceeded",
+					"too many proposals: at most 3 a minute (ProposeRate)");
+			return;
+		}
+		bool shown = false;
+		if (kind == "level") {
+			shown = settings_propose();
+		} else if (kind == "resume") {
+			compositor_confirm(json::Object{{"kind", "resume"}}, [](uint32_t) {});
+			shown = true;
+		} else {
+			g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.NotSupported",
+					("this version of the hub can't propose \"" + kind + "\"").c_str());
+			return;
+		}
+		g->proposed.push_back(now);
+		note("propose", json::Object{{"kind", kind}, {"shown", shown}});
 		g_dbus_method_invocation_return_value(inv, nullptr);
 		return;
 	}

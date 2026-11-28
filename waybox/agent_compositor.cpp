@@ -200,7 +200,19 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		GVariant *c = nullptr;
 		g_variant_get(params, "(@a{sv})", &c);
 		const char *kind = nullptr;
-		if (!g_variant_lookup(c, "kind", "&s", &kind) || g_strcmp0(kind, "level") != 0) {
+		/* "resume" (a surface's Propose, through the hub): the compositor's
+		 * own card, while stopped; answered by Resumed, not Confirmed. */
+		if (g_variant_lookup(c, "kind", "&s", &kind) && g_strcmp0(kind, "resume") == 0) {
+			g_variant_unref(c);
+			if (auto qu = snap->queue.lock())
+				qu->post([] {
+					if (g_ac != nullptr)
+						agent_compositor_propose_resume(g_ac->server);
+				});
+			g_dbus_method_invocation_return_value(invocation, g_variant_new("(u)", 0u));
+			return;
+		}
+		if (kind == nullptr || g_strcmp0(kind, "level") != 0) {
 			g_variant_unref(c);
 			g_dbus_method_invocation_return_dbus_error(invocation,
 					"org.freedesktop.DBus.Error.NotSupported",
@@ -805,6 +817,19 @@ bool agent_compositor_stop_key(struct wb_server *server, uint32_t modifiers, uin
 	}
 	ask_resume(ac);
 	return true;
+}
+
+void agent_compositor_propose_resume(struct wb_server *) {
+	AgentCompositor *ac = g_ac;
+	if (ac == nullptr)
+		return;
+	bool stopped;
+	{
+		std::lock_guard lock(ac->snap->mutex);
+		stopped = ac->snap->stopped;
+	}
+	if (stopped)
+		ask_resume(ac);  /* (not stopped: nothing to resume) */
 }
 
 bool agent_compositor_indicator_press(struct wb_server *, double x, double y) {

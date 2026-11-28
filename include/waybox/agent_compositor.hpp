@@ -61,6 +61,9 @@ void agent_compositor_stop(struct wb_server *server);
 /* A press on the agent tools' indicator: true if it was (taken); while
  * stopped, it asks whether to resume. */
 bool agent_compositor_indicator_press(struct wb_server *server, double x, double y);
+/* A surface proposed resuming (Confirm, kind "resume"): the resume card,
+ * if stopped. */
+void agent_compositor_propose_resume(struct wb_server *server);
 /* Monitors added, removed or moved, or a panel's space changed: the
  * indicator follows. */
 void agent_compositor_outputs_changed(struct wb_server *server);

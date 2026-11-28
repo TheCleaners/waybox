@@ -118,6 +118,8 @@
         input schema shown readably));
       - for "binding": "profile" (s), "exec" and "script" (s, shown, not
         trusted), "remote" (b, a bridge for an assistant on another device).
+      "resume" is the compositor's own card (shown only while stopped): it
+      returns 0, and its answer is Resumed, not Confirmed.
       A kind the compositor doesn't draw is refused (an error). Confirmed's
       details: "closed" (s) when the compositor closed it itself (the
       screen locked), as no.
