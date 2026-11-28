@@ -46,6 +46,9 @@ void agent_compositor_reap(struct wb_server *server);
  * (`timed_for` seconds); `closed`: the compositor closed it (why), as denied. */
 void agent_compositor_answered(struct wb_server *server, uint32_t id, const std::string &answer,
 		uint32_t timed_for, const char *closed);
+/* A confirmation's answer (Confirmed): yes or no; `closed`: the compositor
+ * closed it (why), as no. */
+void agent_compositor_confirmed(struct wb_server *server, uint32_t id, bool yes, const char *closed);
 /* The user became busy, or stopped being (the Busy property). */
 void agent_compositor_busy_changed(struct wb_server *server, bool busy);
 

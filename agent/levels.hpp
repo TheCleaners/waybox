@@ -7,12 +7,16 @@
  * ([Levels]), per provider ([Provider ID]) and per tool ([Tool ID NAME]
  * Level=), each over the one before.
  *
- * Two layers, as the spec has raises wait for the compositor's
- * confirmation:
+ * Three inputs ("How raises wait for a confirmation"):
  * - a distribution's settings (the system's) apply as they are;
- * - the user's apply only where they lower: each of their values is a cap
- *   on what the system's give. Raising one waits for the confirmed
- *   settings (until then it's ignored, and noted).
+ * - the user's settings file, as written;
+ * - the user's values as last confirmed (confirmed.ini, the hub's state).
+ * The user's values in force are the confirmed ones. Each value the file
+ * sets differently is taken at once, and becomes confirmed, when it lowers
+ * whatever tool it could cover; otherwise it's a raise, unconfirmed, and
+ * the confirmed value stays in force until the compositor's confirmation.
+ * A confirmation applies exactly the values it showed.
+ *
  * An unknown sensitivity is off, whatever is set. Pure; unit-tested.
  */
 #include <map>
@@ -25,24 +29,61 @@
 
 namespace wb::agent {
 
+/* A value the file raises: where (as the settings write it), the file's
+ * value and the one in force ("" when unset: the default). */
+struct Unconfirmed {
+	std::string key, file_value, confirmed_value;
+	bool operator==(const Unconfirmed &) const = default;
+};
+
 class LevelSettings {
 public:
-	/* One file's text: the system's, or the user's (caps only). */
+	/* One file's text: the system's (as they are), or the user's (as
+	 * written, its lowerings confirmed, its raises waiting). */
 	void apply(std::string_view ini_text, bool system, std::vector<std::string> &notes);
-	/* A tool's level. */
+	/* The user's values as last confirmed (before the user's file; a
+	 * missing file is read as empty: it sets nothing). */
+	void set_confirmed(std::string_view ini_text, std::vector<std::string> &notes);
+	/* A tool's level, by the values in force. */
 	Level level_for(const OfferedTool &t) const;
+	/* The preset in force. */
 	const std::string &preset() const { return preset_; }
 
+	/* The file's raises, waiting for a confirmation. */
+	const std::vector<Unconfirmed> &unconfirmed() const { return unconfirmed_; }
+	/* Confirmed: exactly these values (as unconfirmed() gave them), into
+	 * the confirmed ones; then the file looked at again. Returns false,
+	 * changing nothing, if one no longer applies to what's confirmed
+	 * (its confirmed value changed meanwhile). */
+	bool confirm(const std::vector<Unconfirmed> &shown);
+	/* The confirmed values, as confirmed.ini's text. */
+	std::string confirmed_text() const;
+	/* A key as the settings write it: "Preset", "[Levels] exec",
+	 * "[Provider ID] exec", "[Tool ID NAME]" (its Level). */
+	static std::string shown_key(const std::string &key);
+
 private:
+	/* A key: "preset", "levels\nS", "provider\nID\nS", "tool\nID\nNAME". */
+	using Flat = std::map<std::string, std::string>;
 	struct Layer {
 		std::optional<std::string> preset;
 		std::map<std::string, Level> sensitivity;
 		std::map<std::string, std::map<std::string, Level>> provider;  /* id → sensitivity → */
 		std::map<std::string, Level> tool;  /* "id\ntool" → */
 	};
+	Layer system_;
+	std::optional<Flat> file_;  /* (not read yet: nothing to reconcile) */
+	Flat confirmed_;
+	std::vector<Unconfirmed> unconfirmed_;
 	std::string preset_ = "safe";
-	Layer system_, user_;
+	Layer user_in_force_;
+
+	static Flat flat(std::string_view text, const char *where, std::vector<std::string> &notes);
+	static Layer layer(const Flat &f);
 	static Level in_layer(const Layer &l, const OfferedTool &t, Level start);
+	Level level_with(const Layer &user, const OfferedTool &t) const;
+	bool raises(const Flat &from, const Flat &to) const;
+	void reconcile();
 };
 
 std::optional<Level> parse_level(std::string_view s);

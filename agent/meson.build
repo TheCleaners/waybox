@@ -4,7 +4,8 @@ agent_hub_src = files('mcp_agent.cpp', 'tunables.cpp', 'mcp_client.cpp', 'catalo
     'levels.cpp')
 agent_hub_exe = executable(
   'waybox-agent-hub',
-  ['hub_main.cpp', 'agents.cpp', 'providers.cpp', 'calls.cpp', 'compositor_link.cpp', agent_hub_src,
+  ['hub_main.cpp', 'agents.cpp', 'providers.cpp', 'calls.cpp', 'compositor_link.cpp', 'settings.cpp',
+   agent_hub_src,
    json_src, ini_doc_src],
   include_directories: [inc_dir],
   dependencies: [dependency('gio-unix-2.0')],

@@ -18,8 +18,9 @@ and exec at ask); small tunables keep it quick.
 9. the user away: denied at once, not asked;
 10. "stop asking": that tool denied unasked from then on;
 11. QuestionRate: past it, refused unasked;
-12. a user's own settings can't raise (Preset=full from their file):
-    destroy still asks; their lowering applies (read=off);
+12. a user's own raise waits for a confirmation (Preset=full from their
+    file, not confirmed): destroy still asks; their lowering applies at
+    once (read=off);
 13. the audit: questions, grants, asked-allowed and asked-denied.
 
 Usage: agent_questions_test.py <hub> <compositor interface XML>

@@ -324,6 +324,78 @@ WB_TEST(levels_user_layer_only_lowers) {
 	WB_CHECK(t.level_for(close) == Level::Off);
 }
 
+WB_TEST(levels_raises_wait_for_confirmation) {
+	std::vector<std::string> notes;
+	OfferedTool close = tool_of("org.waybox.Waybox", "close_window", "destroy");
+	OfferedTool focus = tool_of("org.waybox.Waybox", "focus_window", "act");
+	LevelSettings s;
+	s.apply("[Agent Tools]\nPreset=trusted\n[Levels]\ndestroy=ask\nexec=off\n", false, notes);
+	/* Preset=trusted raises; destroy=ask too (from off); exec=off is
+	 * already in force (no difference). */
+	WB_CHECK(s.unconfirmed().size() == 2);
+	WB_CHECK(s.level_for(close) == Level::Off && s.level_for(focus) == Level::Off);
+	WB_CHECK(s.unconfirmed()[0].key == "levels\ndestroy" && s.unconfirmed()[0].file_value == "ask" &&
+			s.unconfirmed()[0].confirmed_value.empty());
+	WB_CHECK(LevelSettings::shown_key(s.unconfirmed()[0].key) == "[Levels] destroy");
+	/* Confirmed: exactly what was shown. */
+	auto shown = s.unconfirmed();
+	WB_CHECK(s.confirm(shown));
+	WB_CHECK(s.unconfirmed().empty());
+	WB_CHECK(s.level_for(close) == Level::Ask && s.level_for(focus) == Level::Allow);
+	WB_CHECK(s.preset() == "trusted");
+	/* Kept across a restart: the confirmed text, read back. */
+	LevelSettings r;
+	r.set_confirmed(s.confirmed_text(), notes);
+	r.apply("[Agent Tools]\nPreset=trusted\n[Levels]\ndestroy=ask\nexec=off\n", false, notes);
+	WB_CHECK(r.unconfirmed().empty() && r.level_for(close) == Level::Ask);
+	/* exec=off dropped: under "trusted" that's exec at ask, a raise. */
+	r.apply("[Agent Tools]\nPreset=trusted\n[Levels]\ndestroy=ask\n", false, notes);
+	WB_CHECK(r.unconfirmed().size() == 1 && r.unconfirmed()[0].file_value.empty() &&
+			r.level_for(tool_of("a.b", "run", "exec")) == Level::Off);
+}
+
+WB_TEST(levels_lowering_is_confirmed_at_once) {
+	std::vector<std::string> notes;
+	OfferedTool close = tool_of("org.waybox.Waybox", "close_window", "destroy");
+	LevelSettings s;
+	s.set_confirmed("[Levels]\ndestroy=allow\n", notes);
+	WB_CHECK(s.level_for(close) == Level::Allow);
+	s.apply("[Levels]\ndestroy=ask\n", false, notes);
+	WB_CHECK(s.unconfirmed().empty() && s.level_for(close) == Level::Ask);
+	/* Back up: a raise again, from what's confirmed now. */
+	s.apply("[Levels]\ndestroy=allow\n", false, notes);
+	WB_CHECK(s.unconfirmed().size() == 1 && s.level_for(close) == Level::Ask);
+	WB_CHECK(s.unconfirmed()[0].confirmed_value == "ask");
+	/* A key removed: lowers (to the default, off) at once. */
+	s.apply("", false, notes);
+	WB_CHECK(s.unconfirmed().empty() && s.level_for(close) == Level::Off);
+	/* A tool entry for a tool not in any catalog yet: a raise all the same. */
+	s.apply("[Tool org.other.Thing zap]\nLevel=allow\n", false, notes);
+	WB_CHECK(s.unconfirmed().size() == 1);
+	/* A provider's off: lowers whatever its tools are. */
+	s.apply("[Provider org.other.Thing]\nread=off\n", false, notes);
+	WB_CHECK(s.unconfirmed().empty());
+	WB_CHECK(s.level_for(tool_of("org.other.Thing", "look", "read")) == Level::Off);
+}
+
+WB_TEST(levels_confirmation_applies_what_it_showed) {
+	std::vector<std::string> notes;
+	OfferedTool close = tool_of("org.waybox.Waybox", "close_window", "destroy");
+	LevelSettings s;
+	s.apply("[Levels]\ndestroy=ask\n", false, notes);
+	auto shown = s.unconfirmed();
+	/* The file changed while it was shown: allow, not ask. */
+	s.apply("[Levels]\ndestroy=allow\n", false, notes);
+	WB_CHECK(s.confirm(shown));
+	/* What was shown applies (ask); the rest waits for its own. */
+	WB_CHECK(s.level_for(close) == Level::Ask);
+	WB_CHECK(s.unconfirmed().size() == 1 && s.unconfirmed()[0].file_value == "allow" &&
+			s.unconfirmed()[0].confirmed_value == "ask");
+	/* A confirmation shown from a state no longer confirmed: refused. */
+	WB_CHECK(!s.confirm(shown));
+	WB_CHECK(s.level_for(close) == Level::Ask);
+}
+
 WB_TEST(levels_unknown_and_refused) {
 	LevelSettings s;
 	std::vector<std::string> notes;

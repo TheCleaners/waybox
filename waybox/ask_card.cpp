@@ -58,7 +58,8 @@ AskCard::AskCard(struct wb_server *server, const SwitcherStyle &style, AskModel 
 	double wait = model_.accept_from() - ask_now_ms();
 	wl_event_source_timer_update(pause_timer_, std::max(1, static_cast<int>(wait) + 1));
 	wlr_log(WLR_INFO, "wb-ask open %u %s", model_.question().id,
-			AskModel::escaped(model_.question().tool, 64).c_str());
+			model_.question().confirm ? ("confirm " + model_.question().kind).c_str()
+			: AskModel::escaped(model_.question().tool, 64).c_str());
 }
 
 AskCard::~AskCard() {
@@ -98,7 +99,7 @@ void AskCard::layout() {
 	std::vector<int> widths;
 	int answers_w = 0;
 	for (size_t i = 0; i < bs.size(); ++i) {
-		widths.push_back(measure_text(AskModel::label_for(bs[i], q.timed_for), i == 0 ? small : font).width +
+		widths.push_back(measure_text(AskModel::label_for(bs[i], q.timed_for, q.confirm), i == 0 ? small : font).width +
 				(i == 0 ? 8 : 28));
 		if (i > 0)
 			answers_w += widths[i] + (i > 1 ? kButtonGap : 0);
@@ -106,8 +107,10 @@ void AskCard::layout() {
 	int content_w = std::max(kWidth, answers_w);
 
 	int y = kPad + measure_text("Ag", title).height + kGap;
-	y += 2 * (line_h + 2);                   /* assistant, provider */
-	y += line_h + 2;                         /* the provider's id */
+	if (q.confirm)
+		y += 2 * (line_h + 2);               /* what it is; what the answers do */
+	else
+		y += 3 * (line_h + 2);               /* assistant, provider, its id */
 	if (!q.agent_claim.empty())
 		y += line_h + 2;
 	if (!q.agent_purpose.empty())
@@ -173,40 +176,52 @@ void AskCard::render() {
 	int w = rect_.width - 2 * kPad;
 	int y = kPad;
 
-	/* The compositor's own words; the tool, an identifier, in monospace. */
-	const std::string lead = "An assistant asks to use ";
-	paint_text(cr, kPad, y, lead, normal.fg, title);
-	int lw = measure_text(lead, title).width;
-	paint_text(cr, kPad + lw, y, AskModel::escaped(q.tool, 48), normal.fg, title_mono, w - lw);
-	y += measure_text("Ag", title).height + kGap;
-	/* The facts (the user's settings, the approved manifest). */
-	std::string who = q.label.empty() ? "An assistant" : "Assistant: " + AskModel::escaped(q.label, 40);
-	who += " \xc2\xb7 profile: " + AskModel::escaped(q.profile, 24);
-	paint_text(cr, kPad, y, who, normal.fg, font, w);
-	y += line_h + 2;
-	paint_text(cr, kPad, y, "Provider: " + AskModel::escaped(q.provider, 48) + " \xc2\xb7 sensitivity: " +
-			AskModel::escaped(q.sensitivity, 16), normal.fg, font, w);
-	y += line_h + 2;
-	paint_text(cr, kPad, y, AskModel::escaped(q.provider_id, 80), dimmed(normal.fg, 0.6), small, w);
-	y += line_h + 2;
-	/* What the agent says of itself: a claim, set apart. */
-	if (!q.agent_claim.empty()) {
-		paint_text(cr, kPad, y, "It calls itself \xe2\x80\x9c" + AskModel::escaped(q.agent_claim, 40) +
-				"\xe2\x80\x9d (its own word, not checked)", dimmed(normal.fg, 0.65), small, w);
+	if (q.confirm) {
+		/* A confirmation: all of it the compositor's words, but the lines
+		 * (the settings' keys and values, in the well). */
+		paint_text(cr, kPad, y, "Allow assistants more?", normal.fg, title);
+		y += measure_text("Ag", title).height + kGap;
+		paint_text(cr, kPad, y, "The agent tools settings now allow more:", normal.fg, font, w);
 		y += line_h + 2;
-	}
-	/* What it says the call is for: its words too, set apart the same way. */
-	if (!q.agent_purpose.empty()) {
-		paint_text(cr, kPad, y, "It says this is for: \xe2\x80\x9c" +
-				AskModel::escaped(q.agent_purpose, 120) + "\xe2\x80\x9d", dimmed(normal.fg, 0.65),
-				small, w);
+		paint_text(cr, kPad, y, "Until you allow it, the current values stay in force.",
+				dimmed(normal.fg, 0.65), small, w);
 		y += line_h + 2;
-	}
-	if (!q.reason.empty() || q.remote) {
-		std::string extra = q.remote ? "Connected from another device. " : "";
-		extra += AskModel::escaped(q.reason, 120);
-		paint_text(cr, kPad, y, extra, normal.fg, font, w);
+	} else {
+		/* The compositor's own words; the tool, an identifier, in monospace. */
+		const std::string lead = "An assistant asks to use ";
+		paint_text(cr, kPad, y, lead, normal.fg, title);
+		int lw = measure_text(lead, title).width;
+		paint_text(cr, kPad + lw, y, AskModel::escaped(q.tool, 48), normal.fg, title_mono, w - lw);
+		y += measure_text("Ag", title).height + kGap;
+		/* The facts (the user's settings, the approved manifest). */
+		std::string who = q.label.empty() ? "An assistant" : "Assistant: " + AskModel::escaped(q.label, 40);
+		who += " \xc2\xb7 profile: " + AskModel::escaped(q.profile, 24);
+		paint_text(cr, kPad, y, who, normal.fg, font, w);
 		y += line_h + 2;
+		paint_text(cr, kPad, y, "Provider: " + AskModel::escaped(q.provider, 48) + " \xc2\xb7 sensitivity: " +
+				AskModel::escaped(q.sensitivity, 16), normal.fg, font, w);
+		y += line_h + 2;
+		paint_text(cr, kPad, y, AskModel::escaped(q.provider_id, 80), dimmed(normal.fg, 0.6), small, w);
+		y += line_h + 2;
+		/* What the agent says of itself: a claim, set apart. */
+		if (!q.agent_claim.empty()) {
+			paint_text(cr, kPad, y, "It calls itself \xe2\x80\x9c" + AskModel::escaped(q.agent_claim, 40) +
+					"\xe2\x80\x9d (its own word, not checked)", dimmed(normal.fg, 0.65), small, w);
+			y += line_h + 2;
+		}
+		/* What it says the call is for: its words too, set apart the same way. */
+		if (!q.agent_purpose.empty()) {
+			paint_text(cr, kPad, y, "It says this is for: \xe2\x80\x9c" +
+					AskModel::escaped(q.agent_purpose, 120) + "\xe2\x80\x9d", dimmed(normal.fg, 0.65),
+					small, w);
+			y += line_h + 2;
+		}
+		if (!q.reason.empty() || q.remote) {
+			std::string extra = q.remote ? "Connected from another device. " : "";
+			extra += AskModel::escaped(q.reason, 120);
+			paint_text(cr, kPad, y, extra, normal.fg, font, w);
+			y += line_h + 2;
+		}
 	}
 
 	/* The arguments: monospace, in a well of their own, never silently cut. */
@@ -271,7 +286,7 @@ void AskCard::render() {
 			cairo_set_line_width(cr, 1.0);
 			cairo_stroke(cr);
 		}
-		std::string label = AskModel::label_for(bs[i], q.timed_for);
+		std::string label = AskModel::label_for(bs[i], q.timed_for, q.confirm);
 		TextExtents t = measure_text(label, font);
 		paint_text(cr, r.x + (r.width - t.width) / 2.0, r.y + (r.height - t.height) / 2.0, label, fg, font);
 	}

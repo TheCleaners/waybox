@@ -587,15 +587,7 @@ bool agents_listen(const std::string &path, const std::string &hub_version,
 	}
 	g_signal_connect(a->service, "incoming", G_CALLBACK(on_incoming), nullptr);
 	/* What's offered changed: each agent is told. */
-	providers_on_change([] {
-		if (g_agents == nullptr)
-			return;
-		for (auto &[id, c] : g_agents->conns)
-			if (c->endpoint) {
-				c->endpoint->tools_changed();
-				flush_endpoint(c.get());
-			}
-	});
+	providers_on_change([] { agents_tools_changed(); });
 	g_socket_service_start(a->service);
 	g_agents = a;
 	say("listening for agents at %s", path.c_str());
@@ -612,6 +604,16 @@ void agents_set_audit(Audit *audit) {
 
 void agents_set_levels(const LevelSettings &levels) {
 	g_levels = levels;
+}
+
+void agents_tools_changed() {
+	if (g_agents == nullptr)
+		return;
+	for (auto &[id, c] : g_agents->conns)
+		if (c->endpoint) {
+			c->endpoint->tools_changed();
+			flush_endpoint(c.get());
+		}
 }
 
 void agents_stop() {

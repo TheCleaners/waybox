@@ -12,7 +12,11 @@ reach it as a real keyboard's; a stand-in hub (agent_ask_standin.py) asks.
 5. questions queue, one shown at a time;
 6. busy (a fullscreen window focused): questions wait (Busy true), and
    show when it ends (Busy false);
-7. the screen locked: the question closed, denied, "closed": "locked".
+7. confirmations (Confirm, kind "level"): Keep As Is is the default
+   (Enter: no); Right then Enter: yes; a kind this version doesn't draw:
+   refused;
+8. the screen locked: the question and a waiting confirmation closed,
+   denied, "closed": "locked".
 
 Skips (exit 77) without Xvfb, python3-xlib or the Python GObject bindings.
 
@@ -35,6 +39,8 @@ QUESTION = {"profile": "trusted", "label": "laptop", "agent_claim": "Claude Code
             "sensitivity": "destroy", "summary": ["window: \"wb-1\""], "arguments": "window: \"wb-1\"",
             "digest": "sha256:x", "scopes": ["once", "session", "timed"], "timed_for": 900,
             "input_pause_ms": 300}
+CHANGE = {"kind": "level", "title": "Allow assistants more?",
+          "lines": ["[Levels] destroy=ask   (now: unset)"], "digest": "sha256:y", "input_pause_ms": 300}
 
 
 def main():
@@ -133,6 +139,26 @@ def main():
         qid = int([e for e in events() if e.startswith("asked ")][-1].split()[1])
         asked[0] = qid
         return qid
+
+    def confirm(**over):
+        n = len([e for e in events() if e.startswith("asked ") or e == "refused"])
+        with open(cmd, "a") as f:
+            f.write(json.dumps({"confirm": dict(CHANGE, **over)}) + "\n")
+        wait_for(lambda: len([e for e in events() if e.startswith("asked ") or e == "refused"]) > n)
+        last = [e for e in events() if e.startswith("asked ") or e == "refused"][-1]
+        return None if last == "refused" else int(last.split()[1])
+
+    def confirmed_of(qid, timeout=5.0):
+        found = []
+
+        def has():
+            found[:] = [e for e in events() if e.startswith(f"confirmed {qid} ")]
+            return bool(found)
+        wait_for(has, timeout)
+        if not found:
+            return None, None
+        parts = found[0].split(" ", 3)
+        return parts[2], json.loads(parts[3])
 
     def answer_of(qid, timeout=5.0):
         found = []
@@ -249,14 +275,35 @@ def main():
             key("Escape")
             answer_of(q)
         # 7
+        c = confirm()
+        if c is None or not shown(c):
+            failures.append(f"a confirmation wasn't shown: {c}")
+        time.sleep(0.45)
+        key("Return")
+        if confirmed_of(c)[0] != "no":
+            failures.append(f"a confirmation's default: {confirmed_of(c)}")
+        c = confirm()
+        shown(c)
+        time.sleep(0.45)
+        key("Right")
+        key("Return")
+        if confirmed_of(c)[0] != "yes":
+            failures.append(f"a confirmation allowed: {confirmed_of(c)}")
+        if confirm(kind="provider") is not None:
+            failures.append("a kind this version doesn't draw wasn't refused")
+        # 8
         q = ask()
         shown(q)
+        c = confirm()
         locker = subprocess.Popen([lock_client], env=wenv, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         procs.append(locker)
         a, det = answer_of(q)
         if a != "deny" or (det or {}).get("closed") != "locked":
             failures.append(f"the screen locked: {a} {det}")
+        a, det = confirmed_of(c)
+        if a != "no" or (det or {}).get("closed") != "locked":
+            failures.append(f"the screen locked, a confirmation: {a} {det}")
         locker.stdin.write("unlock\n")
         locker.stdin.flush()
         proc.send_signal(signal.SIGTERM)
