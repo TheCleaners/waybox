@@ -35,9 +35,13 @@ bool is_virtual(struct wlr_input_device *device) {
 void answered(struct wb_server *server, const wb::AskModel::Answer &a) {
 	Asks &s = asks();
 	uint32_t id = s.card->id();
+	bool confirm = s.card->confirm();
 	wlr_log(WLR_INFO, "wb-ask answer %u %s", id, a.answer.c_str());
 	s.card.reset();
-	agent_compositor_answered(server, id, a.answer, a.timed_for, nullptr);
+	if (confirm)
+		agent_compositor_confirmed(server, id, a.answer == "yes", nullptr);
+	else
+		agent_compositor_answered(server, id, a.answer, a.timed_for, nullptr);
 	ask_update(server);
 }
 
@@ -102,16 +106,19 @@ void ask_close(struct wb_server *server, uint32_t id) {
 
 void ask_close_all(struct wb_server *server, const char *why) {
 	Asks &s = asks();
-	std::deque<uint32_t> ids;
+	std::deque<std::pair<uint32_t, bool>> ids;  /* (and whether a confirmation) */
 	if (s.card)
-		ids.push_back(s.card->id());
+		ids.emplace_back(s.card->id(), s.card->confirm());
 	for (const wb::AskModel &m : s.waiting)
-		ids.push_back(m.question().id);
+		ids.emplace_back(m.question().id, m.question().confirm);
 	s.card.reset();
 	s.waiting.clear();
-	for (uint32_t id : ids) {
+	for (auto [id, confirm] : ids) {
 		wlr_log(WLR_INFO, "wb-ask closed %u (%s)", id, why);
-		agent_compositor_answered(server, id, "deny", 0, why);
+		if (confirm)
+			agent_compositor_confirmed(server, id, false, why);
+		else
+			agent_compositor_answered(server, id, "deny", 0, why);
 	}
 }
 

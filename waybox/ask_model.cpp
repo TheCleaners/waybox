@@ -38,7 +38,9 @@ AskModel::AskModel(AskQuestion q, double now_ms, double input_pause_ms)
 	  accept_from_(now_ms + input_pause_ms) {
 	buttons_.push_back(Button::ShowAll);
 	buttons_.push_back(Button::Deny);
-	for (const std::string &s : q_.scopes) {
+	if (q_.confirm)
+		buttons_.push_back(Button::Confirm);  /* (a confirmation: yes or no, nothing else) */
+	else for (const std::string &s : q_.scopes) {
 		if (s == "once")
 			buttons_.push_back(Button::Once);
 		else if (s == "session")
@@ -65,6 +67,7 @@ AskModel::Answer AskModel::choose(Button b) {
 	case Button::Once: a.answer = "once"; break;
 	case Button::Session: a.answer = "session"; break;
 	case Button::Timed: a.answer = "timed"; a.timed_for = q_.timed_for; break;
+	case Button::Confirm: a.answer = "yes"; break;
 	}
 	a.given = true;
 	return a;
@@ -97,10 +100,11 @@ AskModel::Answer AskModel::press(size_t button, double now_ms) {
 	return choose(buttons_[button]);
 }
 
-std::string AskModel::label_for(Button b, uint32_t timed_for) {
+std::string AskModel::label_for(Button b, uint32_t timed_for, bool confirm) {
 	switch (b) {
 	case Button::ShowAll: return "Show all";
-	case Button::Deny: return "Deny";
+	case Button::Deny: return confirm ? "Keep As Is" : "Deny";
+	case Button::Confirm: return "Allow";
 	case Button::Once: return "Allow Once";
 	case Button::Session: return "Allow This Session";
 	case Button::Timed: {

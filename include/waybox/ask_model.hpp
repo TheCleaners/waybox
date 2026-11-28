@@ -14,6 +14,9 @@
  * - Agent-supplied text (the claim, the summary, the arguments) is kept
  *   apart from the compositor's own words, escaped (no control or
  *   bidirectional characters) and bounded.
+ * A confirmation (the compositor interface's Confirm: a change that
+ * raises power) is drawn and answered the same way: its kind, its lines
+ * (what changes), Keep As Is (the default) or Allow.
  * Pure; unit-tested.
  */
 #include <cstdint>
@@ -34,14 +37,17 @@ struct AskQuestion {
 	uint32_t timed_for = 0;            /* seconds, for "timed" */
 	std::string window, reason;
 	bool remote = false;
+	/* A confirmation: its kind ("level"); summary holds its lines. */
+	bool confirm = false;
+	std::string kind;
 };
 
 class AskModel {
 public:
-	enum class Button { ShowAll, Deny, Once, Session, Timed };
+	enum class Button { ShowAll, Deny, Once, Session, Timed, Confirm };
 	struct Answer {
 		bool given = false;
-		std::string answer;   /* "deny", "once", "session", "timed" */
+		std::string answer;   /* "deny", "once", "session", "timed"; "yes" (a confirmation) */
 		uint32_t timed_for = 0;
 	};
 
@@ -68,7 +74,7 @@ public:
 	size_t scroll() const { return scroll_; }
 
 	/* Display text: escaped and bounded agent text; the labels. */
-	static std::string label_for(Button b, uint32_t timed_for);
+	static std::string label_for(Button b, uint32_t timed_for, bool confirm = false);
 	static std::string escaped(const std::string &agent_text, size_t max_chars);
 	/* The full arguments as lines, escaped, each at most `width` chars
 	 * (longer ones wrapped, never cut silently). */

@@ -12,7 +12,9 @@ Its tools (manifest org.test.Harness, short name "harness"):
 As the compositor it also asks the user: each Ask is recorded
 (`questions`) and answered from `answers` (a list, taken in order: an
 answer, or (answer, details); None or an empty list: never answered),
-CloseQuestion recorded (`closed`); `set_away()` sets Away.
+CloseQuestion recorded (`closed`); `set_away()` sets Away. Confirm's
+changes are recorded (`confirms`) and answered from `confirm_answers`
+(True, False, or None: left up, answered later with `confirm_answer()`).
 The hub's cancellations are recorded (`cancelled`), and `drop_tools()`
 closes the tools socket mid-call (a provider going away).
 """
@@ -63,6 +65,8 @@ class Harness:
         self.questions = []      # Ask's questions, as dicts, in order
         self.closed = []         # CloseQuestion's ids
         self.answers = []        # what the "user" answers, in order
+        self.confirms = []       # Confirm's changes, as dicts, in order
+        self.confirm_answers = []
         self._next_q = 1
         self.calls = []          # (name, arguments) as received
         self.cancelled = []      # request ids the hub cancelled
@@ -165,6 +169,17 @@ class Harness:
                     src.set_callback(lambda *_: emit())
                     src.attach(self.ctx)
             return
+        if method == "Confirm":
+            c = params.unpack()[0]
+            qid = self._next_q
+            self._next_q += 1
+            self.confirms.append(dict(c, id=qid))
+            inv.return_value(GLib.Variant("(u)", (qid,)))
+            if self.confirm_answers:
+                yes = self.confirm_answers.pop(0)
+                if yes is not None:
+                    self.confirm_answer(qid, yes)
+            return
         if method == "CloseQuestion":
             self.closed.append(params.unpack()[0])
             inv.return_value(None)
@@ -185,6 +200,17 @@ class Harness:
         if prop == "Away":
             return GLib.Variant("b", self.away)
         return GLib.Variant("b", False)
+
+    def confirm_answer(self, qid, yes, closed=None):
+        det = {"closed": GLib.Variant("s", closed)} if closed else {}
+
+        def emit():
+            self.conn.emit_signal(None, PATH, IFACE, "Confirmed",
+                                  GLib.Variant("(uba{sv})", (qid, yes, det)))
+            return False
+        src = GLib.timeout_source_new(50)
+        src.set_callback(lambda *_: emit())
+        src.attach(self.ctx)
 
     def set_away(self, away):
         self.away = away

@@ -640,6 +640,15 @@ counts as the confirmed one until the compositor's confirmation says yes;
 values that are less permissive apply at once and become the confirmed
 ones. A file edited by hand, by a program or by a sync tool behaves the
 same.
+- **What counts as a raise:** a value is judged by every tool it could
+  cover, in the catalog now or not (any provider, any tool, any
+  sensitivity). A value that would raise any one of them is a raise.
+  Removing a value counts the same way, as a change to the default.
+- **One confirmation at a time,** listing every value waiting. A "no"
+  leaves them waiting, and they aren't asked about again until the file
+  changes. A confirmation the compositor closes (the screen locked) is
+  asked again once it's unlocked; one the hub didn't get answered (it
+  restarted) is asked again when the hub starts.
 - **A confirmation applies exactly what it showed.** It carries a digest
   of the values displayed; "yes" applies those values, not whatever the
   file says by then. If the file changed while the question was up, the
@@ -1021,7 +1030,7 @@ The hub appends one JSON line per event to
 - **`event`:** `call`, and the others the hub does: `connect`,
   `disconnect`, `question`, `confirm`, `grant`, `revoke`, `stop`,
   `provider` (pending, approved, refused, changed), `settings` (raised,
-  lowered), `refused-request` (sampling or elicitation), `hub` (started,
+  lowered, kept), `refused-request` (sampling or elicitation), `hub` (started,
   restarted).
 - **`decision`** (calls): `allowed`, `asked-allowed`, `asked-denied`,
   `refused`; **`outcome`**: the state the call ended in (see "Calls"):
@@ -1089,7 +1098,9 @@ returns `a{sv}` for what may grow; unknown keys are ignored. The sketch:
 - **`Confirm(a{sv} change) → u id`**, answered by **`Confirmed(u id, b yes,
   a{sv} details)`**: a change that raises power (a level, a guard, the
   audit, approving a provider, binding a profile), with what it is, shown
-  in full.
+  in full. One the compositor closes itself (the screen locked) is
+  answered no, with `closed` in the details. A compositor refuses a kind
+  it doesn't draw (an error), and the hub leaves that change waiting.
 - **`Capture(a{sv} target, a{sv} options) → h image`:** an image of a
   window or an output, drawn by the compositor (private windows and the
   lock screen left out), as a file descriptor (a sealed memfd, PNG).

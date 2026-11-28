@@ -37,6 +37,7 @@ public:
 	AskCard &operator=(const AskCard &) = delete;
 
 	uint32_t id() const { return model_.question().id; }
+	bool confirm() const { return model_.question().confirm; }
 	/* A key, by its xkb name ("Return", "Left"…). */
 	AskModel::Answer on_key(const std::string &name);
 	void on_motion(double x, double y);

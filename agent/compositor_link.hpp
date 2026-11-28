@@ -3,7 +3,8 @@
 
 /*
  * The hub's calls to the compositor interface for consent (Ask,
- * CloseQuestion) and its answers (Answered), on the hub's GLib main loop.
+ * CloseQuestion, Confirm) and their answers (Answered, Confirmed), on the
+ * hub's GLib main loop.
  * Questions go as JSON objects here, as a{sv} there (strings, booleans,
  * whole numbers as u, lists of strings as as).
  */
@@ -32,6 +33,12 @@ void compositor_close_question(uint32_t id);
 /* Where answers go. */
 void compositor_on_answered(
 		std::function<void(uint32_t id, const std::string &answer, const AnswerDetails &d)> f);
+
+/* A change that raises power, to confirm; `asked` with its id (0: it
+ * couldn't be shown). Answered by `on_confirmed`. */
+void compositor_confirm(const json::Object &change, std::function<void(uint32_t id)> asked);
+void compositor_on_confirmed(
+		std::function<void(uint32_t id, bool yes, const std::string &closed)> f);
 
 }  // namespace wb::agent
 

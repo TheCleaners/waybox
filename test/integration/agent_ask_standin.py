@@ -6,10 +6,12 @@ it through files:
 - STANDIN_CMD: JSON lines it acts on, read as they're appended:
     {"ask": {QUESTION}}   Ask; its id written as "asked N"
     {"close": N}          CloseQuestion
+    {"confirm": {CHANGE}} Confirm; "asked N", or "refused" (an error)
 - STANDIN_OUT: what happened, one line each:
     ready
     asked N
     answered N ANSWER {DETAILS}
+    confirmed N yes|no {DETAILS}
     changed NAME=VALUE
 """
 import json
@@ -56,7 +58,12 @@ def main():
 
     conn.signal_subscribe(None, "org.freedesktop.DBus.Properties", "PropertiesChanged",
                           PATH, None, Gio.DBusSignalFlags.NONE, changed)
+    def confirmed(_c, _s, _p, _i, _sig, params):
+        qid, yes, details = params.unpack()
+        say(f"confirmed {qid} {'yes' if yes else 'no'} {json.dumps(details, sort_keys=True)}")
+
     conn.signal_subscribe(None, IFACE, "Answered", PATH, None, Gio.DBusSignalFlags.NONE, answered)
+    conn.signal_subscribe(None, IFACE, "Confirmed", PATH, None, Gio.DBusSignalFlags.NONE, confirmed)
     conn.call_sync(None, PATH, IFACE, "Hello",
                    GLib.Variant("(ua{sv})", (1, {"version": GLib.Variant("s", "stand-in")})),
                    GLib.VariantType("(ua{sv})"), Gio.DBusCallFlags.NONE, 5000, None)
@@ -78,6 +85,14 @@ def main():
                 r = conn.call_sync(None, PATH, IFACE, "Ask", GLib.Variant("(a{sv})", (q,)),
                                    GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None)
                 say(f"asked {r.unpack()[0]}")
+            elif "confirm" in c:
+                ch = {k: variant(v) for k, v in c["confirm"].items()}
+                try:
+                    r = conn.call_sync(None, PATH, IFACE, "Confirm", GLib.Variant("(a{sv})", (ch,)),
+                                       GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None)
+                    say(f"asked {r.unpack()[0]}")
+                except GLib.Error:
+                    say("refused")
             elif "close" in c:
                 conn.call_sync(None, PATH, IFACE, "CloseQuestion", GLib.Variant("(u)", (c["close"],)),
                                None, Gio.DBusCallFlags.NONE, 5000, None)

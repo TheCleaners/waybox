@@ -31,6 +31,8 @@ void agents_set_locked(bool locked);
 void agents_set_audit(class Audit *audit);
 /* The levels the settings give tools. */
 void agents_set_levels(const class LevelSettings &levels);
+/* What's offered changed (a provider, the levels): each agent is told. */
+void agents_tools_changed();
 
 }  // namespace wb::agent
 

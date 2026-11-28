@@ -166,6 +166,48 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		g_dbus_method_invocation_return_value(invocation, g_variant_new("(u)", id));
 		return;
 	}
+	if (g_strcmp0(method, "Confirm") == 0) {
+		/* A change that raises power: drawn and answered as a question.
+		 * Kinds this version draws: "level" (the settings' values). */
+		GVariant *c = nullptr;
+		g_variant_get(params, "(@a{sv})", &c);
+		const char *kind = nullptr;
+		if (!g_variant_lookup(c, "kind", "&s", &kind) || g_strcmp0(kind, "level") != 0) {
+			g_variant_unref(c);
+			g_dbus_method_invocation_return_dbus_error(invocation,
+					"org.freedesktop.DBus.Error.NotSupported",
+					"this version of the compositor confirms only kind \"level\"");
+			return;
+		}
+		wb::AskQuestion question;
+		question.confirm = true;
+		question.kind = kind;
+		question.id = snap->next_question++;
+		const char *digest = nullptr;
+		if (g_variant_lookup(c, "digest", "&s", &digest) && digest != nullptr)
+			question.digest = digest;
+		GVariantIter *it = nullptr;
+		const char *line = nullptr;
+		if (g_variant_lookup(c, "lines", "as", &it)) {
+			while (g_variant_iter_next(it, "&s", &line)) {
+				question.summary.emplace_back(line);
+				question.arguments += (question.arguments.empty() ? "" : "\n") + std::string(line);
+			}
+			g_variant_iter_free(it);
+		}
+		guint32 pause = 500;
+		g_variant_lookup(c, "input_pause_ms", "u", &pause);
+		double pause_ms = std::clamp<double>(pause, 100, 5000);
+		g_variant_unref(c);
+		uint32_t id = question.id;
+		if (auto qu = snap->queue.lock())
+			qu->post([question = std::move(question), pause_ms] {
+				if (g_ac != nullptr)
+					ask_enqueue(g_ac->server, question, pause_ms);
+			});
+		g_dbus_method_invocation_return_value(invocation, g_variant_new("(u)", id));
+		return;
+	}
 	if (g_strcmp0(method, "CloseQuestion") == 0) {
 		guint32 id = 0;
 		g_variant_get(params, "(u)", &id);
@@ -596,6 +638,14 @@ void agent_compositor_answered(struct wb_server *, uint32_t id, const std::strin
 	if (closed != nullptr)
 		g_variant_builder_add(&d, "{sv}", "closed", g_variant_new_string(closed));
 	emit_signal("Answered", g_variant_new("(usa{sv})", id, answer.c_str(), &d));
+}
+
+void agent_compositor_confirmed(struct wb_server *, uint32_t id, bool yes, const char *closed) {
+	GVariantBuilder d;
+	g_variant_builder_init(&d, G_VARIANT_TYPE("a{sv}"));
+	if (closed != nullptr)
+		g_variant_builder_add(&d, "{sv}", "closed", g_variant_new_string(closed));
+	emit_signal("Confirmed", g_variant_new("(uba{sv})", id, yes, &d));
 }
 
 void agent_compositor_busy_changed(struct wb_server *, bool busy) {

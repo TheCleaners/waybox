@@ -102,17 +102,23 @@
 
     <!--
       Confirm: a change that raises power, shown in full, drawn and answered
-      as Ask's questions are. change: "kind" (s: "level", "guard", "audit",
-      "provider", "binding", "resume" (after the stop key), "portal" (a
-      sandboxed app through the Agent portal: "app_id", "app_name",
-      "role", "remember" (b))), "title" (s), "lines" (as, what changes, one
-      per line), and per kind: for "provider", "id", "name", "exec" (s) and
-      "tools" (aa{sv}: name, description, sensitivity, reach, untrusted (b),
-      arguments (s, the input schema shown readably)); "digest" (s, of what
-      is shown: the values, the manifest, the profile; a yes applies exactly
-      that); for "binding",
-      "profile" (s), "exec" and "script" (s, shown, not trusted), "remote"
-      (b, a bridge for an assistant on another device).
+      as Ask's questions are. change:
+      - "kind" (s): "level", "guard", "audit", "provider", "binding",
+        "resume" (after the stop key), "portal" (a sandboxed app through the
+        Agent portal: "app_id", "app_name", "role", "remember" (b));
+      - "title" (s, a hint: the compositor titles it in its own words);
+      - "lines" (as): what changes, one per line;
+      - "digest" (s): of what is shown (the values, the manifest, the
+        profile); a yes applies exactly that;
+      - "input_pause_ms" (u): as Ask's;
+      - for "provider": "id", "name", "exec" (s) and "tools" (aa{sv}: name,
+        description, sensitivity, reach, untrusted (b), arguments (s, the
+        input schema shown readably));
+      - for "binding": "profile" (s), "exec" and "script" (s, shown, not
+        trusted), "remote" (b, a bridge for an assistant on another device).
+      A kind the compositor doesn't draw is refused (an error). Confirmed's
+      details: "closed" (s) when the compositor closed it itself (the
+      screen locked), as no.
     -->
     <method name="Confirm">
       <arg name="change" type="a{sv}" direction="in"/>

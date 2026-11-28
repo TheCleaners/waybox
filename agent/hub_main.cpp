@@ -26,6 +26,7 @@
 #include "calls.hpp"
 #include "compositor_link.hpp"
 #include "levels.hpp"
+#include "settings.hpp"
 #include "providers.hpp"
 #include "tunables.hpp"
 
@@ -139,6 +140,8 @@ void on_changed(GDBusConnection *, const char *, const char *, const char *, con
 			if (g_strcmp0(name, "Locked") == 0) {
 				hub->locked = b;
 				wb::agent::agents_set_locked(b);
+				if (!b)
+					wb::agent::settings_reload();  /* (a confirmation the lock closed: asked again) */
 			}
 			else if (g_strcmp0(name, "Away") == 0) {
 				hub->away = b;
@@ -216,31 +219,6 @@ bool start(Hub &hub, int fd) {
 	return true;
 }
 
-/* The levels: the distribution's settings (each system folder, the least
- * preferred first) as they are, then the user's, which only lower. */
-wb::agent::LevelSettings read_levels() {
-	wb::agent::LevelSettings levels;
-	auto apply = [&](const std::string &dir, bool system) {
-		std::string path = dir + "/agents/tools/settings.ini";
-		gchar *text = nullptr;
-		gsize len = 0;
-		if (!g_file_get_contents(path.c_str(), &text, &len, nullptr))
-			return;
-		std::vector<std::string> notes;
-		levels.apply(std::string_view(text, len), system, notes);
-		g_free(text);
-		for (const std::string &n : notes)
-			say("%s: %s", path.c_str(), n.c_str());
-	};
-	std::vector<std::string> system;
-	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
-		system.emplace_back(*d);
-	for (auto it = system.rbegin(); it != system.rend(); ++it)
-		apply(*it, true);
-	apply(g_get_user_config_dir(), false);
-	return levels;
-}
-
 /* The tunables: suggested values, then the distribution's settings
  * (each system folder, the least preferred first), then the user's. */
 wb::agent::Tunables read_tunables() {
@@ -293,7 +271,9 @@ int main() {
 			{"version", WB_HUB_VERSION}, {"recovered", static_cast<double>(recovered)}}, true);
 	wb::agent::calls_init(tunables, &audit);
 	wb::agent::agents_set_audit(&audit);
-	wb::agent::agents_set_levels(read_levels());
+	/* The levels: read now; watched, and raises confirmed, once the
+	 * compositor link is up. */
+	wb::agent::settings_start(tunables, &audit, false);
 	if (start(hub, fd) && wb::agent::agents_listen(dir + "/agent", WB_HUB_VERSION, tunables)) {
 		wb::agent::agents_set_locked(hub.locked);
 		wb::agent::calls_set_away(hub.away);
@@ -301,6 +281,10 @@ int main() {
 		wb::agent::compositor_link_init(hub.compositor);
 		wb::agent::compositor_on_answered([](uint32_t id, const std::string &answer,
 				const wb::agent::AnswerDetails &d) { wb::agent::calls_answered(id, answer, d); });
+		wb::agent::compositor_on_confirmed([](uint32_t id, bool yes, const std::string &closed) {
+			wb::agent::settings_confirmed(id, yes, closed);
+		});
+		wb::agent::settings_start(tunables, &audit, true);
 		/* The compositor's own tools, if it offers any. */
 		if (tools_fd >= 0 && !hub.provider.empty())
 			wb::agent::providers_start_compositor(tools_fd, hub.provider, WB_HUB_VERSION, tunables);
@@ -310,6 +294,7 @@ int main() {
 	} else {
 		status = 1;
 	}
+	wb::agent::settings_stop();
 	wb::agent::agents_stop();
 	wb::agent::providers_stop();
 	wb::agent::calls_stop();

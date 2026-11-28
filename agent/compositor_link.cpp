@@ -16,8 +16,9 @@ constexpr const char *kIface = "org.freedesktop.AgentCompositor1";
 constexpr int kCallTimeoutMs = 5000;
 
 GDBusConnection *g_conn = nullptr;
-guint g_sub = 0;
+guint g_sub = 0, g_sub_confirmed = 0;
 std::function<void(uint32_t, const std::string &, const AnswerDetails &)> g_answered;
+std::function<void(uint32_t, bool, const std::string &)> g_confirmed;
 
 GVariant *to_vardict(const json::Object &o) {
 	GVariantBuilder b;
@@ -65,31 +66,30 @@ void on_answered(GDBusConnection *, const char *, const char *, const char *, co
 		g_answered(id, a, d);
 }
 
-}  // namespace
-
-void compositor_link_init(GDBusConnection *conn) {
-	compositor_link_stop();
-	g_conn = G_DBUS_CONNECTION(g_object_ref(conn));
-	g_sub = g_dbus_connection_signal_subscribe(g_conn, nullptr, kIface, "Answered", kPath, nullptr,
-			G_DBUS_SIGNAL_FLAGS_NONE, on_answered, nullptr, nullptr);
+void on_confirmed(GDBusConnection *, const char *, const char *, const char *, const char *,
+		GVariant *params, gpointer) {
+	guint32 id = 0;
+	gboolean yes = FALSE;
+	GVariant *details = nullptr;
+	g_variant_get(params, "(ub@a{sv})", &id, &yes, &details);
+	const char *closed = nullptr;
+	std::string why;
+	if (g_variant_lookup(details, "closed", "&s", &closed) && closed != nullptr)
+		why = closed;
+	g_variant_unref(details);
+	if (g_confirmed)
+		g_confirmed(id, yes && why.empty(), why);
 }
 
-void compositor_link_stop() {
-	if (g_conn == nullptr)
-		return;
-	g_dbus_connection_signal_unsubscribe(g_conn, g_sub);
-	g_clear_object(&g_conn);
-	g_sub = 0;
-}
-
-void compositor_ask(const json::Object &question, std::function<void(uint32_t id)> asked) {
+/* A method returning (u), its id to `asked` (0 when it failed). */
+void call_for_id(const char *method, const json::Object &arg, std::function<void(uint32_t)> asked) {
 	if (g_conn == nullptr) {
 		asked(0);
 		return;
 	}
 	auto *cb = new std::function<void(uint32_t)>(std::move(asked));
-	g_dbus_connection_call(g_conn, nullptr, kPath, kIface, "Ask",
-			g_variant_new("(@a{sv})", to_vardict(question)), G_VARIANT_TYPE("(u)"),
+	g_dbus_connection_call(g_conn, nullptr, kPath, kIface, method,
+			g_variant_new("(@a{sv})", to_vardict(arg)), G_VARIANT_TYPE("(u)"),
 			G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr,
 			[](GObject *src, GAsyncResult *res, gpointer data) {
 				std::unique_ptr<std::function<void(uint32_t)>> cb(
@@ -104,6 +104,34 @@ void compositor_ask(const json::Object &question, std::function<void(uint32_t id
 			}, cb);
 }
 
+}  // namespace
+
+void compositor_link_init(GDBusConnection *conn) {
+	compositor_link_stop();
+	g_conn = G_DBUS_CONNECTION(g_object_ref(conn));
+	g_sub = g_dbus_connection_signal_subscribe(g_conn, nullptr, kIface, "Answered", kPath, nullptr,
+			G_DBUS_SIGNAL_FLAGS_NONE, on_answered, nullptr, nullptr);
+	g_sub_confirmed = g_dbus_connection_signal_subscribe(g_conn, nullptr, kIface, "Confirmed", kPath,
+			nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_confirmed, nullptr, nullptr);
+}
+
+void compositor_link_stop() {
+	if (g_conn == nullptr)
+		return;
+	g_dbus_connection_signal_unsubscribe(g_conn, g_sub);
+	g_dbus_connection_signal_unsubscribe(g_conn, g_sub_confirmed);
+	g_clear_object(&g_conn);
+	g_sub = g_sub_confirmed = 0;
+}
+
+void compositor_ask(const json::Object &question, std::function<void(uint32_t id)> asked) {
+	call_for_id("Ask", question, std::move(asked));
+}
+
+void compositor_confirm(const json::Object &change, std::function<void(uint32_t id)> asked) {
+	call_for_id("Confirm", change, std::move(asked));
+}
+
 void compositor_close_question(uint32_t id) {
 	if (g_conn == nullptr)
 		return;
@@ -114,6 +142,10 @@ void compositor_close_question(uint32_t id) {
 void compositor_on_answered(
 		std::function<void(uint32_t, const std::string &, const AnswerDetails &)> f) {
 	g_answered = std::move(f);
+}
+
+void compositor_on_confirmed(std::function<void(uint32_t, bool, const std::string &)> f) {
+	g_confirmed = std::move(f);
 }
 
 }  // namespace wb::agent
