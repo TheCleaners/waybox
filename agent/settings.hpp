@@ -33,6 +33,9 @@ void settings_confirmed(uint32_t id, bool yes, const std::string &closed);
 /* Read again now (the screen was unlocked: a closed confirmation asked
  * anew). */
 void settings_reload();
+/* The stop key: the compositor closed its confirmation with no answer;
+ * what it showed waits, not asked again until the file changes. */
+void settings_stopped();
 
 }  // namespace wb::agent
 

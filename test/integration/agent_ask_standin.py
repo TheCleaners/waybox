@@ -12,6 +12,7 @@ it through files:
     asked N
     answered N ANSWER {DETAILS}
     confirmed N yes|no {DETAILS}
+    stopped / resumed     (the signals)
     changed NAME=VALUE
 """
 import json
@@ -64,6 +65,9 @@ def main():
 
     conn.signal_subscribe(None, IFACE, "Answered", PATH, None, Gio.DBusSignalFlags.NONE, answered)
     conn.signal_subscribe(None, IFACE, "Confirmed", PATH, None, Gio.DBusSignalFlags.NONE, confirmed)
+    for sig in ("Stopped", "Resumed"):
+        conn.signal_subscribe(None, IFACE, sig, PATH, None, Gio.DBusSignalFlags.NONE,
+                              lambda *a, sig=sig: say(sig.lower()))
     conn.call_sync(None, PATH, IFACE, "Hello",
                    GLib.Variant("(ua{sv})", (1, {"version": GLib.Variant("s", "stand-in")})),
                    GLib.VariantType("(ua{sv})"), Gio.DBusCallFlags.NONE, 5000, None)

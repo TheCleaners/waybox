@@ -11,6 +11,7 @@
 #include "about.h"
 #include "waybox/cycle_outline.hpp"
 #include "waybox/about_card.hpp"
+#include "waybox/agent_compositor.hpp"
 #include "waybox/ask.hpp"
 #include "waybox/ask_card.hpp"
 #include "waybox/confirm_card.hpp"
@@ -1209,6 +1210,16 @@ void wb_keyboard::on_key(void *data) {
 
 	bool handled = false;
 	uint32_t modifiers = wlr_keyboard_get_modifiers(keyboard);
+
+	/* The agent tools' stop key, before anything else (the lock screen, a
+	 * question up, bindings, clients). From any keyboard: stopping only
+	 * lowers; resuming takes a card answered by a physical one. */
+	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED)
+		for (int i = 0; i < nsyms; i++)
+			if (agent_compositor_stop_key(server, modifiers, syms[i])) {
+				idle_activity(server, seat);
+				return;
+			}
 
 	/* Locked: no compositor bindings, menus or switcher. Keys go only to the
 	 * focused surface, which can only be a lock surface; VT switching still

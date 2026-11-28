@@ -101,11 +101,12 @@ AskModel::Answer AskModel::press(size_t button, double now_ms) {
 	return choose(buttons_[button]);
 }
 
-std::string AskModel::label_for(Button b, uint32_t timed_for, bool confirm) {
+std::string AskModel::label_for(Button b, uint32_t timed_for, bool confirm, const std::string &kind) {
+	bool resume = kind == "resume";
 	switch (b) {
 	case Button::ShowAll: return "Show all";
-	case Button::Deny: return confirm ? "Keep As Is" : "Deny";
-	case Button::Confirm: return "Allow";
+	case Button::Deny: return resume ? "Stay Stopped" : confirm ? "Keep As Is" : "Deny";
+	case Button::Confirm: return resume ? "Resume" : "Allow";
 	case Button::Once: return "Allow Once";
 	case Button::Session: return "Allow This Session";
 	case Button::Timed: {
@@ -119,7 +120,9 @@ std::string AskModel::label_for(Button b, uint32_t timed_for, bool confirm) {
 	return {};
 }
 
-AskModel::Outcome AskModel::outcome_of(const Answer &a, bool confirm) {
+AskModel::Outcome AskModel::outcome_of(const Answer &a, bool confirm, const std::string &kind) {
+	if (kind == "resume")
+		return a.answer == "yes" ? Outcome{"Resumed", true} : Outcome{"Still stopped", false};
 	if (confirm)
 		return a.answer == "yes" ? Outcome{"Allowed", true} : Outcome{"Kept as is", false};
 	if (a.answer == "once")

@@ -777,8 +777,8 @@ tools that reach out.
 
 **Not switchable:** these restrict nothing the user could want, and each
 closes a hole:
-- **The stop key** (Super+Escape by default, changeable in the settings,
-  never unbound), handled by the compositor before anything else and
+- **The stop key** (Super+Escape by default, changeable in the settings
+  to another key with at least one modifier, never unbound), handled by the compositor before anything else and
   independent of the hub. The compositor owns capture and input, so the stop
   key ends them at once, even if the hub hangs, then tells the hub, which
   revokes grants and cancels calls.
@@ -2000,9 +2000,9 @@ log; "state" means the hub's D-Bus state (`PropertiesChanged`).
    user". Programs the agents start are held to the same (their levels,
    `LevelsFor`, say so). The compositor's indicator shows it the whole
    time. It lasts until the user resumes, or the session ends.
-6. **Resuming** is a click on the compositor's indicator: a confirmation
-   drawn by the compositor (it raises power again), or `Propose` from a
-   surface, which shows the same confirmation. Either way, once the user
+6. **Resuming** is a click on the compositor's indicator, or the stop key
+   pressed again: a confirmation drawn by the compositor (it raises power
+   again), or `Propose` from a surface, which shows the same confirmation. Either way, once the user
    confirms, the compositor sends `Resumed()`, and the hub lifts the
    stopped state.
 

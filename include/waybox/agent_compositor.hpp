@@ -49,6 +49,17 @@ void agent_compositor_answered(struct wb_server *server, uint32_t id, const std:
 /* A confirmation's answer (Confirmed): yes or no; `closed`: the compositor
  * closed it (why), as no. */
 void agent_compositor_confirmed(struct wb_server *server, uint32_t id, bool yes, const char *closed);
+/* The stop key (StopKey in the agent tools settings, Super+Escape by
+ * default), seen before anything else: true if it was (taken). Stops the
+ * assistants; pressed while they're stopped, asks whether to resume.
+ * Only while agent tools are on. */
+bool agent_compositor_stop_key(struct wb_server *server, uint32_t modifiers, uint32_t keysym);
+/* Assistants stopped (the stop key, or StopAssistants from the hub):
+ * AssistantsStopped set, the hub's questions closed with no answer,
+ * Stopped sent, the user told. Idempotent. */
+void agent_compositor_stop(struct wb_server *server);
+/* A confirmation the compositor asked itself (kind "resume") answered. */
+void agent_compositor_local_answer(struct wb_server *server, const std::string &kind, bool yes);
 /* The user became busy, or stopped being (the Busy property). */
 void agent_compositor_busy_changed(struct wb_server *server, bool busy);
 

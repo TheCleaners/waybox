@@ -5,6 +5,7 @@
 #include "waybox/agent_compositor.hpp"
 
 #include <gio/gio.h>
+#include <xkbcommon/xkbcommon.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/socket.h>
@@ -27,12 +28,15 @@ extern char **environ;
 
 #include "agent_compositor_xml.h"
 #include "waybox/server.h"
+#include "waybox/wlroots.hpp"
 #include "waybox/session_lock.h"
 #include "waybox/agent_tools_provider.hpp"
 #include "waybox/ask.hpp"
 #include "waybox/async.hpp"
 #include "waybox/glib_thread.hpp"
 #include "waybox/threads.hpp"
+#include "waybox/desktop_popup.hpp"
+#include "waybox/xdg_shell.h"
 
 namespace {
 
@@ -79,6 +83,12 @@ struct AgentCompositor {
 	AgentToolsProvider *tools = nullptr;  /* this hub's: the compositor's tools */
 	std::deque<std::chrono::steady_clock::time_point> crashes;
 	bool given_up = false;
+	/* The stop key (StopKey=), and what it last told the user. */
+	uint32_t stop_mods = WLR_MODIFIER_LOGO;
+	uint32_t stop_sym = XKB_KEY_Escape;
+	std::string stop_name = "Super+Escape";
+	bool resume_asked = false;
+	std::unique_ptr<wb::DesktopPopup> notice;
 	wb::TaskScope restarts;  /* a restart waiting its delay (dropped with this) */
 };
 
@@ -207,6 +217,15 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 					ask_enqueue(g_ac->server, question, pause_ms);
 			});
 		g_dbus_method_invocation_return_value(invocation, g_variant_new("(u)", id));
+		return;
+	}
+	if (g_strcmp0(method, "StopAssistants") == 0) {
+		if (auto qu = snap->queue.lock())
+			qu->post([] {
+				if (g_ac != nullptr)
+					agent_compositor_stop(g_ac->server);
+			});
+		g_dbus_method_invocation_return_value(invocation, nullptr);
 		return;
 	}
 	if (g_strcmp0(method, "CloseQuestion") == 0) {
@@ -383,6 +402,64 @@ bool agent_tools_enabled() {
 			return on;
 	}
 	return false;
+}
+
+/* StopKey= ("Super+Escape": modifiers, then a key's name), the first file
+ * that sets it (the user's, then the system's). A key it can't read: the
+ * default, said in the log (never no stop key at all). */
+void read_stop_key(AgentCompositor *ac) {
+	std::string spec = "Super+Escape";
+	std::vector<std::string> dirs;
+	dirs.emplace_back(g_get_user_config_dir());
+	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
+		dirs.emplace_back(*d);
+	for (const std::string &dir : dirs) {
+		GKeyFile *kf = g_key_file_new();
+		std::string path = dir + "/agents/tools/settings.ini";
+		gchar *v = nullptr;
+		if (g_key_file_load_from_file(kf, path.c_str(), G_KEY_FILE_NONE, nullptr))
+			v = g_key_file_get_string(kf, "Agent Tools", "StopKey", nullptr);
+		g_key_file_unref(kf);
+		if (v != nullptr) {
+			spec = v;
+			g_free(v);
+			break;
+		}
+	}
+	uint32_t mods = 0;
+	xkb_keysym_t sym = XKB_KEY_NoSymbol;
+	size_t start = 0;
+	while (start <= spec.size()) {
+		size_t plus = spec.find('+', start);
+		std::string part = spec.substr(start, plus == std::string::npos ? std::string::npos : plus - start);
+		start = plus == std::string::npos ? spec.size() + 1 : plus + 1;
+		if (plus == std::string::npos) {
+			sym = xkb_keysym_from_name(part.c_str(), XKB_KEYSYM_CASE_INSENSITIVE);
+			break;
+		}
+		if (part == "Super" || part == "Logo" || part == "Mod4")
+			mods |= WLR_MODIFIER_LOGO;
+		else if (part == "Ctrl" || part == "Control")
+			mods |= WLR_MODIFIER_CTRL;
+		else if (part == "Alt" || part == "Mod1")
+			mods |= WLR_MODIFIER_ALT;
+		else if (part == "Shift")
+			mods |= WLR_MODIFIER_SHIFT;
+		else
+			sym = XKB_KEY_NoSymbol, start = spec.size() + 1;
+	}
+	/* (one with no modifier would take a key people type) */
+	if (sym == XKB_KEY_NoSymbol || mods == 0) {
+		wlr_log(WLR_ERROR, "agent tools: StopKey=%s isn't a key with modifiers: Super+Escape instead",
+				spec.c_str());
+		ac->stop_mods = WLR_MODIFIER_LOGO;
+		ac->stop_sym = XKB_KEY_Escape;
+		ac->stop_name = "Super+Escape";
+		return;
+	}
+	ac->stop_mods = mods;
+	ac->stop_sym = xkb_keysym_to_lower(sym);
+	ac->stop_name = spec;
 }
 
 /* What to run as the hub, when agent tools are on: waybox-agent-hub, or
@@ -576,6 +653,7 @@ void agent_compositor_init(struct wb_server *server) {
 		ac->snap->away = ac->snap->locked;
 	}
 	g_ac = ac;
+	read_stop_key(ac);
 	start_hub(ac);
 }
 
@@ -604,6 +682,7 @@ void agent_compositor_reconfigure(struct wb_server *server) {
 	/* On, and staying on: a hub given up on gets another go; a changed
 	 * command takes effect with the next start. */
 	ac->command = std::move(command);
+	read_stop_key(ac);
 	if (ac->given_up) {
 		ac->given_up = false;
 		ac->crashes.clear();
@@ -621,7 +700,8 @@ static void emit_signal(const char *name, GVariant *args) {
 			conn = G_DBUS_CONNECTION(g_object_ref(ac->snap->conn));
 	}
 	if (conn == nullptr) {
-		g_variant_unref(g_variant_ref_sink(args));
+		if (args != nullptr)
+			g_variant_unref(g_variant_ref_sink(args));
 		return;
 	}
 	/* (thread-safe: GDBus sends from its own thread) */
@@ -647,6 +727,82 @@ void agent_compositor_confirmed(struct wb_server *, uint32_t id, bool yes, const
 	if (closed != nullptr)
 		g_variant_builder_add(&d, "{sv}", "closed", g_variant_new_string(closed));
 	emit_signal("Confirmed", g_variant_new("(uba{sv})", id, yes, &d));
+}
+
+namespace {
+
+void tell(AgentCompositor *ac, const std::string &text) {
+	ac->notice = std::make_unique<wb::DesktopPopup>(ac->server, wb_osd_style(ac->server));
+	ac->notice->show(text, 2500);
+}
+
+}  // namespace
+
+void agent_compositor_stop(struct wb_server *server) {
+	AgentCompositor *ac = g_ac;
+	if (ac == nullptr)
+		return;
+	{
+		std::lock_guard lock(ac->snap->mutex);
+		if (ac->snap->stopped)
+			return;
+		ac->snap->stopped = true;
+	}
+	wlr_log(WLR_INFO, "wb-agents stopped");
+	emit_changed(ac->snap.get(), "AssistantsStopped", true);
+	/* (capture, input and commands run for agents end here too, once
+	 * Waybox offers them) */
+	ask_drop_hubs(server, "stopped");
+	emit_signal("Stopped", nullptr);
+	tell(ac, "Assistants stopped \u2014 " + ac->stop_name + " again to resume");
+}
+
+bool agent_compositor_stop_key(struct wb_server *server, uint32_t modifiers, uint32_t keysym) {
+	AgentCompositor *ac = g_ac;
+	if (ac == nullptr || xkb_keysym_to_lower(keysym) != ac->stop_sym)
+		return false;
+	uint32_t relevant = WLR_MODIFIER_LOGO | WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_SHIFT;
+	if ((modifiers & relevant) != ac->stop_mods)
+		return false;
+	bool stopped;
+	{
+		std::lock_guard lock(ac->snap->mutex);
+		stopped = ac->snap->stopped;
+	}
+	if (!stopped) {
+		agent_compositor_stop(server);
+		return true;
+	}
+	/* Stopped: resuming raises power again, so the user confirms it, on a
+	 * card of the compositor's own (never while locked: the card waits). */
+	if (!ac->resume_asked) {
+		ac->resume_asked = true;
+		wb::AskQuestion q;
+		q.local = true;
+		q.confirm = true;
+		q.kind = "resume";
+		q.summary = {"what the agent tools settings let them do", "questions, where those ask"};
+		q.arguments = q.summary[0] + "\n" + q.summary[1];
+		ask_enqueue(server, std::move(q), 500);
+	}
+	return true;
+}
+
+void agent_compositor_local_answer(struct wb_server *, const std::string &kind, bool yes) {
+	AgentCompositor *ac = g_ac;
+	if (ac == nullptr || kind != "resume")
+		return;
+	ac->resume_asked = false;
+	if (!yes)
+		return;
+	{
+		std::lock_guard lock(ac->snap->mutex);
+		ac->snap->stopped = false;
+	}
+	wlr_log(WLR_INFO, "wb-agents resumed");
+	emit_changed(ac->snap.get(), "AssistantsStopped", false);
+	emit_signal("Resumed", nullptr);
+	tell(ac, "Assistants resumed");
 }
 
 void agent_compositor_busy_changed(struct wb_server *, bool busy) {

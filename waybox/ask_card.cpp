@@ -105,7 +105,7 @@ void AskCard::layout() {
 	std::vector<int> widths;
 	int answers_w = 0;
 	for (size_t i = 0; i < bs.size(); ++i) {
-		widths.push_back(measure_text(AskModel::label_for(bs[i], q.timed_for, q.confirm), i == 0 ? small : font).width +
+		widths.push_back(measure_text(AskModel::label_for(bs[i], q.timed_for, q.confirm, q.kind), i == 0 ? small : font).width +
 				(i == 0 ? 8 : 28));
 		if (i > 0)
 			answers_w += widths[i] + (i > 1 ? kButtonGap : 0);
@@ -185,13 +185,17 @@ void AskCard::render() {
 	if (q.confirm) {
 		/* A confirmation: all of it the compositor's words, but the lines
 		 * (the settings' keys and values, in the well). */
-		paint_text(cr, kPad, y, "Allow assistants more?", normal.fg, title);
+		bool resume = q.kind == "resume";
+		paint_text(cr, kPad, y, resume ? "Resume assistants?" : "Allow assistants more?", normal.fg,
+				title);
 		y += measure_text("Ag", title).height + kGap;
-		paint_text(cr, kPad, y, "The agent tools settings now allow more:", normal.fg, font, w);
+		paint_text(cr, kPad, y, resume ? "They were stopped with the stop key. Resuming gives back:"
+				: "The agent tools settings now allow more:", normal.fg, font, w);
 		y += line_h + 2;
 		/* (it can't know who edited the file: an assistant with a shell
 		 * can too; the user's own judgment is the check) */
-		paint_text(cr, kPad, y, "Allow only a change you made yourself. Otherwise, keep it as is.",
+		paint_text(cr, kPad, y, resume ? "Until then, they may only read."
+				: "Allow only a change you made yourself. Otherwise, keep it as is.",
 				dimmed(normal.fg, 0.8), small, w);
 		y += line_h + 2;
 	} else {
@@ -323,7 +327,7 @@ void AskCard::render() {
 			cairo_set_line_width(cr, 1.0);
 			cairo_stroke(cr);
 		}
-		std::string label = AskModel::label_for(bs[i], q.timed_for, q.confirm);
+		std::string label = AskModel::label_for(bs[i], q.timed_for, q.confirm, q.kind);
 		TextExtents t = measure_text(label, font);
 		paint_text(cr, r.x + (r.width - t.width) / 2.0, r.y + (r.height - t.height) / 2.0, label, fg, font);
 	}
@@ -332,7 +336,7 @@ void AskCard::render() {
 }
 
 void AskCard::acknowledge(const AskModel::Answer &a, double hold_ms, std::function<void()> done) {
-	ack_ = AskModel::outcome_of(a, confirm());
+	ack_ = AskModel::outcome_of(a, confirm(), kind());
 	done_ = std::move(done);
 	hover_ = -1;
 	wlr_log(WLR_INFO, "wb-ask acknowledged %u %s", id(), ack_.text.c_str());

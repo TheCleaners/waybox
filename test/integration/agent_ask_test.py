@@ -15,6 +15,9 @@ reach it as a real keyboard's; a stand-in hub (agent_ask_standin.py) asks.
 7. confirmations (Confirm, kind "level"): Keep As Is is the default
    (Enter: no); Right then Enter: yes; a kind this version doesn't draw:
    refused;
+7b. the stop key (Super+Escape): AssistantsStopped, Stopped; the
+   question up closed with no answer; pressed again: the resume card
+   (Stay Stopped the default: still stopped); again, Resume: Resumed;
 8. answered: the outcome shown briefly ("Kept as is", "Allowed",
    "Allowed once"), then gone, the next question after it;
 9. the screen locked: the question and a waiting confirmation closed,
@@ -163,6 +166,16 @@ def main():
         parts = found[0].split(" ", 3)
         return parts[2], json.loads(parts[3])
 
+    def combo(mod, name):
+        mc = d.keysym_to_keycode(XK.string_to_keysym(mod))
+        kc = d.keysym_to_keycode(XK.string_to_keysym(name))
+        xtest.fake_input(d, X.KeyPress, mc)
+        xtest.fake_input(d, X.KeyPress, kc)
+        xtest.fake_input(d, X.KeyRelease, kc)
+        xtest.fake_input(d, X.KeyRelease, mc)
+        d.sync()
+        time.sleep(0.1)
+
     def answer_of(qid, timeout=5.0):
         found = []
 
@@ -295,6 +308,32 @@ def main():
             failures.append(f"a confirmation allowed: {confirmed_of(c)}")
         if confirm(kind="provider") is not None:
             failures.append("a kind this version doesn't draw wasn't refused")
+        # 7b
+        wait_for(lambda: f"wb-ask done {c}" in text(), 5)
+        q = ask()
+        shown(q)
+        combo("Super_L", "Escape")
+        if not wait_for(lambda: "changed AssistantsStopped=True" in events() and "stopped" in events()):
+            failures.append("the stop key: not stopped")
+        if not wait_for(lambda: f"wb-ask closed {q} (stopped)" in text()) or answer_of(q, 0.3)[0] is not None:
+            failures.append("the stop key: the question up")
+        combo("Super_L", "Escape")
+        if not wait_for(lambda: "wb-ask open 0 confirm resume" in text()):
+            failures.append("the stop key again: no resume card")
+        time.sleep(0.6)
+        key("Return")
+        time.sleep(0.3)
+        if "resumed" in events() or "changed AssistantsStopped=False" in events():
+            failures.append("resumed by the default answer")
+        wait_for(lambda: text().count("wb-ask done 0") >= 1, 5)
+        combo("Super_L", "Escape")
+        wait_for(lambda: text().count("wb-ask open 0 confirm resume") >= 2)
+        time.sleep(0.6)
+        key("Right")
+        key("Return")
+        if not wait_for(lambda: "changed AssistantsStopped=False" in events() and "resumed" in events()):
+            failures.append("resume: not resumed")
+        wait_for(lambda: text().count("wb-ask done 0") >= 2, 5)
         # 8 (the outcome, then gone; checked on the log, in order)
         for qid, want in ((c_no, "Kept as is"), (c, "Allowed")):
             if f"wb-ask acknowledged {qid} {want}" not in text():

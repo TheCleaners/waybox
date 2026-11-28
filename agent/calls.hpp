@@ -68,6 +68,10 @@ std::string calls_begin(const Caller &who, const OfferedTool &tool, const json::
 void calls_answered(uint32_t question, const std::string &answer, const AnswerDetails &d);
 /* The user is away (the compositor's Away): questions denied at once. */
 void calls_set_away(bool away);
+/* The stop key (AssistantsStopped): on, every call ended (those not sent
+ * refused, those sent outcome unknown), every grant revoked, recorded;
+ * meanwhile, only read and content calls run. Off: resumed. */
+void calls_set_stopped(bool stopped);
 /* The agent cancelled it. */
 void calls_cancel(const std::string &call);
 /* The agent left: each of its calls as if cancelled, nothing sent to it. */
