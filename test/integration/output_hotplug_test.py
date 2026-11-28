@@ -118,9 +118,12 @@ def main():
         threading.Thread(target=lambda: [said.append(l.strip()) for l in client.stdout],
                          daemon=True).start()
 
-        def wait_said(word, count, timeout=15.0):
+        def count(word):
+            return sum(1 for l in said if l.split()[:1] == [word])
+
+        def wait_said(word, n, timeout=15.0):
             end = time.time() + timeout
-            while said.count(word) < count and time.time() < end:
+            while count(word) < n and time.time() < end:
                 time.sleep(0.1)
 
         wait_said("configured", 2)
@@ -148,10 +151,11 @@ def main():
         client.wait(timeout=5)
         time.sleep(0.2)  # the reader's last lines
         out = list(said)
-        if out.count("configured") < 2:
+        bars = {l.split()[1] for l in out if l.startswith("configured ")}
+        if len(bars) < 2:
             failures.append(f"the panel was not configured on both outputs ({out})")
-        if out.count("closed") != 1:
-            failures.append(f"expected exactly one bar closed, got {out.count('closed')} ({out})")
+        if count("closed") != 1:
+            failures.append(f"expected exactly one bar closed, got {count('closed')} ({out})")
     finally:
         if client is not None and client.poll() is None:
             client.kill()
