@@ -15,9 +15,14 @@ dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT
 
 # Desktop portals (screenshots, screen sharing) choose their backends from
 # XDG_CURRENT_DESKTOP when they start. Restart one still running from another
-# desktop session, so it serves Waybox; nothing happens if none is running.
-command -v systemctl >/dev/null 2>&1 &&
+# desktop session, so it serves Waybox; and one that failed to start between
+# two sessions, with no compositor to show on (a request still waiting on it
+# holds up GTK programs and panels for minutes). Nothing happens otherwise.
+if command -v systemctl >/dev/null 2>&1; then
+	systemctl --user list-units --state=failed --plain --no-legend 'xdg-desktop-portal*' 2>/dev/null |
+		while read -r unit _; do systemctl --user restart "$unit" 2>/dev/null; done
 	systemctl --user try-restart xdg-desktop-portal.service 2>/dev/null
+fi
 
 # Start a dock
 cairo-dock &
