@@ -1194,6 +1194,14 @@ struct wb_config *reload_config(struct wb_server *server, std::string *problem_o
 	return config;
 }
 
+bool check_config_text(const std::string &text, std::string *problem) {
+	struct wb_config *config = load_config_file("rc.xml (proposed)", problem, &text);
+	if (config == nullptr)
+		return false;
+	deinit_config(config);
+	return true;
+}
+
 void deinit_config(struct wb_config *config) {
 	if (!config)
 		return;

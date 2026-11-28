@@ -73,6 +73,7 @@ wb_src = [
     'glib_thread.cpp',
     'agent_compositor.cpp',
     'agent_tools_provider.cpp',
+    'proc_info.cpp',
     '../agent/mcp_agent.cpp',
     'session_lock.cpp',
     'switcher_widget.cpp',
