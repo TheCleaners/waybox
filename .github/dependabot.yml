@@ -1,0 +1,12 @@
+# The workflows' actions are pinned by commit (Scorecard's
+# Pinned-Dependencies); Dependabot keeps the pins current: monthly, all in
+# one pull request.
+version: 2
+updates:
+    - package-ecosystem: github-actions
+      directory: /
+      schedule:
+          interval: monthly
+      groups:
+          actions:
+              patterns: ["*"]
