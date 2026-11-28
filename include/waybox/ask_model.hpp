@@ -75,6 +75,13 @@ public:
 
 	/* Display text: escaped and bounded agent text; the labels. */
 	static std::string label_for(Button b, uint32_t timed_for, bool confirm = false);
+	/* What the card shows once answered, in place of its buttons: the
+	 * outcome in the compositor's words; `allowed` for a check mark. */
+	struct Outcome {
+		std::string text;
+		bool allowed = false;
+	};
+	static Outcome outcome_of(const Answer &a, bool confirm);
 	static std::string escaped(const std::string &agent_text, size_t max_chars);
 	/* The full arguments as lines, escaped, each at most `width` chars
 	 * (longer ones wrapped, never cut silently). */

@@ -4,6 +4,7 @@
 #include "waybox/ask_model.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 
 #include "../agent/mcp_agent.hpp"
@@ -116,6 +117,23 @@ std::string AskModel::label_for(Button b, uint32_t timed_for, bool confirm) {
 	}
 	}
 	return {};
+}
+
+AskModel::Outcome AskModel::outcome_of(const Answer &a, bool confirm) {
+	if (confirm)
+		return a.answer == "yes" ? Outcome{"Allowed", true} : Outcome{"Kept as is", false};
+	if (a.answer == "once")
+		return {"Allowed once", true};
+	if (a.answer == "session")
+		return {"Allowed for this session", true};
+	if (a.answer == "timed") {
+		/* "Allow for 15 Minutes" → "Allowed for 15 minutes" */
+		std::string l = label_for(Button::Timed, a.timed_for).substr(6);
+		for (char &c : l)
+			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		return {"Allowed " + l, true};
+	}
+	return {"Denied", false};
 }
 
 /* The hub's own escaping: one rule for every surface that shows an

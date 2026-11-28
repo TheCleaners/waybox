@@ -10,10 +10,14 @@
  * Deny first. Its logic is AskModel's (ask_model.hpp): this draws it and
  * maps clicks to its buttons.
  *
+ * Answered, it stays up briefly with the outcome in place of its buttons
+ * (a check mark when allowed), takes no input, and fades: then `done`.
+ *
  * Only physical input reaches it (seat.cpp, cursor.cpp drop virtual
  * keyboards and pointers while it's up), and only after InputPause; the
  * buttons are drawn dimmed until then.
  */
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -48,6 +52,10 @@ public:
 	void set_waiting(size_t n);
 	/* Its question, to wait again (held back while the user is busy). */
 	AskModel take_model() { return std::move(model_); }
+	/* Answered: the outcome shown for `hold_ms`, then a fade, then `done`
+	 * (called from the event loop, the card free to be destroyed). */
+	void acknowledge(const AskModel::Answer &a, double hold_ms, std::function<void()> done);
+	bool acknowledged() const { return !ack_.text.empty(); }
 
 private:
 	void layout();
@@ -67,6 +75,12 @@ private:
 	int well_y_ = 0, well_h_ = 0, footer_y_ = 0;
 	int hover_ = -1;
 	size_t waiting_ = 0;
+	AskModel::Outcome ack_;
+	std::function<void()> done_;
+	struct wl_event_source *ack_timer_ = nullptr;
+	struct wl_event_source *ack_idle_ = nullptr;  /* (removed if destroyed first) */
+	int fade_step_ = 0;
+	static int on_ack_timer(void *data);
 };
 
 /* The time, in milliseconds, the cards and their model count in. */
