@@ -55,7 +55,8 @@ class Client:
             except queue.Empty:
                 break
             self.seen.append(line)
-            if line == want:
+            # (a line's first word: the layer client says which bar, and its size)
+            if line == want or line.split()[:1] == [want]:
                 return True
         return False
 
