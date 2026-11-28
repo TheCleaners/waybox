@@ -1,6 +1,8 @@
 #include "wb_test.hpp"
 
+#include <signal.h>
 #include <stdlib.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -109,6 +111,51 @@ WB_TEST(audit_recovers_interrupted_intents) {
 	/* Recovered once only. */
 	Audit again(d.path, Tunables{});
 	WB_CHECK(again.recover() == 0);
+}
+
+WB_TEST(audit_recovers_across_rotation) {
+	Dir d;
+	Tunables t;
+	t.audit_rotate = 4096;
+	t.audit_keep = 3;
+	{
+		Audit a(d.path, t);
+		a.write(json::Object{{"event", "intent"}, {"call", "c-long"}, {"tool", "run_command"}}, true);
+		/* Other calls go on: the intent ends up in audit.log.1 or .2. */
+		for (int i = 0; i < 60; ++i)
+			a.write(json::Object{{"event", "call"}, {"call", "c-" + std::to_string(i)},
+					{"pad", std::string(100, 'x')}});
+		struct stat st;
+		WB_CHECK(stat((d.path + "/audit.log.1").c_str(), &st) == 0);
+		/* (the hub crashes: c-long never answered) */
+	}
+	Audit after(d.path, t);
+	WB_CHECK(after.recover() == 1);
+	auto got = lines(after.path());
+	WB_CHECK(!got.empty() && got.back().str("call") == "c-long" &&
+			got.back().str("outcome") == "outcome-unknown");
+}
+
+WB_TEST(audit_write_reports_failure) {
+	Dir d;
+	Audit a(d.path, Tunables{});
+	WB_CHECK(a.write(json::Object{{"event", "hub"}}, true));
+	/* A full disk, as the file-size limit makes one: the write fails, and
+	 * says so (the signal it would raise ignored). */
+	struct rlimit old;
+	getrlimit(RLIMIT_FSIZE, &old);
+	signal(SIGXFSZ, SIG_IGN);
+	struct stat st;
+	stat(a.path().c_str(), &st);
+	struct rlimit small = {static_cast<rlim_t>(st.st_size) + 10, old.rlim_max};
+	setrlimit(RLIMIT_FSIZE, &small);
+	bool wrote = a.write(json::Object{{"event", "intent"}, {"pad", std::string(200, 'x')}}, true);
+	setrlimit(RLIMIT_FSIZE, &old);
+	signal(SIGXFSZ, SIG_DFL);
+	WB_CHECK(!wrote && !a.error().empty());
+	/* No audit file at all: nothing written, said so. */
+	Audit none("/proc/no/such/dir", Tunables{});
+	WB_CHECK(!none.ok() && !none.write(json::Object{{"event", "hub"}}));
 }
 
 WB_TEST(audit_args_redacted_and_cut) {

@@ -207,16 +207,23 @@ void arm_timeout(Call &c) {
 			on_timeout, new std::string(c.id), [](gpointer d) { delete static_cast<std::string *>(d); });
 }
 
+void deny(Call &c, const std::string &text, const char *outcome, const char *why);
+
 void dispatch(Call &c) {
+	c.high_impact = high_impact(c.tool);
+	/* Recorded, synced, before it's sent: if it can't be, it isn't sent. */
+	if (c.high_impact && g->audit != nullptr && !g->audit->write(line_for(c, "intent"), true)) {
+		g_printerr("waybox-agent-hub: the audit couldn't record a call's intent (%s): refused\n",
+				g->audit->error().c_str());
+		deny(c, "Refused: the audit couldn't record this call before it ran (" + g->audit->error() +
+				"), and calls like it run only once recorded. Nothing was done.", "refused", "audit");
+		return;
+	}
 	c.state = State::Dispatched;
 	c.dispatched = std::chrono::steady_clock::now();
 	++g->by_agent[c.who.conn];
 	++g->by_provider[c.tool.provider];
 	c.holds_slot = true;
-	c.high_impact = high_impact(c.tool);
-	/* Recorded, synced, before it's sent. */
-	if (c.high_impact && g->audit != nullptr)
-		g->audit->write(line_for(c, "intent"), true);
 	arm_timeout(c);
 	c.deadline = g_timeout_add_full(G_PRIORITY_DEFAULT, static_cast<guint>(g->t.call_deadline.count()),
 			on_deadline, new std::string(c.id), [](gpointer d) { delete static_cast<std::string *>(d); });
@@ -484,8 +491,13 @@ void ask(Call &c) {
 		if (g == nullptr)
 			return;
 		auto it = g->calls.find(id);
-		if (it == g->calls.end())
+		if (it == g->calls.end()) {
+			/* Gone while it was being asked (cancelled, its agent gone, timed
+			 * out): its card mustn't stay up. */
+			if (qid != 0)
+				compositor_close_question(qid);
 			return;
+		}
 		Call &c = *it->second;
 		if (qid == 0) {
 			deny(c, "The question couldn't be shown; nothing was done.", "denied", "no-question");

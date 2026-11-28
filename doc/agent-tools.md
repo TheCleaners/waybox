@@ -406,8 +406,9 @@ sends one line, and the hub answers one:
   about a window (see "Asking about a window"), from `AGENT_TOOLS_ASK` in
   the shim's environment.
 - **`remote`** (optional, `true`): the shim runs in an SSH session
-  (`SSH_CONNECTION` in its environment). The hub marks the connection
-  remote; it never unmarks one (see "Managed and remote deployments").
+  (`SSH_CONNECTION` in its environment). An advisory hint: the hub adds
+  the remote mark, never removes one, and its absence says nothing about
+  where the agent is (see "Managed and remote deployments").
 - **Who it is, for the record:** the hub reads the shim's credentials from
   the socket (`SO_PEERCRED`, or a pidfd where the system has one), and
   refuses another user's; then the shim's parent, the agent: its executable and the script on its command
@@ -950,9 +951,12 @@ audit and the state agree on.
   (Long-running work belongs to MCP's tasks, once the hub supports them.)
 - **High-impact calls are recorded before they're sent** (`exec`,
   `destroy`, `capture`, `input`, and `Reach=outside` tools): an intent line
-  with the call's id, synced to disk, then the dispatch, then a line with
+  with the call's id, synced to disk (unless `AuditSync=none`), then the
+  dispatch (only once it's written), then a line with
   the same id when it ends. A hub starting after a crash marks each intent
-  with no ending as outcome unknown.
+  with no ending as outcome unknown, across the audit's kept files (an
+  intent rotated out of the current one is still found; one in a file past
+  `AuditKeep` is gone with it).
 
 ## State for surfaces
 
@@ -1057,9 +1061,11 @@ The hub appends one JSON line per event to
   `completed`, `refused`, `denied`, `cancelled` (before dispatch),
   `cancellation-requested`, `outcome-unknown`. A high-impact call has an
   `intent` line before it's sent, and its ending line has the same `call`
-  id.
+  id. One whose intent can't be written (a full disk, an audit that can't
+  be opened, a failed sync) isn't sent: it's refused, saying why (`why`:
+  `audit`).
 - **`why`:** what decided it: `level`, `grant`, `flow-guard`, `policy`,
-  `locked`.
+  `locked`, `audit`.
 - **Arguments** with secrets redacted (each tool's `Secret`); a string
   longer than `AuditCut` is cut, marked so (`"cut": true` and its full
   length).
@@ -1415,11 +1421,15 @@ an MCP client can run it on another machine:
 machine. That's a bridge (see "Agents on another machine"): sshd
 authenticates the client, the shim connects to the hub's socket as the
 same user as the session, and the hub still never listens on the network.
-- **Marked remote:** its binding says `Remote=true`; and a shim that finds
-  itself in an SSH session (`SSH_CONNECTION` set) reports so in its
-  handshake (`remote`), and the hub marks the connection remote whatever
-  the binding says. A shim can only add the mark, never remove it (its
-  environment is the agent's to change).
+- **Marked remote by its binding:** managed SSH access is bound with
+  `Remote=true` (or comes through a launcher that says where it's from on
+  its own, independently of the agent's process). That's what questions
+  and the audit can rely on.
+- **The shim's mark is a hint:** a shim that finds itself in an SSH
+  session (`SSH_CONNECTION` set) says so in its handshake (`remote`), and
+  the hub adds the mark. Its environment is the agent's to change, so the
+  mark can only be added: one missing is never taken as a sign the agent
+  is local, and the mark never raises anything.
 - **Nobody to answer:** as for any unattended agent (see "Unattended
   agents"), questions are denied while the user is away, so what such an
   agent needs is `allow` in its profile, from the system's settings.

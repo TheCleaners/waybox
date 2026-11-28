@@ -112,42 +112,53 @@ std::string Audit::now_iso() {
 	return buf;
 }
 
-void Audit::write(json::Object line, bool important) {
+bool Audit::write(json::Object line, bool important) {
 	if (fd_ < 0)
-		return;
+		return false;
 	line["v"] = 1.0;
 	line["time"] = now_iso();
 	std::string text = json::dump(line) + "\n";
 	if (size_ + text.size() > t_.audit_rotate && size_ > 0)
 		rotate();
 	if (fd_ < 0)
-		return;
+		return false;
 	/* One line, one write: lines never interleave. */
-	if (!write_all(fd_, text))
-		return;
+	if (!write_all(fd_, text)) {
+		error_ = path_ + ": " + strerror(errno);
+		return false;
+	}
 	size_ += text.size();
 	bool sync = t_.audit_sync == "all" || (t_.audit_sync == "important" && important);
-	if (sync)
-		fdatasync(fd_);
+	if (sync && fdatasync(fd_) != 0) {
+		error_ = path_ + ": not synced: " + strerror(errno);
+		return false;
+	}
+	return true;
 }
 
 size_t Audit::recover() {
-	std::ifstream f(path_);
 	std::unordered_map<std::string, json::Object> open;  /* call id → its intent (order: below) */
 	std::vector<std::string> order;
-	for (std::string line; std::getline(f, line);) {
-		auto v = json::parse(line);
-		if (!v || v->object() == nullptr)
-			continue;
-		std::string call = v->str("call");
-		if (call.empty())
-			continue;
-		if (v->str("event") == "intent") {
-			if (!open.count(call))
-				order.push_back(call);
-			open[call] = *v->object();
-		} else if (v->str("event") == "call") {
-			open.erase(call);
+	std::vector<std::string> files;
+	for (size_t i = t_.audit_keep; i >= 1; --i)
+		files.push_back(path_ + "." + std::to_string(i));
+	files.push_back(path_);
+	for (const std::string &file : files) {
+		std::ifstream f(file);
+		for (std::string line; std::getline(f, line);) {
+			auto v = json::parse(line);
+			if (!v || v->object() == nullptr)
+				continue;
+			std::string call = v->str("call");
+			if (call.empty())
+				continue;
+			if (v->str("event") == "intent") {
+				if (!open.count(call))
+					order.push_back(call);
+				open[call] = *v->object();
+			} else if (v->str("event") == "call") {
+				open.erase(call);
+			}
 		}
 	}
 	size_t n = 0;

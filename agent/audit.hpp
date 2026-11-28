@@ -33,9 +33,14 @@ public:
 	bool ok() const { return fd_ >= 0; }
 	const std::string &error() const { return error_; }
 
-	/* A line: "v" and "time" added. `important`: synced as written. */
-	void write(json::Object line, bool important = false);
-	/* Intents with no ending, ended as outcome unknown; how many. */
+	/* A line: "v" and "time" added. `important`: synced as written (as
+	 * AuditSync has it). False if it wasn't written, or its sync failed:
+	 * no audit file, a failed write (a full disk), a failed sync. */
+	bool write(json::Object line, bool important = false);
+	/* Intents with no ending, ended as outcome unknown; how many. Read
+	 * across the kept files (audit.log.N … audit.log), oldest first: an
+	 * intent rotated out of the current one is still found; one in a file
+	 * past AuditKeep is gone with it. */
 	size_t recover();
 
 	/* Arguments as the audit keeps them: each `secrets` name's value
