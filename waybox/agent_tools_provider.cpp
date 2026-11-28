@@ -19,6 +19,7 @@
 #include "../agent/mcp_agent.hpp"
 #include "config.h"
 #include "waybox/action.hpp"
+#include "waybox/ask_card.hpp"
 #include "waybox/session_lock.h"
 #include "waybox/proc_info.hpp"
 #include "ipc.h"
@@ -179,6 +180,28 @@ bool shown(struct wb_toplevel *t, std::string *error) {
 	return false;
 }
 
+/* The focus guard: an agent's tool never moves the keyboard's focus while
+ * the user is typing or clicking (a key or a button pressed this
+ * recently): their keys would land in another window. */
+constexpr double kTypingMs = 1500;
+
+bool typing(struct wb_server *server) {
+	return wb::ask_now_ms() - server->pressed_ms < kTypingMs;
+}
+
+constexpr const char *kTypingError =
+		"the user is typing: this would move their keyboard focus, so it wasn't done (try again "
+		"once they pause)";
+
+struct wb_toplevel *focused_toplevel(struct wb_server *server) {
+	struct wlr_surface *f = server->seat->seat->keyboard_state.focused_surface;
+	struct wb_toplevel *t;
+	wl_list_for_each(t, &server->toplevels, link)
+		if (t->mapped && f != nullptr && view_surface(t) == f)
+			return t;
+	return nullptr;
+}
+
 /* A window as an act tool's result shows it: its state now, no title. */
 Object after(struct wb_toplevel *t) {
 	Object w = *ipc_window_json(t).object();
@@ -234,6 +257,16 @@ const std::map<std::string, Tool> &tools() {
 					struct wb_toplevel *t = target(s, a, e);
 					if (t == nullptr)
 						return {};
+					/* While the user types: raised and marked, not focused
+					 * (as a program's own request without input is). */
+					if (typing(s) && focused_toplevel(s) != t) {
+						if (toplevel_on_current_desktop(t) && !t->minimized)
+							raise_toplevel(t);
+						set_toplevel_urgent(t, true);
+						Object r = after(t);
+						r["held"] = "the user is typing: marked for their attention instead of focused";
+						return r;
+					}
 					/* (focusing brings it into view: its desktop shown;
 					 * focus_toplevel brings it back if minimized) */
 					if (!toplevel_on_current_desktop(t))
@@ -285,6 +318,11 @@ const std::map<std::string, Tool> &tools() {
 						return {};
 					const std::string &state = *a.at("state").string();
 					bool on = *a.at("on").boolean();
+					/* (minimizing the focused window moves the focus) */
+					if (state == "minimized" && on && t == focused_toplevel(s) && typing(s)) {
+						*e = kTypingError;
+						return {};
+					}
 					/* (directly: the actions skip a window not shown) */
 					if (state == "maximized")
 						set_toplevel_maximized(t, on, on);
@@ -313,6 +351,11 @@ const std::map<std::string, Tool> &tools() {
 						*e = "no such desktop (from 1 to " + std::to_string(desktop_count(s)) + ")";
 						return {};
 					}
+					/* (sending the focused window away moves the focus) */
+					if (t == focused_toplevel(s) && d - 1 != t->desktop && typing(s)) {
+						*e = kTypingError;
+						return {};
+					}
 					/* (the user's view stays where it is: SendToDesktop follows by
 					 * default) */
 					run_on(s, t, "SendToDesktop", {{"to", std::to_string(d)}, {"follow", "no"}});
@@ -324,6 +367,11 @@ const std::map<std::string, Tool> &tools() {
 					int d = whole(a.at("desktop"));
 					if (session_locked(s)) {
 						*e = "the screen is locked";
+						return {};
+					}
+					/* (another desktop shown: another window focused) */
+					if (typing(s) && d - 1 != s->current_desktop) {
+						*e = kTypingError;
 						return {};
 					}
 					if (d < 1 || d > desktop_count(s)) {

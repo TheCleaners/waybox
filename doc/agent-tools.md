@@ -1143,7 +1143,15 @@ portal has most of `OpenInput` already.
 - **the agent's processes** held to their levels (`AgentProcess`), and UI
   providers' windows kept from taking focus (`UiRequest`);
 - **the indicator,** with its states (see "The indicator"). Switchable; a
-  surface may show one too.
+  surface may show one too;
+- **the user's focus kept while they type:** a tool never moves the
+  keyboard's focus to another window while the user is typing or clicking
+  (a key or a button pressed in about the last second or two), or their
+  keys land there, a password among them. Focusing a window then marks it
+  for their attention instead (raised, urgent), as a program's own request
+  made without input is; a tool whose effect moves the focus anyway
+  (another desktop shown, the focused window minimized or sent away) is
+  refused, saying so, and may be tried again once they pause.
 
 ### A compositor's own tools: Waybox's
 
