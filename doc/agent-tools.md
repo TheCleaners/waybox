@@ -195,7 +195,9 @@ way):
 | Audit, confirmed settings | | `$XDG_STATE_HOME/agents/tools/` |
 | The hub's sockets | | `$XDG_RUNTIME_DIR/agents/tools/` |
 
-The user's entries win over the system's, file by file, as XDG has it.
+The user's entries win over the system's, file by file, as XDG has it;
+the settings are the exception, read key by key (see "Where the settings
+live").
 The spec backs XDG paths for skills too, so an agent finds the desktop's
 skill (below) and the distribution's where it finds its own.
 
@@ -403,6 +405,9 @@ sends one line, and the hub answers one:
 - **`ask`** (optional): the one-time ticket of an assistant started to ask
   about a window (see "Asking about a window"), from `AGENT_TOOLS_ASK` in
   the shim's environment.
+- **`remote`** (optional, `true`): the shim runs in an SSH session
+  (`SSH_CONNECTION` in its environment). The hub marks the connection
+  remote; it never unmarks one (see "Managed and remote deployments").
 - **Who it is, for the record:** the hub reads the shim's credentials from
   the socket (`SO_PEERCRED`, or a pidfd where the system has one), and
   refuses another user's; then the shim's parent, the agent: its executable and the script on its command
@@ -567,6 +572,14 @@ prompt-injected agent could still use it to phish.
 file of its own (not the compositor's config: settings tools and scripts
 edit that all the time, while this file's raises count only after the
 compositor's confirmation, below). Lowering takes effect at once.
+- **The system's settings** (`$XDG_CONFIG_DIRS/agents/tools/settings.ini`,
+  from the distribution or an administrator, written as root) come first
+  and apply as they are, with no confirmation: they're the defaults, and
+  can hold anything this file can.
+- **The user's** apply over them key by key, each raise confirmed as
+  below. A system file setting `UserSettings=ignore` (`[Agent Tools]`; the
+  user's file can't set it) has the user's file not read at all: see
+  "Managed and remote deployments".
 
 ```ini
 [Agent Tools]
@@ -1386,6 +1399,44 @@ word), while nobody is at the desk.
   gets no grant: its next run asks as usual.
 - **A profile can set levels for while the user is away** (`Away=read`:
   read and content only), so an assistant can keep watching without acting.
+
+### Managed and remote deployments
+
+Two kinds of deployment have no user at the screen deciding: machines an
+agent looks after remotely (signage, dashboards, a lab's screens), and
+systems built around an agent (a kiosk, an industrial workflow). Both use
+what's above; this says how. (A guided setup, with the user there, is
+ordinary use.)
+
+**Over SSH:** `waybox-mcp` speaks MCP on its standard input and output, so
+an MCP client can run it on another machine:
+`ssh screen-7 waybox-mcp --token-file PATH` as its server command, one per
+machine. That's a bridge (see "Agents on another machine"): sshd
+authenticates the client, the shim connects to the hub's socket as the
+same user as the session, and the hub still never listens on the network.
+- **Marked remote:** its binding says `Remote=true`; and a shim that finds
+  itself in an SSH session (`SSH_CONNECTION` set) reports so in its
+  handshake (`remote`), and the hub marks the connection remote whatever
+  the binding says. A shim can only add the mark, never remove it (its
+  environment is the agent's to change).
+- **Nobody to answer:** as for any unattended agent (see "Unattended
+  agents"), questions are denied while the user is away, so what such an
+  agent needs is `allow` in its profile, from the system's settings.
+
+**Managed systems:** the system's settings hold the policy, and the
+person at the screen isn't the one setting it:
+- **Levels and bindings** in the system's settings: a sandboxed agent's by
+  its app id, a host agent's by a token file the administrator provisions.
+- **No questions:** the Consent guard set to `deny` (or `allow`), see
+  "Guards".
+- **No user changes:** `UserSettings=ignore`: the user's file isn't read,
+  so there's nothing to raise and no confirmation for a passerby to
+  answer. Only the system's settings can set it; the hub logs that the
+  user's file is ignored, and settings tools show the settings as managed.
+- **The indicator** as the guard sets it.
+- **The stop key** stays (see "Not switchable"): the system's settings
+  can bind it to keys the public can't reach, or a kiosk can have no
+  keyboard. Nothing unbinds it.
 
 ### Clients' timeouts
 
