@@ -2041,19 +2041,58 @@ static void xdg_toplevel_request_maximize(struct wb_toplevel *toplevel, void *da
 	set_toplevel_maximized(toplevel, maximize, maximize);
 }
 
+double toplevel_ping_now_ms() {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return static_cast<double>(ts.tv_sec) * 1000.0 + static_cast<double>(ts.tv_nsec) / 1e6;
+}
+
 /* A ping unanswered: its program is hung (one asking to save answers). */
 static void xdg_toplevel_ping_timeout(struct wb_toplevel *toplevel, void *) {
 	toplevel->not_responding = true;
+	toplevel->ping = wb_toplevel::Ping::NotResponding;
+	toplevel->ping_settled_ms = toplevel_ping_now_ms();
 	wlr_log(WLR_INFO, "wb-not-responding %s",
 			view_app_id(toplevel) ? view_app_id(toplevel) : "");
 	wb_switcher_note(toplevel->server, toplevel);
 }
 
+/* wlroots says only when a ping goes unanswered: an answer shows as the
+ * client's ping serial back to 0. Looked at every kPingPollMs while any
+ * ping is out. */
+static constexpr int kPingPollMs = 40;
+
+static int ping_poll(void *data) {
+	auto *server = static_cast<struct wb_server *>(data);
+	bool waiting = false;
+	struct wb_toplevel *t;
+	wl_list_for_each(t, &server->toplevels, link) {
+		if (t->ping != wb_toplevel::Ping::Waiting || t->kind != wb_view_kind::Xdg)
+			continue;
+		if (t->xdg_toplevel->base->client->ping_serial == 0) {
+			t->ping = wb_toplevel::Ping::Answers;
+			t->not_responding = false;
+			t->ping_settled_ms = toplevel_ping_now_ms();
+		} else {
+			waiting = true;
+		}
+	}
+	if (waiting)
+		wl_event_source_timer_update(server->ping_poll, kPingPollMs);
+	return 0;
+}
+
 void toplevel_ping(struct wb_toplevel *toplevel) {
-	if (toplevel == nullptr || toplevel->kind != wb_view_kind::Xdg)
+	if (toplevel == nullptr || toplevel->kind != wb_view_kind::Xdg || !toplevel->mapped)
 		return;
-	toplevel->not_responding = false;
+	if (toplevel->ping == wb_toplevel::Ping::Waiting)
+		return;  /* (one out already: its answer is this one's) */
+	struct wb_server *server = toplevel->server;
+	toplevel->ping = wb_toplevel::Ping::Waiting;
 	wlr_xdg_surface_ping(toplevel->xdg_toplevel->base);
+	if (server->ping_poll == nullptr)
+		server->ping_poll = wl_event_loop_add_timer(server->wl_event_loop, ping_poll, server);
+	wl_event_source_timer_update(server->ping_poll, kPingPollMs);
 }
 
 static void xdg_toplevel_request_minimize(struct wb_toplevel *toplevel, void *data) {

@@ -622,6 +622,9 @@ bool wb_terminate(struct wb_server* server) {
 	/* First: the workers finish (or give up) and stop, then results still
 	 * waiting are dropped, before what they'd have been applied to goes. */
 	server->workers.reset();
+	if (server->ping_poll != nullptr)
+		wl_event_source_remove(server->ping_poll);
+	server->ping_poll = nullptr;
 	if (server->main_queue_source != nullptr)
 		wl_event_source_remove(server->main_queue_source);
 	server->main_queue_source = nullptr;

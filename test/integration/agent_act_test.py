@@ -13,6 +13,10 @@ questions (asking is agent_questions' and agent_ask's).
    switch_desktop: the view on 2;
 5. typed arguments: a string for x, an unknown state, no such window,
    no such desktop: refused, nothing done;
+5b. whether windows answer: list_windows' answers null until checked,
+   then true with how long ago; check_window: true at once; a client
+   that hangs: false after the ping's timeout, true once it's back; an
+   unknown window refused;
 6. close_window: the window asked to close (the client says so);
 6b. the focus guard (with wtype, a key pressed just before): focus_window
    marks the window urgent and raises it instead of focusing it;
@@ -109,8 +113,8 @@ def main():
         if sock is None:
             print("SKIP: headless backend did not bring up a display", file=sys.stderr)
             return SKIP
-        if not wait_for(lambda: "org.waybox.Waybox: 14 tools" in text()):
-            failures.append("the hub didn't take the compositor's 14 tools")
+        if not wait_for(lambda: "org.waybox.Waybox: 15 tools" in text()):
+            failures.append("the hub didn't take the compositor's 15 tools")
         clients = {}
         for app in ("wb-act-a", "wb-act-b"):
             w = subprocess.Popen([activate_client, app], env=dict(env, WAYLAND_DISPLAY=sock),
@@ -183,6 +187,34 @@ def main():
         after = windows()[a]
         if (after["x"], after["y"], after["desktop"]) != (before["x"], before["y"], before["desktop"]):
             failures.append("a refused call changed the window")
+        # 5b
+        if windows()[a].get("answers") is not None and "answers_checked_s" not in windows()[a]:
+            failures.append(f"answers without a check: {windows()[a]}")
+        if not wait_for(lambda: windows()[a].get("answers") is True and
+                        "answers_checked_s" in windows()[a], 3):
+            failures.append(f"list_windows didn't check: {windows()[a]}")
+        r = call("waybox__check_window", {"window": a})
+        res = r.get("result", {}).get("structuredContent", {})
+        if not ok(r) or res.get("answers") is not True or res.get("ms", 9999) > 1500:
+            failures.append(f"check_window, answering: {r}")
+        hung = clients["wb-act-b"]
+        hung.stdin.write("hang 4500\n")
+        hung.stdin.flush()
+        hung.stdout.readline()  # hanging
+        t0 = time.time()
+        r = call("waybox__check_window", {"window": b})
+        res = r.get("result", {}).get("structuredContent", {})
+        if not ok(r) or res.get("answers") is not False or not 2.0 < time.time() - t0 < 4.5:
+            failures.append(f"check_window, hung: {r} after {time.time() - t0:.1f} s")
+        if windows()[b].get("answers") is not False:
+            failures.append(f"list_windows after a hang: {windows()[b]}")
+        hung.stdout.readline()  # back
+        r = call("waybox__check_window", {"window": b})
+        if r.get("result", {}).get("structuredContent", {}).get("answers") is not True:
+            failures.append(f"check_window, back: {r}")
+        r = call("waybox__check_window", {"window": "nope"})
+        if r.get("result", {}).get("isError") is not True:
+            failures.append(f"check_window, no such window: {r}")
         # 6b (keys from a virtual keyboard count as typing too)
         if shutil.which("wtype"):
             wenv = dict(env, WAYLAND_DISPLAY=sock)
@@ -225,7 +257,7 @@ def main():
             pw = os.path.join(work, preset)
             extra.append(pw)
             p2, l2, lp2, e2, run2 = start(waybox, hub, root, pw, preset)
-            wait_for(lambda: "org.waybox.Waybox: 14 tools" in text(lp2))
+            wait_for(lambda: "org.waybox.Waybox: 15 tools" in text(lp2))
             tools = {t["name"]: t for t in agent([("tools/list", {})], e2).get(0, {})
                      .get("result", {}).get("tools", [])}
             close = tools.get("waybox__close_window")

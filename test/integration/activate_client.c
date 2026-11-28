@@ -3,6 +3,8 @@
  * line. Prints "configured" once shown. On stdin, "activate" gets a token
  * with no input behind it (no serial: as a program on its own, a link handed
  * to an open browser), asks to be activated with it, then prints "asked".
+ * "hang MS" on stdin: no events read for MS milliseconds (pings go
+ * unanswered), "hanging" then "back" printed.
  * Prints "close requested" when asked to close (and stays). Runs until
  * killed.
  */
@@ -129,7 +131,14 @@ int main(int argc, char **argv) {
 		if (fds[1].revents & POLLIN) {
 			if (fgets(line, sizeof(line), stdin) == NULL)
 				break;
-			if (strncmp(line, "activate", 8) == 0) {
+			if (strncmp(line, "hang ", 5) == 0) {
+				/* Hung: no events read (pings unanswered) for N ms. */
+				printf("hanging\n");
+				fflush(stdout);
+				usleep((useconds_t)atoi(line + 5) * 1000);
+				printf("back\n");
+				fflush(stdout);
+			} else if (strncmp(line, "activate", 8) == 0) {
 				/* A token no input made: no serial set. */
 				struct xdg_activation_token_v1 *t =
 					xdg_activation_v1_get_activation_token(activation);

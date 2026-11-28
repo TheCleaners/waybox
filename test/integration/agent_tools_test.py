@@ -8,7 +8,8 @@ a window open (app id wb-agent-test), and the shim as the agent ("safe"):
 1. tools/list (both eras): the read tools and window_titles, named
    waybox__…, each with the manifest's description and the annotations
    its sensitivity implies; nothing else;
-2. list_windows: the window, its app id, process id and that it answers,
+2. list_windows: the window, its app id, process id, and that whether it
+   answers isn't known until checked,
    no title; marked with its provenance and as untrusted (app ids are an
    app's own); window_titles: ids and titles, untrusted; list_outputs and
    get_version: not marked untrusted; list_desktops;
@@ -38,7 +39,7 @@ META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
 EXPECTED = {"waybox__list_windows", "waybox__window_titles", "waybox__list_desktops",
             "waybox__list_outputs", "waybox__get_version", "waybox__window_process",
-            "waybox__check_config"}
+            "waybox__check_config", "waybox__check_window"}
 
 
 def run_waybox(work, waybox, hub, data_dirs):
@@ -130,8 +131,8 @@ def main():
         if sock is None:
             print("SKIP: headless backend did not bring up a display", file=sys.stderr)
             return SKIP
-        if not wait_for(lambda: "org.waybox.Waybox: 14 tools" in text()):
-            failures.append("the hub didn't take the compositor's 14 tools")
+        if not wait_for(lambda: "org.waybox.Waybox: 15 tools" in text()):
+            failures.append("the hub didn't take the compositor's 15 tools")
         win = subprocess.Popen([activate_client, "wb-agent-test"], env=dict(env, WAYLAND_DISPLAY=sock),
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         procs.append(win)
@@ -154,8 +155,9 @@ def main():
         r = call("waybox__list_windows").get("result", {})
         wins = [w for w in r.get("structuredContent", {}).get("windows", [])
                 if w.get("app_id") == "wb-agent-test"]
+        # (not checked yet: unknown, not "answers"; the listing checks it)
         if len(wins) != 1 or "title" in wins[0] or not (wins[0].get("pid") or 0) > 0 or \
-                wins[0].get("answers") is not True:
+                wins[0].get("answers") is not None or "answers_checked_s" in wins[0]:
             failures.append(f"list_windows: {r}")
         meta = r.get("_meta", {})
         if meta.get("org.freedesktop.agent/provenance") != {
@@ -180,7 +182,12 @@ def main():
         # window_process: the test window's process, as it is; a window
         # that isn't there
         wid = wins[0]["id"] if wins else ""
-        r = call("waybox__window_process", {"window": wid}).get("result", {})
+        end = time.time() + 3
+        while True:
+            r = call("waybox__window_process", {"window": wid}).get("result", {})
+            if r.get("structuredContent", {}).get("answers") is True or time.time() > end:
+                break
+            time.sleep(0.1)
         p = r.get("structuredContent", {}).get("process") or {}
         if r.get("structuredContent", {}).get("answers") is not True or \
                 p.get("pid") != wins[0].get("pid") or p.get("state") not in ("sleeping", "running") or \
@@ -230,7 +237,7 @@ def main():
         pid = int(re.findall(r"started the hub \((\d+)\)", text())[-1])
         if pid > 1:
             os.kill(pid, signal.SIGKILL)
-        if not wait_for(lambda: text().count("org.waybox.Waybox: 14 tools") >= 2, 10):
+        if not wait_for(lambda: text().count("org.waybox.Waybox: 15 tools") >= 2, 10):
             failures.append("the restarted hub didn't take the compositor's tools")
         elif call("waybox__get_version").get("result", {}).get("structuredContent", {}).get("name") != "waybox":
             failures.append("the compositor's tools after a hub restart")
