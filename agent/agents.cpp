@@ -24,6 +24,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <unordered_map>
 
 #include "mcp_agent.hpp"
 #include "calls.hpp"
@@ -85,7 +86,7 @@ struct Agents {
 	GSocketService *service = nullptr;
 	std::string path, hub_version;
 	unsigned next_id = 1;
-	std::map<unsigned, std::unique_ptr<Conn>> conns;
+	std::unordered_map<unsigned, std::unique_ptr<Conn>> conns;
 };
 
 Agents *g_agents = nullptr;
@@ -215,7 +216,7 @@ public:
 		calls_cancel(call);
 	}
 	~HubTools() override { calls_agent_left(conn_id_); }
-	std::map<std::string, std::string> calls_;  /* the agent's call id → the hub's */
+	std::unordered_map<std::string, std::string> calls_;  /* the agent's call id → the hub's */
 
 private:
 	/* Until consent exists, "ask" acts as "off". */

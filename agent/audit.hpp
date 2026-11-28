@@ -12,7 +12,7 @@
  * unknown: what a crash between dispatch and answer leaves. POSIX file
  * calls only; unit-tested.
  */
-#include <set>
+#include <unordered_set>
 #include <string>
 #include <vector>
 
@@ -40,7 +40,7 @@ public:
 
 	/* Arguments as the audit keeps them: each `secrets` name's value
 	 * redacted, strings past AuditCut cut and marked. */
-	json::Value audit_args(const json::Value &args, const std::set<std::string> &secrets) const;
+	json::Value audit_args(const json::Value &args, const std::unordered_set<std::string> &secrets) const;
 
 	/* "2026-11-28T10:01:02.123Z" (UTC). */
 	static std::string now_iso();

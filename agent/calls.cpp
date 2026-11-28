@@ -9,7 +9,8 @@
 #include <deque>
 #include <map>
 #include <memory>
-#include <set>
+#include <unordered_set>
+#include <unordered_map>
 
 #include "providers.hpp"
 
@@ -43,11 +44,11 @@ struct Calls {
 	Tunables t;
 	Audit *audit = nullptr;
 	bool locked = false;
-	std::map<std::string, std::unique_ptr<Call>> calls;
-	std::deque<std::string> waiting;
-	std::map<unsigned, size_t> by_agent;
-	std::map<std::string, size_t> by_provider;
-	std::map<unsigned, std::deque<std::chrono::steady_clock::time_point>> recent;  /* CallRate */
+	std::unordered_map<std::string, std::unique_ptr<Call>> calls;
+	std::deque<std::string> waiting;  /* (in order: the order they're run in) */
+	std::unordered_map<unsigned, size_t> by_agent;
+	std::unordered_map<std::string, size_t> by_provider;
+	std::unordered_map<unsigned, std::deque<std::chrono::steady_clock::time_point>> recent;  /* CallRate */
 	unsigned next = 1;
 };
 
@@ -60,7 +61,7 @@ bool high_impact(const OfferedTool &t) {
 }
 
 json::Object line_for(const Call &c, const char *event) {
-	std::set<std::string> secrets(c.tool.manifest.secret.begin(), c.tool.manifest.secret.end());
+	std::unordered_set<std::string> secrets(c.tool.manifest.secret.begin(), c.tool.manifest.secret.end());
 	json::Object agent{{"conn", static_cast<double>(c.who.conn)}, {"profile", c.who.profile}};
 	if (!c.who.label.empty())
 		agent["label"] = c.who.label;

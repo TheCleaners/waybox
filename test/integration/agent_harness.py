@@ -15,6 +15,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import threading
 import time
 
@@ -71,15 +72,28 @@ class Harness:
             self.env.pop(k, None)
         with open(xml_path) as f:
             self.node = Gio.DBusNodeInfo.new_for_xml(f.read())
+        self.hub_path = hub
+        self.log = open(os.path.join(work, "hub.log"), "w")
+        self._spawn()
+
+    def _spawn(self):
+        """A hub, with new sockets for it, as a compositor starts one."""
         self.ctx = GLib.MainContext.new()
         self.loop = GLib.MainLoop.new(self.ctx, False)
         self.conn = None
         dbus_ours, dbus_theirs = socket.socketpair()
         self.tools_ours, tools_theirs = socket.socketpair()
-        self.log = open(os.path.join(work, "hub.log"), "w")
-        # (the shell puts them at 3 and 4, as a compositor does)
+        # (put at 3 and 4, as a compositor does: out of the way first, as
+        # either could be 3 or 4; a shell's redirections take one digit)
+        place = ("import os, sys\n"
+                 "a = os.dup(int(sys.argv[1])); b = os.dup(int(sys.argv[2]))\n"
+                 "a2 = os.dup2(a, 30); b2 = os.dup2(b, 31)\n"
+                 "os.dup2(a2, 3); os.dup2(b2, 4)\n"
+                 "os.close(a2); os.close(b2)\n"
+                 "os.execv(sys.argv[3], sys.argv[3:])\n")
         self.hub = subprocess.Popen(
-            ["sh", "-c", f'exec "$0" 3<&{dbus_theirs.fileno()} 4<&{tools_theirs.fileno()}', hub],
+            [sys.executable, "-c", place, str(dbus_theirs.fileno()), str(tools_theirs.fileno()),
+             self.hub_path],
             env=dict(self.env, AGENT_COMPOSITOR_FD="3", AGENT_COMPOSITOR_TOOLS_FD="4"),
             pass_fds=(dbus_theirs.fileno(), tools_theirs.fileno()),
             stdout=self.log, stderr=subprocess.STDOUT)
@@ -87,7 +101,19 @@ class Harness:
         tools_theirs.close()
         self._dbus_sock = dbus_ours
         threading.Thread(target=self._dbus, daemon=True).start()
-        threading.Thread(target=self._tools, daemon=True).start()
+        threading.Thread(target=self._tools, args=(self.tools_ours,), daemon=True).start()
+
+    def restart(self):
+        """The hub killed (a crash), and a new one started, as the
+        compositor's supervision does."""
+        self.hub.kill()
+        self.hub.wait()
+        self.loop.quit()
+        try:
+            self.tools_ours.close()
+        except OSError:
+            pass
+        self._spawn()
 
     # -- the compositor interface ------------------------------------
     def _dbus(self):
@@ -142,8 +168,8 @@ class Harness:
         result = dict(result, resultType="complete")
         self._send({"jsonrpc": "2.0", "id": rid, "result": result})
 
-    def _tools(self):
-        f = self.tools_ours.makefile("rb")
+    def _tools(self, sock):
+        f = sock.makefile("rb")
         for raw in f:
             try:
                 msg = json.loads(raw)

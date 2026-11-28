@@ -16,7 +16,8 @@ driven as an assistant drives it (MCP on its stdin and stdout):
    sent, and the hub, with no bindings yet, gives "safe" and logs it;
 7. straight on the socket: a handshake of another version gets ok false
    and the connection closes; a line longer than MaxFrame closes it;
-8. Waybox exits: the shims see the hub go, its socket is removed.
+8. Waybox exits: the hub's socket is removed; the shims, their agents
+   still there, wait for a hub to come back (and say so).
 
 Skips (exit 77) without a headless display.
 
@@ -231,15 +232,18 @@ def main():
         except subprocess.TimeoutExpired:
             failures.append("waybox didn't exit on SIGTERM")
             proc.kill()
+        # (a shim whose agent is still there waits for the hub to come back:
+        # it says so, and stays; agent_reconnect_test covers the rest)
         for p in (a.p, b.p):
-            try:
-                p.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                failures.append("a shim didn't notice the hub going")
-                continue
-            err = p.stderr.read()
-            if p.returncode == 0 or "hub closed the connection" not in err:
-                failures.append(f"a shim's end: {p.returncode} {err!r}")
+            err = ""
+            end = time.time() + 5
+            while time.time() < end and "reconnecting" not in err:
+                line = p.stderr.readline()
+                if not line:
+                    break
+                err += line
+            if "reconnecting" not in err or p.poll() is not None:
+                failures.append(f"a shim when the hub went: {p.poll()} {err!r}")
         if not wait_for(lambda: not os.path.exists(agent_sock), 3):
             failures.append("the agent socket outlived the hub")
     finally:

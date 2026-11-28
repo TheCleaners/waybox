@@ -12,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "../agent/mcp_agent.hpp"
@@ -52,8 +53,8 @@ struct wb_toplevel *window_by_id(struct wb_server *server, const std::string &id
 
 /* CPU time at the last look, by process: use since then shows what it's
  * doing now (spinning, or blocked). */
-std::map<pid_t, std::pair<double, double>> &last_looks() {
-	static std::map<pid_t, std::pair<double, double>> m;  /* pid → (when, cpu seconds) */
+std::unordered_map<pid_t, std::pair<double, double>> &last_looks() {
+	static std::unordered_map<pid_t, std::pair<double, double>> m;  /* pid → (when, cpu seconds) */
 	return m;
 }
 

@@ -12,7 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
-#include <map>
+#include <unordered_map>
 #include <sstream>
 
 namespace wb::agent {
@@ -133,7 +133,7 @@ void Audit::write(json::Object line, bool important) {
 
 size_t Audit::recover() {
 	std::ifstream f(path_);
-	std::map<std::string, json::Object> open;  /* call id → its intent */
+	std::unordered_map<std::string, json::Object> open;  /* call id → its intent (order: below) */
 	std::vector<std::string> order;
 	for (std::string line; std::getline(f, line);) {
 		auto v = json::parse(line);
@@ -168,7 +168,7 @@ size_t Audit::recover() {
 	return n;
 }
 
-json::Value Audit::audit_args(const json::Value &args, const std::set<std::string> &secrets) const {
+json::Value Audit::audit_args(const json::Value &args, const std::unordered_set<std::string> &secrets) const {
 	if (const json::Object *o = args.object()) {
 		json::Object out;
 		for (const auto &[k, v] : *o)
