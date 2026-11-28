@@ -42,6 +42,9 @@ public:
 
 	uint32_t id() const { return model_.question().id; }
 	bool confirm() const { return model_.question().confirm; }
+	bool local() const { return model_.question().local; }
+	const std::string &kind() const { return model_.question().kind; }
+	const AskQuestion &question() const { return model_.question(); }
 	/* A key, by its xkb name ("Return", "Left"…). */
 	AskModel::Answer on_key(const std::string &name);
 	void on_motion(double x, double y);

@@ -42,6 +42,9 @@ struct AskQuestion {
 	/* A confirmation: its kind ("level"); summary holds its lines. */
 	bool confirm = false;
 	std::string kind;
+	/* The compositor's own (resume, after the stop key): answered to
+	 * itself, not the hub; id 0. */
+	bool local = false;
 };
 
 class AskModel {
@@ -76,14 +79,15 @@ public:
 	size_t scroll() const { return scroll_; }
 
 	/* Display text: escaped and bounded agent text; the labels. */
-	static std::string label_for(Button b, uint32_t timed_for, bool confirm = false);
+	static std::string label_for(Button b, uint32_t timed_for, bool confirm = false,
+			const std::string &kind = {});
 	/* What the card shows once answered, in place of its buttons: the
 	 * outcome in the compositor's words; `allowed` for a check mark. */
 	struct Outcome {
 		std::string text;
 		bool allowed = false;
 	};
-	static Outcome outcome_of(const Answer &a, bool confirm);
+	static Outcome outcome_of(const Answer &a, bool confirm, const std::string &kind = {});
 	static std::string escaped(const std::string &agent_text, size_t max_chars);
 	/* What the card leads with: the tool's title, else its name made
 	 * readable ("close_window" → "Close window"). */

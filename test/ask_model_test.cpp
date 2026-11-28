@@ -109,6 +109,17 @@ WB_TEST(ask_outcomes) {
 	WB_CHECK(out("deny", 0, true).text == "Kept as is" && !out("deny", 0, true).allowed);
 }
 
+WB_TEST(ask_resume) {
+	WB_CHECK(AskModel::label_for(B::Deny, 0, true, "resume") == "Stay Stopped");
+	WB_CHECK(AskModel::label_for(B::Confirm, 0, true, "resume") == "Resume");
+	AskModel::Answer yes{true, "yes", 0}, no{true, "deny", 0};
+	WB_CHECK(AskModel::outcome_of(yes, true, "resume").text == "Resumed" &&
+			AskModel::outcome_of(yes, true, "resume").allowed);
+	WB_CHECK(AskModel::outcome_of(no, true, "resume").text == "Still stopped");
+	/* (a settings confirmation's, unchanged) */
+	WB_CHECK(AskModel::label_for(B::Deny, 0, true) == "Keep As Is");
+}
+
 WB_TEST(ask_heading) {
 	AskQuestion q = question();
 	WB_CHECK(AskModel::heading_for(q) == "Close window");  /* (no title: the name, readable) */

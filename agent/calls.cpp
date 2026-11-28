@@ -81,6 +81,7 @@ struct Calls {
 	std::unordered_map<unsigned, Asking> asking;
 	std::unordered_map<uint32_t, std::string> questions;  /* compositor id → call */
 	bool away = false;
+	bool stopped = false;  /* the stop key: the compositor's AssistantsStopped */
 	unsigned next = 1;
 };
 
@@ -637,6 +638,19 @@ std::string calls_begin(const Caller &who, const OfferedTool &tool, const json::
 		refuse("locked", "the screen is locked: nothing is read or done until it's unlocked");
 		return id;
 	}
+	/* Stopped: only reading, until the user resumes. */
+	if (g->stopped && tool.manifest.sensitivity != "read" && tool.manifest.sensitivity != "content") {
+		if (c->sink.complete)
+			c->sink.complete(json::Object{
+				{"content", json::Array{json::Object{{"type", "text"}, {"text",
+						"Stopped by the user (the stop key): only reading is allowed until they "
+						"resume. Nothing was done."}}}},
+				{"isError", true},
+			});
+		c->sink = {};
+		end(*c, "refused", "stopped");
+		return id;
+	}
 	auto &recent = g->recent[who.conn];
 	auto now = c->received;
 	while (!recent.empty() && now - recent.front() > std::chrono::minutes(1))
@@ -703,6 +717,58 @@ void calls_answered(uint32_t question, const std::string &answer, const AnswerDe
 void calls_set_away(bool away) {
 	if (g != nullptr)
 		g->away = away;
+}
+
+void calls_set_stopped(bool stopped) {
+	if (g == nullptr || g->stopped == stopped)
+		return;
+	g->stopped = stopped;
+	if (!stopped) {
+		if (g->audit != nullptr)
+			g->audit->write(json::Object{{"event", "stop"}, {"what", "resumed"}}, true);
+		return;
+	}
+	/* Every call ends: those not sent refused; those sent asked to stop,
+	 * their outcome unknown (a cancellation is a request). The compositor
+	 * has closed its questions (no answers come for them). Calls waiting
+	 * first, so ending a question doesn't ask the next. */
+	std::vector<std::string> ids;
+	for (const auto &[id, c] : g->calls)
+		if (c->state == State::AskWait || c->state == State::Waiting)
+			ids.push_back(id);
+	for (const auto &[id, c] : g->calls)
+		if (c->state == State::Asking || c->state == State::Dispatched)
+			ids.push_back(id);
+	size_t ended = 0;
+	for (const std::string &id : ids) {
+		auto it = g->calls.find(id);
+		if (it == g->calls.end())
+			continue;
+		Call &c = *it->second;
+		++ended;
+		if (c.state == State::Dispatched) {
+			unknown(c, "stopped");
+			continue;
+		}
+		if (c.state == State::Asking) {
+			g->questions.erase(c.question);
+			c.question = 0;
+		}
+		std::erase(g->asking[c.who.conn].behind, id);
+		std::erase(g->waiting, id);
+		deny(c, "Stopped by the user (the stop key). Nothing was done.", "refused", "stopped");
+	}
+	/* Grants revoked; no question is up. */
+	size_t grants = 0;
+	for (auto &[conn, a] : g->asking) {
+		grants += a.grants.size();
+		a.grants.clear();
+		a.up.clear();
+		a.behind.clear();
+	}
+	if (g->audit != nullptr)
+		g->audit->write(json::Object{{"event", "stop"}, {"what", "stopped"},
+				{"calls", static_cast<double>(ended)}, {"grants", static_cast<double>(grants)}}, true);
 }
 
 void calls_cancel(const std::string &id) {

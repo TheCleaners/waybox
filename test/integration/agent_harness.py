@@ -13,7 +13,8 @@ Its tools (manifest org.test.Harness, short name "harness"):
 As the compositor it also asks the user: each Ask is recorded
 (`questions`) and answered from `answers` (a list, taken in order: an
 answer, or (answer, details); None or an empty list: never answered),
-CloseQuestion recorded (`closed`); `set_away()` sets Away. Confirm's
+CloseQuestion recorded (`closed`); `set_away()` sets Away; `set_stopped()`
+sets AssistantsStopped and sends Stopped or Resumed (the stop key). Confirm's
 changes are recorded (`confirms`) and answered from `confirm_answers`
 (True, False, or None: left up, answered later with `confirm_answer()`).
 The hub's cancellations are recorded (`cancelled`), and `drop_tools()`
@@ -66,6 +67,7 @@ class Harness:
         self.work = work
         self.locked = False
         self.away = False
+        self.stopped = False
         self.questions = []      # Ask's questions, as dicts, in order
         self.closed = []         # CloseQuestion's ids
         self.answers = []        # what the "user" answers, in order
@@ -213,6 +215,8 @@ class Harness:
             return GLib.Variant("b", self.locked)
         if prop == "Away":
             return GLib.Variant("b", self.away)
+        if prop == "AssistantsStopped":
+            return GLib.Variant("b", self.stopped)
         return GLib.Variant("b", False)
 
     def confirm_answer(self, qid, yes, closed=None):
@@ -234,6 +238,20 @@ class Harness:
                                   "PropertiesChanged",
                                   GLib.Variant("(sa{sv}as)", (IFACE, {
                                       "Away": GLib.Variant("b", away)}, [])))
+            return False
+        self.ctx.invoke_full(GLib.PRIORITY_DEFAULT, emit)
+
+    def set_stopped(self, stopped):
+        """The stop key, as the compositor does it: AssistantsStopped, then
+        Stopped (or Resumed)."""
+        self.stopped = stopped
+
+        def emit():
+            self.conn.emit_signal(None, PATH, "org.freedesktop.DBus.Properties",
+                                  "PropertiesChanged",
+                                  GLib.Variant("(sa{sv}as)", (IFACE, {
+                                      "AssistantsStopped": GLib.Variant("b", stopped)}, [])))
+            self.conn.emit_signal(None, PATH, IFACE, "Stopped" if stopped else "Resumed", None)
             return False
         self.ctx.invoke_full(GLib.PRIORITY_DEFAULT, emit)
 

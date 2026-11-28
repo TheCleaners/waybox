@@ -30,6 +30,10 @@ void ask_enqueue(struct wb_server *server, wb::AskQuestion q, double input_pause
 void ask_close(struct wb_server *server, uint32_t id);
 /* Every question closed, each answered "deny" (details: "closed": why). */
 void ask_close_all(struct wb_server *server, const char *why);
+/* The hub's questions and confirmations closed with no answer sent (the
+ * stop key: the hub cancels their calls itself); the compositor's own
+ * (local) stay. */
+void ask_drop_hubs(struct wb_server *server, const char *why);
 /* What may have changed whether the user is busy (focus, fullscreen, a
  * window gone): the card shown or held back, Busy told to the hub. */
 void ask_update(struct wb_server *server);

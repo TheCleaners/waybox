@@ -235,6 +235,13 @@ void settings_stop() {
 	g = nullptr;
 }
 
+void settings_stopped() {
+	if (g == nullptr || !g->pending)
+		return;
+	g->pending.reset();
+	g->declined = std::exchange(g->shown, {});
+}
+
 void settings_reload() {
 	if (g != nullptr)
 		load();

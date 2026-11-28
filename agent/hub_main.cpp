@@ -147,8 +147,12 @@ void on_changed(GDBusConnection *, const char *, const char *, const char *, con
 				hub->away = b;
 				wb::agent::calls_set_away(b);
 			}
-			else if (g_strcmp0(name, "AssistantsStopped") == 0)
+			else if (g_strcmp0(name, "AssistantsStopped") == 0) {
 				hub->stopped = b;
+				wb::agent::calls_set_stopped(b);
+				if (b)
+					wb::agent::settings_stopped();
+			}
 			else
 				continue;
 			say("changed %s=%s", name, b ? "true" : "false");
@@ -277,6 +281,7 @@ int main() {
 	if (start(hub, fd) && wb::agent::agents_listen(dir + "/agent", WB_HUB_VERSION, tunables)) {
 		wb::agent::agents_set_locked(hub.locked);
 		wb::agent::calls_set_away(hub.away);
+		wb::agent::calls_set_stopped(hub.stopped);  /* (kept through a restart: the compositor's) */
 		/* Questions: asked through the compositor, answered back. */
 		wb::agent::compositor_link_init(hub.compositor);
 		wb::agent::compositor_on_answered([](uint32_t id, const std::string &answer,

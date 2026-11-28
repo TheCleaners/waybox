@@ -43,7 +43,9 @@ void answered(struct wb_server *server, const wb::AskModel::Answer &a) {
 	uint32_t id = s.card->id();
 	bool confirm = s.card->confirm();
 	wlr_log(WLR_INFO, "wb-ask answer %u %s", id, a.answer.c_str());
-	if (confirm)
+	if (s.card->local())
+		agent_compositor_local_answer(server, s.card->kind(), a.answer == "yes");
+	else if (confirm)
 		agent_compositor_confirmed(server, id, a.answer == "yes", nullptr);
 	else
 		agent_compositor_answered(server, id, a.answer, a.timed_for, nullptr);
@@ -131,12 +133,21 @@ void ask_close(struct wb_server *server, uint32_t id) {
 void ask_close_all(struct wb_server *server, const char *why) {
 	Asks &s = asks();
 	std::deque<std::pair<uint32_t, bool>> ids;  /* (and whether a confirmation) */
+	std::deque<std::string> local;  /* the compositor's own: their kinds */
+	auto note = [&](const wb::AskQuestion &q) {
+		if (q.local)
+			local.push_back(q.kind);
+		else
+			ids.emplace_back(q.id, q.confirm);
+	};
 	if (asking())  /* (one showing its answer was answered already) */
-		ids.emplace_back(s.card->id(), s.card->confirm());
+		note(s.card->question());
 	for (const wb::AskModel &m : s.waiting)
-		ids.emplace_back(m.question().id, m.question().confirm);
+		note(m.question());
 	s.card.reset();
 	s.waiting.clear();
+	for (const std::string &kind : local)
+		agent_compositor_local_answer(server, kind, false);  /* (as no: asked again later) */
 	for (auto [id, confirm] : ids) {
 		wlr_log(WLR_INFO, "wb-ask closed %u (%s)", id, why);
 		if (confirm)
@@ -183,6 +194,21 @@ void ask_motion(struct wb_server *server, double x, double y) {
 
 bool ask_showing() {
 	return asking();
+}
+
+void ask_drop_hubs(struct wb_server *server, const char *why) {
+	Asks &s = asks();
+	if (asking() && !s.card->local()) {
+		wlr_log(WLR_INFO, "wb-ask closed %u (%s)", s.card->id(), why);
+		s.card.reset();
+	}
+	std::erase_if(s.waiting, [why](const wb::AskModel &m) {
+		if (m.question().local)
+			return false;
+		wlr_log(WLR_INFO, "wb-ask closed %u (%s)", m.question().id, why);
+		return true;
+	});
+	ask_update(server);
 }
 
 void ask_finish(struct wb_server *) {
