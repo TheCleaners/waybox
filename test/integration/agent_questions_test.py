@@ -127,11 +127,14 @@ def main():
         if len(qs) != 2 or any(q.get("scopes") != ["once"] for q in qs) or \
                 (r41 or {}).get("result", {}).get("isError") or (r42 or {}).get("result", {}).get("isError"):
             failures.append(f"OnceOnly: {[q.get('scopes') for q in qs]}, {r41}, {r42}")
-        # 5
+        # 5 (a connection of its own: this one has read untrusted results,
+        # so the flow guard would ask instead: agent_flow)
         n = len(h.questions)
         h.answers = ["deny"]
-        a.call(7, "harness__run", {"command": "true", "token": "s3cret"})
-        a.answer(7)
+        fresh = h.agent()
+        fresh.call(7, "harness__run", {"command": "true", "token": "s3cret"})
+        fresh.answer(7)
+        fresh.close()
         q = h.questions[n] if len(h.questions) > n else {}
         if q.get("scopes") != ["once"] or "s3cret" in str(q) or "<secret, 6 characters>" not in q.get("arguments", ""):
             failures.append(f"exec's question: {q}")
