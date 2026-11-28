@@ -9,6 +9,7 @@
 
 #include <time.h>
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <string>
@@ -17,6 +18,8 @@
 
 #include "../agent/mcp_agent.hpp"
 #include "config.h"
+#include "waybox/action.hpp"
+#include "waybox/session_lock.h"
 #include "waybox/proc_info.hpp"
 #include "ipc.h"
 #include "version.h"
@@ -131,6 +134,62 @@ Object windows(struct wb_server *server, bool titles) {
 	return Object{{"windows", list}};
 }
 
+/* A string, integer or boolean property, for a tool's schema. */
+Object prop(const char *type, const char *description) {
+	return Object{{"type", type}, {"description", description}};
+}
+
+/* An rc.xml action on a window, as a key binding would run it. */
+void run_on(struct wb_server *server, struct wb_toplevel *t, const char *name,
+		std::map<std::string, std::string> args = {}) {
+	auto action = wb::make_action(name, "");
+	if (!action)
+		return;
+	for (auto &[k, v] : args) {
+		if (k == "to")
+			action->to = v;  /* (fields of their own, as the IPC sets them) */
+		else if (k == "follow")
+			action->follow = v == "yes";
+		else
+			action->args[k] = v;
+	}
+	server->action_window = t;
+	wb::run_action(*action, server);
+	server->action_window = nullptr;
+}
+
+/* The window an act tool names, or why not. */
+struct wb_toplevel *target(struct wb_server *server, const Object &args, std::string *error) {
+	struct wb_toplevel *t = window_by_id(server, *args.at("window").string());
+	if (t == nullptr)
+		*error = "no such window (its id, from list_windows)";
+	else if (session_locked(server))
+		*error = "the screen is locked";
+	return t;
+}
+
+/* Geometry needs the window shown (on the current desktop, not
+ * minimized), as Waybox's own geometry actions do: else an honest error,
+ * never a silent nothing. */
+bool shown(struct wb_toplevel *t, std::string *error) {
+	if (t->scene_tree != nullptr && t->scene_tree->node.enabled)
+		return true;
+	*error = t->minimized ? "the window is minimized: focus it first"
+			: "the window isn't on the desktop shown (focus it, or switch to its desktop, first)";
+	return false;
+}
+
+/* A window as an act tool's result shows it: its state now, no title. */
+Object after(struct wb_toplevel *t) {
+	Object w = *ipc_window_json(t).object();
+	w.erase("title");
+	return Object{{"window", w}};
+}
+
+int whole(const Value &v) {
+	return static_cast<int>(std::clamp(*v.number(), -1e6, 1e6));
+}
+
 const std::map<std::string, Tool> &tools() {
 	static const std::map<std::string, Tool> t = {
 		{"list_windows", {"The open windows, without their titles.",
@@ -169,13 +228,128 @@ const std::map<std::string, Tool> &tools() {
 					return Object{{"name", "waybox"}, {"version", WB_BUILD_VERSION},
 							{"release", PACKAGE_VERSION}};
 				}}},
+		{"focus_window", {"Focuses and raises a window.",
+				Object{{"window", prop("string", "the window's id, from list_windows")}}, {"window"},
+				[](struct wb_server *s, const Object &a, std::string *e) -> Object {
+					struct wb_toplevel *t = target(s, a, e);
+					if (t == nullptr)
+						return {};
+					/* (focusing brings it into view: its desktop shown;
+					 * focus_toplevel brings it back if minimized) */
+					if (!toplevel_on_current_desktop(t))
+						wb_go_to_desktop(s, t->desktop);
+					focus_toplevel(t);
+					raise_toplevel(t);
+					return after(t);
+				}}},
+		{"move_window", {"Moves a window.",
+				Object{{"window", prop("string", "the window's id, from list_windows")},
+						{"x", prop("integer", "its new left edge, in the layout's coordinates")},
+						{"y", prop("integer", "its new top edge")}},
+				{"window", "x", "y"},
+				[](struct wb_server *s, const Object &a, std::string *e) -> Object {
+					struct wb_toplevel *t = target(s, a, e);
+					if (t == nullptr || !shown(t, e))
+						return {};
+					run_on(s, t, "MoveResizeTo", {{"x", std::to_string(whole(a.at("x")))},
+							{"y", std::to_string(whole(a.at("y")))}});
+					return after(t);
+				}}},
+		{"resize_window", {"Resizes a window.",
+				Object{{"window", prop("string", "the window's id, from list_windows")},
+						{"width", prop("integer", "its new width")},
+						{"height", prop("integer", "its new height")}},
+				{"window", "width", "height"},
+				[](struct wb_server *s, const Object &a, std::string *e) -> Object {
+					struct wb_toplevel *t = target(s, a, e);
+					if (t == nullptr || !shown(t, e))
+						return {};
+					if (whole(a.at("width")) < 1 || whole(a.at("height")) < 1) {
+						*e = "width and height must be at least 1";
+						return {};
+					}
+					run_on(s, t, "MoveResizeTo", {{"width", std::to_string(whole(a.at("width")))},
+							{"height", std::to_string(whole(a.at("height")))}});
+					return after(t);
+				}}},
+		{"set_window_state", {"Sets a window's state on or off.",
+				Object{{"window", prop("string", "the window's id, from list_windows")},
+						{"state", Object{{"type", "string"},
+								{"enum", Array{"maximized", "minimized", "fullscreen", "shaded"}},
+								{"description", "which state"}}},
+						{"on", prop("boolean", "on, or off")}},
+				{"window", "state", "on"},
+				[](struct wb_server *s, const Object &a, std::string *e) -> Object {
+					struct wb_toplevel *t = target(s, a, e);
+					if (t == nullptr)
+						return {};
+					const std::string &state = *a.at("state").string();
+					bool on = *a.at("on").boolean();
+					/* (directly: the actions skip a window not shown) */
+					if (state == "maximized")
+						set_toplevel_maximized(t, on, on);
+					else if (state == "minimized")
+						set_toplevel_minimized(t, on);
+					else if (state == "fullscreen")
+						set_toplevel_fullscreen(t, on);
+					else if (state == "shaded")
+						set_toplevel_shaded(t, on);
+					else {
+						*e = "state: maximized, minimized, fullscreen or shaded";
+						return {};
+					}
+					return after(t);
+				}}},
+		{"send_to_desktop", {"Sends a window to a desktop.",
+				Object{{"window", prop("string", "the window's id, from list_windows")},
+						{"desktop", prop("integer", "the desktop's number, from 1")}},
+				{"window", "desktop"},
+				[](struct wb_server *s, const Object &a, std::string *e) -> Object {
+					struct wb_toplevel *t = target(s, a, e);
+					if (t == nullptr)
+						return {};
+					int d = whole(a.at("desktop"));
+					if (d < 1 || d > desktop_count(s)) {
+						*e = "no such desktop (from 1 to " + std::to_string(desktop_count(s)) + ")";
+						return {};
+					}
+					/* (the user's view stays where it is: SendToDesktop follows by
+					 * default) */
+					run_on(s, t, "SendToDesktop", {{"to", std::to_string(d)}, {"follow", "no"}});
+					return after(t);
+				}}},
+		{"switch_desktop", {"Shows another desktop.",
+				Object{{"desktop", prop("integer", "the desktop's number, from 1")}}, {"desktop"},
+				[](struct wb_server *s, const Object &a, std::string *e) -> Object {
+					int d = whole(a.at("desktop"));
+					if (session_locked(s)) {
+						*e = "the screen is locked";
+						return {};
+					}
+					if (d < 1 || d > desktop_count(s)) {
+						*e = "no such desktop (from 1 to " + std::to_string(desktop_count(s)) + ")";
+						return {};
+					}
+					run_on(s, nullptr, "GoToDesktop", {{"to", std::to_string(d)}});
+					return Object{{"desktop", static_cast<double>(s->current_desktop + 1)}};
+				}}},
+		{"close_window", {"Asks a window to close, as its close button.",
+				Object{{"window", prop("string", "the window's id, from list_windows")}}, {"window"},
+				[](struct wb_server *s, const Object &a, std::string *e) -> Object {
+					struct wb_toplevel *t = target(s, a, e);
+					if (t == nullptr)
+						return {};
+					/* (directly: the action skips a window not shown, and this one
+					 * may be on another desktop) */
+					std::string id = *a.at("window").string();
+					view_close(t);
+					return Object{{"asked_to_close", id}};
+				}}},
 		{"window_process", {"What a window's process is doing.",
-				Object{{"window", Object{{"type", "string"},
-						{"description", "the window's id, from list_windows"}}}},
+				Object{{"window", prop("string", "the window's id, from list_windows")}},
 				{"window"}, window_process}},
 		{"check_config", {"Waybox's parser on a proposed rc.xml, nothing applied.",
-				Object{{"rc_xml", Object{{"type", "string"},
-						{"description", "the whole rc.xml, as it would be written"}}}},
+				Object{{"rc_xml", prop("string", "the whole rc.xml, as it would be written")}},
 				{"rc_xml"},
 				[](struct wb_server *, const Object &args, std::string *) {
 					std::string problem;
@@ -222,9 +396,26 @@ public:
 				server.fail(id, -32602, name + ": no argument " + k);
 				return;
 			}
+		/* Each argument as its schema types it; the required ones there. */
+		for (const auto &[k, v] : args) {
+			const Value *type = tool.input.at(k).get("type");
+			std::string want = type != nullptr && type->string() ? *type->string() : "string";
+			bool fits = want == "string" ? v.string() != nullptr
+					: want == "boolean" ? v.boolean() != nullptr
+					: want == "integer" ? v.number() != nullptr && *v.number() == static_cast<double>(static_cast<long long>(*v.number()))
+					: false;
+			if (const Value *e = tool.input.at(k).get("enum"); fits && e != nullptr && e->array())
+				fits = std::ranges::find(*e->array(), v) != e->array()->end();
+			if (!fits) {
+				server.fail(id, -32602, name + ": " + k + " must be " +
+						(want == "integer" ? "a whole number" : "a " + want) +
+						(tool.input.at(k).get("enum") ? " (one of its values)" : ""));
+				return;
+			}
+		}
 		for (const std::string &r : tool.required)
-			if (!args.count(r) || args.at(r).string() == nullptr) {
-				server.fail(id, -32602, name + ": " + r + " (a string) is needed");
+			if (!args.count(r)) {
+				server.fail(id, -32602, name + ": " + r + " is needed");
 				return;
 			}
 		std::string error;

@@ -1104,6 +1104,8 @@ if python.found() and not get_option('tests_only')
     ['agent_backpressure', 'agent_backpressure_test.py', [agent_hub_exe, agent_shim_exe], 120],
     ['agent_tools', 'agent_tools_test.py', [agent_hub_exe, agent_shim_exe, activate_client, lock_client,
         meson.project_source_root()], 90],
+    ['agent_act', 'agent_act_test.py', [agent_hub_exe, agent_shim_exe, activate_client,
+        meson.project_source_root()], 90],
     ['menu_icon_cache', 'menu_icon_cache_test.py', [], 60],
     ['session_lock', 'session_lock_test.py', [lock_client], 60],
     ['session_lock_virtual_always', 'session_lock_test.py', [lock_client, 'always'], 60],

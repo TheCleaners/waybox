@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Integration test: the compositor's act and destroy tools, through the
+hub, on a headless Waybox with windows open (doc/agent-tools.md, "A
+compositor's own tools").
+
+The distribution's settings set Preset=full, so they run without
+questions (asking is agent_questions' and agent_ask's).
+1. focus_window: the window focused;
+2. move_window, resize_window: its geometry;
+3. set_window_state: maximized on and off, minimized on, then focused
+   back; fullscreen on and off;
+4. send_to_desktop: on desktop 2, the user's view still on 1;
+   switch_desktop: the view on 2;
+5. typed arguments: a string for x, an unknown state, no such window,
+   no such desktop: refused, nothing done;
+6. close_window: the window asked to close (the client says so);
+7. at "trusted": close_window offered, marked as asked about; at "safe":
+   none of these offered.
+
+Usage: agent_act_test.py <waybox> <hub> <shim> <activate_client> <source root>
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import wbtest
+
+SKIP = 77
+META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {}}
+
+
+def start(waybox, hub, root, work, preset):
+    run = os.path.join(work, "run")
+    os.makedirs(run, 0o700)
+    os.makedirs(os.path.join(work, "config", "agents", "tools"))
+    with open(os.path.join(work, "config", "agents", "tools", "settings.ini"), "w") as f:
+        f.write("[Agent Tools]\nEnabled=true\n")
+    sysdir = os.path.join(work, "etc", "agents", "tools")
+    os.makedirs(sysdir)
+    with open(os.path.join(sysdir, "settings.ini"), "w") as f:
+        f.write(f"[Agent Tools]\nPreset={preset}\n")
+    env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman", XDG_RUNTIME_DIR=run,
+               XDG_CONFIG_HOME=os.path.join(work, "config"), XDG_CONFIG_DIRS=os.path.join(work, "etc"),
+               XDG_DATA_HOME=os.path.join(work, "data"), XDG_DATA_DIRS=os.path.join(root, "data"),
+               WB_RC_XML="", WB_MENU_XML="", WAYBOX_AGENT_HUB=hub)
+    for k in ("WAYLAND_DISPLAY", "DISPLAY", "WAYBOX_SOCK", "WAYBOX_PID", "AGENT_TOOLS_SOCKET"):
+        env.pop(k, None)
+    log_path = os.path.join(work, "waybox.log")
+    log = open(log_path, "w")
+    proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
+    wbtest.reap_on_exit(proc)
+    return proc, log, log_path, env, run
+
+
+def main():
+    waybox, hub, shim, activate_client, root = sys.argv[1:6]
+    failures = []
+    work = tempfile.mkdtemp(prefix="waybox-agentact-", dir="/tmp")
+    proc, log, log_path, env, run = start(waybox, hub, root, os.path.join(work, "full"), "full")
+    procs = []
+    extra = []
+
+    def text(path=None):
+        with open(path or log_path, errors="replace") as f:
+            return f.read()
+
+    def wait_for(pred, timeout=10.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            if pred():
+                return True
+            time.sleep(0.05)
+        return pred()
+
+    def agent(requests, e=None):
+        lines = [{"jsonrpc": "2.0", "id": i, "method": m, "params": dict(p, _meta=META)}
+                 for i, (m, p) in enumerate(requests)]
+        r = subprocess.run([shim], env=e or env, timeout=20, capture_output=True, text=True,
+                           input="".join(json.dumps(l) + "\n" for l in lines))
+        return {m["id"]: m for m in map(json.loads, r.stdout.splitlines()) if "id" in m}
+
+    def call(name, args, e=None):
+        return agent([("tools/call", {"name": name, "arguments": args})], e).get(0, {})
+
+    def windows():
+        r = call("waybox__list_windows", {}).get("result", {})
+        return {w["id"]: w for w in r.get("structuredContent", {}).get("windows", [])}
+
+    def ok(r):
+        return "result" in r and not r["result"].get("isError")
+
+    try:
+        sock = None
+        for _ in range(100):
+            time.sleep(0.05)
+            s = [n for n in os.listdir(run) if n.startswith("wayland-") and not n.endswith(".lock")]
+            if s:
+                sock = s[0]
+                break
+        if sock is None:
+            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
+            return SKIP
+        if not wait_for(lambda: "org.waybox.Waybox: 14 tools" in text()):
+            failures.append("the hub didn't take the compositor's 14 tools")
+        clients = {}
+        for app in ("wb-act-a", "wb-act-b"):
+            w = subprocess.Popen([activate_client, app], env=dict(env, WAYLAND_DISPLAY=sock),
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            procs.append(w)
+            clients[app] = w
+            w.stdout.readline()
+        ws = windows()
+        by_app = {w["app_id"]: i for i, w in ws.items()}
+        a, b = by_app.get("wb-act-a"), by_app.get("wb-act-b")
+        if not a or not b:
+            failures.append(f"the test windows: {ws}")
+            return 1
+        # 1
+        r = call("waybox__focus_window", {"window": a})
+        if not ok(r) or not windows()[a]["focused"]:
+            failures.append(f"focus_window: {r}")
+        # 2
+        r = call("waybox__move_window", {"window": a, "x": 120, "y": 80})
+        w = windows()[a]
+        if not ok(r) or (w["x"], w["y"]) != (120, 80):
+            failures.append(f"move_window: {w}")
+        r = call("waybox__resize_window", {"window": a, "width": 400, "height": 300})
+        w = windows()[a]
+        if not ok(r) or (w["width"], w["height"]) != (400, 300):
+            failures.append(f"resize_window: {w}")
+        # 3
+        for state, key in (("maximized", "maximized"), ("fullscreen", "fullscreen")):
+            call("waybox__set_window_state", {"window": a, "state": state, "on": True})
+            on = windows()[a][key]
+            call("waybox__set_window_state", {"window": a, "state": state, "on": False})
+            off = windows()[a][key]
+            if on is not True or off is not False:
+                failures.append(f"{state}: on {on}, off {off}")
+        call("waybox__set_window_state", {"window": a, "state": "minimized", "on": True})
+        mini = windows()[a]["minimized"]
+        call("waybox__focus_window", {"window": a})
+        if mini is not True or windows()[a]["minimized"] is not False:
+            failures.append("minimized on, then focused back")
+        # 4
+        r = call("waybox__send_to_desktop", {"window": b, "desktop": 2})
+        d = call("waybox__list_desktops", {}).get("result", {}).get("structuredContent", {})
+        current = [x["number"] for x in d.get("desktops", []) if x["current"]]
+        if not ok(r) or windows()[b]["desktop"] != 2 or current != [1]:
+            failures.append(f"send_to_desktop: {windows()[b]}, current {current}")
+        r = call("waybox__switch_desktop", {"desktop": 2})
+        if not ok(r) or r["result"]["structuredContent"].get("desktop") != 2:
+            failures.append(f"switch_desktop: {r}")
+        call("waybox__switch_desktop", {"desktop": 1})
+        # (on another desktop: geometry refused honestly; state still set)
+        r = call("waybox__move_window", {"window": b, "x": 10, "y": 10})
+        if r.get("result", {}).get("isError") is not True or "isn't on the desktop" not in str(r):
+            failures.append(f"moving a window on another desktop: {r}")
+        call("waybox__set_window_state", {"window": b, "state": "maximized", "on": True})
+        if windows()[b]["maximized"] is not True:
+            failures.append("maximizing a window on another desktop")
+        call("waybox__set_window_state", {"window": b, "state": "maximized", "on": False})
+        # 5
+        before = windows()[a]
+        for name, args, kind in (
+                ("waybox__move_window", {"window": a, "x": "120", "y": 0}, "error"),
+                ("waybox__set_window_state", {"window": a, "state": "sideways", "on": True}, "error"),
+                ("waybox__move_window", {"window": a}, "error"),
+                ("waybox__focus_window", {"window": "nope"}, "isError"),
+                ("waybox__send_to_desktop", {"window": a, "desktop": 99}, "isError")):
+            r = call(name, args)
+            refused = ("error" in r) if kind == "error" else r.get("result", {}).get("isError") is True
+            if not refused:
+                failures.append(f"{name} {args}: not refused: {r}")
+        after = windows()[a]
+        if (after["x"], after["y"], after["desktop"]) != (before["x"], before["y"], before["desktop"]):
+            failures.append("a refused call changed the window")
+        # 6
+        # (a close is a request: the client says it got one)
+        r = call("waybox__close_window", {"window": b})
+        # (bounded: a client that never hears of it mustn't hang the test)
+        import select
+        ready, _, _ = select.select([clients["wb-act-b"].stdout], [], [], 5)
+        line = clients["wb-act-b"].stdout.readline().strip() if ready else ""
+        if not ok(r) or line != "close requested":
+            failures.append(f"close_window: {r}, the client said {line!r}")
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=15)
+        log.close()
+        # 7
+        for preset, want_close, want_marked in (("trusted", True, True), ("safe", False, False)):
+            pw = os.path.join(work, preset)
+            extra.append(pw)
+            p2, l2, lp2, e2, run2 = start(waybox, hub, root, pw, preset)
+            wait_for(lambda: "org.waybox.Waybox: 14 tools" in text(lp2))
+            tools = {t["name"]: t for t in agent([("tools/list", {})], e2).get(0, {})
+                     .get("result", {}).get("tools", [])}
+            close = tools.get("waybox__close_window")
+            if (close is not None) != want_close or \
+                    (close is not None and (close.get("_meta", {}).get("org.freedesktop.agent/asks") is True)
+                     != want_marked):
+                failures.append(f"{preset}: close_window {close}")
+            if preset == "safe" and any(n in tools for n in ("waybox__move_window", "waybox__focus_window")):
+                failures.append(f"safe offers act tools: {sorted(tools)}")
+            p2.send_signal(signal.SIGTERM)
+            p2.wait(timeout=15)
+            l2.close()
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+        if proc.poll() is None:
+            proc.kill()
+        if not log.closed:
+            log.close()
+    if failures:
+        for f in failures:
+            print("FAIL:", f, file=sys.stderr)
+        print(text()[-2500:], file=sys.stderr)
+        shutil.rmtree(work, ignore_errors=True)
+        return 1
+    shutil.rmtree(work, ignore_errors=True)
+    print("ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

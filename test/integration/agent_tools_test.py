@@ -130,8 +130,8 @@ def main():
         if sock is None:
             print("SKIP: headless backend did not bring up a display", file=sys.stderr)
             return SKIP
-        if not wait_for(lambda: "org.waybox.Waybox: 7 tools" in text()):
-            failures.append("the hub didn't take the compositor's 7 tools")
+        if not wait_for(lambda: "org.waybox.Waybox: 14 tools" in text()):
+            failures.append("the hub didn't take the compositor's 14 tools")
         win = subprocess.Popen([activate_client, "wb-agent-test"], env=dict(env, WAYLAND_DISPLAY=sock),
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         procs.append(win)
@@ -230,7 +230,7 @@ def main():
         pid = int(re.findall(r"started the hub \((\d+)\)", text())[-1])
         if pid > 1:
             os.kill(pid, signal.SIGKILL)
-        if not wait_for(lambda: text().count("org.waybox.Waybox: 7 tools") >= 2, 10):
+        if not wait_for(lambda: text().count("org.waybox.Waybox: 14 tools") >= 2, 10):
             failures.append("the restarted hub didn't take the compositor's tools")
         elif call("waybox__get_version").get("result", {}).get("structuredContent", {}).get("name") != "waybox":
             failures.append("the compositor's tools after a hub restart")
