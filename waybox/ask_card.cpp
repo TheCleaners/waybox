@@ -110,6 +110,8 @@ void AskCard::layout() {
 	y += line_h + 2;                         /* the provider's id */
 	if (!q.agent_claim.empty())
 		y += line_h + 2;
+	if (!q.agent_purpose.empty())
+		y += line_h + 2;
 	if (!q.reason.empty() || q.remote)
 		y += line_h + 2;
 	y += kGap;
@@ -191,6 +193,13 @@ void AskCard::render() {
 	if (!q.agent_claim.empty()) {
 		paint_text(cr, kPad, y, "It calls itself \xe2\x80\x9c" + AskModel::escaped(q.agent_claim, 40) +
 				"\xe2\x80\x9d (its own word, not checked)", dimmed(normal.fg, 0.65), small, w);
+		y += line_h + 2;
+	}
+	/* What it says the call is for: its words too, set apart the same way. */
+	if (!q.agent_purpose.empty()) {
+		paint_text(cr, kPad, y, "It says this is for: \xe2\x80\x9c" +
+				AskModel::escaped(q.agent_purpose, 120) + "\xe2\x80\x9d", dimmed(normal.fg, 0.65),
+				small, w);
 		y += line_h + 2;
 	}
 	if (!q.reason.empty() || q.remote) {

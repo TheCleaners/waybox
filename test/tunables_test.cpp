@@ -53,3 +53,16 @@ WB_TEST(tunables_user_tightens_only) {
 	apply_tunables(t, "[Tunables]\nMaxQueued=64 MiB\n", true, notes);
 	WB_CHECK(t.max_queued == 64u * 1024 * 1024 && notes.empty());
 }
+
+WB_TEST(tunables_input_pause_guards_by_being_high) {
+	Tunables t;
+	std::vector<std::string> notes;
+	/* The user may lengthen the pause (safer), not shorten it. */
+	apply_tunables(t, "[Tunables]\nInputPause=1 s\n", false, notes);
+	WB_CHECK(t.input_pause.count() == 1000 && notes.empty());
+	apply_tunables(t, "[Tunables]\nInputPause=200 ms\n", false, notes);
+	WB_CHECK(t.input_pause.count() == 1000 && notes.size() == 1);
+	/* The questions' others guard by being low. */
+	apply_tunables(t, "[Tunables]\nQuestionRate=3\nMaxShownArgs=8 KiB\nTimedGrant=5 min\n", false, notes);
+	WB_CHECK(t.question_rate == 3 && t.max_shown_args == 8192 && t.timed_grant.count() == 300000);
+}

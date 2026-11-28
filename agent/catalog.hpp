@@ -39,6 +39,7 @@ Manifest read_manifest(std::string_view ini_text);
 /* A tool as the hub offers it. */
 struct OfferedTool {
 	std::string provider;  /* the manifest's Id */
+	std::string provider_name;  /* its Name */
 	std::string tool;      /* its own name */
 	std::string name;      /* as agents see it */
 	ManifestTool manifest;

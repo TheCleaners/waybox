@@ -66,7 +66,7 @@ public:
 	/* Calls a tool; the source answers with server.complete() or
 	 * server.fail(), now or later. */
 	virtual void call(McpServer &server, const json::Value &id, const std::string &name,
-			const json::Object &args) = 0;
+			const json::Object &args, const json::Object &meta) = 0;
 	/* The client cancelled a call still under way (no answer is sent for
 	 * it from now). */
 	virtual void cancel(const json::Value &id) { (void)id; }

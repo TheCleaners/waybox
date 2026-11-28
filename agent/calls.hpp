@@ -20,6 +20,16 @@
  * - Cancelled by the agent: waiting, it's cancelled (nothing was done);
  *   dispatched, the provider is asked to stop, and its answer, when it
  *   comes, is recorded, not sent. Likewise for an agent that leaves.
+ * - At "ask" (doc/agent-tools.md, "Consent"): a grant of this connection
+ *   that covers it runs it; else the compositor asks the user (Ask), one
+ *   question per connection at a time, the others waiting behind it and
+ *   then decided anew. Refused unasked: past QuestionRate, arguments past
+ *   MaxShownArgs; denied at once while the user is away, or for a tool
+ *   the user said not to ask about again. Unanswered by QuestionTimeout:
+ *   withdrawn, denied; progress meanwhile every ProgressInterval. An
+ *   answer approves exactly the call asked about (its arguments' digest):
+ *   once runs it; the session or a set time is a grant for the connection
+ *   too (per target for destroy; exec offers once only).
  * - Every call ends with a line in the audit.
  */
 #include <functional>
@@ -27,6 +37,7 @@
 
 #include "audit.hpp"
 #include "catalog.hpp"
+#include "compositor_link.hpp"
 #include "tunables.hpp"
 #include "waybox/json.hpp"
 
@@ -49,9 +60,14 @@ struct CallSink {
 void calls_init(const Tunables &t, Audit *audit);
 void calls_stop();
 
-/* A call to an offered tool (its level checked already); its id. */
+/* A call to an offered tool at `level` (Allow or Ask; Off isn't
+ * offered); `purpose`: what the agent says it's for. Its id. */
 std::string calls_begin(const Caller &who, const OfferedTool &tool, const json::Object &args,
-		CallSink sink);
+		CallSink sink, Level level, const std::string &purpose);
+/* A question's answer (the compositor's Answered). */
+void calls_answered(uint32_t question, const std::string &answer, const AnswerDetails &d);
+/* The user is away (the compositor's Away): questions denied at once. */
+void calls_set_away(bool away);
 /* The agent cancelled it. */
 void calls_cancel(const std::string &call);
 /* The agent left: each of its calls as if cancelled, nothing sent to it. */

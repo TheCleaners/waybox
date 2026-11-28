@@ -70,7 +70,7 @@ def main():
             failures.append(f"handshake: {a.handshake}")
             return 1
         for _ in range(100):
-            if "org.test.Harness: 3 tools" in h.hub_log():
+            if "org.test.Harness: 4 tools" in h.hub_log():
                 break
             time.sleep(0.05)
         # 1

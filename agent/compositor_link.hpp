@@ -1,0 +1,38 @@
+#ifndef WB_AGENT_COMPOSITOR_LINK_HPP
+#define WB_AGENT_COMPOSITOR_LINK_HPP
+
+/*
+ * The hub's calls to the compositor interface for consent (Ask,
+ * CloseQuestion) and its answers (Answered), on the hub's GLib main loop.
+ * Questions go as JSON objects here, as a{sv} there (strings, booleans,
+ * whole numbers as u, lists of strings as as).
+ */
+#include <cstdint>
+#include <functional>
+#include <string>
+
+#include "waybox/json.hpp"
+
+struct _GDBusConnection;
+
+namespace wb::agent {
+
+struct AnswerDetails {
+	int64_t until = 0;      /* "timed": unix seconds */
+	bool stop_asking = false;
+	std::string closed;     /* the compositor closed it (why) */
+};
+
+void compositor_link_init(struct _GDBusConnection *conn);
+void compositor_link_stop();
+
+/* Asks; `asked` with the question's id (0: it couldn't be asked). */
+void compositor_ask(const json::Object &question, std::function<void(uint32_t id)> asked);
+void compositor_close_question(uint32_t id);
+/* Where answers go. */
+void compositor_on_answered(
+		std::function<void(uint32_t id, const std::string &answer, const AnswerDetails &d)> f);
+
+}  // namespace wb::agent
+
+#endif /* WB_AGENT_COMPOSITOR_LINK_HPP */

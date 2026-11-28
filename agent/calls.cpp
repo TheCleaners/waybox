@@ -11,6 +11,8 @@
 #include <memory>
 #include <unordered_set>
 #include <unordered_map>
+#include <algorithm>
+#include <ctime>
 
 #include "providers.hpp"
 
@@ -18,7 +20,7 @@ namespace wb::agent {
 
 namespace {
 
-enum class State { Waiting, Dispatched, CancellationRequested, Ended };
+enum class State { Asking, AskWait, Waiting, Dispatched, CancellationRequested, Ended };
 
 struct Call {
 	std::string id;
@@ -32,12 +34,39 @@ struct Call {
 	guint timeout = 0, deadline = 0;
 	bool high_impact = false;
 	bool holds_slot = false;  /* from dispatch until the provider answers or goes */
+	Level level = Level::Allow;
+	std::string purpose;
+	std::string decision = "allowed", why = "level";
+	uint32_t question = 0;     /* the compositor's id, while asking */
+	guint q_timeout = 0, q_progress = 0;
+	void stop_question_timers() {
+		if (q_timeout != 0)
+			g_source_remove(q_timeout);
+		if (q_progress != 0)
+			g_source_remove(q_progress);
+		q_timeout = q_progress = 0;
+	}
 	~Call() {
 		if (timeout != 0)
 			g_source_remove(timeout);
 		if (deadline != 0)
 			g_source_remove(deadline);
+		stop_question_timers();
 	}
+};
+
+struct Grant {
+	std::string provider, tool, target;  /* target "" : any */
+	std::chrono::steady_clock::time_point until;  /* max(): the session */
+};
+
+/* One agent connection's questions. */
+struct Asking {
+	std::string up;                     /* the call asked about now */
+	std::deque<std::string> behind;     /* calls waiting for it */
+	std::deque<std::chrono::steady_clock::time_point> asked;  /* QuestionRate */
+	std::vector<Grant> grants;
+	std::unordered_set<std::string> stop_asking;  /* tools: denied unasked */
 };
 
 struct Calls {
@@ -49,6 +78,9 @@ struct Calls {
 	std::unordered_map<unsigned, size_t> by_agent;
 	std::unordered_map<std::string, size_t> by_provider;
 	std::unordered_map<unsigned, std::deque<std::chrono::steady_clock::time_point>> recent;  /* CallRate */
+	std::unordered_map<unsigned, Asking> asking;
+	std::unordered_map<uint32_t, std::string> questions;  /* compositor id → call */
+	bool away = false;
 	unsigned next = 1;
 };
 
@@ -91,9 +123,9 @@ void end(Call &c, const char *outcome, const char *why, json::Object extra = {})
 	/* (its slot stays taken until the provider answers: see release) */
 	if (g->audit != nullptr) {
 		json::Object line = line_for(c, "call");
-		line["decision"] = std::string(outcome) == "refused" ? "refused" : "allowed";
+		line["decision"] = std::string(outcome) == "refused" ? "refused" : c.decision;
 		line["outcome"] = outcome;
-		line["why"] = why;
+		line["why"] = why != nullptr ? why : c.why.c_str();
 		line["ms"] = ms_since(c.received);
 		for (auto &[k, v] : extra)
 			line[k] = std::move(v);
@@ -256,7 +288,7 @@ void dispatch(Call &c) {
 				}
 				const char *outcome = c.state == State::CancellationRequested ? "cancellation-requested" : "completed";
 				c.sink = {};
-				end(c, outcome, "level", std::move(extra));
+				end(c, outcome, nullptr, std::move(extra));
 				erase(id);
 			},
 			[id](double progress, const json::Value &total, const std::string &message) {
@@ -292,6 +324,219 @@ void dispatch_waiting() {
 		}
 		it = g->waiting.erase(it);
 		dispatch(*c->second);
+	}
+}
+
+/* Run once allowed: a slot now, or in line for one. */
+void admit(Call &c) {
+	c.state = State::Waiting;
+	if (may_run(c) && g->waiting.empty())
+		dispatch(c);
+	else
+		g->waiting.push_back(c.id);
+}
+
+/* What a grant or a question is scoped to: destroy's target window. */
+std::string target_of(const Call &c) {
+	if (c.tool.manifest.sensitivity != "destroy")
+		return {};
+	auto it = c.args.find("window");
+	return it != c.args.end() && it->second.string() ? *it->second.string() : std::string();
+}
+
+bool covered(const Call &c) {
+	auto it = g->asking.find(c.who.conn);
+	if (it == g->asking.end())
+		return false;
+	auto now = std::chrono::steady_clock::now();
+	std::string target = target_of(c);
+	return std::ranges::any_of(it->second.grants, [&](const Grant &gr) {
+		return gr.provider == c.tool.provider && gr.tool == c.tool.tool &&
+				(gr.target.empty() || gr.target == target) && now < gr.until;
+	});
+}
+
+void next_question(unsigned conn);
+
+/* Not run: the agent told why, as a tool error it understands. */
+void deny(Call &c, const std::string &text, const char *outcome, const char *why) {
+	std::string id = c.id;
+	unsigned conn = c.who.conn;
+	bool was_up = c.state == State::Asking;
+	if (c.sink.complete)
+		c.sink.complete(json::Object{
+			{"content", json::Array{json::Object{{"type", "text"}, {"text", text}}}},
+			{"isError", true},
+		});
+	c.sink = {};
+	end(c, outcome, why);
+	erase(id);
+	if (was_up)
+		next_question(conn);
+}
+
+/* The arguments as shown: secrets as placeholders with their length. */
+json::Value shown_value(const OfferedTool &t, const std::string &key, const json::Value &v) {
+	if (std::ranges::find(t.manifest.secret, key) != t.manifest.secret.end()) {
+		size_t n = v.string() != nullptr ? v.string()->size() : json::dump(v).size();
+		return json::Value("<secret, " + std::to_string(n) + " characters>");
+	}
+	return v;
+}
+
+json::Object question_for(const Call &c) {
+	const std::string &s = c.tool.manifest.sensitivity;
+	json::Array summary, scopes;
+	std::string arguments = "{";
+	bool first = true;
+	for (const auto &[k, v] : c.args) {
+		std::string val = json::dump(shown_value(c.tool, k, v));
+		std::string line = k + ": " + val;
+		if (line.size() > 160)
+			line = line.substr(0, 157) + "\xe2\x80\xa6";
+		summary.push_back(line);
+		arguments += std::string(first ? "\n" : ",\n") + "  " + json::dump(json::Value(k)) + ": " + val;
+		first = false;
+	}
+	arguments += first ? "}" : "\n}";
+	scopes.push_back("once");
+	if (s != "exec" && s != "ui") {
+		scopes.push_back("session");
+		scopes.push_back("timed");
+	}
+	gchar *digest = g_compute_checksum_for_string(G_CHECKSUM_SHA256, json::dump(c.args).c_str(), -1);
+	json::Object q{
+		{"profile", c.who.profile}, {"label", c.who.label}, {"agent_claim", c.who.claim},
+		{"provider", c.tool.provider_name.empty() ? c.tool.provider : c.tool.provider_name},
+		{"provider_id", c.tool.provider}, {"tool", c.tool.tool}, {"sensitivity", s},
+		{"summary", summary}, {"arguments", arguments},
+		{"digest", std::string("sha256:") + digest},
+		{"expanded", s == "exec" || s == "destroy" || s == "input" || c.tool.manifest.reach == "outside"},
+		{"scopes", scopes},
+		{"timed_for", static_cast<double>(g->t.timed_grant.count() / 1000)},
+		{"input_pause_ms", static_cast<double>(g->t.input_pause.count())},
+	};
+	g_free(digest);
+	if (!c.purpose.empty())
+		q["agent_purpose"] = c.purpose;
+	std::string target = target_of(c);
+	if (!target.empty())
+		q["window"] = target;
+	return q;
+}
+
+gboolean on_question_timeout(gpointer data) {
+	auto *id = static_cast<std::string *>(data);
+	auto it = g != nullptr ? g->calls.find(*id) : decltype(g->calls)::iterator{};
+	if (g != nullptr && it != g->calls.end() && it->second->state == State::Asking) {
+		Call &c = *it->second;
+		c.q_timeout = 0;
+		compositor_close_question(c.question);
+		g->questions.erase(c.question);
+		c.decision = "asked-denied";
+		deny(c, "No answer from the user in time; nothing was done.", "denied", "timeout");
+	}
+	return G_SOURCE_REMOVE;
+}
+
+gboolean on_question_progress(gpointer data) {
+	auto *id = static_cast<std::string *>(data);
+	auto it = g != nullptr ? g->calls.find(*id) : decltype(g->calls)::iterator{};
+	if (g != nullptr && it != g->calls.end() && it->second->state == State::Asking &&
+			it->second->sink.progress) {
+		it->second->sink.progress(0, json::Value(), "waiting for the user's answer");
+		return G_SOURCE_CONTINUE;
+	}
+	if (g != nullptr && it != g->calls.end())
+		it->second->q_progress = 0;
+	return G_SOURCE_REMOVE;
+}
+
+void ask(Call &c) {
+	Asking &a = g->asking[c.who.conn];
+	auto now = std::chrono::steady_clock::now();
+	while (!a.asked.empty() && now - a.asked.front() > std::chrono::minutes(1))
+		a.asked.pop_front();
+	if (a.asked.size() >= g->t.question_rate) {
+		deny(c, "Too many questions: at most " + std::to_string(g->t.question_rate) +
+				" a minute (QuestionRate); nothing was done.", "refused", "question-rate");
+		return;
+	}
+	a.asked.push_back(now);
+	a.up = c.id;
+	c.state = State::Asking;
+	if (g->audit != nullptr) {
+		json::Object line = line_for(c, "question");
+		g->audit->write(std::move(line));
+	}
+	std::string id = c.id;
+	compositor_ask(question_for(c), [id](uint32_t qid) {
+		if (g == nullptr)
+			return;
+		auto it = g->calls.find(id);
+		if (it == g->calls.end())
+			return;
+		Call &c = *it->second;
+		if (qid == 0) {
+			deny(c, "The question couldn't be shown; nothing was done.", "denied", "no-question");
+			return;
+		}
+		c.question = qid;
+		g->questions[qid] = id;
+	});
+	auto free_id = [](gpointer d) { delete static_cast<std::string *>(d); };
+	c.q_timeout = g_timeout_add_full(G_PRIORITY_DEFAULT,
+			static_cast<guint>(g->t.question_timeout.count()), on_question_timeout,
+			new std::string(id), free_id);
+	c.q_progress = g_timeout_add_full(G_PRIORITY_DEFAULT,
+			static_cast<guint>(g->t.progress_interval.count()), on_question_progress,
+			new std::string(id), free_id);
+}
+
+/* A call at "ask": granted, denied, refused, waiting, or asked. */
+void decide(Call &c) {
+	if (covered(c)) {
+		c.why = "grant";
+		admit(c);
+		return;
+	}
+	Asking &a = g->asking[c.who.conn];
+	if (a.stop_asking.contains(c.tool.tool)) {
+		deny(c, "The user asked not to be asked about this tool again; nothing was done.",
+				"denied", "stop-asking");
+		return;
+	}
+	if (g->away) {
+		deny(c, "The user is away; nothing was done.", "denied", "away");
+		return;
+	}
+	if (json::dump(c.args).size() > g->t.max_shown_args) {
+		deny(c, "The arguments are too long to show the user (MaxShownArgs); nothing was done.",
+				"refused", "too-long");
+		return;
+	}
+	if (!a.up.empty()) {
+		c.state = State::AskWait;
+		a.behind.push_back(c.id);
+		return;
+	}
+	ask(c);
+}
+
+/* The question this connection had up is done: the next in line, decided
+ * anew (a grant may cover it now). */
+void next_question(unsigned conn) {
+	auto it = g->asking.find(conn);
+	if (it == g->asking.end())
+		return;
+	Asking &a = it->second;
+	a.up.clear();
+	while (a.up.empty() && !a.behind.empty()) {
+		std::string id = a.behind.front();
+		a.behind.pop_front();
+		auto c = g->calls.find(id);
+		if (c != g->calls.end() && c->second->state == State::AskWait)
+			decide(*c->second);
 	}
 }
 
@@ -334,7 +579,7 @@ void calls_refused(const Caller &who, const OfferedTool &tool, const json::Objec
 }
 
 std::string calls_begin(const Caller &who, const OfferedTool &tool, const json::Object &args,
-		CallSink sink) {
+		CallSink sink, Level level, const std::string &purpose) {
 	auto c = std::make_unique<Call>();
 	/* An id the audit's lines share: unique for this hub, and across its
 	 * restarts (a random part). */
@@ -344,6 +589,8 @@ std::string calls_begin(const Caller &who, const OfferedTool &tool, const json::
 	c->args = args;
 	c->sink = std::move(sink);
 	c->received = std::chrono::steady_clock::now();
+	c->level = level;
+	c->purpose = purpose;
 	std::string id = c->id;
 	/* Refused before anything's sent: while locked, past CallRate. */
 	auto refuse = [&](const char *why, const std::string &text) {
@@ -368,11 +615,60 @@ std::string calls_begin(const Caller &who, const OfferedTool &tool, const json::
 	recent.push_back(now);
 	Call &ref = *c;
 	g->calls[id] = std::move(c);
-	if (may_run(ref) && g->waiting.empty())
-		dispatch(ref);
+	if (level == Level::Ask)
+		decide(ref);
 	else
-		g->waiting.push_back(id);
+		admit(ref);
 	return id;
+}
+
+void calls_answered(uint32_t question, const std::string &answer, const AnswerDetails &d) {
+	if (g == nullptr)
+		return;
+	auto q = g->questions.find(question);
+	if (q == g->questions.end())
+		return;
+	std::string id = q->second;
+	g->questions.erase(q);
+	auto it = g->calls.find(id);
+	if (it == g->calls.end() || it->second->state != State::Asking)
+		return;
+	Call &c = *it->second;
+	c.stop_question_timers();
+	unsigned conn = c.who.conn;
+	if (answer == "once" || answer == "session" || answer == "timed") {
+		c.decision = "asked-allowed";
+		c.why = "asked";
+		if (answer != "once") {
+			auto until = std::chrono::steady_clock::time_point::max();
+			if (answer == "timed") {
+				auto left = d.until > 0 ? d.until - static_cast<int64_t>(time(nullptr))
+						: g->t.timed_grant.count() / 1000;
+				until = std::chrono::steady_clock::now() + std::chrono::seconds(std::max<int64_t>(left, 0));
+			}
+			g->asking[conn].grants.push_back(Grant{c.tool.provider, c.tool.tool, target_of(c), until});
+			if (g->audit != nullptr) {
+				json::Object line = line_for(c, "grant");
+				line["scope"] = answer;
+				line.erase("args");
+				g->audit->write(std::move(line), true);
+			}
+		}
+		admit(c);
+		next_question(conn);
+		return;
+	}
+	c.decision = "asked-denied";
+	if (d.stop_asking)
+		g->asking[conn].stop_asking.insert(c.tool.tool);
+	deny(c, d.closed.empty() ? "The user declined this call; nothing was done."
+			: "The question was closed (" + d.closed + "); nothing was done.", "denied",
+			d.closed.empty() ? "asked" : d.closed.c_str());
+}
+
+void calls_set_away(bool away) {
+	if (g != nullptr)
+		g->away = away;
 }
 
 void calls_cancel(const std::string &id) {
@@ -383,7 +679,19 @@ void calls_cancel(const std::string &id) {
 		return;
 	Call &c = *it->second;
 	c.sink = {};  /* (no answer goes to an agent that cancelled) */
-	if (c.state == State::Waiting) {
+	if (c.state == State::Asking || c.state == State::AskWait) {
+		bool up = c.state == State::Asking;
+		unsigned conn = c.who.conn;
+		if (up && c.question != 0) {
+			compositor_close_question(c.question);
+			g->questions.erase(c.question);
+		}
+		std::erase(g->asking[conn].behind, id);
+		end(c, "cancelled", "agent");
+		erase(id);
+		if (up)
+			next_question(conn);
+	} else if (c.state == State::Waiting) {
 		end(c, "cancelled", "agent");
 		erase(id);
 	} else if (c.state == State::Dispatched) {
@@ -399,9 +707,15 @@ void calls_agent_left(unsigned conn) {
 	for (auto &[id, c] : g->calls)
 		if (c->who.conn == conn)
 			ids.push_back(id);
+	/* (those waiting behind a question first: the one up last, so none
+	 * is asked as it goes) */
+	std::ranges::stable_partition(ids, [&](const std::string &id) {
+		return g->calls.at(id)->state == State::AskWait;
+	});
 	for (const std::string &id : ids)
 		calls_cancel(id);
 	g->recent.erase(conn);
+	g->asking.erase(conn);
 }
 
 }  // namespace wb::agent

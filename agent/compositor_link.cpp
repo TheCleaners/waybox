@@ -1,0 +1,119 @@
+/*
+ * The hub's consent calls to the compositor (compositor_link.hpp).
+ */
+#include "compositor_link.hpp"
+
+#include <gio/gio.h>
+
+#include <memory>
+
+namespace wb::agent {
+
+namespace {
+
+constexpr const char *kPath = "/org/freedesktop/AgentCompositor1";
+constexpr const char *kIface = "org.freedesktop.AgentCompositor1";
+constexpr int kCallTimeoutMs = 5000;
+
+GDBusConnection *g_conn = nullptr;
+guint g_sub = 0;
+std::function<void(uint32_t, const std::string &, const AnswerDetails &)> g_answered;
+
+GVariant *to_vardict(const json::Object &o) {
+	GVariantBuilder b;
+	g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
+	for (const auto &[k, v] : o) {
+		if (const std::string *s = v.string()) {
+			g_variant_builder_add(&b, "{sv}", k.c_str(), g_variant_new_string(s->c_str()));
+		} else if (const bool *x = v.boolean()) {
+			g_variant_builder_add(&b, "{sv}", k.c_str(), g_variant_new_boolean(*x));
+		} else if (const double *n = v.number()) {
+			if (*n >= 0)
+				g_variant_builder_add(&b, "{sv}", k.c_str(),
+						g_variant_new_uint32(static_cast<guint32>(*n)));
+		} else if (const json::Array *a = v.array()) {
+			GVariantBuilder ab;
+			g_variant_builder_init(&ab, G_VARIANT_TYPE("as"));
+			for (const json::Value &e : *a)
+				if (const std::string *s = e.string())
+					g_variant_builder_add(&ab, "s", s->c_str());
+			g_variant_builder_add(&b, "{sv}", k.c_str(), g_variant_builder_end(&ab));
+		}
+	}
+	return g_variant_builder_end(&b);
+}
+
+void on_answered(GDBusConnection *, const char *, const char *, const char *, const char *,
+		GVariant *params, gpointer) {
+	guint32 id = 0;
+	const char *answer = nullptr;
+	GVariant *details = nullptr;
+	g_variant_get(params, "(u&s@a{sv})", &id, &answer, &details);
+	AnswerDetails d;
+	gint64 until = 0;
+	if (g_variant_lookup(details, "until", "x", &until))
+		d.until = until;
+	gboolean stop = FALSE;
+	if (g_variant_lookup(details, "stop_asking", "b", &stop))
+		d.stop_asking = stop;
+	const char *closed = nullptr;
+	if (g_variant_lookup(details, "closed", "&s", &closed) && closed != nullptr)
+		d.closed = closed;
+	std::string a = answer != nullptr ? answer : "deny";
+	g_variant_unref(details);
+	if (g_answered)
+		g_answered(id, a, d);
+}
+
+}  // namespace
+
+void compositor_link_init(GDBusConnection *conn) {
+	compositor_link_stop();
+	g_conn = G_DBUS_CONNECTION(g_object_ref(conn));
+	g_sub = g_dbus_connection_signal_subscribe(g_conn, nullptr, kIface, "Answered", kPath, nullptr,
+			G_DBUS_SIGNAL_FLAGS_NONE, on_answered, nullptr, nullptr);
+}
+
+void compositor_link_stop() {
+	if (g_conn == nullptr)
+		return;
+	g_dbus_connection_signal_unsubscribe(g_conn, g_sub);
+	g_clear_object(&g_conn);
+	g_sub = 0;
+}
+
+void compositor_ask(const json::Object &question, std::function<void(uint32_t id)> asked) {
+	if (g_conn == nullptr) {
+		asked(0);
+		return;
+	}
+	auto *cb = new std::function<void(uint32_t)>(std::move(asked));
+	g_dbus_connection_call(g_conn, nullptr, kPath, kIface, "Ask",
+			g_variant_new("(@a{sv})", to_vardict(question)), G_VARIANT_TYPE("(u)"),
+			G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr,
+			[](GObject *src, GAsyncResult *res, gpointer data) {
+				std::unique_ptr<std::function<void(uint32_t)>> cb(
+						static_cast<std::function<void(uint32_t)> *>(data));
+				GVariant *r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, nullptr);
+				guint32 id = 0;
+				if (r != nullptr) {
+					g_variant_get(r, "(u)", &id);
+					g_variant_unref(r);
+				}
+				(*cb)(id);
+			}, cb);
+}
+
+void compositor_close_question(uint32_t id) {
+	if (g_conn == nullptr)
+		return;
+	g_dbus_connection_call(g_conn, nullptr, kPath, kIface, "CloseQuestion", g_variant_new("(u)", id),
+			nullptr, G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, nullptr, nullptr);
+}
+
+void compositor_on_answered(
+		std::function<void(uint32_t, const std::string &, const AnswerDetails &)> f) {
+	g_answered = std::move(f);
+}
+
+}  // namespace wb::agent

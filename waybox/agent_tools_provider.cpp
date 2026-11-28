@@ -209,7 +209,7 @@ public:
 		return out;
 	}
 	void call(wb::agent::McpServer &server, const Value &id, const std::string &name,
-			const Object &args) override {
+			const Object &args, const Object &) override {
 		auto it = tools().find(name);
 		if (it == tools().end()) {
 			server.fail(id, -32602, "unknown tool: " + name);
