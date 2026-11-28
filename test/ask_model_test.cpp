@@ -109,6 +109,15 @@ WB_TEST(ask_outcomes) {
 	WB_CHECK(out("deny", 0, true).text == "Kept as is" && !out("deny", 0, true).allowed);
 }
 
+WB_TEST(ask_heading) {
+	AskQuestion q = question();
+	WB_CHECK(AskModel::heading_for(q) == "Close window");  /* (no title: the name, readable) */
+	q.tool_title = "Close a window";
+	WB_CHECK(AskModel::heading_for(q) == "Close a window");
+	q.tool_title = "Close\x1b[2J a\u202ewindow";  /* escaped, as any provider text */
+	WB_CHECK(AskModel::heading_for(q).find('\x1b') == std::string::npos);
+}
+
 WB_TEST(ask_agent_text_escaped) {
 	/* A claim that tries to look like the compositor's own words. */
 	WB_CHECK(AskModel::escaped("Claude\n\xe2\x80\xae" "evil", 64) == "Claude\\x0a\\u202eevil");

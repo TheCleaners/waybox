@@ -89,7 +89,7 @@ def main():
                 q.get("scopes") != ["once", "session", "timed"] or q.get("expanded") is not True or \
                 q.get("window") != "w-1" or not q.get("digest", "").startswith("sha256:") or \
                 q.get("agent_purpose") != "tidying up" or q.get("provider") != "Harness" or \
-                q.get("input_pause_ms") != 300:
+                q.get("input_pause_ms") != 300 or q.get("tool_title") != "Zap a window":
             failures.append(f"the question: {q}")
         if "declined" not in result_text(r) or ("zap", {"window": "w-1"}) in h.calls:
             failures.append(f"denied: {r}")

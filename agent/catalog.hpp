@@ -25,6 +25,13 @@ namespace wb::agent {
 
 struct ManifestTool {
 	std::string sensitivity, description;
+	/* Title= and its translations (Title[de]=…; "" the untranslated one):
+	 * what people read first, on cards and in settings. */
+	std::map<std::string, std::string> titles;
+	/* The title for a list of languages, most preferred first, as
+	 * g_get_language_names() gives them ("de_DE.UTF-8", "de_DE", "de",
+	 * "C"…); the untranslated one if none matches; "" if there's none. */
+	std::string title_for(const std::vector<std::string> &languages) const;
 	bool untrusted = true;
 	std::string reach = "local";
 	std::vector<std::string> secret;  /* arguments redacted in the audit */

@@ -45,6 +45,31 @@ WB_TEST(manifest_read) {
 	WB_CHECK(!read_manifest("[Provider]\nId=a.b\nVersion=2\n").error.empty());
 }
 
+WB_TEST(manifest_titles) {
+	Manifest m = read_manifest("[Provider]\nId=a.b\n[Tool zap]\nSensitivity=destroy\n"
+			"Title=Zap a thing\nTitle[de]=Etwas zappen\nTitle[pt_BR]=Zapear algo\n[Tool plain]\n"
+			"Sensitivity=read\n");
+	const ManifestTool &z = m.tools["zap"];
+	/* Most preferred first, as g_get_language_names() gives them. */
+	WB_CHECK(z.title_for({"de_DE.UTF-8", "de_DE", "de", "C"}) == "Etwas zappen");
+	WB_CHECK(z.title_for({"pt_BR.UTF-8", "pt_BR", "pt", "C"}) == "Zapear algo");
+	WB_CHECK(z.title_for({"fr_FR", "fr", "C"}) == "Zap a thing");
+	WB_CHECK(z.title_for({}) == "Zap a thing");
+	WB_CHECK(m.tools["plain"].title_for({"de"}).empty());
+	/* Agents get the untranslated one, as MCP's title; none without one. */
+	std::vector<std::string> notes;
+	auto offered = merge_tools(m, json::Array{json::Object{{"name", "zap"}}, json::Object{{"name", "plain"}}},
+			notes, false);
+	WB_CHECK(offered.size() == 2);
+	for (const OfferedTool &t : offered) {
+		auto title = t.definition.find("title");
+		if (t.tool == "zap")
+			WB_CHECK(title != t.definition.end() && *title->second.string() == "Zap a thing");
+		else
+			WB_CHECK(title == t.definition.end());
+	}
+}
+
 WB_TEST(names) {
 	WB_CHECK(short_name("org.waybar.Waybar") == "waybar");
 	WB_CHECK(short_name("org.example.My App") == "my_app");

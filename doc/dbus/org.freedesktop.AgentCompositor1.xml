@@ -64,7 +64,9 @@
       name or an absolute path: never an image the agent sent),
       "agent_purpose" (s, what the agent says the call is for: its own words,
       plain text, shown labeled as such, apart from "reason"), "provider" (s, its approved Name), "provider_id" (s, its full Id,
-      shown under the Name, copyable), "tool" (s),
+      shown under the Name, copyable), "tool" (s), "tool_title" (s, the
+      approved manifest's Title in the user's language, what the question
+      leads with; the tool's name is always shown with it),
       "sensitivity" (s), "summary" (as, lines summarizing the arguments,
       already sanitized; shown as literal text, anything cut marked so),
       "arguments" (s, the full canonical arguments, escaped, secrets as

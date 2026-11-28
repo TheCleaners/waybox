@@ -49,6 +49,8 @@ Secret=password
 Description=Echoes.
 [Tool zap]
 Sensitivity=destroy
+Title=Zap a window
+Title[de]=Ein Fenster zappen
 Description=Zaps.
 [Tool run]
 Sensitivity=exec
@@ -85,7 +87,8 @@ class Harness:
                         XDG_CONFIG_DIRS=os.path.join(work, "etc"),
                         XDG_DATA_HOME=os.path.join(work, "data"),
                         XDG_DATA_DIRS=os.path.join(work, "data-dirs"),
-                        XDG_STATE_HOME=self.state_dir, **(env_extra or {}))
+                        XDG_STATE_HOME=self.state_dir, LC_ALL="C", LANGUAGE="",
+                        **(env_extra or {}))
         for k in ("AGENT_COMPOSITOR_FD", "AGENT_COMPOSITOR_TOOLS_FD", "AGENT_TOOLS_SOCKET"):
             self.env.pop(k, None)
         with open(xml_path) as f:
