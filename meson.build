@@ -182,6 +182,9 @@ if not tests_only
   wayland_server = dependency('wayland-server', version: '>=1.15')
   wlroots = dependency(wlroots_version, version: '>=0.17.0')
   xkbcommon = dependency('xkbcommon')
+  # X11 windows' pings (_NET_WM_PING's atom), with Xwayland: wlroots built
+  # with it needs xcb itself
+  xcb = dependency('xcb', required: false)
   # Cairo + Pango: CPU rasterisation of compositor-drawn chrome (menus,
   # titlebars, OSD) into cached buffers that the GPU then composites. Only
   # linked into the compositor; the pure unit tests stay dependency-free.

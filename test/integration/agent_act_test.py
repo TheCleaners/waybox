@@ -17,6 +17,9 @@ questions (asking is agent_questions' and agent_ask's).
    then true with how long ago; check_window: true at once; a client
    that hangs: false after the ping's timeout, true once it's back; an
    unknown window refused;
+5c. X11 windows (with Xwayland and python-xlib): one that takes pings
+   (_NET_WM_PING) answers true, and false while it hangs; one that takes
+   none: null, and check_window says it can't be checked;
 6. close_window: the window asked to close (the client says so);
 6b. the focus guard (with wtype, a key pressed just before): focus_window
    marks the window urgent and raises it instead of focusing it;
@@ -28,6 +31,7 @@ questions (asking is agent_questions' and agent_ask's).
 Usage: agent_act_test.py <waybox> <hub> <shim> <activate_client> <source root>
 """
 import json
+import re
 import os
 import shutil
 import signal
@@ -218,6 +222,52 @@ def main():
         r = call("waybox__check_window", {"window": "nope"})
         if r.get("result", {}).get("isError") is not True:
             failures.append(f"check_window, no such window: {r}")
+        # 5c
+        m = re.search(r"Xwayland on DISPLAY=(:\d+)", text())
+        x11 = None
+        if m and shutil.which("Xwayland"):
+            try:
+                import Xlib  # noqa: F401
+                x11 = subprocess.Popen(
+                    [sys.executable, os.path.join(os.path.dirname(__file__), "x11_client.py")],
+                    env=dict(env, DISPLAY=m.group(1)), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    text=True)
+                procs.append(x11)
+            except ImportError:
+                pass
+        if x11 is not None:
+            x11.stdin.write("pingable wb-x-ping 200 150 00ff00\nwindow wb-x-plain 200 150 0000ff\n")
+            x11.stdin.flush()
+            x11.stdout.readline()
+            x11.stdout.readline()
+            if not wait_for(lambda: {"wb-x-ping", "wb-x-plain"} <= {w["app_id"] for w in windows().values()}, 10):
+                failures.append("the X11 windows didn't show")
+            else:
+                ids = {w["app_id"]: i for i, w in windows().items()}
+                xp, xn = ids["wb-x-ping"], ids["wb-x-plain"]
+                r = call("waybox__check_window", {"window": xp})
+                if r.get("result", {}).get("structuredContent", {}).get("answers") is not True:
+                    failures.append(f"check_window, an X11 window that answers: {r}")
+                r = call("waybox__check_window", {"window": xn})
+                if r.get("result", {}).get("isError") is not True or "takes no ping" not in str(r):
+                    failures.append(f"check_window, an X11 window that takes no ping: {r}")
+                if windows()[xn].get("answers") is not None:
+                    failures.append(f"list_windows, an X11 window that takes no ping: {windows()[xn]}")
+                x11.stdin.write("hang 4500\n")
+                x11.stdin.flush()
+                x11.stdout.readline()  # hanging
+                t0 = time.time()
+                r = call("waybox__check_window", {"window": xp})
+                if r.get("result", {}).get("structuredContent", {}).get("answers") is not False or \
+                        time.time() - t0 > 4.5:
+                    failures.append(f"check_window, a hung X11 window: {r} after {time.time() - t0:.1f} s")
+                x11.stdout.readline()  # back
+                time.sleep(0.2)
+                r = call("waybox__check_window", {"window": xp})
+                if r.get("result", {}).get("structuredContent", {}).get("answers") is not True:
+                    failures.append(f"check_window, an X11 window back: {r}")
+            x11.stdin.close()
+            x11.wait(timeout=10)
         # 6b (keys from a virtual keyboard count as typing too)
         if shutil.which("wtype"):
             wenv = dict(env, WAYLAND_DISPLAY=sock)

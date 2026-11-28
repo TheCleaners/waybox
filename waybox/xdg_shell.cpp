@@ -14,6 +14,7 @@
 #include "waybox/frame_view.hpp"
 #include "waybox/geometry.hpp"
 #include "waybox/xdg_shell.h"
+#include "waybox/xwayland.h"
 #include "waybox/xdg_session.h"
 #include "waybox/ask.hpp"
 #include "ipc.h"
@@ -2048,7 +2049,9 @@ double toplevel_ping_now_ms() {
 }
 
 /* A ping unanswered: its program is hung (one asking to save answers). */
-static void xdg_toplevel_ping_timeout(struct wb_toplevel *toplevel, void *) {
+void toplevel_ping_unanswered(struct wb_toplevel *toplevel) {
+	if (toplevel->ping != wb_toplevel::Ping::Waiting)
+		return;  /* (settled already: Waybox's own deadline came first) */
 	toplevel->not_responding = true;
 	toplevel->ping = wb_toplevel::Ping::NotResponding;
 	toplevel->ping_settled_ms = toplevel_ping_now_ms();
@@ -2062,17 +2065,26 @@ static void xdg_toplevel_ping_timeout(struct wb_toplevel *toplevel, void *) {
  * ping is out. */
 static constexpr int kPingPollMs = 40;
 
+static constexpr double kPingTimeoutMs = 2500;  /* (xdg's too: create_xdg_shell) */
+
 static int ping_poll(void *data) {
 	auto *server = static_cast<struct wb_server *>(data);
 	bool waiting = false;
+	double now = toplevel_ping_now_ms();
 	struct wb_toplevel *t;
 	wl_list_for_each(t, &server->toplevels, link) {
-		if (t->ping != wb_toplevel::Ping::Waiting || t->kind != wb_view_kind::Xdg)
+		if (t->ping != wb_toplevel::Ping::Waiting)
 			continue;
-		if (t->xdg_toplevel->base->client->ping_serial == 0) {
+		bool out = t->kind == wb_view_kind::Xdg
+				? t->xdg_toplevel->base->client->ping_serial != 0 : x11_pinging(t);
+		if (!out) {
 			t->ping = wb_toplevel::Ping::Answers;
 			t->not_responding = false;
-			t->ping_settled_ms = toplevel_ping_now_ms();
+			t->ping_settled_ms = now;
+		} else if (now - t->ping_sent_ms > kPingTimeoutMs) {
+			/* (X11's own timeout is wlroots' 10 s: Waybox's is the same for
+			 * both kinds) */
+			toplevel_ping_unanswered(t);
 		} else {
 			waiting = true;
 		}
@@ -2083,13 +2095,17 @@ static int ping_poll(void *data) {
 }
 
 void toplevel_ping(struct wb_toplevel *toplevel) {
-	if (toplevel == nullptr || toplevel->kind != wb_view_kind::Xdg || !toplevel->mapped)
+	if (toplevel == nullptr || !toplevel->mapped)
 		return;
 	if (toplevel->ping == wb_toplevel::Ping::Waiting)
 		return;  /* (one out already: its answer is this one's) */
 	struct wb_server *server = toplevel->server;
+	if (toplevel->kind == wb_view_kind::Xdg)
+		wlr_xdg_surface_ping(toplevel->xdg_toplevel->base);
+	else if (!x11_ping(toplevel))
+		return;  /* (an X11 window that takes no ping: not known) */
 	toplevel->ping = wb_toplevel::Ping::Waiting;
-	wlr_xdg_surface_ping(toplevel->xdg_toplevel->base);
+	toplevel->ping_sent_ms = toplevel_ping_now_ms();
 	if (server->ping_poll == nullptr)
 		server->ping_poll = wl_event_loop_add_timer(server->wl_event_loop, ping_poll, server);
 	wl_event_source_timer_update(server->ping_poll, kPingPollMs);
@@ -2400,8 +2416,8 @@ static void handle_new_xdg_toplevel(struct wb_server *server, void *data) {
 	bind(toplevel->request_resize, &xdg_toplevel->events.request_resize, xdg_toplevel_request_resize);
 	bind(toplevel->set_app_id, &xdg_toplevel->events.set_app_id, xdg_toplevel_set_app_id);
 	bind(toplevel->set_title, &xdg_toplevel->events.set_title, xdg_toplevel_set_title);
-	bind(toplevel->ping_timeout, &xdg_toplevel->base->events.ping_timeout,
-			xdg_toplevel_ping_timeout);
+	toplevel->ping_timeout.connect(&xdg_toplevel->base->events.ping_timeout,
+			[toplevel](void *) { toplevel_ping_unanswered(toplevel); });
 }
 
 bool register_toplevel(struct wb_toplevel *toplevel) {

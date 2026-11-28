@@ -22,6 +22,12 @@ Reads commands on stdin, one per line:
                                     VMs and remote desktops do; prints
                                     "grab NAME STATUS" (0: granted)
   ungrab                            let it go
+  pingable NAME W H RRGGBB          a managed window that takes pings
+                                    (_NET_WM_PING in WM_PROTOCOLS) and
+                                    answers them, as toolkits do
+  hang MS                           no events read for MS milliseconds
+                                    (pings go unanswered); prints
+                                    "hanging", then "back"
 
 Prints "mapped NAME" when a window is mapped, and "delete NAME" when the
 window manager asks it to close (WM_DELETE_WINDOW), after which the window
@@ -30,6 +36,7 @@ is destroyed.
 import os
 import select
 import sys
+import time
 
 from Xlib import X, display, protocol
 
@@ -45,6 +52,7 @@ def main():
     net_active = d.intern_atom("_NET_ACTIVE_WINDOW")
     net_moveresize = d.intern_atom("_NET_WM_MOVERESIZE")
     motif_hints = d.intern_atom("_MOTIF_WM_HINTS")
+    net_wm_ping = d.intern_atom("_NET_WM_PING")
     windows = {}
     names = {}
 
@@ -52,7 +60,7 @@ def main():
         print(line, flush=True)
 
     def create(name, x, y, w, h, colour, override=False, parent=None,
-               borderless=False, toggle=False):
+               borderless=False, toggle=False, pingable=False):
         win = root.create_window(
             x, y, w, h, 0, screen.root_depth, X.InputOutput, X.CopyFromParent,
             background_pixel=int(colour, 16),
@@ -61,7 +69,7 @@ def main():
         win.set_wm_class(name, name)
         win.set_wm_name(name)
         if not override:
-            win.set_wm_protocols([wm_delete])
+            win.set_wm_protocols([wm_delete, net_wm_ping] if pingable else [wm_delete])
             win.set_wm_normal_hints(flags=0)
         if borderless:
             # flags=MWM_HINTS_DECORATIONS, decorations=0; keep the position.
@@ -86,6 +94,13 @@ def main():
             name, w, h, colour = parts[1], int(parts[2]), int(parts[3]), parts[4]
             parent = parts[5] if len(parts) > 5 else None
             create(name, 0, 0, w, h, colour, parent=parent)
+        elif parts[0] == "pingable":
+            name, w, h, colour = parts[1], int(parts[2]), int(parts[3]), parts[4]
+            create(name, 0, 0, w, h, colour, pingable=True)
+        elif parts[0] == "hang":
+            out("hanging")
+            time.sleep(int(parts[1]) / 1000)
+            out("back")
         elif parts[0] == "borderless":
             name, x, y, w, h, colour = parts[1], *map(int, parts[2:6]), parts[6]
             create(name, x, y, w, h, colour, borderless=True)
@@ -143,7 +158,14 @@ def main():
             if ev.type == X.MapNotify and ev.window.id in names:
                 out(f"mapped {names[ev.window.id]}")
             elif ev.type == X.ClientMessage and ev.client_type == wm_protocols:
-                if ev.data[1][0] == wm_delete:
+                if ev.data[1][0] == net_wm_ping:
+                    # (answered as EWMH has it: sent back to the root)
+                    reply = protocol.event.ClientMessage(
+                        window=root, client_type=wm_protocols, data=(32, list(ev.data[1])))
+                    root.send_event(reply, event_mask=X.SubstructureRedirectMask |
+                                    X.SubstructureNotifyMask)
+                    d.flush()
+                elif ev.data[1][0] == wm_delete:
                     name = names.get(ev.window.id, "?")
                     out(f"delete {name}")
                     windows.pop(name, None)
