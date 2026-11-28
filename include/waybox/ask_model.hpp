@@ -28,6 +28,7 @@ namespace wb {
 struct AskQuestion {
 	uint32_t id = 0;
 	std::string profile, label, agent_claim, provider, provider_id, tool, sensitivity;
+	std::string tool_title;  /* the manifest's, in the user's language; "" if none */
 	std::string agent_purpose;  /* what the agent says it's for: its words */
 	std::vector<std::string> summary;  /* lines, as sent (escaped here too) */
 	std::string arguments;             /* the full view */
@@ -83,6 +84,9 @@ public:
 	};
 	static Outcome outcome_of(const Answer &a, bool confirm);
 	static std::string escaped(const std::string &agent_text, size_t max_chars);
+	/* What the card leads with: the tool's title, else its name made
+	 * readable ("close_window" → "Close window"). */
+	static std::string heading_for(const AskQuestion &q);
 	/* The full arguments as lines, escaped, each at most `width` chars
 	 * (longer ones wrapped, never cut silently). */
 	std::vector<std::string> argument_lines(size_t width) const;

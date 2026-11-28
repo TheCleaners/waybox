@@ -116,7 +116,7 @@ void AskCard::layout() {
 	if (q.confirm)
 		y += 2 * (line_h + 2);               /* what it is; what the answers do */
 	else
-		y += 3 * (line_h + 2);               /* assistant, provider, its id */
+		y += 4 * (line_h + 2);               /* the tool, assistant, provider, its id */
 	if (!q.agent_claim.empty())
 		y += line_h + 2;
 	if (!q.agent_purpose.empty())
@@ -170,8 +170,6 @@ void AskCard::render() {
 	FontSpec title = font;
 	title.size_pt = font.size_pt * 13 / 10;
 	title.weight = 700;
-	FontSpec title_mono = title;
-	title_mono.family = "monospace";
 	FontSpec small = font;
 	small.size_pt = std::max(7, font.size_pt * 9 / 10);
 	const StateStyle &normal = style_.item.for_state(WidgetState::Normal);
@@ -195,12 +193,20 @@ void AskCard::render() {
 				dimmed(normal.fg, 0.8), small, w);
 		y += line_h + 2;
 	} else {
-		/* The compositor's own words; the tool, an identifier, in monospace. */
-		const std::string lead = "An assistant asks to use ";
-		paint_text(cr, kPad, y, lead, normal.fg, title);
-		int lw = measure_text(lead, title).width;
-		paint_text(cr, kPad + lw, y, AskModel::escaped(q.tool, 48), normal.fg, title_mono, w - lw);
+		/* What it is, in words (the manifest's title, in the user's
+		 * language); then the compositor's words and the tool's name, an
+		 * identifier, in monospace: always shown, so a title can't hide
+		 * which tool it is. */
+		paint_text(cr, kPad, y, AskModel::heading_for(q), normal.fg, title, w);
 		y += measure_text("Ag", title).height + kGap;
+		FontSpec small_mono = small;
+		small_mono.family = "monospace";
+		const std::string lead = "An assistant asks to use ";
+		paint_text(cr, kPad, y, lead, dimmed(normal.fg, 0.75), small);
+		int lw = measure_text(lead, small).width;
+		paint_text(cr, kPad + lw, y, AskModel::escaped(q.tool, 48), dimmed(normal.fg, 0.75), small_mono,
+				w - lw);
+		y += line_h + 2;
 		/* The facts (the user's settings, the approved manifest). */
 		std::string who = q.label.empty() ? "An assistant" : "Assistant: " + AskModel::escaped(q.label, 40);
 		who += " \xc2\xb7 profile: " + AskModel::escaped(q.profile, 24);

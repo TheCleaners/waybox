@@ -38,6 +38,14 @@ bool yes(const std::string &v, bool fallback) {
 
 }  // namespace
 
+std::string ManifestTool::title_for(const std::vector<std::string> &languages) const {
+	for (const std::string &l : languages)
+		if (auto it = titles.find(l); it != titles.end() && !l.empty())
+			return it->second;
+	auto it = titles.find("");
+	return it != titles.end() ? it->second : "";
+}
+
 Manifest read_manifest(std::string_view ini_text) {
 	Manifest m;
 	auto doc = ini::Document::parse(ini_text);
@@ -59,6 +67,12 @@ Manifest read_manifest(std::string_view ini_text) {
 		ManifestTool t;
 		t.sensitivity = doc.get(section, "Sensitivity").value_or("");
 		t.description = doc.get(section, "Description").value_or("");
+		for (const auto &[k, v] : doc.entries(section)) {
+			if (k == "Title")
+				t.titles[""] = v;
+			else if (k.starts_with("Title[") && k.ends_with("]") && k.size() > 7)
+				t.titles[k.substr(6, k.size() - 7)] = v;
+		}
 		t.untrusted = yes(doc.get(section, "Untrusted").value_or(""), true);
 		t.reach = doc.get(section, "Reach").value_or("local");
 		std::string secret = doc.get(section, "Secret").value_or("");
@@ -161,6 +175,10 @@ std::vector<OfferedTool> merge_tools(const Manifest &m, const json::Array &live,
 		};
 		if (const json::Value *o = def.get("outputSchema"))
 			t.definition["outputSchema"] = *o;
+		/* (agents get the untranslated title, as the description: it
+		 * doesn't change with the locale) */
+		if (std::string title = mt.title_for({}); !title.empty())
+			t.definition["title"] = title;
 		out.push_back(std::move(t));
 	}
 	return out;

@@ -231,7 +231,7 @@ Description=Play or pause the current media player
   the same program then needs only this file to join the hub.
 - **X-...:** keys of a vendor or desktop of its own; others ignore them.
 - **Translations:** `Name[fr]=`, `Description[fr]=` (the provider's and each
-  tool's), as desktop files have them. The user reads their language in
+  tool's), `Title[fr]=` (each tool's), as desktop files have them. The user reads their language in
   the approval, the questions and the settings; agents always get the
   untranslated description, the one approved, so it doesn't change with
   the locale. Translations are part of the approved content: a changed one
@@ -239,6 +239,10 @@ Description=Play or pause the current media player
   thing and the model another.
 
 **Tool fields:**
+- **Title:** what the tool does, in a few words for people ("Close a
+  window"): what questions and settings lead with, in the user's language
+  when translated. Agents get the untranslated one, as MCP's `title`.
+  Without one, a question leads with the tool's name made readable.
 - **Description:** what's shown to the user when approving, and the *only*
   description agents ever see. Tool names and descriptions reach the model,
   so they're an injection channel: the hub never passes on what the provider
@@ -829,6 +833,9 @@ agents").
 - **The provider's Name** from its approved manifest is shown first, with
   its full `Id` under it (copyable), so two providers that chose the same
   Name stay apart; the tool's own name likewise, under its shortened one.
+- **The tool** is led by its approved title, in the user's language, with
+  its name (an identifier, as the settings and the audit use it) always
+  shown with it, so a title can't stand in for a different tool.
 - **The arguments** are summarized, so the user agrees to *this* command, not
   to "commands". The compositor may present them structured (highlighted,
   folded) and show a live view of the target window: presentation drawn

@@ -127,6 +127,7 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		question.provider = str("provider");
 		question.provider_id = str("provider_id");
 		question.tool = str("tool");
+		question.tool_title = str("tool_title");
 		question.sensitivity = str("sensitivity");
 		question.arguments = str("arguments");
 		question.digest = str("digest");

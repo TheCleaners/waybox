@@ -136,6 +136,19 @@ AskModel::Outcome AskModel::outcome_of(const Answer &a, bool confirm) {
 	return {"Denied", false};
 }
 
+std::string AskModel::heading_for(const AskQuestion &q) {
+	std::string h = escaped(q.tool_title, 60);
+	if (!h.empty())
+		return h;
+	h = escaped(q.tool, 60);
+	for (char &c : h)
+		if (c == '_' || c == '-')
+			c = ' ';
+	if (!h.empty())
+		h[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(h[0])));
+	return h;
+}
+
 /* The hub's own escaping: one rule for every surface that shows an
  * agent's text. */
 std::string AskModel::escaped(const std::string &s, size_t max) {

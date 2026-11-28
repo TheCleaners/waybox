@@ -384,6 +384,15 @@ json::Value shown_value(const OfferedTool &t, const std::string &key, const json
 	return v;
 }
 
+/* The session's languages, most preferred first (the user reads the card
+ * in theirs). */
+std::vector<std::string> languages() {
+	std::vector<std::string> out;
+	for (const char *const *l = g_get_language_names(); *l != nullptr; ++l)
+		out.emplace_back(*l);
+	return out;
+}
+
 json::Object question_for(const Call &c) {
 	const std::string &s = c.tool.manifest.sensitivity;
 	json::Array summary, scopes;
@@ -409,6 +418,7 @@ json::Object question_for(const Call &c) {
 		{"profile", c.who.profile}, {"label", c.who.label}, {"agent_claim", c.who.claim},
 		{"provider", c.tool.provider_name.empty() ? c.tool.provider : c.tool.provider_name},
 		{"provider_id", c.tool.provider}, {"tool", c.tool.tool}, {"sensitivity", s},
+		{"tool_title", c.tool.manifest.title_for(languages())},
 		{"summary", summary}, {"arguments", arguments},
 		{"digest", std::string("sha256:") + digest},
 		{"expanded", s == "exec" || s == "destroy" || s == "input" || c.tool.manifest.reach == "outside"},
