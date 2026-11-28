@@ -59,7 +59,11 @@
       Returns at once; the answer comes as Answered.
       question: "profile" (s), "label" (s, the user's own name for the agent,
       from its binding: shown as fact), "agent_claim" (s, the agent's
-      self-declared name, shown as a claim), "provider" (s, its approved Name), "provider_id" (s, its full Id,
+      self-declared name, shown as a claim), "agent_icon" (s, the agent's icon
+      from its integration description or its app's desktop entry, an icon
+      name or an absolute path: never an image the agent sent),
+      "agent_purpose" (s, what the agent says the call is for: its own words,
+      plain text, shown labeled as such, apart from "reason"), "provider" (s, its approved Name), "provider_id" (s, its full Id,
       shown under the Name, copyable), "tool" (s),
       "sensitivity" (s), "summary" (as, lines summarizing the arguments,
       already sanitized; shown as literal text, anything cut marked so),

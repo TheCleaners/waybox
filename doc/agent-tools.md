@@ -821,11 +821,27 @@ agents").
   its full `Id` under it (copyable), so two providers that chose the same
   Name stay apart; the tool's own name likewise, under its shortened one.
 - **The arguments** are summarized, so the user agrees to *this* command, not
-  to "commands".
+  to "commands". The compositor may present them structured (highlighted,
+  folded) and show a live view of the target window: presentation drawn
+  from the call itself and the compositor's own knowledge, never markup or
+  media from the agent or a provider. Previews particular to a tool (a
+  configuration's changes as a diff) are the implementation's.
+- **Images come only from what the user installed or the compositor
+  knows:** the agent's icon from its integration description (`Icon=`; see
+  "Agent integrations"), installed by its package and bound by the user,
+  or a sandboxed app's own, by its app id; the target window's icon, and a
+  view of it, from the compositor. Never an image an agent or a provider
+  sends: a logo reads as verified far more than a quoted name does. An
+  agent with none gets a generic icon.
+- **The agent's stated purpose** (optional: `_meta`
+  `org.freedesktop.agent/purpose` on the call, plain text, at most 200
+  characters) is shown as its own words, labeled so, apart from the hub's
+  reason (the flow guard's).
 
-**Agent-supplied text is sanitized:** arguments and self-declared names lose
-control and bidirectional characters, and are shown as literal code,
-visibly apart from the compositor's own words.
+**Agent-supplied text is sanitized:** arguments, the stated purpose and
+self-declared names lose control and bidirectional characters, are never
+formatted (no markup is interpreted, whatever is sent), and are shown as
+literal text, visibly apart from the compositor's own words.
 
 **The user sees all of what they approve:**
 - **The summary** shows the arguments' start; anything cut is marked so
@@ -1060,9 +1076,9 @@ returns `a{sv}` for what may grow; unknown keys are ignored. The sketch:
   supports.
 - **`Ask(a{sv} question) → u id`**, answered later by
   **`Answered(u id, s answer, a{sv} details)`**: a question about a call.
-  The question carries the profile, the agent's claimed name, the
-  provider's name, the tool, its sensitivity, the arguments' summary, and
-  the scopes to offer. `answer` is `deny`, `once`, `session` or `timed`
+  The question carries the profile, the agent's claimed name, its icon
+  (the installed one) and its stated purpose, the provider's name, the
+  tool, its sensitivity, the arguments' summary, and the scopes to offer. `answer` is `deny`, `once`, `session` or `timed`
   (with `until` in the details); the question carries the time a timed
   grant would last (`timed_for`, from `TimedGrant`) for its answer's label.
   **`CloseQuestion(u id)`** withdraws one; it counts as denied. A question
@@ -1215,6 +1231,9 @@ registry of names is needed:
 [Agent]
 Version=1
 Name=OpenClaw
+# Its icon in questions and the settings (an icon name, or an absolute path
+# its package installed)
+Icon=openclaw
 Binary=openclaw
 # Either a command that adds a server (%s: the shim's command, as words)…
 McpAdd=openclaw mcp add desktop -- %s
@@ -1282,6 +1301,7 @@ AskShared=true
 - **Its commands run in its sandbox:** the desktop runs a command from
   the group as the app (for Flatpak, `flatpak run --command=…` with its app
   id), never on the host; a URL is opened as the desktop opens links.
+- **Its icon** is the desktop entry's own (`Icon=`), as exported.
 
 ### Asking about a window
 
@@ -1622,6 +1642,9 @@ injected instructions into it. The rules:
 - **It always looks like agent UI.**
   - **Labelled:** "from an assistant calling itself …", the same claim
     wording as consent.
+  - **Where rich content goes:** formatted text, images and other media
+    from an agent are shown here, as the agent's, never in the questions
+    and confirmations the compositor draws.
   - **Distinct:** its own frame, never the style of the compositor's
     confirmations or of a system password prompt (polkit).
   - **Kept apart:** a UI provider must not render the compositor's
@@ -1742,6 +1765,10 @@ for those that don't, the hub's instructions say so.
     agent (`CallRate`);
   - the JSON parser's depth limit;
   - `RecentCalls` capped.
+- **Nothing an agent or provider sends is drawn as trusted UI's own:** no
+  markup interpreted, no image shown, in a question or a confirmation; an
+  agent's icon is the one its user installed. Rich and multimodal content
+  from agents belongs to Agent UI, marked as theirs.
 - **Activated providers' `Exec`** is parsed with the same quoting rules as
   `.desktop` files, and run without a shell.
 
@@ -1831,7 +1858,8 @@ log; "state" means the hub's D-Bus state (`PropertiesChanged`).
 3. None: a question already up for this connection: the call waits behind
    it, unasked, then is decided as new (see "One question, one call").
    Otherwise the hub asks: `Ask` (compositor), with the arguments' digest,
-   the question in `Pending` (state); audit (`question`). Beyond
+   the agent's icon (its integration's) and its stated purpose, if it gave
+   one; the question in `Pending` (state); audit (`question`). Beyond
    `QuestionRate`, refused unasked.
 4. Meanwhile the hub goes on: other calls, other agents, the stop key.
 5. `Answered`:
