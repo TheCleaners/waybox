@@ -1173,7 +1173,8 @@ as an example:
 
 | Tool | Sensitivity | What it does |
 |---|---|---|
-| `list_windows` | read | windows without their titles: id, app id, desktop, output, geometry, state, focused; each window's process id and whether it answers (Waybox's ping) |
+| `list_windows` | read | windows without their titles: id, app id, desktop, output, geometry, state, focused; each window's process id and whether it answers as last checked (Waybox's ping), with how long ago, or unknown |
+| `check_window` | read | whether a window's program answers, checked now (a ping, answered within a few seconds or not) |
 | `window_titles` | content | each window's id and title |
 | `list_desktops`, `list_outputs`, `get_version` | read | desktops and their names; monitors, modes, scale; Waybox's version |
 | `window_process` | read | a window's process: its state, CPU use, what it's waiting on, its children (the stuck-window case) |

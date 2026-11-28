@@ -44,7 +44,16 @@ struct Tool {
 	Object input;             /* its arguments' schema's properties */
 	std::vector<std::string> required;
 	std::function<Object(struct wb_server *, const Object &, std::string *)> run;
+	/* Or answered later: `done` with the result, or an error (not empty),
+	 * once; from the event loop. */
+	using Done = std::function<void(Object result, std::string error)>;
+	std::function<void(struct wb_server *, const Object &, Done)> run_later = {};
 };
+
+/* Answers given later go out through the provider (set while it runs). */
+struct AgentToolsProvider *g_provider = nullptr;
+void deliver_later();
+wb::agent::McpServer &provider_mcp();
 
 struct wb_toplevel *window_by_id(struct wb_server *server, const std::string &id) {
 	struct wb_toplevel *t;
@@ -68,6 +77,76 @@ double now_seconds() {
 	return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) / 1e9;
 }
 
+/* Whether a window answers, as last checked: true, false, or null (not
+ * checked yet, a check under way, or an X11 window); and how long ago, in
+ * seconds, when it was. */
+void put_answers(Object &w, struct wb_toplevel *t) {
+	using P = wb_toplevel::Ping;
+	w["answers"] = t->ping == P::Answers ? Value(true) : t->ping == P::NotResponding ? Value(false)
+			: Value();
+	if (t->ping == P::Answers || t->ping == P::NotResponding)
+		w["answers_checked_s"] = std::round((toplevel_ping_now_ms() - t->ping_settled_ms) / 100.0) / 10.0;
+}
+
+/* How stale a window's answer may be before list_windows checks it again
+ * (the result shows on a later call). */
+constexpr double kRecheckMs = 10000;
+
+/* check_window: a ping now (or the one out), answered once it settles:
+ * looked at every kCheckPollMs, up to the ping's own timeout and a bit. */
+constexpr int kCheckPollMs = 40;
+constexpr double kCheckGiveUpMs = 4000;
+
+struct Check {
+	std::string window;
+	double since;
+	Tool::Done done;
+};
+std::vector<Check> g_checks;
+struct wl_event_source *g_check_timer = nullptr;
+
+int check_poll(void *data) {
+	auto *server = static_cast<struct wb_server *>(data);
+	double now = toplevel_ping_now_ms();
+	std::vector<Check> pending;
+	for (Check &c : std::exchange(g_checks, {})) {
+		struct wb_toplevel *t = window_by_id(server, c.window);
+		if (t == nullptr) {
+			c.done({}, "the window closed while it was checked");
+		} else if (t->ping == wb_toplevel::Ping::Waiting && now - c.since < kCheckGiveUpMs) {
+			pending.push_back(std::move(c));
+		} else {
+			Object r{{"window", c.window}};
+			put_answers(r, t);
+			r["ms"] = std::round(now - c.since);
+			c.done(std::move(r), {});
+		}
+	}
+	for (Check &c : pending)
+		g_checks.push_back(std::move(c));
+	if (!g_checks.empty())
+		wl_event_source_timer_update(g_check_timer, kCheckPollMs);
+	return 0;
+}
+
+void check_window(struct wb_server *server, const std::string &id, Tool::Done done) {
+	struct wb_toplevel *t = window_by_id(server, id);
+	if (t == nullptr) {
+		done({}, "no such window (its id, from list_windows)");
+		return;
+	}
+	if (t->kind != wb_view_kind::Xdg) {
+		done({}, "an X11 window: whether it answers can't be checked");
+		return;
+	}
+	toplevel_ping(t);
+	g_checks.push_back({id, toplevel_ping_now_ms(), std::move(done)});
+	if (g_check_timer == nullptr)
+		g_check_timer = wl_event_loop_add_timer(wl_display_get_event_loop(server->wl_display),
+				check_poll, server);
+	wl_event_source_timer_update(g_check_timer, kCheckPollMs);
+}
+
 Object window_process(struct wb_server *server, const Object &args, std::string *error) {
 	const Value *id = args.count("window") ? &args.at("window") : nullptr;
 	struct wb_toplevel *t = id != nullptr && id->string() ? window_by_id(server, *id->string()) : nullptr;
@@ -76,7 +155,7 @@ Object window_process(struct wb_server *server, const Object &args, std::string 
 		return {};
 	}
 	Object out{{"window", *id->string()}};
-	out["answers"] = t->kind == wb_view_kind::Xwayland ? Value() : Value(!t->not_responding);
+	put_answers(out, t);
 	uid_t uid = 0;
 	pid_t pid = view_pid(t, &uid);
 	if (pid <= 0) {
@@ -128,8 +207,12 @@ Object windows(struct wb_server *server, bool titles) {
 		uid_t uid = 0;
 		pid_t pid = view_pid(t, &uid);
 		w["pid"] = pid > 0 ? Value(static_cast<double>(pid)) : Value();
-		/* X11 windows aren't pinged: unknown. */
-		w["answers"] = t->kind == wb_view_kind::Xwayland ? Value() : Value(!t->not_responding);
+		put_answers(w, t);
+		/* Checked again, for a later call, once its answer is stale. */
+		if (t->ping != wb_toplevel::Ping::Waiting &&
+				(t->ping == wb_toplevel::Ping::Unknown ||
+				toplevel_ping_now_ms() - t->ping_settled_ms > kRecheckMs))
+			toplevel_ping(t);
 		list.push_back(std::move(w));
 	}
 	return Object{{"windows", list}};
@@ -393,6 +476,11 @@ const std::map<std::string, Tool> &tools() {
 					view_close(t);
 					return Object{{"asked_to_close", id}};
 				}}},
+		{"check_window", {"Whether a window's program answers, checked now.",
+				Object{{"window", prop("string", "the window's id, from list_windows")}}, {"window"},
+				nullptr, [](struct wb_server *s, const Object &a, Tool::Done done) {
+					check_window(s, *a.at("window").string(), std::move(done));
+				}}},
 		{"window_process", {"What a window's process is doing.",
 				Object{{"window", prop("string", "the window's id, from list_windows")}},
 				{"window"}, window_process}},
@@ -466,6 +554,27 @@ public:
 				server.fail(id, -32602, name + ": " + r + " is needed");
 				return;
 			}
+		if (tool.run_later) {
+			/* (answered through the provider running then: never this
+			 * server by reference, which may be gone) */
+			tool.run_later(server_, args, [id](Object result, std::string error) {
+				if (g_provider == nullptr)
+					return;  /* (the provider went meanwhile) */
+				wb::agent::McpServer &server = provider_mcp();
+				if (!error.empty())
+					server.complete(id, Object{
+						{"content", Array{Object{{"type", "text"}, {"text", error}}}},
+						{"isError", true},
+					});
+				else
+					server.complete(id, Object{
+						{"content", Array{Object{{"type", "text"}, {"text", wb::json::dump(result)}}}},
+						{"structuredContent", std::move(result)},
+					});
+				deliver_later();
+			});
+			return;
+		}
 		std::string error;
 		Object result = tool.run(server_, args, &error);
 		if (!error.empty()) {
@@ -580,8 +689,27 @@ AgentToolsProvider *agent_tools_provider_start(struct wb_server *server, int fd)
 	p->fd = fd;
 	p->source = wl_event_loop_add_fd(wl_display_get_event_loop(server->wl_display), fd,
 			WL_EVENT_READABLE, on_fd, p);
+	g_provider = p;
 	return p;
 }
+
+namespace {
+
+wb::agent::McpServer &provider_mcp() {
+	return g_provider->mcp;
+}
+
+/* An answer given later: out to the hub. */
+void deliver_later() {
+	AgentToolsProvider *p = g_provider;
+	if (p == nullptr || p->source == nullptr)
+		return;
+	for (std::string &o : p->mcp.take_output())
+		p->out += o + '\n';
+	flush(p);
+}
+
+}  // namespace
 
 void agent_tools_provider_stop(AgentToolsProvider *p) {
 	if (p == nullptr)
@@ -589,5 +717,13 @@ void agent_tools_provider_stop(AgentToolsProvider *p) {
 	stop_reading(p);
 	if (p->fd >= 0)
 		close(p->fd);
+	if (g_provider == p)
+		g_provider = nullptr;
+	/* (checks under way: their answers have nowhere to go) */
+	g_checks.clear();
+	if (g_check_timer != nullptr) {
+		wl_event_source_remove(g_check_timer);
+		g_check_timer = nullptr;
+	}
 	delete p;
 }

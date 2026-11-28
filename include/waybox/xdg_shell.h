@@ -145,9 +145,15 @@ struct wb_toplevel {
 	/* Asked for attention (activation it didn't get, an X11 urgency hint):
 	 * until it's focused. Its desktop shows as urgent (ext-workspace). */
 	bool urgent = false;
-	/* Pinged (asked to close from the switcher) and didn't answer: hung,
-	 * not merely asking to save. Cleared when pinged again. */
+	/* Pinged and didn't answer: hung, not merely asking to save. Kept until
+	 * a later ping is answered. */
 	bool not_responding = false;
+	/* Whether it answers, as last checked (toplevel_ping): not checked,
+	 * a ping out, answered, or not in time; and when that was settled
+	 * (CLOCK_MONOTONIC, ms). */
+	enum class Ping { Unknown, Waiting, Answers, NotResponding };
+	Ping ping = Ping::Unknown;
+	double ping_settled_ms = 0;
 	/* Minimized by ToggleShowDesktop: shown again when it's toggled off. */
 	bool hidden_by_show_desktop = false;
 
@@ -299,8 +305,11 @@ void desktop_action_state(struct wb_server *server, int *current, int *last);
 void toplevel_request_activation(struct wb_toplevel *toplevel, bool from_user);
 void set_toplevel_urgent(struct wb_toplevel *toplevel, bool urgent);
 /* Ask the window's program whether it's responding (xdg's ping; unanswered
- * in 2.5 s: not_responding). X11 windows: nothing. */
+ * in 2.5 s: not_responding); `ping` says how it went. A ping already out
+ * isn't sent again. X11 windows: nothing (ping stays Unknown). */
 void toplevel_ping(struct wb_toplevel *toplevel);
+/* The clock pings are settled on (CLOCK_MONOTONIC, ms). */
+double toplevel_ping_now_ms();
 /* ToggleShowDesktop: the current desktop's windows minimized, or (on again)
  * those brought back. Focusing a window ends it, the others left minimized
  * (as in Openbox). */
