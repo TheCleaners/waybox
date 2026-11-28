@@ -6,7 +6,8 @@ settings set Preset=trusted (destroy at ask).
 
 1. published: Version 1; Providers: the harness's, approved, 4 tools,
    the highest exec;
-2. Agents: the connected agent, its label and profile;
+2. Agents: the connected agent, its label and profile; later, what it
+   has had data from (seen: the flow guard's record);
 3. Pending: a question waiting (tool, sensitivity), gone once cancelled;
 4. Grants: a session grant (its tool, profile, until 0); PropertiesChanged
    says so; Revoke(id) ends it (the next call asks again); RevokeAll ends
@@ -171,6 +172,9 @@ def main():
         call("RevokeAll")
         if not wait(lambda: len(prop("Grants")) == 0):
             failures.append("RevokeAll left grants")
+        # (the flow guard's record: what the agent had data from)
+        if "destroy" not in prop("Agents")[0].get("seen", []):
+            failures.append(f"Agents' seen: {prop('Agents')}")
         # 5
         a.call(6, "harness__sleep", {"ms": 800})
         if not wait(lambda: len(prop("Active")) == 1, 3):

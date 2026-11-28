@@ -622,7 +622,7 @@ json::Array agents_state() {
 			{"id", std::to_string(id)}, {"profile", c->profile},
 			{"client", c->endpoint ? display_name(c->endpoint->claimed_name(), 64) : std::string()},
 			{"label", display_name(c->label, 64)}, {"app_id", ""}, {"remote", false},
-			{"seen", json::Array{}}, {"since", static_cast<double>(c->since)},
+			{"seen", calls_flow_seen(id)}, {"since", static_cast<double>(c->since)},
 		});
 	}
 	return out;

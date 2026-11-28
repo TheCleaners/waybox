@@ -8,6 +8,7 @@
 #include <chrono>
 #include <deque>
 #include <map>
+#include <set>
 #include <memory>
 #include <unordered_set>
 #include <unordered_map>
@@ -25,6 +26,7 @@ enum class State { Asking, AskWait, Waiting, Dispatched, CancellationRequested, 
 
 struct Call {
 	std::string id;
+	std::string flow;  /* the flow guard's reason to ask (its question), or "" */
 	Caller who;
 	OfferedTool tool;
 	json::Object args;
@@ -79,6 +81,14 @@ struct Calls {
 	bool locked = false;
 	std::unordered_map<std::string, std::unique_ptr<Call>> calls;
 	std::deque<std::string> waiting;  /* (in order: the order they're run in) */
+	/* What each agent connection has had data from (the flow guard's
+	 * record, kept whether or not a rule uses it). */
+	struct Flow {
+		std::set<std::string> seen, providers;
+		bool untrusted = false;
+		bool lifted = false;  /* "this session" answered to the guard */
+	};
+	std::unordered_map<unsigned, Flow> flow;
 	std::unordered_map<unsigned, size_t> by_agent;
 	std::unordered_map<std::string, size_t> by_provider;
 	std::unordered_map<unsigned, std::deque<std::chrono::steady_clock::time_point>> recent;  /* CallRate */
@@ -305,8 +315,16 @@ void dispatch(Call &c) {
 				json::Object extra;
 				if (ok) {
 					extra["result"] = json::Object{{"bytes", static_cast<double>(json::dump(body).size())}};
-					if (c.sink.complete)
+					if (c.sink.complete) {
 						c.sink.complete(body);
+						/* (what reached the agent: the flow guard's record) */
+						auto &f = g->flow[c.who.conn];
+						f.seen.insert(c.tool.manifest.sensitivity);
+						f.providers.insert(c.tool.provider);
+						if (c.tool.manifest.untrusted)
+							f.untrusted = true;
+						hub_state_changed();
+					}
 				} else {
 					extra["error"] = json::Object{{"message", body.count("message") && body.at("message").string()
 							? *body.at("message").string() : ""}};
@@ -372,6 +390,29 @@ std::string target_of(const Call &c) {
 		return {};
 	auto it = c.args.find("window");
 	return it != c.args.end() && it->second.string() ? *it->second.string() : std::string();
+}
+
+/* The flow guard (doc/agent-tools.md, "Where data comes from"): a tool that
+ * reaches out (Reach=outside; exec and input always do), called by a
+ * connection that has had untrusted text, content or capture, is asked
+ * about whatever its level, until the user answers "this session". The
+ * reason, for the question; "" when it doesn't apply. */
+std::string flow_reason(const Call &c) {
+	const std::string &s = c.tool.manifest.sensitivity;
+	if (!(c.tool.manifest.reach == "outside" || s == "exec" || s == "input"))
+		return {};
+	auto it = g->flow.find(c.who.conn);
+	if (it == g->flow.end() || it->second.lifted)
+		return {};
+	const auto &f = it->second;
+	if (f.seen.contains("capture"))
+		return "This assistant has seen the screen, and this can send things out.";
+	if (f.seen.contains("content"))
+		return "This assistant has read window contents, and this can send things out.";
+	if (f.untrusted)
+		return "This assistant has read text other programs control (window titles, app ids), "
+				"and this can send things out.";
+	return {};
 }
 
 /* A call no grant covers, answered once at a time: its tool's OnceOnly
@@ -451,7 +492,9 @@ json::Object question_for(const Call &c) {
 	}
 	arguments += first ? "}" : "\n}";
 	scopes.push_back("once");
-	if (s != "exec" && s != "ui" && !once_only(c)) {
+	if (!c.flow.empty() && !once_only(c)) {
+		scopes.push_back("session");  /* (the flow, not the command: lifted for the session) */
+	} else if (s != "exec" && s != "ui" && !once_only(c)) {
 		scopes.push_back("session");
 		scopes.push_back("timed");
 	}
@@ -471,6 +514,8 @@ json::Object question_for(const Call &c) {
 	g_free(digest);
 	if (!c.purpose.empty())
 		q["agent_purpose"] = c.purpose;
+	if (!c.flow.empty())
+		q["reason"] = c.flow;
 	std::string target = target_of(c);
 	if (!target.empty())
 		q["window"] = target;
@@ -553,7 +598,7 @@ void ask(Call &c) {
 
 /* A call at "ask": granted, denied, refused, waiting, or asked. */
 void decide(Call &c) {
-	if (covered(c)) {
+	if (covered(c) && c.flow.empty()) {
 		c.why = "grant";
 		admit(c);
 		return;
@@ -687,7 +732,8 @@ std::string calls_begin(const Caller &who, const OfferedTool &tool, const json::
 	recent.push_back(now);
 	Call &ref = *c;
 	g->calls[id] = std::move(c);
-	if (level == Level::Ask)
+	ref.flow = flow_reason(ref);
+	if (level == Level::Ask || !ref.flow.empty())
 		decide(ref);
 	else
 		admit(ref);
@@ -711,7 +757,14 @@ void calls_answered(uint32_t question, const std::string &answer, const AnswerDe
 	if (answer == "once" || answer == "session" || answer == "timed") {
 		c.decision = "asked-allowed";
 		c.why = "asked";
-		if (answer != "once" && !once_only(c)) {
+		if (!c.flow.empty()) {
+			c.why = "flow-guard";  /* (asked because of it) */
+			if (answer == "session")
+				g->flow[conn].lifted = true;
+		}
+		bool grantable = c.flow.empty() || (c.level == Level::Ask &&
+				c.tool.manifest.sensitivity != "exec" && c.tool.manifest.sensitivity != "ui");
+		if (answer != "once" && !once_only(c) && grantable) {
 			auto until = std::chrono::steady_clock::time_point::max();
 			if (answer == "timed") {
 				auto left = d.until > 0 ? d.until - static_cast<int64_t>(time(nullptr))
@@ -910,6 +963,18 @@ void calls_agent_left(unsigned conn) {
 		calls_cancel(id);
 	g->recent.erase(conn);
 	g->asking.erase(conn);
+	g->flow.erase(conn);
+}
+
+json::Array calls_flow_seen(unsigned conn) {
+	json::Array out;
+	if (g == nullptr)
+		return out;
+	auto it = g->flow.find(conn);
+	if (it != g->flow.end())
+		for (const std::string &s : it->second.seen)
+			out.push_back(s);
+	return out;
 }
 
 }  // namespace wb::agent

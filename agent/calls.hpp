@@ -85,6 +85,9 @@ size_t calls_revoke_all();
 void calls_cancel(const std::string &call);
 /* The agent left: each of its calls as if cancelled, nothing sent to it. */
 void calls_agent_left(unsigned conn);
+/* The sensitivities a connection has had data from (the flow guard's
+ * record), for surfaces. */
+json::Array calls_flow_seen(unsigned conn);
 /* A refusal by level, for the audit (the agent was told "unknown tool"). */
 void calls_refused(const Caller &who, const OfferedTool &tool, const json::Object &args,
 		const std::string &why);
