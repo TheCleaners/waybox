@@ -1,0 +1,72 @@
+# Coverity Scan (scan.coverity.com, free for open-source projects): deep
+# static analysis of the C++ build, weekly and on demand, apart from the
+# build workflow (it never runs on pushes or pull requests). Findings are
+# read on scan.coverity.com.
+#
+# Needs two repository secrets: COVERITY_SCAN_TOKEN (the project's token on
+# scan.coverity.com) and COVERITY_SCAN_EMAIL (where Coverity sends notices).
+# Without them it does nothing.
+#
+# Debian sid, not the build workflow's Alpine: Coverity's build tool is a
+# glibc program; sid has wlroots 0.20.
+name: coverity
+on:
+    schedule:
+        - cron: "17 4 * * 0"
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    scan:
+        runs-on: ubuntu-latest
+        container: debian:sid
+        timeout-minutes: 60
+        env:
+            TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN }}
+            EMAIL: ${{ secrets.COVERITY_SCAN_EMAIL }}
+        steps:
+            - name: secrets
+              id: secrets
+              run: |
+                  if [ -z "$TOKEN" ] || [ -z "$EMAIL" ]; then
+                      echo "Coverity Scan isn't set up (no secrets): nothing to do."
+                      echo "ready=false" >> "$GITHUB_OUTPUT"
+                  else
+                      echo "ready=true" >> "$GITHUB_OUTPUT"
+                  fi
+            - uses: actions/checkout@v7
+              if: steps.secrets.outputs.ready == 'true'
+            - name: packages
+              if: steps.secrets.outputs.ready == 'true'
+              run: |
+                  apt-get update
+                  apt-get install -y --no-install-recommends ca-certificates curl git \
+                      g++ meson ninja-build pkg-config \
+                      libwlroots-0.20-dev wayland-protocols libwayland-dev \
+                      libxkbcommon-dev libinput-dev libevdev-dev libxml2-dev \
+                      libcairo2-dev libpango1.0-dev librsvg2-dev libluajit-5.1-dev \
+                      libglib2.0-dev libgtk-4-dev libjson-glib-dev
+            - name: coverity tools
+              if: steps.secrets.outputs.ready == 'true'
+              run: |
+                  curl -fsSL https://scan.coverity.com/download/linux64 \
+                      --form-string token="$TOKEN" --form-string project=TheCleaners/waybox \
+                      -o cov.tgz
+                  mkdir cov
+                  tar -xzf cov.tgz -C cov --strip-components=1
+            - name: build
+              if: steps.secrets.outputs.ready == 'true'
+              run: |
+                  meson setup build -Dwerror=false
+                  cov/bin/cov-build --dir cov-int ninja -C build
+                  tar -czf waybox.tgz cov-int
+            - name: upload
+              if: steps.secrets.outputs.ready == 'true'
+              run: |
+                  curl -fsS https://scan.coverity.com/builds?project=TheCleaners%2Fwaybox \
+                      --form-string token="$TOKEN" --form-string email="$EMAIL" \
+                      --form file=@waybox.tgz \
+                      --form-string version="$(git rev-parse --short HEAD)" \
+                      --form-string description="weekly"

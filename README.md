@@ -1,6 +1,9 @@
 # Waybox
 
 [![build](https://github.com/TheCleaners/waybox/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/TheCleaners/waybox/actions/workflows/build.yml?query=branch%3Amaster)
+[![CodeQL](https://github.com/TheCleaners/waybox/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/TheCleaners/waybox/actions/workflows/github-code-scanning/codeql)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/TheCleaners/waybox/badge)](https://scorecard.dev/viewer/?uri=github.com/TheCleaners/waybox)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A \*box-style (minimalist) Wayland compositor modeled on Openbox.
 
