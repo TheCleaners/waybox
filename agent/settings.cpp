@@ -247,6 +247,14 @@ json::Array settings_unconfirmed_state() {
 	return out;
 }
 
+bool settings_propose() {
+	if (g == nullptr || g->levels.unconfirmed().empty())
+		return false;
+	g->declined.clear();  /* (asked again: what was kept as is, too) */
+	ask_if_needed();
+	return true;
+}
+
 void settings_stopped() {
 	if (g == nullptr || !g->pending)
 		return;

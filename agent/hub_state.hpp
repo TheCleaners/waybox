@@ -16,8 +16,10 @@
  *
  * So far: Version, Deprecated, Agents, Providers, Grants, Active, Pending,
  * Unconfirmed, Watching (Bindings empty until bindings come); CallStarted,
- * CallEnded; RecentCalls, Revoke, RevokeAll, Stop. Propose and
- * RefuseProvider answer "not supported" until the steps that bring them.
+ * CallEnded; RecentCalls, Revoke, RevokeAll, Stop; Propose for "level"
+ * (the waiting raises asked again) and "resume" (the compositor's card),
+ * at most 3 a minute. Propose's other kinds and RefuseProvider answer "not
+ * supported" until the steps that bring them.
  */
 #include "waybox/json.hpp"
 

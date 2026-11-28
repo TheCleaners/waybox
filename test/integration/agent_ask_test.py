@@ -327,6 +327,13 @@ def main():
         if "resumed" in events() or "changed AssistantsStopped=False" in events():
             failures.append("resumed by the default answer")
         wait_for(lambda: text().count("wb-ask done 0") >= 1, 5)
+        # (a surface's Propose, through the hub: the same card)
+        confirm(kind="resume")
+        if not wait_for(lambda: text().count("wb-ask open 0 confirm resume") >= 2):
+            failures.append("Confirm kind resume didn't show the resume card")
+        time.sleep(0.6)
+        key("Escape")
+        wait_for(lambda: text().count("wb-ask done 0") >= 2, 5)
         if "wb-indicator stopped" not in text():
             failures.append("the indicator didn't show the stop")
         # (the indicator, clicked: bottom right of the monitor; a click
@@ -339,7 +346,7 @@ def main():
             xtest.fake_input(d, X.ButtonRelease, 1)
             d.sync()
             time.sleep(0.4)
-            if text().count("wb-ask open 0 confirm resume") != 1:
+            if text().count("wb-ask open 0 confirm resume") != 2:
                 failures.append("a click away from the indicator asked to resume")
             xtest.fake_input(d, X.MotionNotify, x=g.x + g.width - 24, y=g.y + g.height - 16)
             d.sync()
@@ -349,7 +356,7 @@ def main():
             d.sync()
             xtest.fake_input(d, X.MotionNotify, x=g.x + g.width // 2, y=g.y + g.height // 2)
             d.sync()
-        if not wait_for(lambda: text().count("wb-ask open 0 confirm resume") >= 2):
+        if not wait_for(lambda: text().count("wb-ask open 0 confirm resume") >= 3):
             failures.append("clicking the indicator didn't ask to resume")
         time.sleep(0.6)
         key("Right")
@@ -358,7 +365,12 @@ def main():
             failures.append("resume: not resumed")
         if not wait_for(lambda: text().rfind("wb-indicator hidden") > text().rfind("wb-indicator stopped")):
             failures.append("the indicator stayed after resuming")
-        wait_for(lambda: text().count("wb-ask done 0") >= 2, 5)
+        wait_for(lambda: text().count("wb-ask done 0") >= 3, 5)
+        confirm(kind="resume")
+        time.sleep(0.5)
+        if text().count("wb-ask open 0 confirm resume") != 3:
+            failures.append("the resume card shown while not stopped")
+        wait_for(lambda: text().count("wb-ask done 0") >= 3, 5)
         # 8 (the outcome, then gone; checked on the log, in order)
         for qid, want in ((c_no, "Kept as is"), (c, "Allowed")):
             if f"wb-ask acknowledged {qid} {want}" not in text():

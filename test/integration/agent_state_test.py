@@ -15,6 +15,9 @@ settings set Preset=trusted (destroy at ask).
    outcome and the hub's own message;
 6. RecentCalls: the latest, metadata only;
 7. Unconfirmed: a raise in the user's file, waiting;
+7b. Propose: "level" asks again about raises kept as they were;
+   "resume" goes to the compositor (Confirm, kind "resume"); past three
+   a minute, refused; a kind not supported yet, refused;
 8. Stop: passed on to the compositor (StopAssistants);
 9. no arguments anywhere: a call's argument value appears in no property,
    signal or RecentCalls answer.
@@ -194,6 +197,30 @@ def main():
         if not wait(lambda: any(u.get("key") == "[Levels] exec" and u.get("file") == "allow"
                                 for u in prop("Unconfirmed"))):
             failures.append(f"Unconfirmed: {prop('Unconfirmed')}")
+        # 7b
+        def propose(kind):
+            try:
+                call("Propose", GLib.Variant("(a{sv})", ({"kind": GLib.Variant("s", kind)},)))
+                return "ok"
+            except GLib.Error as e:
+                return e.message
+        wait(lambda: len(h.confirms) >= 1)
+        h.confirm_answer(h.confirms[-1]["id"], False)  # Keep As Is: not asked again by itself
+        time.sleep(0.4)
+        n = len(h.confirms)
+        h.confirm_answers = [None]
+        if propose("level") != "ok" or not wait(lambda: len(h.confirms) == n + 1):
+            failures.append("Propose level didn't ask again")
+        if propose("resume") != "ok" or not wait(lambda: h.confirms[-1].get("kind") == "resume"):
+            failures.append(f"Propose resume: {h.confirms[-1:]}")
+        if propose("level") != "ok":
+            failures.append("a third Propose refused")
+        if "ProposeRate" not in propose("level"):
+            failures.append("a fourth Propose within the minute wasn't refused")
+        if "can't propose" not in propose("binding") and "ProposeRate" not in propose("binding"):
+            failures.append("an unsupported kind wasn't refused")
+        if not any(l.get("event") == "propose" and l.get("refused") == "rate" for l in h.audit()):
+            failures.append("a refused Propose isn't in the audit")
         # 8
         call("Stop")
         if not wait(lambda: h.stop_requests == 1):
