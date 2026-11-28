@@ -3,8 +3,9 @@
  *
  * Puts a 30px top bar (like a panel) on every output and keeps redrawing it
  * every frame, so it keeps committing after an output disappears, which is
- * when a compositor holding a stale output pointer crashes. Prints "configured"
- * for each bar the compositor configures and "closed" for each bar it closes.
+ * when a compositor holding a stale output pointer crashes. Prints
+ * "configured N WxH" for each configure of bar N (the Nth output) and
+ * "closed N" for each bar the compositor closes.
  * Runs until killed.
  */
 #define _GNU_SOURCE
@@ -87,7 +88,8 @@ static void layer_configure(void *data, struct zwlr_layer_surface_v1 *ls,
 	zwlr_layer_surface_v1_ack_configure(ls, serial);
 	bar->width = width ? width : 100;
 	bar->height = height ? height : BAR_HEIGHT;
-	puts("configured");
+	/* (which bar, and its size: what a failure needs to say) */
+	printf("configured %d %ux%u\n", (int)(bar - bars), width, height);
 	fflush(stdout);
 	draw(bar);
 }
@@ -97,7 +99,7 @@ static void layer_closed(void *data, struct zwlr_layer_surface_v1 *ls) {
 	bar->closed = 1;
 	zwlr_layer_surface_v1_destroy(ls);
 	wl_surface_destroy(bar->surface);
-	puts("closed");
+	printf("closed %d\n", (int)(bar - bars));
 	fflush(stdout);
 }
 

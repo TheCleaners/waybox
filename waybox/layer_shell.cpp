@@ -239,6 +239,10 @@ void layer_shell_output_destroy(struct wb_output *output) {
 		}
 	}
 	for (struct wb_layer_surface *surface : surfaces) {
+		/* (logged: a panel closed is something to see in a log) */
+		wlr_log(WLR_INFO, "wb-layer closed %s (its output %s went)",
+				surface->scene->layer_surface->namespace_ ? surface->scene->layer_surface->namespace_ : "",
+				output->wlr_output->name);
 		surface->output = NULL;
 		wlr_layer_surface_v1_destroy(surface->scene->layer_surface);
 	}

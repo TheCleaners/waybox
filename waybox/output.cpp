@@ -599,6 +599,7 @@ void new_output_notify(struct wb_server *server, void *data) {
 		/* Close this output's layer surfaces (panels, wallpapers) first, then
 		 * free the layer scene-trees; the wb::Listener members disconnect
 		 * themselves when the output is deleted. */
+		wlr_log(WLR_INFO, "wb-output gone %s", output->wlr_output->name);
 		layer_shell_output_destroy(output);
 		session_lock_output_gone(output->server, output->wlr_output);
 		ipc_output_event(output->server, output->wlr_output, "removed");
