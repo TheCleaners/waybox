@@ -12,6 +12,7 @@
 
 #include <cairo.h>
 
+#include "waybox/cairo_surface.hpp"
 #include "waybox/client_menu.hpp"
 #include "waybox/geometry.hpp"
 #include "waybox/scene_buffer.h"
@@ -39,7 +40,7 @@ private:
 	AboutInfo info_;
 	struct wlr_scene_tree *tree_ = nullptr;
 	std::unique_ptr<SceneCanvas> canvas_;
-	cairo_surface_t *logo_ = nullptr;
+	CairoSurface logo_;
 	/* The logo, drawn here (not the icon file) when it moves: its mark
 	 * turning (a GPU renderer), confetti around it (New Year's Eve and
 	 * Day). Its own small canvas, redrawn on a timer while the card is up;

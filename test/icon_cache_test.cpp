@@ -69,10 +69,36 @@ WB_TEST(icon_preload_keeps_the_icon) {
 	WB_CHECK(pool.run() == 1);  /* decoded */
 	WB_CHECK(main.run() >= 1);  /* kept */
 	WB_CHECK(done == 1);
-	cairo_surface_t *got = cache.get("wb-test-icon", "hicolor", 48);  /* (a reference) */
-	WB_CHECK(got != nullptr);
-	if (got != nullptr)
-		cairo_surface_destroy(got);
+	wb::CairoSurface got = cache.get("wb-test-icon", "hicolor", 48);
+	WB_CHECK(got);
+	/* The cache's reference and the caller's: clear() leaves the caller's. */
+	WB_CHECK(cairo_surface_get_reference_count(got.get()) == 2);
+	cache.clear();
+	WB_CHECK(cairo_surface_get_reference_count(got.get()) == 1);
+}
+
+/* The handle: a copy is a reference, a move hands it over, the last frees. */
+WB_TEST(cairo_surface_references) {
+	auto a = wb::CairoSurface::adopt(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 4, 4));
+	cairo_surface_t *raw = a.get();
+	WB_CHECK(cairo_surface_get_reference_count(raw) == 1);
+	{
+		wb::CairoSurface b = a;
+		WB_CHECK(cairo_surface_get_reference_count(raw) == 2 && b == a);
+		wb::CairoSurface c = std::move(b);
+		WB_CHECK(!b && c.get() == raw && cairo_surface_get_reference_count(raw) == 2);
+		c = a;  /* (itself, through another handle: still two) */
+		WB_CHECK(cairo_surface_get_reference_count(raw) == 2);
+	}
+	WB_CHECK(cairo_surface_get_reference_count(raw) == 1);
+	wb::CairoSurface kept = wb::CairoSurface::ref(raw);
+	WB_CHECK(cairo_surface_get_reference_count(raw) == 2);
+	a.reset();
+	WB_CHECK(!a && cairo_surface_get_reference_count(raw) == 1);
+	cairo_surface_t *out = kept.release();
+	WB_CHECK(!kept && cairo_surface_get_reference_count(out) == 1);
+	cairo_surface_destroy(out);
+	WB_CHECK(!wb::CairoSurface::ref(nullptr));
 }
 
 /* Cleared after the decode, before the main thread takes it: the decoded

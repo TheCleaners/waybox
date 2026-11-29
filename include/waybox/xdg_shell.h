@@ -1,6 +1,7 @@
 #ifndef _WB_XDG_SHELL_H
 #define _WB_XDG_SHELL_H
 
+#include "waybox/cairo_surface.hpp"
 #include "waybox/wlroots.hpp"
 
 #include <memory>
@@ -52,10 +53,10 @@ struct wb_toplevel {
 	struct wlr_scene_tree *surface_tree = nullptr;
 	/* Server-side decoration view (titlebar/borders), or null for CSD. */
 	std::unique_ptr<wb::FrameView> frame;
-	/* The titlebar icon (owned; see window_icon.h), and what the client set
-	 * with xdg-toplevel-icon: pixels (owned) or an icon name. */
-	cairo_surface_t *icon = nullptr;
-	cairo_surface_t *client_icon = nullptr;
+	/* The titlebar icon (see window_icon.h), and what the client set with
+	 * xdg-toplevel-icon: pixels or an icon name. */
+	wb::CairoSurface icon;
+	wb::CairoSurface client_icon;
 	std::string client_icon_name;
 	/* xdg-toplevel-tag: a stable, untranslated name the program gives this
 	 * window ("preferences", "player"), and its description. */

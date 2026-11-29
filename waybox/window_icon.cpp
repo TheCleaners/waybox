@@ -20,9 +20,9 @@ static int icon_size(struct wb_toplevel *t) {
 
 void toplevel_update_icon(struct wb_toplevel *t) {
 	wb::StallScope timing("window-icon");
-	cairo_surface_t *icon = nullptr;
-	if (t->client_icon != nullptr) {
-		icon = cairo_surface_reference(t->client_icon);
+	wb::CairoSurface icon;
+	if (t->client_icon) {
+		icon = t->client_icon;  /* (another reference) */
 	} else {
 		int size = icon_size(t);
 		std::string theme = wb::detect_icon_theme();
@@ -35,7 +35,7 @@ void toplevel_update_icon(struct wb_toplevel *t) {
 		 * after the exact names. Desktop files are only read when needed. */
 		std::string last = lower.substr(lower.rfind('.') + 1);
 		auto themed = [&](const std::string &name) {
-			if (icon == nullptr && !name.empty())
+			if (!icon && !name.empty())
 				icon = wb::load_themed_icon(name, theme, size);
 		};
 		/* Names from the client are theme icon names, never paths (a
@@ -46,56 +46,50 @@ void toplevel_update_icon(struct wb_toplevel *t) {
 				themed(name);
 		};
 		from_client(t->client_icon_name);
-		if (icon == nullptr)
+		if (!icon)
 			themed(wb::desktop_file_icon(app_id));
 		from_client(app_id);
 		from_client(lower);
-		if (icon == nullptr && last != lower) {
+		if (!icon && last != lower) {
 			themed(wb::desktop_file_icon(last));
 			from_client(last);
 		}
 	}
 	if (t->frame)
-		t->frame->set_icon(icon);
-	if (t->icon != nullptr)
-		cairo_surface_destroy(t->icon);
-	t->icon = icon;
+		t->frame->set_icon(icon.get());  /* (borrowed: t->icon keeps it) */
+	t->icon = std::move(icon);
 }
 
 void toplevel_free_icon(struct wb_toplevel *t) {
 	if (t->frame)
 		t->frame->set_icon(nullptr);
-	if (t->icon != nullptr)
-		cairo_surface_destroy(t->icon);
-	if (t->client_icon != nullptr)
-		cairo_surface_destroy(t->client_icon);
-	t->icon = nullptr;
-	t->client_icon = nullptr;
+	t->icon.reset();
+	t->client_icon.reset();
 }
 
 /* A copy of an ARGB8888/XRGB8888 buffer as a Cairo surface, or nullptr. */
-static cairo_surface_t *surface_from_buffer(struct wlr_buffer *buffer) {
+static wb::CairoSurface surface_from_buffer(struct wlr_buffer *buffer) {
 	void *data = nullptr;
 	uint32_t format = 0;
 	size_t stride = 0;
 	if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ,
 			&data, &format, &stride))
-		return nullptr;
-	cairo_surface_t *s = nullptr;
+		return {};
+	wb::CairoSurface s;
 	/* An icon is small: refuse anything absurd (and anything Cairo can't
 	 * allocate), rather than copying into a surface that isn't there. */
 	bool sane = buffer->width > 0 && buffer->height > 0 &&
 			buffer->width <= 1024 && buffer->height <= 1024 &&
 			stride >= static_cast<size_t>(buffer->width) * 4;
 	if (sane && (format == DRM_FORMAT_ARGB8888 || format == DRM_FORMAT_XRGB8888)) {
-		s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, buffer->width, buffer->height);
-		if (cairo_surface_status(s) != CAIRO_STATUS_SUCCESS) {
-			cairo_surface_destroy(s);
+		s = wb::CairoSurface::adopt(cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+				buffer->width, buffer->height));
+		if (cairo_surface_status(s.get()) != CAIRO_STATUS_SUCCESS) {
 			wlr_buffer_end_data_ptr_access(buffer);
-			return nullptr;
+			return {};
 		}
-		unsigned char *dst = cairo_image_surface_get_data(s);
-		int dst_stride = cairo_image_surface_get_stride(s);
+		unsigned char *dst = cairo_image_surface_get_data(s.get());
+		int dst_stride = cairo_image_surface_get_stride(s.get());
 		for (int y = 0; y < buffer->height; y++) {
 			auto *row = reinterpret_cast<uint32_t *>(dst + y * dst_stride);
 			std::memcpy(row, static_cast<unsigned char *>(data) + y * stride,
@@ -104,7 +98,7 @@ static cairo_surface_t *surface_from_buffer(struct wlr_buffer *buffer) {
 				for (int x = 0; x < buffer->width; x++)
 					row[x] |= 0xff000000u;
 		}
-		cairo_surface_mark_dirty(s);
+		cairo_surface_mark_dirty(s.get());
 	}
 	wlr_buffer_end_data_ptr_access(buffer);
 	return s;
@@ -118,9 +112,7 @@ static void set_icon(struct wb_server *server, void *data) {
 			t = it;
 	if (t == nullptr)
 		return;
-	if (t->client_icon != nullptr)
-		cairo_surface_destroy(t->client_icon);
-	t->client_icon = nullptr;
+	t->client_icon.reset();
 	t->client_icon_name.clear();
 	if (struct wlr_xdg_toplevel_icon_v1 *icon = event->icon) {
 		if (icon->name != nullptr)

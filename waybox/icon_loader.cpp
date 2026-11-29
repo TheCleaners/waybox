@@ -37,17 +37,16 @@ bool ends_with(const std::string &s, const char *suf) {
 
 #ifdef HAVE_RSVG
 /* Render an SVG file to a square ARGB surface of `size` px via librsvg. */
-cairo_surface_t *render_svg(const char *path, int size) {
+CairoSurface render_svg(const char *path, int size) {
 	GError *err = nullptr;
 	RsvgHandle *h = rsvg_handle_new_from_file(path, &err);
 	if (h == nullptr) {
 		if (err)
 			g_error_free(err);
-		return nullptr;
+		return {};
 	}
-	cairo_surface_t *s =
-			cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
-	cairo_t *cr = cairo_create(s);
+	auto s = CairoSurface::adopt(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size));
+	cairo_t *cr = cairo_create(s.get());
 	RsvgRectangle vp = {0.0, 0.0, static_cast<double>(size),
 			static_cast<double>(size)};
 	gboolean ok = rsvg_handle_render_document(h, cr, &vp, &err);
@@ -56,10 +55,9 @@ cairo_surface_t *render_svg(const char *path, int size) {
 	if (!ok) {
 		if (err)
 			g_error_free(err);
-		cairo_surface_destroy(s);
-		return nullptr;
+		return {};
 	}
-	cairo_surface_flush(s);
+	cairo_surface_flush(s.get());
 	return s;
 }
 #endif
@@ -134,15 +132,15 @@ std::vector<std::string> icon_search_dirs() {
 	return icon_base_dirs(home ? home : "", xdh ? xdh : "", xdd ? xdd : "");
 }
 
-cairo_surface_t *load_themed_icon(const std::string &name, const std::string &theme,
+CairoSurface load_themed_icon(const std::string &name, const std::string &theme,
 		int size) {
 	return load_themed_icon(name, theme, size, icon_search_dirs());
 }
 
-cairo_surface_t *load_themed_icon(const std::string &name, const std::string &theme,
+CairoSurface load_themed_icon(const std::string &name, const std::string &theme,
 		int size, const std::vector<std::string> &bases) {
 	if (name.empty() || size <= 0)
-		return nullptr;
+		return {};
 	auto index_of = [&bases](std::string_view t) { return theme_index(bases, t); };
 	for (const std::string &path : icon_search_paths(name, theme, size, bases, index_of)) {
 		/* Most candidates don't exist: check cheaply before loading. Only
@@ -153,19 +151,18 @@ cairo_surface_t *load_themed_icon(const std::string &name, const std::string &th
 				st.st_size > kMaxIconFileBytes || access(path.c_str(), R_OK) != 0)
 			continue;
 		if (ends_with(path, ".png")) {
-			cairo_surface_t *s = cairo_image_surface_create_from_png(path.c_str());
-			if (cairo_surface_status(s) == CAIRO_STATUS_SUCCESS)
+			auto s = CairoSurface::adopt(cairo_image_surface_create_from_png(path.c_str()));
+			if (cairo_surface_status(s.get()) == CAIRO_STATUS_SUCCESS)
 				return s;
-			cairo_surface_destroy(s);
 		}
 #ifdef HAVE_RSVG
 		else if (ends_with(path, ".svg")) {
-			if (cairo_surface_t *s = render_svg(path.c_str(), size))
+			if (CairoSurface s = render_svg(path.c_str(), size))
 				return s;
 		}
 #endif
 	}
-	return nullptr;
+	return {};
 }
 
 std::string desktop_file_icon(std::string_view app_id) {
@@ -218,21 +215,18 @@ std::string IconCache::key(const std::string &name, const std::string &theme, in
 	return theme + '\n' + std::to_string(size) + '\n' + name;
 }
 
-cairo_surface_t *IconCache::get(const std::string &name, const std::string &theme, int size) {
+CairoSurface IconCache::get(const std::string &name, const std::string &theme, int size) {
 	std::string key = IconCache::key(name, theme, size);
 	auto it = icons_.find(key);
 	if (it == icons_.end()) {
 		wb::StallScope timing("menu-icon");
 		it = icons_.emplace(key, load_themed_icon(name, theme, size)).first;
 	}
-	return it->second != nullptr ? cairo_surface_reference(it->second) : nullptr;
+	return it->second;  /* (a copy: a reference of the caller's own) */
 }
 
 void IconCache::clear() {
 	scope_ = std::make_unique<TaskScope>();  /* loads under way: dropped */
-	for (auto &[key, surf] : icons_)
-		if (surf != nullptr)
-			cairo_surface_destroy(surf);
 	icons_.clear();
 }
 
@@ -243,12 +237,10 @@ Task<void> IconCache::load_one(std::string name, std::string theme, int size,
 	/* On a worker: only this task's own data. Owned until the cache takes
 	 * it: a task dropped while it waits for the main thread (the cache
 	 * cleared, Waybox ending) frees it with its frame. */
-	std::unique_ptr<cairo_surface_t, void (*)(cairo_surface_t *)> loaded(
-			load_themed_icon(name, theme, size, *dirs), cairo_surface_destroy);
+	CairoSurface loaded = load_themed_icon(name, theme, size, *dirs);
 	co_await on(main);
 	/* Back on the main thread, the cache alive (or this task was dropped). */
-	if (icons_.emplace(key(name, theme, size), loaded.get()).second)
-		loaded.release();
+	icons_.try_emplace(key(name, theme, size), std::move(loaded));
 	if (--*left == 0 && done)
 		done(total);
 }

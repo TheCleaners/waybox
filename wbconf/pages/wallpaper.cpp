@@ -11,6 +11,7 @@
  * own fields would (by type: the image option, the colour, a "mode"
  * choice, an "every" number), so the command stays in step, both ways.
  */
+#include "waybox/cairo_surface.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "../wbconf_ui.hpp"
 
@@ -170,7 +171,7 @@ struct Page {
 	bool updating = false;
 
 	GtkWidget *preview = nullptr;
-	cairo_surface_t *shown = nullptr;   /* the image, scaled for the preview */
+	wb::CairoSurface shown;             /* the image, scaled for the preview */
 	std::string shown_path;
 	int image_w = 0, image_h = 0;       /* its real size */
 
@@ -206,8 +207,6 @@ struct Page {
 			g_source_remove(rescan);
 		if (loading)
 			g_cancellable_cancel(loading.get());
-		if (shown != nullptr)
-			cairo_surface_destroy(shown);
 	}
 };
 
@@ -239,16 +238,13 @@ void load_preview(Page *p, const std::string &path) {
 	if (path == p->shown_path)
 		return;
 	p->shown_path = path;
-	if (p->shown != nullptr) {
-		cairo_surface_destroy(p->shown);
-		p->shown = nullptr;
-	}
+	p->shown.reset();
 	p->image_w = p->image_h = 0;
 	if (is_file(path) && gdk_pixbuf_get_file_info(path.c_str(), &p->image_w, &p->image_h)) {
 		wb::GObjectPtr<GdkPixbuf> pb(gdk_pixbuf_new_from_file_at_scale(path.c_str(), 1280, 1280,
 				TRUE, nullptr));
 		if (pb)
-			p->shown = surface_of(pb.get());
+			p->shown = wb::CairoSurface::adopt(surface_of(pb.get()));
 	}
 	gtk_widget_queue_draw(p->preview);
 }
@@ -305,20 +301,20 @@ void draw_preview(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer data
 	gdk_cairo_set_source_rgba(cr, &bg);
 	cairo_paint(cr);
 	std::string mode = current_mode(p);
-	if (p->shown != nullptr && p->image_w > 0 && mode != "solid_color") {
+	if (p->shown && p->image_w > 0 && mode != "solid_color") {
 		double iw = p->image_w, ih = p->image_h;
-		double sw = cairo_image_surface_get_width(p->shown);
+		double sw = cairo_image_surface_get_width(p->shown.get());
 		double k;  /* preview pixels per image pixel */
 		if (mode == "stretch") {
 			cairo_translate(cr, X, Y);
-			cairo_scale(cr, W / sw, H / cairo_image_surface_get_height(p->shown));
-			cairo_set_source_surface(cr, p->shown, 0, 0);
+			cairo_scale(cr, W / sw, H / cairo_image_surface_get_height(p->shown.get()));
+			cairo_set_source_surface(cr, p->shown.get(), 0, 0);
 			cairo_paint(cr);
 		} else if (mode == "tile") {
 			k = s;  /* the image at its size on the screen */
 			cairo_translate(cr, X, Y);
 			cairo_scale(cr, k * iw / sw, k * iw / sw);
-			cairo_set_source_surface(cr, p->shown, 0, 0);
+			cairo_set_source_surface(cr, p->shown.get(), 0, 0);
 			cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_REPEAT);
 			cairo_paint(cr);
 		} else {
@@ -331,7 +327,7 @@ void draw_preview(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer data
 			double dw = iw * k, dh = ih * k;
 			cairo_translate(cr, X + (W - dw) / 2, Y + (H - dh) / 2);
 			cairo_scale(cr, dw / sw, dw / sw);
-			cairo_set_source_surface(cr, p->shown, 0, 0);
+			cairo_set_source_surface(cr, p->shown.get(), 0, 0);
 			cairo_paint(cr);
 		}
 	}

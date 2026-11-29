@@ -109,10 +109,6 @@ MenuWidget::~MenuWidget() {
 	while (!pipe_jobs_.empty())
 		stop_pipe(pipe_jobs_.begin()->second.get(), true);
 	levels_.clear();  /* destroy canvases (scene buffers) before their tree */
-	for (auto &[name, surf] : icon_cache_) {
-		if (surf != nullptr)
-			cairo_surface_destroy(surf);
-	}
 	if (tree_ != nullptr)
 		wlr_scene_node_destroy(&tree_->node);
 }
@@ -138,14 +134,13 @@ cairo_surface_t *MenuWidget::icon_surface(const std::string &name) {
 	if (name.empty())
 		return nullptr;
 	if (auto it = icon_cache_.find(name); it != icon_cache_.end())
-		return it->second;
+		return it->second.get();
 	/* From the server's cache, shared by every opening (this map holds this
-	 * menu's own references). */
-	cairo_surface_t *loaded = server_->icon_cache != nullptr
+	 * menu's own references; what it returns is borrowed from them). */
+	CairoSurface loaded = server_->icon_cache != nullptr
 			? server_->icon_cache->get(name, icon_theme_, icon_size_)
 			: load_themed_icon(name, icon_theme_, icon_size_);
-	icon_cache_[name] = loaded;
-	return loaded;
+	return icon_cache_.emplace(name, std::move(loaded)).first->second.get();
 }
 
 int MenuWidget::text_width(std::string_view label) const {

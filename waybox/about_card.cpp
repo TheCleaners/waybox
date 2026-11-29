@@ -150,7 +150,7 @@ AboutCard::AboutCard(struct wb_server *server, const SwitcherStyle &style, About
 	: server_(server), style_(style), info_(std::move(info)) {
 	/* The installed icon, else the theme's "waybox". */
 	logo_ = load_themed_icon(WB_ICON_PATH, "", kLogo * 2);
-	if (logo_ == nullptr)
+	if (!logo_)
 		logo_ = load_themed_icon("waybox", detect_icon_theme(), kLogo * 2);
 
 	/* The monitor under the pointer. */
@@ -227,8 +227,6 @@ AboutCard::~AboutCard() {
 	canvas_.reset();
 	if (tree_ != nullptr)
 		wlr_scene_node_destroy(&tree_->node);
-	if (logo_ != nullptr)
-		cairo_surface_destroy(logo_);
 }
 
 bool AboutCard::on_link(double x, double y) const {
@@ -261,15 +259,15 @@ void AboutCard::render() {
 	};
 
 	int y = kPad;
-	if (logo_ != nullptr && !(spin_ || confetti_)) {
-		int iw = cairo_image_surface_get_width(logo_);
-		int ih = cairo_image_surface_get_height(logo_);
+	if (logo_ && !(spin_ || confetti_)) {
+		int iw = cairo_image_surface_get_width(logo_.get());
+		int ih = cairo_image_surface_get_height(logo_.get());
 		if (iw > 0 && ih > 0) {
 			double s = static_cast<double>(kLogo) / std::max(iw, ih);
 			cairo_save(cr);
 			cairo_translate(cr, (rect_.width - iw * s) / 2.0, y);
 			cairo_scale(cr, s, s);
-			cairo_set_source_surface(cr, logo_, 0, 0);
+			cairo_set_source_surface(cr, logo_.get(), 0, 0);
 			cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
 			cairo_paint(cr);
 			cairo_restore(cr);

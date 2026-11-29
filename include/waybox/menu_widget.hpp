@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <string_view>
 #include <vector>
 
@@ -12,6 +13,7 @@
 
 #include <cairo.h>
 
+#include "waybox/cairo_surface.hpp"
 #include "waybox/wlroots.hpp"
 
 #include "waybox/action.hpp"
@@ -131,7 +133,7 @@ private:
 	int text_height_ = 0;  /* measured label cell height (logical px) */
 	int icon_size_ = 0;    /* icon edge length (logical px) */
 	std::string icon_theme_;
-	std::map<std::string, cairo_surface_t *> icon_cache_;  /* owned surfaces */
+	std::unordered_map<std::string, CairoSurface> icon_cache_;  /* (a missing one: empty) */
 	std::vector<Level> levels_;
 	std::vector<Action> pending_;  /* actions of a chosen entry, for the caller */
 
