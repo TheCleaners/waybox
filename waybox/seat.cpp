@@ -1465,11 +1465,14 @@ static void apply_keymap(struct wb_server *server, struct wlr_keyboard *kb) {
 	struct xkb_rule_names rule_names = {};
 	struct xkb_rule_names *rules = nullptr;
 	if (server->config && server->config->keyboard_layout.use_config) {
-		rule_names.layout = server->config->keyboard_layout.layout;
-		rule_names.model = server->config->keyboard_layout.model;
-		rule_names.options = server->config->keyboard_layout.options;
-		rule_names.rules = server->config->keyboard_layout.rules;
-		rule_names.variant = server->config->keyboard_layout.variant;
+		/* (unset: NULL, xkbcommon's default) */
+		auto c_str = [](const std::optional<std::string> &v) { return v ? v->c_str() : nullptr; };
+		const auto &kb = server->config->keyboard_layout;
+		rule_names.layout = c_str(kb.layout);
+		rule_names.model = c_str(kb.model);
+		rule_names.options = c_str(kb.options);
+		rule_names.rules = c_str(kb.rules);
+		rule_names.variant = c_str(kb.variant);
 		rules = &rule_names;
 	}
 
@@ -1545,10 +1548,11 @@ static void apply_pointer_config(struct wb_server *server, struct wlr_input_devi
 		return;
 	struct libinput_device *d = wlr_libinput_get_device_handle(device);
 	const struct wb_config *config = server->config;
-	auto get = [config](char *const wb_config::libinput_config_t::*field) -> const char * {
+	auto get = [config](std::optional<std::string> wb_config::libinput_config_t::*field) -> const char * {
 		if (config == nullptr || !config->libinput_config.use_config)
 			return nullptr;
-		return config->libinput_config.*field;
+		const auto &v = config->libinput_config.*field;
+		return v ? v->c_str() : nullptr;
 	};
 	auto on = [](const char *v, bool fallback) {
 		return v != nullptr ? libinput_config_get_enabled(const_cast<char *>(v)) : fallback;
