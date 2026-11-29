@@ -169,7 +169,7 @@ void x11_map(struct wb_toplevel *t) {
 	t->surface_tree = wlr_scene_subsurface_tree_create(t->scene_tree, xs->surface);
 	if (t->surface_tree != nullptr) {
 		assign_scene_descriptor(&t->surface_tree->node,
-				WB_SCENE_DESC_TOPLEVEL, t);
+				wb_scene_descriptor_type::Toplevel, t);
 		/* wlroots frees the tree with the surface; forget it then. */
 		t->surface_tree_destroy.connect(&t->surface_tree->node.events.destroy,
 				[t](void *) {
@@ -309,17 +309,16 @@ void new_managed(struct wb_server *server, struct wlr_xwayland_surface *xs) {
 	 * fullscreen: as for Wayland windows. */
 	t->request_move.connect(&xs->events.request_move, [t](void *) {
 		if (t->mapped && !t->fullscreen && t->server->cursor->buttons_down > 0)
-			begin_interactive(t, WB_CURSOR_MOVE, 0);
+			begin_interactive(t, wb_cursor_mode::Move, 0);
 	});
 	t->request_resize.connect(&xs->events.request_resize, [t](void *data) {
 		auto *ev = static_cast<struct wlr_xwayland_resize_event *>(data);
 		if (t->mapped && !t->fullscreen && t->server->cursor->buttons_down > 0)
-			begin_interactive(t, WB_CURSOR_RESIZE, ev->edges);
+			begin_interactive(t, wb_cursor_mode::Resize, ev->edges);
 	});
 	t->request_maximize.connect(&xs->events.request_maximize, [t](void *) {
 		if (t->mapped)
-			set_toplevel_maximized(t, t->xsurface->maximized_horz,
-					t->xsurface->maximized_vert);
+			set_toplevel_maximized(t, wb::MaxAxes{t->xsurface->maximized_horz, t->xsurface->maximized_vert});
 	});
 	t->request_fullscreen.connect(&xs->events.request_fullscreen, [t](void *) {
 		if (t->mapped)

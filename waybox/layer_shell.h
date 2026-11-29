@@ -31,15 +31,15 @@ struct wb_layer_popup {
 	wb::Listener new_popup;
 };
 
-enum wb_scene_descriptor_type {
-	WB_SCENE_DESC_NODE,
-	WB_SCENE_DESC_TOPLEVEL,
-	WB_SCENE_DESC_LAYER_SHELL,
-	WB_SCENE_DESC_LAYER_SHELL_POPUP,
+enum class wb_scene_descriptor_type {
+	Node,
+	Toplevel,
+	LayerShell,
+	LayerShellPopup,
 };
 
 struct wb_scene_descriptor {
-	enum wb_scene_descriptor_type type;
+	wb_scene_descriptor_type type;
 	void *data;
 	wb::Listener destroy;
 };
@@ -49,6 +49,6 @@ void arrange_layers(struct wb_output *output);
 /* Close the layer surfaces on an output that is being destroyed. */
 void layer_shell_output_destroy(struct wb_output *output);
 void assign_scene_descriptor(struct wlr_scene_node *node,
-	enum wb_scene_descriptor_type type, void *data);
+	wb_scene_descriptor_type type, void *data);
 
 #endif

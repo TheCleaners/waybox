@@ -90,7 +90,19 @@ Rect clamp_resize(Rect box, bool resizing_left, bool resizing_top,
  * their position and size from `restore` (the floating geometry), so toggling
  * one axis off returns that axis to where the window was.
  */
-Rect maximize_within(const Rect &restore, const Rect &area, bool horz, bool vert);
+/* Which ways a window is maximized: both, one (Openbox's MaximizeHorz
+ * and MaximizeVert), or neither. */
+struct MaxAxes {
+	bool horizontal = false;
+	bool vertical = false;
+
+	static constexpr MaxAxes both(bool on = true) { return {on, on}; }
+	static constexpr MaxAxes none() { return {}; }
+	constexpr bool any() const { return horizontal || vertical; }
+	bool operator==(const MaxAxes &) const = default;
+};
+
+Rect maximize_within(const Rect &restore, const Rect &area, MaxAxes axes);
 
 /*
  * Where an input method's candidate popup (`width` x `height`) goes: just

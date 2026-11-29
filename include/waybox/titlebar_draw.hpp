@@ -6,6 +6,7 @@
  * and wbconf's previews, so the preview is what windows look like. No
  * wlroots; the caller provides the Cairo context.
  */
+#include <optional>
 #include <cairo.h>
 #include <string>
 #include <vector>
@@ -24,10 +25,18 @@ struct TitlebarState {
 	int hovered = -1, pressed = -1;   /* button indices */
 };
 
-/* A frame's metrics from the theme and the titlebar settings: pad_y < 0
- * and button_size <= 0 mean automatic, resize_grab < 0 the default. */
+/* rc.xml's <titlebar> sizes, in pixels; unset, each follows the theme and
+ * the label's font. (A negative padding or grab, or a button under 1, is
+ * as unset.) */
+struct TitlebarSizes {
+	std::optional<int> pad_y;        /* vertical padding per side */
+	std::optional<int> button_size;  /* a button's square edge (else 2/3 of the bar) */
+	std::optional<int> resize_grab;  /* the invisible resize border's width */
+};
+
+/* A frame's metrics from the theme and the titlebar settings. */
 FrameMetrics frame_metrics_for(const Theme &theme, const FrameStyle &style,
-		int pad_y, int button_size, int resize_grab);
+		const TitlebarSizes &sizes = {});
 
 /* The titlebar of a frame `outer_w` wide, drawn at (0, 0): fill, title,
  * buttons in `buttons` order (the first `left` on the left). */

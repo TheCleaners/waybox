@@ -516,7 +516,7 @@ int window_set_geometry(lua_State *L) {
 	if (t->tiled)
 		untile_toplevel(t, false);
 	if (t->max_horz || t->max_vert)
-		set_toplevel_maximized(t, false, false);
+		set_toplevel_maximized(t, wb::MaxAxes::none());
 	auto field = [L](const char *k, int fallback) {
 		lua_getfield(L, 2, k);
 		int v = lua_isnumber(L, -1) ? static_cast<int>(lua_tointeger(L, -1)) : fallback;

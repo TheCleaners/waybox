@@ -66,7 +66,7 @@ struct wb_toplevel *toplevel_from_node(struct wlr_scene_node *node) {
 	if (node == NULL || node->data == NULL)
 		return NULL;
 	auto *desc = static_cast<struct wb_scene_descriptor *>(node->data);
-	if (desc->type != WB_SCENE_DESC_TOPLEVEL)
+	if (desc->type != wb_scene_descriptor_type::Toplevel)
 		return NULL;
 	return static_cast<struct wb_toplevel *>(desc->data);
 }
@@ -113,7 +113,7 @@ static void create_foreign_handle(struct wb_toplevel *toplevel) {
 			return;
 		auto *e = static_cast<
 				struct wlr_foreign_toplevel_handle_v1_maximized_event *>(data);
-		set_toplevel_maximized(toplevel, e->maximized, e->maximized);
+		set_toplevel_maximized(toplevel, wb::MaxAxes::both(e->maximized));
 	});
 	toplevel->foreign_request_fullscreen.connect(
 			&handle->events.request_fullscreen, [toplevel](void *data) {
@@ -870,7 +870,7 @@ static void switch_desktop_on(struct wb_server *server, struct wb_output *on, in
 		/* A window being dragged comes along (as in Openbox); a resize in
 		 * progress ends. */
 		if (struct wb_toplevel *grabbed = server->grabbed_toplevel) {
-			if (server->cursor->cursor_mode == WB_CURSOR_MOVE)
+			if (server->cursor->cursor_mode == wb_cursor_mode::Move)
 				grabbed->desktop = index;
 			else
 				reset_cursor_mode(server);
@@ -1174,8 +1174,7 @@ void arrange_toplevels(struct wb_server *server) {
 		if (toplevel->max_horz || toplevel->max_vert) {
 			/* Re-apply the (possibly partial) maximized geometry against the
 			 * new usable area; this does not re-snapshot the restore rect. */
-			set_toplevel_maximized(toplevel, toplevel->max_horz,
-					toplevel->max_vert, /*raise=*/false);
+			set_toplevel_maximized(toplevel, wb::MaxAxes{toplevel->max_horz, toplevel->max_vert}, /*raise=*/false);
 			continue;
 		}
 
@@ -1520,7 +1519,7 @@ void map_toplevel(struct wb_toplevel *toplevel) {
 			set_toplevel_fullscreen(toplevel, true);
 		else if (toplevel->xdg_toplevel->requested.maximized &&
 				!(toplevel->max_horz && toplevel->max_vert))
-			set_toplevel_maximized(toplevel, true, true);
+			set_toplevel_maximized(toplevel, wb::MaxAxes::both());
 	}
 
 	/* A restored window's state, as it was (an app rule's, below, wins). */
@@ -1528,7 +1527,7 @@ void map_toplevel(struct wb_toplevel *toplevel) {
 		if (restore->fullscreen && !toplevel->fullscreen)
 			set_toplevel_fullscreen(toplevel, true);
 		else if (restore->maximized && !(toplevel->max_horz && toplevel->max_vert))
-			set_toplevel_maximized(toplevel, true, true);
+			set_toplevel_maximized(toplevel, wb::MaxAxes::both());
 	}
 
 	/* Apply requested initial states after the base mapping. */
@@ -1542,7 +1541,7 @@ void map_toplevel(struct wb_toplevel *toplevel) {
 		if (rule->layer.has_value())
 			set_toplevel_layer(toplevel, *rule->layer);
 		if (rule->maximized.value_or(false))
-			set_toplevel_maximized(toplevel, true, true);
+			set_toplevel_maximized(toplevel, wb::MaxAxes::both());
 		if (rule->fullscreen.value_or(false))
 			set_toplevel_fullscreen(toplevel, true);
 		if (rule->iconic.value_or(false))
@@ -1864,11 +1863,11 @@ void tile_toplevel(struct wb_toplevel *toplevel, wb::TileZone zone,
 		wlr_output_layout_get_box(server->output_layout, output, &box);
 		toplevel->geometry.x = box.x + (box.width - toplevel->geometry.width) / 2;
 		toplevel->geometry.y = box.y;
-		set_toplevel_maximized(toplevel, true, true);
+		set_toplevel_maximized(toplevel, wb::MaxAxes::both());
 		return;
 	}
 	if (toplevel->max_horz || toplevel->max_vert)
-		set_toplevel_maximized(toplevel, false, false);
+		set_toplevel_maximized(toplevel, wb::MaxAxes::none());
 	if (!toplevel->tiled)
 		toplevel->restore_tile = toplevel->geometry;
 
@@ -1898,7 +1897,7 @@ void set_toplevel_frame(struct wb_toplevel *toplevel, wb::Rect frame) {
 	if (!view_ready(toplevel) || toplevel->fullscreen)
 		return;
 	if (toplevel->max_horz || toplevel->max_vert)
-		set_toplevel_maximized(toplevel, false, false);
+		set_toplevel_maximized(toplevel, wb::MaxAxes::none());
 	if (toplevel->tiled) {
 		toplevel->tiled = false;
 		toplevel->tile_zone = wb::TileZone::None;
@@ -1938,8 +1937,9 @@ void untile_toplevel(struct wb_toplevel *toplevel, bool restore_position) {
 	log_geometry(toplevel, "untile");
 }
 
-void set_toplevel_maximized(struct wb_toplevel *toplevel, bool horz, bool vert,
+void set_toplevel_maximized(struct wb_toplevel *toplevel, wb::MaxAxes axes,
 		bool raise) {
+	const bool horz = axes.horizontal, vert = axes.vertical;
 	if (!view_ready(toplevel))
 		return;
 	if (horz || vert)
@@ -1956,7 +1956,7 @@ void set_toplevel_maximized(struct wb_toplevel *toplevel, bool horz, bool vert,
 
 	wb::Rect restore{toplevel->restore_maximize.x, toplevel->restore_maximize.y,
 			toplevel->restore_maximize.width, toplevel->restore_maximize.height};
-	wb::Rect g = wb::maximize_within(restore, maximize_area(toplevel), horz, vert);
+	wb::Rect g = wb::maximize_within(restore, maximize_area(toplevel), axes);
 	toplevel->geometry = {g.x, g.y, g.width, g.height};
 
 	if (now_any && raise)
@@ -1964,7 +1964,7 @@ void set_toplevel_maximized(struct wb_toplevel *toplevel, bool horz, bool vert,
 
 	/* The xdg protocol only has a single "maximized" state, so only claim it
 	 * when fully maximized; partial maximize is just a managed resize. */
-	view_set_maximized(toplevel, horz, vert);
+	view_set_maximized(toplevel, axes);
 	if (toplevel->wlr_foreign_handle != NULL)
 		wlr_foreign_toplevel_handle_v1_set_maximized(
 				toplevel->wlr_foreign_handle, horz && vert);
@@ -2039,7 +2039,7 @@ static void xdg_toplevel_request_maximize(struct wb_toplevel *toplevel, void *da
 	bool currently_full = toplevel->max_horz && toplevel->max_vert;
 	if (maximize == currently_full)
 		return;  /* redundant request (e.g. GTK's unset while not maximized) */
-	set_toplevel_maximized(toplevel, maximize, maximize);
+	set_toplevel_maximized(toplevel, wb::MaxAxes::both(maximize));
 }
 
 double toplevel_ping_now_ms() {
@@ -2166,7 +2166,7 @@ bool toplevel_alive(struct wb_server *server, struct wb_toplevel *toplevel) {
 }
 
 void begin_interactive(struct wb_toplevel *toplevel,
-		enum wb_cursor_mode mode, uint32_t edges) {
+		wb_cursor_mode mode, uint32_t edges) {
 	/* This function sets up an interactive move or resize operation, where the
 	 * compositor stops propagating pointer events to clients and instead
 	 * consumes them itself, to move or resize windows. */
@@ -2179,12 +2179,12 @@ void begin_interactive(struct wb_toplevel *toplevel,
 
 	server->move_start_x = server->cursor->cursor->x;
 	server->move_start_y = server->cursor->cursor->y;
-	if (mode == WB_CURSOR_RESIZE)
+	if (mode == wb_cursor_mode::Resize)
 		toplevel->tiled = false;  /* resized by hand: no longer a tile */
-	if (mode == WB_CURSOR_MOVE) {
+	if (mode == wb_cursor_mode::Move) {
 		server->grab_x = server->cursor->cursor->x - toplevel->geometry.x;
 		server->grab_y = server->cursor->cursor->y - toplevel->geometry.y;
-	} else if (mode == WB_CURSOR_RESIZE) {
+	} else if (mode == wb_cursor_mode::Resize) {
 		struct wlr_box geo_box = view_geometry(toplevel);
 
 		double border_x = (toplevel->geometry.x + geo_box.x) +
@@ -2218,7 +2218,7 @@ static void xdg_toplevel_request_move(
 	auto *event = static_cast<struct wlr_xdg_toplevel_move_event *>(data);
 	if (!grab_request_valid(toplevel, event->serial))
 		return;
-	begin_interactive(toplevel, WB_CURSOR_MOVE, 0);
+	begin_interactive(toplevel, wb_cursor_mode::Move, 0);
 }
 
 static void xdg_toplevel_request_resize(
@@ -2229,7 +2229,7 @@ static void xdg_toplevel_request_resize(
 	struct wlr_xdg_toplevel_resize_event *event = static_cast<struct wlr_xdg_toplevel_resize_event *>(data);
 	if (!grab_request_valid(toplevel, event->serial))
 		return;
-	begin_interactive(toplevel, WB_CURSOR_RESIZE, event->edges);
+	begin_interactive(toplevel, wb_cursor_mode::Resize, event->edges);
 }
 
 /* Walk a popup's parent chain to the toplevel it ultimately belongs to, or
@@ -2406,7 +2406,7 @@ static void handle_new_xdg_toplevel(struct wb_server *server, void *data) {
 	 * node (which is a child of the container, not the surface) still resolves
 	 * to this toplevel via the scene walk-up. */
 	assign_scene_descriptor(&toplevel->surface_tree->node,
-			WB_SCENE_DESC_TOPLEVEL, toplevel);
+			wb_scene_descriptor_type::Toplevel, toplevel);
 	xdg_toplevel->base->data = toplevel->surface_tree;
 
 	bind(toplevel->request_fullscreen, &xdg_toplevel->events.request_fullscreen, xdg_toplevel_request_fullscreen);
@@ -2433,7 +2433,7 @@ bool register_toplevel(struct wb_toplevel *toplevel) {
 	toplevel->foreign_toplevel_handle = wlr_ext_foreign_toplevel_handle_v1_create(
 			server->foreign_toplevel_list, &toplevel->foreign_toplevel_state);
 	assign_scene_descriptor(&toplevel->scene_tree->node,
-			WB_SCENE_DESC_TOPLEVEL, toplevel);
+			wb_scene_descriptor_type::Toplevel, toplevel);
 	toplevel->desktop = server->current_desktop;
 	wl_list_insert(&server->toplevels, &toplevel->link);
 	wl_list_insert(&server->focus_order, &toplevel->focus_link);

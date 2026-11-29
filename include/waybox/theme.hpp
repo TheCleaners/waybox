@@ -23,12 +23,9 @@ struct Color {
 	uint8_t g = 0;
 	uint8_t b = 0;
 	uint8_t a = 255;
+	bool operator==(const Color &) const = default;  /* (and !=) */
 };
 
-inline bool operator==(const Color &x, const Color &y) {
-	return x.r == y.r && x.g == y.g && x.b == y.b && x.a == y.a;
-}
-inline bool operator!=(const Color &x, const Color &y) { return !(x == y); }
 
 /* A themerc "texture" — a fill for a region. Only the colour(s) and a coarse
  * type are modelled for now; the renderer can start with a solid fill and grow

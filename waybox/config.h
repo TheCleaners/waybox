@@ -19,6 +19,7 @@
 #include <string>
 
 #include "waybox/theme.hpp"
+#include "waybox/titlebar_draw.hpp"
 #include "waybox/server.h"
 
 struct wb_config {
@@ -61,7 +62,6 @@ struct wb_config {
 		int top;
 	} margins;
 
-	struct wl_list applications;
 	std::vector<wb::KeyBinding> key_bindings;
 	std::vector<wb::MouseBinding> mouse_bindings;
 	std::vector<wb::AppRule> app_rules;
@@ -164,14 +164,9 @@ struct wb_config {
 	 * (xdg-session-management) get their windows back where they were. */
 	bool session_restore = true;
 
-	/* rc.xml <waybox><titlebar ...> server-side-decoration tuning. A value of
-	 * -1 means "unset" (fall back to a sensible default derived from the
-	 * theme/font); see frame_metrics() in decoration.cpp. */
-	struct {
-		int pad_y = -1;        /* vertical padding per side inside the titlebar */
-		int button_size = -1;  /* square button edge in px; -1 = auto (2/3 bar) */
-		int resize_grab = -1;  /* invisible resize border width; -1 = default */
-	} titlebar;
+	/* rc.xml <waybox><titlebar ...>: the decorations' sizes, each unset
+	 * unless rc.xml gives it (frame_metrics_for, titlebar_draw.hpp). */
+	wb::TitlebarSizes titlebar;
 };
 
 /* Startup: read rc.xml into server->config. A broken user rc.xml is
