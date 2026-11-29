@@ -29,6 +29,8 @@ XML = """<node><interface name="org.waybox.AgentHub1">
   <property name="Grants" type="aa{sv}" access="read"/>
   <property name="Providers" type="aa{sv}" access="read"/>
   <method name="RefuseProvider"><arg name="id" type="s" direction="in"/></method>
+  <method name="ProviderDetails"><arg name="id" type="s" direction="in"/>
+    <arg name="details" type="a{sv}" direction="out"/></method>
   <method name="Propose"><arg name="change" type="a{sv}" direction="in"/></method>
   <method name="Revoke"><arg name="id" type="s" direction="in"/></method>
   <method name="Stop"/>
@@ -45,7 +47,7 @@ grants = [{"id": "w-9", "window": "abc123", "app_id": "org.keepassxc.KeePassXC",
            "sensitivity": "content, capture", "agent": "8", "since": 1795500300, "until": 0}]
 providers = [
     {"id": "org.example.New", "name": "New", "state": "pending", "connected": False, "tools": 2,
-     "highest": "act"},
+     "highest": "act", "icon": "media-playback-start"},
     {"id": "org.example.Run", "name": "Run", "state": "review", "connected": True, "tools": 1,
      "highest": "read"},
     {"id": "org.example.Old", "name": "Old", "state": "approved", "connected": True, "tools": 1,
@@ -99,6 +101,18 @@ def on_call(c, sender, path, iface, method, params, invocation):
         log({"Propose": change})
         if change.get("kind") == "binding":
             GLib.timeout_add(300, bind, change.get("profile", ""), change.get("label", ""))
+    elif method == "ProviderDetails":
+        pid = params.unpack()[0]
+        log({"ProviderDetails": pid})
+        tools = [{"name": "play", "title": GLib.Variant("s", "Play a song"), "sensitivity": "read",
+                  "description": "Plays it"},
+                 {"name": "wipe", "sensitivity": "act", "description": "Clears the queue"}]
+        details = {"id": GLib.Variant("s", pid), "state": GLib.Variant("s", "pending"),
+                   "tools": GLib.Variant("aa{sv}", [{k: (v if isinstance(v, GLib.Variant)
+                                                         else GLib.Variant("s", v))
+                                                     for k, v in t.items()} for t in tools])}
+        invocation.return_value(GLib.Variant("(a{sv})", (details,)))
+        return
     elif method == "RefuseProvider":
         pid = params.unpack()[0]
         log({"RefuseProvider": pid})

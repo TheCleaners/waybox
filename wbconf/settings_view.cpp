@@ -87,6 +87,15 @@ const char *kCss = R"(
               padding: 6px 8px; }
 .wb-script { border: 1px solid alpha(currentColor, 0.12); border-radius: 6px; }
 .wb-script textview, .wb-script text { background: alpha(currentColor, 0.03); }
+.wb-providers { border: 1px solid alpha(currentColor, 0.15); border-radius: 8px; }
+.wb-providers > row { padding: 8px 10px; }
+.wb-providers > row:not(:last-child) { border-bottom: 1px solid alpha(currentColor, 0.10); }
+.wb-tools { margin: 6px 0 2px 40px; padding: 6px 10px; border-radius: 6px;
+            background: alpha(currentColor, 0.04); }
+.wb-badge { border: 1px solid alpha(currentColor, 0.45); border-radius: 6px; padding: 0 6px;
+            font-size: smaller; }
+.wb-badge.warning { color: @warning_color; background: alpha(@warning_color, 0.10); }
+.wb-badge.error { color: @error_color; background: alpha(@error_color, 0.10); }
 )";
 
 /* The title in bold (with `crumb`, after its section or category, dimmed:

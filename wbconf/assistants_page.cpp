@@ -10,6 +10,7 @@
  * McpAdd= command run (never by a shell), or its McpConfig= JSON edited in
  * place (the old one kept as .bak). Revoking lowers power: at once.
  */
+#include <gio/gdesktopappinfo.h>
 #include "wbconf_ui.hpp"
 
 #include <gio/gio.h>
@@ -119,7 +120,10 @@ struct Page {
 	std::vector<Record> shared;  /* windows shared by "Ask AI about this window" */
 	GtkWidget *shared_heading = nullptr, *shared_box = nullptr;
 	std::vector<Record> providers;  /* programs offering tools (the hub's Providers) */
-	GtkWidget *providers_box = nullptr;
+	GtkWidget *providers_box = nullptr;  /* a list box, framed */
+	std::unordered_set<std::string> open_providers;  /* unfolded rows, kept across refreshes */
+	std::unordered_map<std::string, wb::GVariantPtr> tools_of;  /* ProviderDetails, as answered */
+	std::unordered_map<std::string, GtkWidget *> tools_boxes;  /* each row's tools box, now */
 	/* What each binding was added for (its id -> app id): to remove it from
 	 * the agent's configuration when it's revoked. */
 	std::unordered_map<std::string, std::string> added_for;
@@ -489,8 +493,12 @@ GtkWidget *row_label(const std::string &text, bool dim = false) {
 }
 
 void clear(GtkWidget *box) {
-	while (GtkWidget *c = gtk_widget_get_first_child(box))
-		gtk_box_remove(GTK_BOX(box), c);
+	while (GtkWidget *c = gtk_widget_get_first_child(box)) {
+		if (GTK_IS_LIST_BOX(box))
+			gtk_list_box_remove(GTK_LIST_BOX(box), c);
+		else
+			gtk_box_remove(GTK_BOX(box), c);
+	}
 }
 
 /* A connected assistant as its row names it: the user's label, and what
@@ -537,6 +545,177 @@ std::string shared_name(Page *p, const Record &w) {
 		}
 	}
 	return name;
+}
+
+void toggle_provider(Page *p, const std::string &id, GtkWidget *fold, GtkWidget *revealer);
+
+/* A provider's icon: its manifest's (a theme's name, or a path), else the
+ * app's whose id is its Id, else a generic one. (Its own claim: the row
+ * shows its Id beside it.) */
+GtkWidget *provider_icon(const Record &r) {
+	std::string icon = r.contains("icon") ? r.at("icon") : "";
+	std::string id = r.contains("id") ? r.at("id") : "";
+	GtkWidget *image = nullptr;
+	if (icon.starts_with("/")) {
+		image = gtk_image_new_from_file(icon.c_str());
+	} else if (!icon.empty()) {
+		image = gtk_image_new_from_icon_name(icon.c_str());
+	} else if (wb::GObjectPtr<GDesktopAppInfo> app{g_desktop_app_info_new((id + ".desktop").c_str())};
+			app && g_app_info_get_icon(G_APP_INFO(app.get())) != nullptr) {
+		image = gtk_image_new_from_gicon(g_app_info_get_icon(G_APP_INFO(app.get())));
+	} else {
+		image = gtk_image_new_from_icon_name(id == "desktop" ? "video-display" : "application-x-addon");
+	}
+	gtk_image_set_pixel_size(GTK_IMAGE(image), 32);
+	gtk_widget_set_valign(image, GTK_ALIGN_START);
+	return image;
+}
+
+/* A sensitivity, as a badge: the riskier, the louder (the theme's colors). */
+GtkWidget *sensitivity_badge(const std::string &s) {
+	GtkWidget *badge = gtk_label_new(s.c_str());
+	gtk_widget_add_css_class(badge, "wb-badge");
+	if (s == "act")
+		gtk_widget_add_css_class(badge, "warning");
+	else if (s == "destroy" || s == "capture" || s == "input" || s == "exec")
+		gtk_widget_add_css_class(badge, "error");
+	else
+		gtk_widget_add_css_class(badge, "dim-label");
+	gtk_widget_set_valign(badge, GTK_ALIGN_CENTER);
+	return badge;
+}
+
+/* The tools a provider claims, from ProviderDetails: a row each (its
+ * sensitivity, title or name, description). */
+void fill_tools(GtkWidget *box, GVariant *details) {
+	clear(box);
+	wb::GVariantPtr tools{g_variant_lookup_value(details, "tools", G_VARIANT_TYPE("aa{sv}"))};
+	if (!tools || g_variant_n_children(tools.get()) == 0) {
+		gtk_box_append(GTK_BOX(box), row_label(_("No tools."), true));
+		return;
+	}
+	for (const Record &t : records(tools.get())) {
+		auto get = [&](const char *k) { return t.contains(k) ? t.at(k) : std::string(); };
+		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+		GtkWidget *badge = sensitivity_badge(get("sensitivity"));
+		gtk_widget_set_size_request(badge, 64, -1);
+		gtk_box_append(GTK_BOX(row), badge);
+		GtkWidget *texts = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+		std::string title = get("title").empty() ? get("name") : get("title");
+		GtkWidget *name = row_label(title + (get("title").empty() ? "" : "  (" + get("name") + ")"));
+		gtk_box_append(GTK_BOX(texts), name);
+		if (!get("description").empty()) {
+			GtkWidget *d = row_label(get("description"), true);
+			gtk_label_set_wrap(GTK_LABEL(d), TRUE);
+			gtk_label_set_ellipsize(GTK_LABEL(d), PANGO_ELLIPSIZE_NONE);
+			gtk_box_append(GTK_BOX(texts), d);
+		}
+		gtk_widget_set_hexpand(texts, TRUE);
+		gtk_box_append(GTK_BOX(row), texts);
+		gtk_box_append(GTK_BOX(box), row);
+	}
+}
+
+void load_tools(Page *p, const std::string &id) {
+	if (!p->hub)
+		return;
+	struct Ctx {
+		Page *p;
+		std::string id;
+	};
+	g_dbus_proxy_call(p->hub.get(), "ProviderDetails", g_variant_new("(s)", id.c_str()),
+			G_DBUS_CALL_FLAGS_NONE, 5000, nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
+		std::unique_ptr<Ctx> c(static_cast<Ctx *>(d));
+		wb::GVariantPtr r{g_dbus_proxy_call_finish(G_DBUS_PROXY(src), res, nullptr)};
+		if (current != c->p || !r)
+			return;  /* (the page gone, or the hub) */
+		wb::GVariantPtr details{g_variant_get_child_value(r.get(), 0)};
+		c->p->tools_of[c->id] = wb::GVariantPtr{g_variant_ref(details.get())};
+		if (auto it = c->p->tools_boxes.find(c->id); it != c->p->tools_boxes.end())
+			fill_tools(it->second, details.get());
+	}, new Ctx{p, id});
+}
+
+/* A provider's row: unfold arrow, icon, name and Id, what it is now, what
+ * can be done; unfolded, the tools it claims. */
+GtkWidget *provider_widget(Page *p, const Record &r) {
+	std::string id = r.contains("id") ? r.at("id") : "";
+	ProviderRow pr = provider_row(r);
+	GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	bool open = p->open_providers.contains(id);
+	GtkWidget *fold = gtk_button_new_from_icon_name(open ? "pan-down-symbolic" : "pan-end-symbolic");
+	gtk_widget_add_css_class(fold, "flat");
+	gtk_widget_set_valign(fold, GTK_ALIGN_START);
+	gtk_widget_set_tooltip_text(fold, _("The tools it says it has"));
+	gtk_box_append(GTK_BOX(row), fold);
+	gtk_box_append(GTK_BOX(row), provider_icon(r));
+	GtkWidget *texts = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+	gtk_widget_set_hexpand(texts, TRUE);
+	GtkWidget *title = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_box_append(GTK_BOX(title), row_label(r.contains("name") ? r.at("name") : id));
+	gtk_box_append(GTK_BOX(title), row_label(id, true));
+	gtk_box_append(GTK_BOX(texts), title);
+	GtkWidget *status = row_label(pr.status, true);
+	gtk_label_set_wrap(GTK_LABEL(status), TRUE);
+	gtk_label_set_ellipsize(GTK_LABEL(status), PANGO_ELLIPSIZE_NONE);
+	gtk_box_append(GTK_BOX(texts), status);
+	gtk_box_append(GTK_BOX(row), texts);
+	for (const auto &[label, refuse] : pr.buttons) {
+		GtkWidget *button = gtk_button_new_with_label(label.c_str());
+		gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
+		if (!refuse)
+			gtk_widget_add_css_class(button, "suggested-action");
+		gtk_widget_set_tooltip_text(button, refuse ? _("Its tools are offered to no assistant until you approve it again")
+				: _("Waybox shows its program and its tools as assistants read them, to approve"));
+		g_object_set_data_full(G_OBJECT(button), "wb-id", g_strdup(id.c_str()), g_free);
+		g_signal_connect(button, "clicked", refuse
+				? G_CALLBACK(+[](GtkButton *b, gpointer data) {
+					refuse_provider(static_cast<Page *>(data),
+							static_cast<const char *>(g_object_get_data(G_OBJECT(b), "wb-id")));
+				})
+				: G_CALLBACK(+[](GtkButton *b, gpointer data) {
+					review_provider(static_cast<Page *>(data),
+							static_cast<const char *>(g_object_get_data(G_OBJECT(b), "wb-id")));
+				}), p);
+		gtk_box_append(GTK_BOX(row), button);
+	}
+	gtk_box_append(GTK_BOX(outer), row);
+	GtkWidget *tools = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+	gtk_widget_add_css_class(tools, "wb-tools");
+	GtkWidget *revealer = gtk_revealer_new();
+	gtk_revealer_set_child(GTK_REVEALER(revealer), tools);
+	gtk_revealer_set_reveal_child(GTK_REVEALER(revealer), open);
+	gtk_box_append(GTK_BOX(outer), revealer);
+	p->tools_boxes[id] = tools;
+	if (auto it = p->tools_of.find(id); it != p->tools_of.end())
+		fill_tools(tools, it->second.get());
+	else
+		gtk_box_append(GTK_BOX(tools), row_label(_("Loading…"), true));
+	if (open && !p->tools_of.contains(id))
+		load_tools(p, id);
+	g_object_set_data_full(G_OBJECT(fold), "wb-id", g_strdup(id.c_str()), g_free);
+	g_object_set_data(G_OBJECT(fold), "wb-revealer", revealer);
+	g_signal_connect(fold, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer data) {
+		toggle_provider(static_cast<Page *>(data), static_cast<const char *>(g_object_get_data(G_OBJECT(b), "wb-id")),
+				GTK_WIDGET(b), static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(b), "wb-revealer")));
+	}), p);
+	return outer;
+}
+
+/* Unfolded (its tools asked for, the first time) or folded again. */
+void toggle_provider(Page *p, const std::string &id, GtkWidget *fold, GtkWidget *revealer) {
+	bool open = !p->open_providers.contains(id);
+	if (open)
+		p->open_providers.insert(id);
+	else
+		p->open_providers.erase(id);
+	if (fold != nullptr)
+		gtk_button_set_icon_name(GTK_BUTTON(fold), open ? "pan-down-symbolic" : "pan-end-symbolic");
+	if (revealer != nullptr)
+		gtk_revealer_set_reveal_child(GTK_REVEALER(revealer), open);
+	if (open && !p->tools_of.contains(id))
+		load_tools(p, id);
 }
 
 void fill_lists(Page *p) {
@@ -626,38 +805,15 @@ void fill_lists(Page *p) {
 	gtk_widget_set_visible(p->shared_heading, !p->shared.empty());
 	gtk_widget_set_visible(p->shared_box, !p->shared.empty());
 	clear(p->providers_box);
-	for (const Record &r : p->providers) {
-		std::string id = r.contains("id") ? r.at("id") : "";
-		ProviderRow pr = provider_row(r);
-		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-		GtkWidget *texts = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-		gtk_widget_set_hexpand(texts, TRUE);
-		gtk_box_append(GTK_BOX(texts), row_label((r.contains("name") ? r.at("name") : id) + "  (" + id + ")"));
-		gtk_box_append(GTK_BOX(texts), row_label(pr.status, true));
-		gtk_box_append(GTK_BOX(row), texts);
-		for (const auto &[label, refuse] : pr.buttons) {
-			GtkWidget *button = gtk_button_new_with_label(label.c_str());
-			gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
-			if (!refuse)
-				gtk_widget_add_css_class(button, "suggested-action");
-			gtk_widget_set_tooltip_text(button, refuse ? _("Its tools are offered to no assistant until you approve it again")
-					: _("Waybox shows its program and its tools as assistants read them, to approve"));
-			g_object_set_data_full(G_OBJECT(button), "wb-id", g_strdup(id.c_str()), g_free);
-			g_signal_connect(button, "clicked", refuse
-					? G_CALLBACK(+[](GtkButton *b, gpointer data) {
-						refuse_provider(static_cast<Page *>(data),
-								static_cast<const char *>(g_object_get_data(G_OBJECT(b), "wb-id")));
-					})
-					: G_CALLBACK(+[](GtkButton *b, gpointer data) {
-						review_provider(static_cast<Page *>(data),
-								static_cast<const char *>(g_object_get_data(G_OBJECT(b), "wb-id")));
-					}), p);
-			gtk_box_append(GTK_BOX(row), button);
-		}
-		gtk_box_append(GTK_BOX(p->providers_box), row);
+	p->tools_boxes.clear();
+	for (const Record &r : p->providers)
+		gtk_list_box_append(GTK_LIST_BOX(p->providers_box), provider_widget(p, r));
+	if (p->providers.empty()) {
+		GtkWidget *none = row_label(_("None installed."), true);
+		gtk_widget_set_margin_top(none, 6);
+		gtk_widget_set_margin_bottom(none, 6);
+		gtk_list_box_append(GTK_LIST_BOX(p->providers_box), none);
 	}
-	if (p->providers.empty())
-		gtk_box_append(GTK_BOX(p->providers_box), row_label(_("None installed."), true));
 }
 
 void refresh(Page *p) {
@@ -772,7 +928,9 @@ GtkWidget *build_assistants_block(Ui *ui) {
 	p->shared_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
 	gtk_box_append(GTK_BOX(p->box), p->shared_box);
 	gtk_box_append(GTK_BOX(p->box), heading(_("Tool providers")));
-	p->providers_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+	p->providers_box = gtk_list_box_new();
+	gtk_list_box_set_selection_mode(GTK_LIST_BOX(p->providers_box), GTK_SELECTION_NONE);
+	gtk_widget_add_css_class(p->providers_box, "wb-providers");
 	gtk_box_append(GTK_BOX(p->box), p->providers_box);
 
 	/* Add assistant */
@@ -870,6 +1028,9 @@ std::string assistants_test(const std::string &step) {
 		revoke(p, step.substr(8));  /* (as its Stop Sharing does) */
 	} else if (step.starts_with("provider_review=")) {
 		review_provider(p, step.substr(16));
+	} else if (step.starts_with("provider_open=")) {
+		toggle_provider(p, step.substr(14), nullptr, nullptr);
+		refresh(p);
 	} else if (step.starts_with("provider_refuse=")) {
 		refuse_provider(p, step.substr(16));
 	} else if (step == "stop") {
@@ -904,9 +1065,20 @@ std::string assistants_test(const std::string &step) {
 		providers += (providers.empty() ? "" : ";") + (r.contains("id") ? r.at("id") : "") + ":" +
 				pr.status + ":" + buttons;
 	}
-	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}|rows={}|shared={}|providers={}",
+	std::string tools;  /* ID:NAME/SENSITIVITY,...;... of the unfolded rows, as answered */
+	for (const std::string &id : p->open_providers)
+		if (auto it = p->tools_of.find(id); it != p->tools_of.end()) {
+			wb::GVariantPtr list{g_variant_lookup_value(it->second.get(), "tools", G_VARIANT_TYPE("aa{sv}"))};
+			std::string one;
+			for (const Record &t : records(list.get()))
+				one += (one.empty() ? "" : ",") + (t.contains("name") ? t.at("name") : "") + "/" +
+						(t.contains("sensitivity") ? t.at("sensitivity") : "");
+			tools += (tools.empty() ? "" : ";") + id + ":" + one;
+		}
+	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}|rows={}|shared={}|providers={}"
+			"|provider_tools={}",
 			gtk_switch_get_active(p->enabled) ? "on" : "off", clients, list(p->agents),
-			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)), rows, shared, providers);
+			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)), rows, shared, providers, tools);
 }
 
 }  // namespace wbconf
