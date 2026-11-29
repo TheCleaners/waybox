@@ -81,6 +81,7 @@ Manifest read_manifest(std::string_view ini_text) {
 	m.mode = doc.get("Provider", "Mode").value_or("activated");
 	m.exec = doc.get("Provider", "Exec").value_or("");
 	m.description = doc.get("Provider", "Description").value_or("");
+	m.icon = doc.get("Provider", "Icon").value_or("");
 	read_localized(doc, "Provider", "Name", m.names);
 	read_localized(doc, "Provider", "Description", m.descriptions);
 	std::string version = doc.get("Provider", "Version").value_or("1");

@@ -8,6 +8,8 @@
  * Questions go as JSON objects here, as a{sv} there (strings, booleans,
  * whole numbers as u, lists of strings as as).
  */
+#include <glib.h>
+
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -58,6 +60,10 @@ void compositor_on_ask_about(
  * for the indicator. Cancelled through `cancel` (then `done` isn't called). */
 void compositor_capture(const std::string &window, unsigned max_size, const std::string &who,
 		bool by_ask, struct _GCancellable *cancel, std::function<void(UniqueFd fd, std::string error)> done);
+
+/* JSON as a D-Bus dictionary (a{sv}): strings, booleans, numbers (u),
+ * objects (a{sv}), lists of strings (as) or of objects (aa{sv}). */
+GVariant *to_vardict(const json::Object &o);
 
 }  // namespace wb::agent
 

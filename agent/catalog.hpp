@@ -60,6 +60,7 @@ struct Manifest {
 	std::string exec;         /* Exec=, quoted as desktop files are */
 	std::string description;  /* the provider's own Description= */
 	Localized names, descriptions;  /* Name=, Description= and their translations */
+	std::string icon;  /* Icon=: an icon theme's name, or a path (its own claim) */
 	std::map<std::string, ManifestTool> tools;
 };
 Manifest read_manifest(std::string_view ini_text);

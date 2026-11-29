@@ -87,6 +87,10 @@ private:
  * Every text in them shown, nested properties indented; at most `max`
  * lines, the rest counted. */
 std::vector<std::string> argument_lines(const json::Value &input_schema, size_t max = 40);
+/* The same, as fields: {name, depth (nested properties: 1 deeper), type,
+ * required, description?, values? (an enum's)}; at most `max`, the rest
+ * counted in `more`. */
+json::Array argument_fields(const json::Value &input_schema, size_t max = 40, size_t *more = nullptr);
 
 /* Whether a program is an interpreter (python3, sh, node...): any script
  * would match it, so it's no identity of its own. */

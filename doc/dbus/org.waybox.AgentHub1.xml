@@ -58,6 +58,7 @@
         new_languages (as)  languages the user reads now that its translations
                        weren't reviewed in (shown untranslated): Propose kind
                        "provider" shows them; only when there are some
+        icon (s)       its manifest's Icon= (its own claim), when it has one
         builtin (b)    the compositor's own or the hub's own: approved by being
                        theirs, nothing to review or refuse; only when true
     -->
@@ -188,6 +189,27 @@
          confirmation. -->
     <method name="RefuseProvider">
       <arg name="id" type="s" direction="in"/>
+    </method>
+
+    <!-- A provider as the user is shown it, for a settings page to list its
+         tools (what Providers counts):
+         id, name (s)       its Id; its Name in the user's language
+         icon (s)           its manifest's Icon= (a theme's name or a path:
+                            its own claim), when it has one
+         program (s)        its Exec=
+         description (s)    what it says it does; description_plain (s)
+                            what assistants read, where a translation differs
+         state (s)          as Providers; builtin (b) as Providers
+         arguments_known (b) its tools' arguments listed (it's run)
+         tools (aa{sv})     each: name, sensitivity, reach, description
+                            (s), title, description_plain (s) when it has
+                            them, and arguments (aa{sv}: name, type,
+                            description (s), depth (u: nested in the one
+                            before), required (b), values (as)) once known
+         An unknown id: the error InvalidArgs. -->
+    <method name="ProviderDetails">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="details" type="a{sv}" direction="out"/>
     </method>
   </interface>
 </node>
