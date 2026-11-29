@@ -187,7 +187,7 @@ def main():
                            capture_output=True, text=True, timeout=10)
         if r.returncode != 0 or "profile safe" not in r.stderr:
             failures.append(f"a token file only the user's: {r.returncode} {r.stderr!r}")
-        if not wait_for(lambda: "(tokened): profile safe (a token no binding has)" in text()):
+        if not wait_for(lambda: "(tokened): profile safe (a token no binding has" in text()):
             failures.append("the hub didn't log a token no binding has")
         if "not-a-real-token" in text():
             failures.append("the token reached the log")

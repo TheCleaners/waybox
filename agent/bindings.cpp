@@ -1,0 +1,230 @@
+/*
+ * Agents bound to profiles (bindings.hpp).
+ */
+#include "bindings.hpp"
+
+#include <glib.h>
+#include <glib/gstdio.h>
+#include <strings.h>  /* explicit_bzero (FreeBSD's is here; glibc's in string.h too) */
+#include <unistd.h>   /* getentropy */
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cerrno>
+#include <charconv>
+#include <cstring>
+#include <cstddef>
+#include <format>
+#include <functional>
+#include <memory>
+#include <numeric>
+#include <ranges>
+#include <span>
+#include <unordered_map>
+
+#include "waybox/ini_doc.hpp"
+
+namespace wb::agent {
+
+namespace {
+
+constexpr std::string_view kSection = "Binding sha256:";
+
+struct Store {
+	std::string path, tokens_dir;
+	std::unordered_map<std::string, Binding> by_id;
+};
+
+std::unique_ptr<Store> g;
+
+std::string sha256_hex(std::string_view s) {
+	std::unique_ptr<gchar, decltype(&g_free)> h(
+			g_compute_checksum_for_string(G_CHECKSUM_SHA256, s.data(), static_cast<gssize>(s.size())),
+			g_free);
+	return h.get();
+}
+
+/* Equal, in time that doesn't depend on where they differ (every byte
+ * looked at: no early exit). */
+bool same(std::string_view a, std::string_view b) {
+	if (a.size() != b.size())
+		return false;
+	return std::transform_reduce(a.begin(), a.end(), b.begin(), 0u, std::bit_or<>{},
+			[](char x, char y) { return static_cast<unsigned>(static_cast<unsigned char>(x ^ y)); }) == 0;
+}
+
+/* base64url, unpadded (RFC 4648 §5). */
+std::string base64url(std::span<const std::byte> data) {
+	std::unique_ptr<gchar, decltype(&g_free)> b64(
+			g_base64_encode(reinterpret_cast<const guchar *>(data.data()), data.size()), g_free);
+	std::string s = b64.get();
+	std::ranges::replace(s, '+', '-');
+	std::ranges::replace(s, '/', '_');
+	std::erase(s, '=');
+	return s;
+}
+
+/* A label made a file name's start: [a-z0-9-], at most 24. */
+std::string slug(std::string_view label) {
+	std::string s;
+	for (unsigned char c : label | std::views::take(64)) {
+		if (std::isalnum(c))
+			s += static_cast<char>(std::tolower(c));
+		else if (!s.empty() && !s.ends_with('-'))
+			s += '-';
+	}
+	s.resize(std::min<size_t>(s.size(), 24));
+	while (s.ends_with('-'))
+		s.pop_back();
+	return s.empty() ? "agent" : s;
+}
+
+int64_t to_int(std::string_view s) {
+	int64_t v = 0;
+	std::from_chars(s.data(), s.data() + s.size(), v);
+	return v;
+}
+
+/* Most recent last: the file's and the surfaces' order. */
+std::vector<const Binding *> in_order() {
+	auto all = g->by_id | std::views::values | std::views::transform([](const Binding &b) { return &b; });
+	std::vector<const Binding *> out(all.begin(), all.end());
+	std::ranges::sort(out, {}, [](const Binding *b) { return std::pair(b->created, b->id); });
+	return out;
+}
+
+void save() {
+	ini::Document doc = ini::Document::parse(
+			"# Agents bound to profiles: written by the hub once the compositor's\n"
+			"# confirmation said yes. The tokens themselves are only in their files.\n");
+	for (const Binding *b : in_order()) {
+		std::string sec = std::string(kSection) + b->hash;
+		doc.set(sec, "Profile", b->profile);
+		doc.set(sec, "Label", b->label);
+		doc.set(sec, "Shown", b->shown);
+		doc.set(sec, "TokenFile", b->token_file);
+		doc.set(sec, "Remote", b->remote ? "true" : "false");
+		doc.set(sec, "Created", std::to_string(b->created));
+	}
+	std::unique_ptr<gchar, decltype(&g_free)> dir(g_path_get_dirname(g->path.c_str()), g_free);
+	g_mkdir_with_parents(dir.get(), 0700);
+	std::string text = doc.text();
+	g_file_set_contents_full(g->path.c_str(), text.c_str(), static_cast<gssize>(text.size()),
+			G_FILE_SET_CONTENTS_CONSISTENT, 0600, nullptr);
+}
+
+}  // namespace
+
+bool bindings_known_profile(const std::string &p) {
+	return p == "safe" || p == "trusted" || p == "full";
+}
+
+void bindings_load(const std::string &state_dir, const std::string &config_dir) {
+	g = std::make_unique<Store>(Store{
+		.path = state_dir + "/bindings.ini",
+		.tokens_dir = config_dir + "/tokens",
+		.by_id = {},
+	});
+	gchar *text = nullptr;
+	gsize len = 0;
+	if (!g_file_get_contents(g->path.c_str(), &text, &len, nullptr))
+		return;
+	auto doc = ini::Document::parse(std::string_view(text, len));
+	g_free(text);
+	for (const std::string &sec : doc.sections()) {
+		if (!sec.starts_with(kSection) || sec.size() != kSection.size() + 64)
+			continue;
+		std::string profile = doc.get(sec, "Profile").value_or("safe");
+		Binding b{
+			.id = "b-" + sec.substr(kSection.size(), 12),
+			.hash = sec.substr(kSection.size()),
+			/* (one this hub doesn't know: the least) */
+			.profile = bindings_known_profile(profile) ? profile : "safe",
+			.label = doc.get(sec, "Label").value_or(""),
+			.shown = doc.get(sec, "Shown").value_or(""),
+			.token_file = doc.get(sec, "TokenFile").value_or(""),
+			.remote = doc.get(sec, "Remote").value_or("") == "true",
+			.created = to_int(doc.get(sec, "Created").value_or("0")),
+		};
+		g->by_id.emplace(b.id, std::move(b));
+	}
+}
+
+std::optional<Binding> bindings_lookup(const std::string &token) {
+	if (!g || token.empty())
+		return std::nullopt;
+	std::string h = sha256_hex(token);
+	std::optional<Binding> found;
+	for (const Binding &b : g->by_id | std::views::values)
+		if (same(b.hash, h))
+			found = b;  /* (every one compared: no early exit) */
+	return found;
+}
+
+std::optional<Binding> bindings_create(const std::string &profile, const std::string &label,
+		const std::string &shown, bool remote, std::string *error) {
+	if (!g || !bindings_known_profile(profile)) {
+		*error = "not a profile: safe, trusted or full";
+		return std::nullopt;
+	}
+	std::array<std::byte, 32> raw{};
+	if (getentropy(raw.data(), raw.size()) != 0) {
+		*error = std::format("no random source: {}", strerror(errno));
+		return std::nullopt;
+	}
+	std::string token = base64url(raw);
+	explicit_bzero(raw.data(), raw.size());
+	std::string hash = sha256_hex(token);
+	Binding b{
+		.id = "b-" + hash.substr(0, 12),
+		.hash = hash,
+		.profile = profile,
+		.label = label,
+		.shown = shown,
+		.token_file = std::format("{}/{}-{}.token", g->tokens_dir, slug(label), hash.substr(0, 6)),
+		.remote = remote,
+		.created = g_get_real_time() / G_USEC_PER_SEC,
+	};
+	if (g_mkdir_with_parents(g->tokens_dir.c_str(), 0700) != 0) {
+		*error = std::format("{}: {}", g->tokens_dir, strerror(errno));
+		return std::nullopt;
+	}
+	g_chmod(g->tokens_dir.c_str(), 0700);
+	std::string content = token + "\n";
+	GError *err = nullptr;
+	if (!g_file_set_contents_full(b.token_file.c_str(), content.c_str(),
+			static_cast<gssize>(content.size()), G_FILE_SET_CONTENTS_CONSISTENT, 0600, &err)) {
+		*error = err->message;
+		g_error_free(err);
+		return std::nullopt;
+	}
+	g->by_id.emplace(b.id, b);
+	save();
+	return b;
+}
+
+bool bindings_remove(const std::string &id) {
+	if (!g)
+		return false;
+	auto node = g->by_id.extract(id);
+	if (node.empty())
+		return false;
+	if (!node.mapped().token_file.empty())
+		g_unlink(node.mapped().token_file.c_str());
+	save();
+	return true;
+}
+
+json::Array bindings_state() {
+	json::Array out;
+	if (!g)
+		return out;
+	for (const Binding *b : in_order())
+		out.push_back(json::Object{{"id", b->id}, {"profile", b->profile}, {"label", b->label},
+				{"token_file", b->token_file}, {"app_id", ""}, {"remote", b->remote},
+				{"created", static_cast<double>(b->created)}});
+	return out;
+}
+
+}  // namespace wb::agent

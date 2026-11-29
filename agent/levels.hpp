@@ -23,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "catalog.hpp"
@@ -44,8 +45,10 @@ public:
 	/* The user's values as last confirmed (before the user's file; a
 	 * missing file is read as empty: it sets nothing). */
 	void set_confirmed(std::string_view ini_text, std::vector<std::string> &notes);
-	/* A tool's level, by the values in force. */
-	Level level_for(const OfferedTool &t) const;
+	/* A tool's level, by the values in force; `profile` (a binding's: safe,
+	 * trusted or full) in place of the preset, the settings' values still
+	 * over it. */
+	Level level_for(const OfferedTool &t, const std::string &profile = {}) const;
 	/* The preset in force. */
 	const std::string &preset() const { return preset_; }
 
@@ -64,12 +67,14 @@ public:
 
 private:
 	/* A key: "preset", "levels\nS", "provider\nID\nS", "tool\nID\nNAME". */
+	/* (ordered: raises are reconciled in key order, and confirmed.ini is
+	 * written in it) */
 	using Flat = std::map<std::string, std::string>;
 	struct Layer {
 		std::optional<std::string> preset;
-		std::map<std::string, Level> sensitivity;
-		std::map<std::string, std::map<std::string, Level>> provider;  /* id → sensitivity → */
-		std::map<std::string, Level> tool;  /* "id\ntool" → */
+		std::unordered_map<std::string, Level> sensitivity;
+		std::unordered_map<std::string, std::unordered_map<std::string, Level>> provider;  /* id → sensitivity → */
+		std::unordered_map<std::string, Level> tool;  /* "id\ntool" → */
 	};
 	Layer system_;
 	std::optional<Flat> file_;  /* (not read yet: nothing to reconcile) */
@@ -81,7 +86,7 @@ private:
 	static Flat flat(std::string_view text, const char *where, std::vector<std::string> &notes);
 	static Layer layer(const Flat &f);
 	static Level in_layer(const Layer &l, const OfferedTool &t, Level start);
-	Level level_with(const Layer &user, const OfferedTool &t) const;
+	Level level_with(const Layer &user, const OfferedTool &t, const std::string &profile = {}) const;
 	bool raises(const Flat &from, const Flat &to) const;
 	void reconcile();
 };

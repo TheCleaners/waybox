@@ -7,6 +7,7 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -42,6 +43,7 @@ struct Settings {
 	LevelSettings levels;
 	std::string confirmed_path, user_path;
 	GFileMonitor *monitor = nullptr;
+	~Settings();
 	guint settle = 0;
 	/* The confirmation up: its id (0 while being asked), what it shows. */
 	std::optional<uint32_t> pending;
@@ -50,7 +52,16 @@ struct Settings {
 	std::vector<Unconfirmed> declined;
 };
 
-Settings *g = nullptr;
+Settings::~Settings() {
+	if (settle != 0)
+		g_source_remove(settle);
+	if (monitor != nullptr) {
+		g_file_monitor_cancel(monitor);
+		g_object_unref(monitor);
+	}
+}
+
+std::unique_ptr<Settings> g;
 
 std::string read_file(const std::string &path, bool *found = nullptr) {
 	gchar *text = nullptr;
@@ -124,7 +135,7 @@ void ask_if_needed() {
 			{"input_pause_ms", static_cast<double>(g->t.input_pause.count())}};
 	g->pending = 0;
 	compositor_confirm(change, [](uint32_t id) {
-		if (g == nullptr)
+		if (!g)
 			return;
 		if (id == 0) {
 			say("the compositor couldn't show the settings' confirmation: raises keep waiting");
@@ -201,7 +212,7 @@ void on_changed(GFileMonitor *, GFile *file, GFile *other, GFileMonitorEvent ev,
 
 void settings_start(const Tunables &t, Audit *audit, bool watch) {
 	settings_stop();
-	g = new Settings;
+	g = std::make_unique<Settings>();
 	g->t = t;
 	g->audit = audit;
 	g->watch = watch;
@@ -225,21 +236,12 @@ void settings_start(const Tunables &t, Audit *audit, bool watch) {
 }
 
 void settings_stop() {
-	if (g == nullptr)
-		return;
-	if (g->settle != 0)
-		g_source_remove(g->settle);
-	if (g->monitor != nullptr) {
-		g_file_monitor_cancel(g->monitor);
-		g_object_unref(g->monitor);
-	}
-	delete g;
-	g = nullptr;
+	g.reset();  /* (the watch and a pending read go with it) */
 }
 
 json::Array settings_unconfirmed_state() {
 	json::Array out;
-	if (g == nullptr)
+	if (!g)
 		return out;
 	for (const Unconfirmed &u : g->levels.unconfirmed())
 		out.push_back(json::Object{{"key", LevelSettings::shown_key(u.key)},
@@ -248,7 +250,7 @@ json::Array settings_unconfirmed_state() {
 }
 
 bool settings_propose() {
-	if (g == nullptr || g->levels.unconfirmed().empty())
+	if (!g || g->levels.unconfirmed().empty())
 		return false;
 	g->declined.clear();  /* (asked again: what was kept as is, too) */
 	ask_if_needed();
@@ -256,19 +258,19 @@ bool settings_propose() {
 }
 
 void settings_stopped() {
-	if (g == nullptr || !g->pending)
+	if (!g || !g->pending)
 		return;
 	g->pending.reset();
 	g->declined = std::exchange(g->shown, {});
 }
 
 void settings_reload() {
-	if (g != nullptr)
+	if (g)
 		load();
 }
 
 void settings_confirmed(uint32_t id, bool yes, const std::string &closed) {
-	if (g == nullptr || !g->pending || *g->pending != id)
+	if (!g || !g->pending || *g->pending != id)
 		return;
 	g->pending.reset();
 	std::vector<Unconfirmed> shown = std::exchange(g->shown, {});

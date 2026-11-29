@@ -187,9 +187,9 @@ void AskCard::render() {
 	if (q.confirm) {
 		/* A confirmation: all of it the compositor's words, but the lines
 		 * (the settings' keys and values, in the well). */
-		bool resume = q.kind == "resume";
-		paint_text(cr, kPad, y, resume ? "Resume assistants?" : "Allow assistants more?", normal.fg,
-				title);
+		bool resume = q.kind == "resume", binding = q.kind == "binding";
+		paint_text(cr, kPad, y, resume ? "Resume assistants?" : binding ? "Bind an assistant?"
+				: "Allow assistants more?", normal.fg, title);
 		y += measure_text("Ag", title).height + kGap;
 		if (resume) {
 			/* First what to watch for (a card a program asked for says so, in
@@ -200,6 +200,13 @@ void AskCard::render() {
 					proposed ? normal.fg : dimmed(normal.fg, 0.8), proposed ? font : small, w);
 			y += line_h + 2;
 			paint_text(cr, kPad, y, "Resuming gives back:", normal.fg, font, w);
+			y += line_h + 2;
+		} else if (binding) {
+			/* (asked for by a program: a settings tool, or an agent itself) */
+			paint_text(cr, kPad, y, "Bind only an assistant you're setting up yourself.",
+					dimmed(normal.fg, 0.8), small, w);
+			y += line_h + 2;
+			paint_text(cr, kPad, y, "It gets a token file of its own, and with it:", normal.fg, font, w);
 			y += line_h + 2;
 		} else {
 			paint_text(cr, kPad, y, "The agent tools settings now allow more:", normal.fg, font, w);

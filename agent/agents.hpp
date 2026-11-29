@@ -32,6 +32,12 @@ void agents_set_locked(bool locked);
 void agents_set_audit(class Audit *audit);
 /* The levels the settings give tools. */
 void agents_set_levels(const class LevelSettings &levels);
+/* A binding removed: the connections it bound closed (they come back with
+ * the default levels). */
+void agents_drop_binding(const std::string &binding);
+/* What the hub knows of a connection's program (its executable, for a
+ * binding's confirmation: shown, not trusted). */
+std::string agents_shown(unsigned conn);
 /* The connected agents, for surfaces (AgentHub1's Agents). */
 json::Array agents_state();
 /* What's offered changed (a provider, the levels): each agent is told. */

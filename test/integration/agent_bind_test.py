@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Integration test: agents bound to profiles (doc/agent-tools.md, "Agent
+profiles"; "Binding an agent to a profile"), on a private session bus,
+with a stand-in compositor (agent_harness.py). The distribution's
+settings set Preset=trusted: the default for agents without a binding.
+
+1. Propose a binding (profile "full", a label): the compositor asked
+   (Confirm, kind "binding": the profile and label shown); refused: no
+   binding; an unknown profile: refused at once;
+2. confirmed: a token minted, in a file of its own (mode 0600, in a
+   folder only the user's); Bindings lists it (its file, never the token);
+   the hub's state has only its hash;
+3. an agent with the token: profile "full" (zap runs unasked); one
+   without, or with a wrong token: the default ("trusted": zap asks);
+4. a connected agent bound ("connection"): its program shown;
+5. Revoke(the binding's id): gone, its token file too, the bound agent
+   closed; its token now gives the default;
+6. the audit: binding created, refused; revoke.
+
+Usage: agent_bind_test.py <hub> <compositor interface XML>
+"""
+import os
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from agent_harness import Harness
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib  # noqa: E402
+except (ImportError, ValueError):
+    print("SKIP: no Python GObject bindings", file=sys.stderr)
+    sys.exit(77)
+
+NAME, PATH, IFACE = "org.waybox.AgentHub1", "/org/waybox/AgentHub1", "org.waybox.AgentHub1"
+
+
+def main():
+    hub, xml = sys.argv[1:3]
+    if shutil.which("dbus-daemon") is None:
+        print("SKIP: no dbus-daemon", file=sys.stderr)
+        return 77
+    work = tempfile.mkdtemp(prefix="waybox-agentbind-", dir="/tmp")
+    bus = subprocess.run(["dbus-daemon", "--session", "--fork", "--print-address=1", "--print-pid=1"],
+                         capture_output=True, text=True, timeout=10)
+    lines = bus.stdout.split()
+    if bus.returncode != 0 or len(lines) < 2:
+        print("SKIP: dbus-daemon didn't start", file=sys.stderr)
+        return 77
+    address, bus_pid = lines[0], int(lines[1])
+    sysdir = os.path.join(work, "etc", "agents", "tools")
+    os.makedirs(sysdir)
+    with open(os.path.join(sysdir, "settings.ini"), "w") as f:
+        f.write("[Agent Tools]\nPreset=trusted\n[Tunables]\nInputPause=300 ms\nQuestionRate=30\n")
+    h = Harness(hub, work, xml, env_extra={"DBUS_SESSION_BUS_ADDRESS": address})
+    failures = []
+    conn = Gio.DBusConnection.new_for_address_sync(
+        address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+        Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+
+    def wait(pred, timeout=5):
+        end = time.time() + timeout
+        while time.time() < end:
+            if pred():
+                return True
+            time.sleep(0.03)
+        return pred()
+
+    def prop(name):
+        r = conn.call_sync(NAME, PATH, "org.freedesktop.DBus.Properties", "Get",
+                           GLib.Variant("(ss)", (IFACE, name)), None, Gio.DBusCallFlags.NONE, 3000, None)
+        return r.unpack()[0]
+
+    def call(method, args=None):
+        try:
+            conn.call_sync(NAME, PATH, IFACE, method, args, None, Gio.DBusCallFlags.NONE, 3000, None)
+            return "ok"
+        except GLib.Error as e:
+            return e.message
+
+    def propose(**change):
+        return call("Propose", GLib.Variant("(a{sv})", ({k: GLib.Variant("s", v) for k, v in change.items()},)))
+
+    def text(r):
+        return "".join(c.get("text", "") for c in (r or {}).get("result", {}).get("content", []))
+
+    try:
+        wait(lambda: "published as org.waybox.AgentHub1" in h.hub_log(), 10)
+        wait(lambda: "org.test.Harness: 4 tools" in h.hub_log(), 10)
+        # 1
+        h.confirm_answers = [False]
+        if propose(kind="binding", profile="full", label="laptop") != "ok":
+            failures.append("Propose binding refused")
+        if not wait(lambda: any(c.get("kind") == "binding" for c in h.confirms)):
+            failures.append("the binding wasn't sent to be confirmed")
+        else:
+            c = [c for c in h.confirms if c.get("kind") == "binding"][-1]
+            if "Profile: full" not in c.get("lines", []) or "Label: laptop" not in c.get("lines", []):
+                failures.append(f"the binding's confirmation: {c}")
+        time.sleep(0.4)
+        if prop("Bindings"):
+            failures.append("a refused binding was made")
+        if "safe, trusted or full" not in propose(kind="binding", profile="godmode", label="x"):
+            failures.append("an unknown profile wasn't refused")
+        # 2
+        h.confirm_answers = [True]
+        propose(kind="binding", profile="full", label="laptop")
+        if not wait(lambda: len(prop("Bindings")) == 1):
+            failures.append("the binding wasn't made")
+            return 1
+        b = prop("Bindings")[0]
+        path = b.get("token_file", "")
+        st = os.stat(path) if os.path.exists(path) else None
+        if st is None or stat.S_IMODE(st.st_mode) != 0o600 or \
+                stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode) != 0o700 or \
+                b.get("profile") != "full" or not b.get("id", "").startswith("b-"):
+            failures.append(f"the binding: {b}, {st}")
+        token = open(path).read().strip()
+        with open(os.path.join(work, "state", "agents", "tools", "bindings.ini")) as f:
+            state = f.read()
+        if token in state or token in str(prop("Bindings")) or len(token) < 40:
+            failures.append("the token is somewhere other than its file (or too short)")
+        # 3
+        bound = h.agent(token)
+        if bound.handshake.get("profile") != "full":
+            failures.append(f"the bound agent's profile: {bound.handshake}")
+        n = len(h.questions)
+        bound.call(1, "harness__zap", {"window": "w-1"})
+        r1 = bound.answer(1)
+        if len(h.questions) != n or (r1 or {}).get("result", {}).get("isError"):
+            failures.append(f"full: zap asked or refused: {r1}")
+        for t in (None, "not-a-token-anyone-has"):
+            other = h.agent(t)
+            if other.handshake.get("profile") != "trusted":
+                failures.append(f"without a binding ({t}): {other.handshake}")
+            h.answers = ["deny"]
+            m = len(h.questions)
+            other.call(2, "harness__zap", {"window": "w-2"})
+            other.answer(2)
+            if len(h.questions) != m + 1:
+                failures.append(f"without a binding ({t}): zap not asked")
+            other.close()
+        # 4
+        h.confirm_answers = [None]
+        agents = prop("Agents")
+        if agents:
+            propose(kind="binding", profile="trusted", label="that one", connection=agents[0]["id"])
+            if not wait(lambda: any(c.get("kind") == "binding" and any(l.startswith("Program: ")
+                                                                       for l in c.get("lines", []))
+                                    for c in h.confirms)):
+                failures.append(f"binding a connected agent: its program not shown: {h.confirms[-1:]}")
+        # 5
+        call("Revoke", GLib.Variant("(s)", (b["id"],)))
+        if not wait(lambda: not prop("Bindings")) or os.path.exists(path):
+            failures.append("Revoke didn't remove the binding and its token file")
+        if not wait(lambda: "its binding was removed" in h.hub_log()):
+            failures.append("the bound agent wasn't closed")
+        again = h.agent(token)
+        if again.handshake.get("profile") != "trusted":
+            failures.append(f"a removed binding's token still worked: {again.handshake}")
+        again.close()
+        bound.close()
+        # 6
+        time.sleep(0.2)
+        what = {(l.get("event"), l.get("what")) for l in h.audit()}
+        if ("binding", "created") not in what or ("binding", "refused") not in what or \
+                not any(l.get("event") == "revoke" and l.get("binding") for l in h.audit()):
+            failures.append(f"the audit: {sorted(x for x in what if x[0] in ('binding', 'revoke'))}")
+    finally:
+        h.stop()
+        if bus_pid > 1:
+            try:
+                os.kill(bus_pid, signal.SIGTERM)
+            except OSError:
+                pass
+    if failures:
+        for f in failures:
+            print("FAIL:", f, file=sys.stderr)
+        print(h.hub_log()[-2500:], file=sys.stderr)
+        shutil.rmtree(work, ignore_errors=True)
+        return 1
+    shutil.rmtree(work, ignore_errors=True)
+    print("ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

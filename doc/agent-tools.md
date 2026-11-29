@@ -192,7 +192,7 @@ way):
 | Skills (Agent Skills) | `/usr/share/agents/skills/` | `$XDG_DATA_HOME/agents/skills/` |
 | Settings, tunables | `/etc/xdg/agents/tools/settings.ini` | `$XDG_CONFIG_HOME/agents/tools/settings.ini` |
 | Token files | | `$XDG_CONFIG_HOME/agents/tools/tokens/` |
-| Audit, confirmed settings | | `$XDG_STATE_HOME/agents/tools/` |
+| Audit, confirmed settings, bindings | | `$XDG_STATE_HOME/agents/tools/` |
 | The hub's sockets | | `$XDG_RUNTIME_DIR/agents/tools/` |
 
 The user's entries win over the system's, file by file, as XDG has it;
@@ -643,17 +643,12 @@ act=allow
 [Tool org.waybar.Waybar media_play_pause]
 Level=allow
 
-# A host agent's binding: by its token's hash
-[Binding sha256:…]
-Profile=local
-Label=Claude Code
-Shown=node …/cli.js
-Remote=false
-
-# A sandboxed agent's: by its app id (through the portal)
-[Binding app:com.example.Chat]
-Profile=safe
 ```
+
+Bindings aren't in this file: the hub keeps them in its state
+(`$XDG_STATE_HOME/agents/tools/bindings.ini`), written only once the
+compositor's confirmation says yes, as confirmed values are (see "Agent
+profiles").
 
 **How raises wait for a confirmation:** the hub keeps the settings as last
 confirmed (`$XDG_STATE_HOME/agents/tools/confirmed.ini`). On reading the
@@ -696,8 +691,9 @@ model: full" and "cloud assistant: safe".
   - **Where it goes:** into a file of its own (mode 0600), which that
     agent's MCP configuration names: `waybox-mcp --token-file PATH`. Never
     on the command line: every user of the machine can read command lines
-    (`ps`). The hub keeps only its hash, and the binding can be revoked in
-    the settings.
+    (`ps`). The hub keeps only its hash, with the binding's profile and
+    label, in its state; the binding can be revoked (`Revoke`, from the
+    settings or a panel).
   - **Why not the executable:** most assistants are interpreted. Claude
     Code runs as `node`, many others as `python3`, so the executable the hub
     sees is the interpreter, which every script shares.
@@ -706,8 +702,12 @@ model: full" and "cloud assistant: safe".
     The hub records them for display and the audit, never as authority.
   - **Sandboxed agents need no token:** the Agent portal knows their app id
   for certain, and the binding is to that id (see "The Agent portal").
-- **Without a valid token,** a shim gets "safe", whatever it asks for.
-    Otherwise an agent could pick the most permissive profile itself.
+- **A binding's profile** takes the place of the preset; the settings'
+  per-sensitivity, provider and tool values still apply over it.
+- **Without a valid token,** a shim gets the default: the settings' preset
+  and values ("safe" unless the settings say otherwise, and raising those
+  takes a confirmation), never a profile it names. Otherwise an agent could
+  pick the most permissive profile itself.
 - **Lower only:** a shim's flags can lower levels, never raise them.
 - **No self-declared trust:** an agent's self-declared name (MCP
   `clientInfo`) is recorded, but never trusted for levels.
@@ -2031,20 +2031,20 @@ log; "state" means the hub's D-Bus state (`PropertiesChanged`).
 - **Ahead of time:** in the settings, "Add assistant": a profile and a
   label. `Propose` (kind `binding`); the compositor's confirmation shows the
   profile and the label. Yes: the hub mints a token, writes it to a file
-  (mode 0600) under `$XDG_CONFIG_HOME/agents/tools/tokens/`, records its
-  hash, and lists the binding in `Bindings` (its token file's path, never
-  the token); the settings take the path from there and write the agent's
+  (mode 0600, in a folder only the user's) under
+  `$XDG_CONFIG_HOME/agents/tools/tokens/`, records its hash in its state,
+  and lists the binding in `Bindings` (its token file's path, never the
+  token); the settings take the path from there and write the agent's
   configuration naming it.
-- **From an agent connected as "safe":** "Bind this assistant" on its row.
+- **From an agent connected with the default:** "Bind this assistant" on its row.
   The confirmation also shows its executable and script (shown, not
   trusted). Yes: as above; the agent uses its binding from its next start.
-- **Revoking:** removing the binding in the settings lowers power: at
-  once, no confirmation; that agent's connections drop to "safe", and
-  everything the binding allowed goes with it: its questions close
-  (denied), its grants are revoked, its calls that "safe" would refuse are
-  cancelled (outcome unknown where already dispatched; see "Calls"),
-  calls "safe" allows go on, and the compositor gets the new levels for
-  its processes (`LevelsFor`). Its token stops working at once. (A
+- **Revoking:** removing the binding (`Revoke`, from the settings or a
+  panel) lowers power: at once, no confirmation. Its token stops working
+  and its file is deleted; its connections close, and everything the
+  binding allowed goes with them: their questions close, their grants
+  are revoked, their calls are cancelled (outcome unknown where already
+  dispatched; see "Calls"). They come back with the default. (A
   sandboxed agent's remembered answer revoked: its portal session and
   sockets close.)
 
