@@ -11,6 +11,7 @@
  */
 #include <algorithm>
 #include "waybox/glib_ptr.hpp"
+#include "waybox/overloaded.hpp"
 #include "wbconf_ui.hpp"
 
 #include <sstream>
@@ -415,9 +416,9 @@ struct LuaPage {
 	/* wb.reload(): as the integration's Reload= says. A signal goes to
 	 * its program, yours and in this session only (never Waybox). */
 	void reload() {
-		using K = wb::IntegrationReload::Kind;
-		const wb::IntegrationReload &r = in->reload;
-		if (r.kind == K::Command) {
+		namespace reload = wb::reload;
+		std::visit(wb::overloaded{
+		[&](const reload::Command &r) {
 			std::vector<char *> args;
 			for (const std::string &a : r.argv)
 				args.push_back(const_cast<char *>(a.c_str()));
@@ -427,8 +428,9 @@ struct LuaPage {
 					nullptr, nullptr, wb::out_ptr(err)))
 				fail(std::string(_("Can't run ")) + r.argv[0] + ": " + err->message);
 			reloaded = "command";
-		} else if (r.kind == K::Signal) {
-			int sig = r.signal == "USR1" ? SIGUSR1 : r.signal == "USR2" ? SIGUSR2 : SIGHUP;
+		},
+		[&](const reload::Signal &r) {
+			int sig = r.name == "USR1" ? SIGUSR1 : r.name == "USR2" ? SIGUSR2 : SIGHUP;
 			std::string name = in->binary.substr(0, 15);
 			int sent = 0;
 			for (const ProcessInfo &pi : list_processes())
@@ -437,7 +439,8 @@ struct LuaPage {
 						signal_process(pi, sig))
 					++sent;
 			reloaded = "signal:" + std::to_string(sent);
-		} else if (r.kind == K::Restart) {
+		},
+		[&](const reload::Restart &) {
 			/* Waybox stops it and starts it again (it started it). */
 			std::string req = json::dump(json::Object{{"request", "restart_program"},
 					{"name", in->id}, {"binary", in->binary}});
@@ -450,14 +453,15 @@ struct LuaPage {
 			if (o != nullptr)
 				json_object_unref(o);
 			reloaded = ok ? "restart" : "restart:failed";
-		} else if (r.kind == K::Unset) {
+		},
+		[&](const reload::Unset &) {
 			/* Nothing said: it takes them when it starts. */
 			ui->save_notes.push_back(in->name + _(" reads its settings when it starts: "
 					"restart it to see them."));
 			reloaded = "unset";
-		} else {
-			reloaded = "none";
-		}
+		},
+		[&](const reload::None &) { reloaded = "none"; },
+		}, in->reload);
 	}
 
 	void changed(const std::string &key) {
@@ -811,10 +815,10 @@ GtkWidget *approval_card(LuaPage *p, Asking why) {
 		files.push_back(a);
 		leads.push_back(target != at ? target : "");
 	}
-	using RK = wb::IntegrationReload::Kind;
 	std::optional<wb::PageAccess> reload_run;
-	if (in.reload.kind == RK::Command)
-		reload_run = wb::run_access(in, in.reload.argv[0]);
+	const auto *reload_command = std::get_if<wb::reload::Command>(&in.reload);
+	if (reload_command != nullptr)
+		reload_run = wb::run_access(in, reload_command->argv[0]);
 	auto is_full = [](const wb::PageAccess &a) { return a.reach == wb::Reach::Full; };
 	bool full = std::ranges::any_of(runs, is_full) ||
 			std::ranges::any_of(files, is_full) ||
@@ -884,21 +888,22 @@ GtkWidget *approval_card(LuaPage *p, Asking why) {
 	 * waybar". */
 	if (reload_run) {
 		std::string cmd;
-		for (const std::string &w : in.reload.argv)
+		for (const std::string &w : reload_command->argv)
 			cmd += (cmd.empty() ? "" : " ") + w;
 		gtk_box_append(GTK_BOX(list), permission_line(
 				line_icon(*reload_run, "view-refresh-symbolic"),
 				std::string(_("Reload it with")) + " " + mono(cmd) + note(*reload_run, false)));
-	} else if (in.reload.kind == RK::Signal) {
+	} else if (const auto *signal = std::get_if<wb::reload::Signal>(&in.reload)) {
 		gtk_box_append(GTK_BOX(list), permission_line("view-refresh-symbolic",
-				wb::markup_printf(_("Reload it: send %s to %s"), in.reload.signal.c_str(),
+				wb::markup_printf(_("Reload it: send %s to %s"), signal->name.c_str(),
 						in.binary.c_str())));
-	} else if (in.reload.kind == RK::Restart) {
+	} else if (std::holds_alternative<wb::reload::Restart>(in.reload)) {
 		gtk_box_append(GTK_BOX(list), permission_line("view-refresh-symbolic",
 				wb::markup_printf(_("Reload it: Waybox restarts %s"), in.binary.c_str())));
 	}
-	if (in.files.empty() && in.runs.empty() && !reload_run && in.reload.kind != RK::Signal &&
-			in.reload.kind != RK::Restart)
+	if (in.files.empty() && in.runs.empty() && !reload_run &&
+			!std::holds_alternative<wb::reload::Signal>(in.reload) &&
+			!std::holds_alternative<wb::reload::Restart>(in.reload))
 		gtk_box_append(GTK_BOX(list), permission_line("channel-secure-symbolic",
 				_("Nothing outside the page itself")));
 	gtk_box_append(GTK_BOX(card), list);

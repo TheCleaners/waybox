@@ -38,6 +38,7 @@
  * skipped (not misread); a newer minor one is read, its new keys ignored.
  */
 #include "waybox/enum_names.hpp"
+#include <variant>
 #include <map>
 #include <optional>
 #include <string>
@@ -101,13 +102,27 @@ bool option_value_valid(const IntegrationOption &o, std::string_view value);
 
 /* Reload=: how the program takes its settings again once a page saved
  * them (the page's wb.reload()). */
-struct IntegrationReload {
-	enum class Kind { Unset, None, Command, Signal, Restart };
-	Kind kind = Kind::Unset;
-	std::vector<std::string> argv;  /* command: what to run, as written */
-	std::string signal;             /* signal: USR1, USR2 or HUP */
-	bool operator==(const IntegrationReload &) const = default;
+namespace reload {
+struct Unset {  /* not said: it reads its settings when it starts */
+	bool operator==(const Unset &) const = default;
 };
+struct None {  /* Reload=none: it watches its files itself */
+	bool operator==(const None &) const = default;
+};
+struct Command {  /* Reload=command PROGRAM ARGS */
+	std::vector<std::string> argv;  /* as written */
+	bool operator==(const Command &) const = default;
+};
+struct Signal {  /* Reload=signal USR1 (to its program, in this session) */
+	std::string name;  /* USR1, USR2 or HUP */
+	bool operator==(const Signal &) const = default;
+};
+struct Restart {  /* Reload=restart: Waybox stops it and starts it again */
+	bool operator==(const Restart &) const = default;
+};
+}  // namespace reload
+using IntegrationReload = std::variant<reload::Unset, reload::None, reload::Command,
+		reload::Signal, reload::Restart>;
 
 struct Integration {
 	std::string id;        /* the file's name without .integration */
