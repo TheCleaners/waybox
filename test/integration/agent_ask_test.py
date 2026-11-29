@@ -315,7 +315,7 @@ def main():
         key("Return")
         if confirmed_of(c)[0] != "yes":
             failures.append(f"a confirmation allowed: {confirmed_of(c)}")
-        if confirm(kind="provider") is not None:
+        if confirm(kind="telepathy") is not None:
             failures.append("a kind this version doesn't draw wasn't refused")
         # (a binding's: drawn as one; Escape keeps it unmade)
         bc = confirm(kind="binding", lines=["Profile: trusted", "Label: laptop"])
