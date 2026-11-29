@@ -11,6 +11,7 @@
  * own fields would (by type: the image option, the colour, a "mode"
  * choice, an "every" number), so the command stays in step, both ways.
  */
+#include "waybox/glib_ptr.hpp"
 #include "../wbconf_ui.hpp"
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
@@ -179,10 +180,10 @@ struct Page {
 	std::string folder;                 /* shown in the grid */
 	GtkFlowBox *grid = nullptr;
 	GtkLabel *grid_note = nullptr;
-	GCancellable *loading = nullptr;    /* the grid's thumbnails */
+	wb::GObjectPtr<GCancellable> loading;  /* the grid's thumbnails */
 	/* The folder shown (and its subfolders): watched, the grid made again
 	 * when what's in them changes (a moment after the last change). */
-	std::vector<GFileMonitor *> watches;
+	std::vector<wb::GObjectPtr<GFileMonitor>> watches;
 	guint rescan = 0;
 
 	GtkCheckButton *random = nullptr;
@@ -192,10 +193,9 @@ struct Page {
 	GtkDropDown *mode_drop = nullptr;
 
 	void unwatch() {
-		for (GFileMonitor *m : watches) {
-			g_signal_handlers_disconnect_by_data(m, this);
-			g_file_monitor_cancel(m);
-			g_object_unref(m);
+		for (const auto &m : watches) {
+			g_signal_handlers_disconnect_by_data(m.get(), this);
+			g_file_monitor_cancel(m.get());
 		}
 		watches.clear();
 	}
@@ -204,10 +204,8 @@ struct Page {
 		unwatch();
 		if (rescan != 0)
 			g_source_remove(rescan);
-		if (loading != nullptr) {
-			g_cancellable_cancel(loading);
-			g_object_unref(loading);
-		}
+		if (loading)
+			g_cancellable_cancel(loading.get());
 		if (shown != nullptr)
 			cairo_surface_destroy(shown);
 	}
@@ -247,11 +245,10 @@ void load_preview(Page *p, const std::string &path) {
 	}
 	p->image_w = p->image_h = 0;
 	if (is_file(path) && gdk_pixbuf_get_file_info(path.c_str(), &p->image_w, &p->image_h)) {
-		GdkPixbuf *pb = gdk_pixbuf_new_from_file_at_scale(path.c_str(), 1280, 1280, TRUE, nullptr);
-		if (pb != nullptr) {
-			p->shown = surface_of(pb);
-			g_object_unref(pb);
-		}
+		wb::GObjectPtr<GdkPixbuf> pb(gdk_pixbuf_new_from_file_at_scale(path.c_str(), 1280, 1280,
+				TRUE, nullptr));
+		if (pb)
+			p->shown = surface_of(pb.get());
 	}
 	gtk_widget_queue_draw(p->preview);
 }
@@ -274,14 +271,13 @@ void monitor_size(GtkWidget *w, int *mw, int *mh) {
 	GListModel *monitors = d != nullptr ? gdk_display_get_monitors(d) : nullptr;
 	if (monitors == nullptr || g_list_model_get_n_items(monitors) == 0)
 		return;
-	auto *m = static_cast<GdkMonitor *>(g_list_model_get_item(monitors, 0));
+	wb::GObjectPtr<GdkMonitor> m(static_cast<GdkMonitor *>(g_list_model_get_item(monitors, 0)));
 	GdkRectangle r;
-	gdk_monitor_get_geometry(m, &r);
+	gdk_monitor_get_geometry(m.get(), &r);
 	if (r.width > 0 && r.height > 0) {
 		*mw = r.width;
 		*mh = r.height;
 	}
-	g_object_unref(m);
 }
 
 void draw_preview(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer data) {
@@ -346,7 +342,7 @@ void draw_preview(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer data
 
 struct ThumbJob {
 	std::string path;
-	GtkWidget *area;  /* ref'd */
+	wb::GObjectPtr<GtkWidget> area;  /* (a reference of its own: the grid may drop it first) */
 	int scale;        /* the screen's: thumbnails as sharp as it shows */
 };
 
@@ -385,18 +381,16 @@ void thumb_thread(GTask *task, gpointer, gpointer data, GCancellable *cancel) {
 }
 
 void thumb_done(GObject *, GAsyncResult *res, gpointer data) {
-	auto *job = static_cast<ThumbJob *>(data);
-	auto *pb = static_cast<GdkPixbuf *>(g_task_propagate_pointer(G_TASK(res), nullptr));
-	if (pb != nullptr) {
-		cairo_surface_t *s = surface_of(pb);
-		g_object_unref(pb);
-		gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(job->area), draw_thumb, s,
+	std::unique_ptr<ThumbJob> job(static_cast<ThumbJob *>(data));  /* (adopted: freed here) */
+	wb::GObjectPtr<GdkPixbuf> pb(static_cast<GdkPixbuf *>(g_task_propagate_pointer(G_TASK(res), nullptr)));
+	if (pb) {
+		cairo_surface_t *s = surface_of(pb.get());
+		gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(job->area.get()), draw_thumb, s,
 				[](gpointer s) { cairo_surface_destroy(static_cast<cairo_surface_t *>(s)); });
-	} else if (GtkWidget *child = gtk_widget_get_ancestor(job->area, GTK_TYPE_FLOW_BOX_CHILD)) {
+		g_object_set_data(G_OBJECT(job->area.get()), "wb-drawn", GINT_TO_POINTER(1));  /* (tests) */
+	} else if (GtkWidget *child = gtk_widget_get_ancestor(job->area.get(), GTK_TYPE_FLOW_BOX_CHILD)) {
 		gtk_widget_set_visible(child, FALSE);  /* not an image after all */
 	}
-	g_object_unref(job->area);
-	delete job;
 }
 
 void select_current(Page *p) {
@@ -456,14 +450,13 @@ void watch_folder(Page *p, const std::string &dir) {
 		dirs.push_back(e.path().string());
 	}
 	for (const std::string &d : dirs) {
-		GFile *f = g_file_new_for_path(d.c_str());
-		GFileMonitor *m = g_file_monitor_directory(f, G_FILE_MONITOR_WATCH_MOVES, nullptr,
-				nullptr);
-		g_object_unref(f);
-		if (m == nullptr)
+		wb::GObjectPtr<GFile> f(g_file_new_for_path(d.c_str()));
+		wb::GObjectPtr<GFileMonitor> m(g_file_monitor_directory(f.get(), G_FILE_MONITOR_WATCH_MOVES,
+				nullptr, nullptr));
+		if (!m)
 			continue;
-		g_signal_connect(m, "changed", G_CALLBACK(folder_changed), p);
-		p->watches.push_back(m);
+		g_signal_connect(m.get(), "changed", G_CALLBACK(folder_changed), p);
+		p->watches.push_back(std::move(m));
 	}
 }
 
@@ -472,11 +465,9 @@ void fill_grid(Page *p, const std::string &dir) {
 		return;
 	p->folder = dir;
 	watch_folder(p, dir);
-	if (p->loading != nullptr) {
-		g_cancellable_cancel(p->loading);
-		g_object_unref(p->loading);
-	}
-	p->loading = g_cancellable_new();
+	if (p->loading)
+		g_cancellable_cancel(p->loading.get());
+	p->loading.reset(g_cancellable_new());
 	while (GtkWidget *c = gtk_widget_get_first_child(GTK_WIDGET(p->grid)))
 		gtk_flow_box_remove(p->grid, c);
 	std::vector<std::string> images = dir.empty() ? std::vector<std::string>{} : images_in(dir);
@@ -492,12 +483,12 @@ void fill_grid(Page *p, const std::string &dir) {
 		g_object_set_data_full(G_OBJECT(child), "wb-path", g_strdup(path.c_str()), g_free);
 		gtk_widget_set_tooltip_text(child, fs::path(path).filename().c_str());
 		gtk_flow_box_append(p->grid, child);
-		auto *job = new ThumbJob{path, GTK_WIDGET(g_object_ref(pic)),
+		/* (thumb_done frees it: a task always calls back, cancelled too) */
+		auto *job = new ThumbJob{path, wb::GObjectPtr<GtkWidget>(wb::ref(pic)),
 				std::max(1, gtk_widget_get_scale_factor(GTK_WIDGET(p->grid)))};
-		GTask *task = g_task_new(nullptr, p->loading, thumb_done, job);
-		g_task_set_task_data(task, job, nullptr);
-		g_task_run_in_thread(task, thumb_thread);
-		g_object_unref(task);
+		wb::GObjectPtr<GTask> task(g_task_new(nullptr, p->loading.get(), thumb_done, job));
+		g_task_set_task_data(task.get(), job, nullptr);
+		g_task_run_in_thread(task.get(), thumb_thread);
 	}
 	std::string note;
 	if (images.empty())
@@ -567,26 +558,23 @@ void on_folder_chosen(GtkDropDown *, GParamSpec *, gpointer data) {
 
 void on_other_folder(GtkButton *b, gpointer data) {
 	auto *p = static_cast<Page *>(data);
-	GtkFileDialog *dialog = gtk_file_dialog_new();
-	gtk_file_dialog_set_title(dialog, _("Folder of wallpapers"));
-	gtk_file_dialog_select_folder(dialog, GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(b))),
+	wb::GObjectPtr<GtkFileDialog> dialog(gtk_file_dialog_new());
+	gtk_file_dialog_set_title(dialog.get(), _("Folder of wallpapers"));
+	gtk_file_dialog_select_folder(dialog.get(), GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(b))),
 			nullptr, [](GObject *s, GAsyncResult *r, gpointer data) {
 		auto *p = static_cast<Page *>(data);
-		GFile *f = gtk_file_dialog_select_folder_finish(GTK_FILE_DIALOG(s), r, nullptr);
-		if (f == nullptr)
+		wb::GObjectPtr<GFile> f(gtk_file_dialog_select_folder_finish(GTK_FILE_DIALOG(s), r, nullptr));
+		if (!f)
 			return;
-		if (char *path = g_file_get_path(f)) {
-			p->folders.push_back(path);
-			set_folders(p, path);
+		if (wb::GCharPtr path{g_file_get_path(f.get())}) {
+			p->folders.push_back(path.get());
+			set_folders(p, path.get());
 			if (p->random != nullptr && gtk_check_button_get_active(p->random)) {
-				set(p, p->image, tilde(path));
+				set(p, p->image, tilde(path.get()));
 				wallpaper_refresh(p);
 			}
-			g_free(path);
 		}
-		g_object_unref(f);
 	}, p);
-	g_object_unref(dialog);
 }
 
 /* ---- Random, every, mode --------------------------------------------- */
@@ -785,14 +773,19 @@ GtkWidget *build_wallpaper_page(Ui *, Ui::ProgramRow *row) {
 	return box;
 }
 
-/* For tests: the grid's images, by name, comma-separated. */
+/* For tests: the grid's images, by name, comma-separated: "a.png*" once
+ * its thumbnail is drawn; hidden ones (not images after all) left out. */
 std::string wallpaper_test_grid(void *page) {
 	auto *p = static_cast<Page *>(page);
 	std::string out;
 	for (GtkWidget *c = gtk_widget_get_first_child(GTK_WIDGET(p->grid)); c != nullptr;
 			c = gtk_widget_get_next_sibling(c))
-		if (auto *path = static_cast<const char *>(g_object_get_data(G_OBJECT(c), "wb-path")))
-			out += (out.empty() ? "" : ",") + fs::path(path).filename().string();
+		if (auto *path = static_cast<const char *>(g_object_get_data(G_OBJECT(c), "wb-path"));
+				path != nullptr && gtk_widget_get_visible(c)) {
+			GtkWidget *pic = gtk_flow_box_child_get_child(GTK_FLOW_BOX_CHILD(c));
+			bool drawn = pic != nullptr && g_object_get_data(G_OBJECT(pic), "wb-drawn") != nullptr;
+			out += (out.empty() ? "" : ",") + fs::path(path).filename().string() + (drawn ? "*" : "");
+		}
 	return out;
 }
 

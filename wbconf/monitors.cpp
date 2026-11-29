@@ -1,5 +1,6 @@
 #include <format>
 
+#include "waybox/glib_ptr.hpp"
 #include "wbconf_ui.hpp"
 
 #include "waybox/monitor_layout.hpp"
@@ -19,21 +20,17 @@ std::string format_hz(double hz) {
 
 /* The connected monitors, or nullopt (with why) when wlr-randr can't say. */
 std::optional<std::vector<MonitorInfo>> query_monitors(std::string *why) {
-	gchar *out = nullptr;
+	wb::GCharPtr out;
 	gint status = 0;
-	GError *err = nullptr;
-	if (!g_spawn_command_line_sync("wlr-randr --json", &out, nullptr, &status, &err) ||
+	if (!g_spawn_command_line_sync("wlr-randr --json", wb::out_ptr(out), nullptr, &status, nullptr) ||
 			!g_spawn_check_wait_status(status, nullptr)) {
 		*why = _("Monitors are listed with wlr-randr; install it to set them here.");
-		if (err != nullptr)
-			g_error_free(err);
-		g_free(out);
 		return std::nullopt;
 	}
 	std::vector<MonitorInfo> list;
-	JsonParser *parser = json_parser_new();
-	if (json_parser_load_from_data(parser, out, -1, nullptr)) {
-		JsonNode *root = json_parser_get_root(parser);
+	wb::GObjectPtr<JsonParser> parser(json_parser_new());
+	if (json_parser_load_from_data(parser.get(), out.get(), -1, nullptr)) {
+		JsonNode *root = json_parser_get_root(parser.get());
 		JsonArray *arr = JSON_NODE_HOLDS_ARRAY(root) ? json_node_get_array(root) : nullptr;
 		for (guint i = 0; arr != nullptr && i < json_array_get_length(arr); i++) {
 			JsonObject *o = json_array_get_object_element(arr, i);
@@ -48,9 +45,8 @@ std::optional<std::vector<MonitorInfo>> query_monitors(std::string *why) {
 			/* Valid UTF-8 whatever the monitor's EDID says. */
 			bool identity_ok = true;
 			auto valid = [&identity_ok](const std::string &s) {
-				char *v = g_utf8_make_valid(s.c_str(), static_cast<gssize>(s.size()));
-				std::string out = v;
-				g_free(v);
+				std::string out = wb::GCharPtr(g_utf8_make_valid(s.c_str(),
+						static_cast<gssize>(s.size()))).get();
 				identity_ok = identity_ok && out == s;
 				return out;
 			};
@@ -94,8 +90,6 @@ std::optional<std::vector<MonitorInfo>> query_monitors(std::string *why) {
 			list.push_back(m);
 		}
 	}
-	g_object_unref(parser);
-	g_free(out);
 	if (list.empty())
 		*why = _("No monitors found.");
 	return list;
@@ -130,29 +124,21 @@ void show_matched_by(Ui *ui, Ui::Monitor &m) {
 		std::string others;
 		for (const std::string &n : m.shared_with)
 			others += (others.empty() ? "" : ", ") + n;
-		char *t = g_strdup_printf(_("Its rule applies to %s too: a change here gives %s a "
+		text = wb::printf_string(_("Its rule applies to %s too: a change here gives %s a "
 				"rule of its own."), others.c_str(), m.name.c_str());
-		text = t;
-		g_free(t);
 	} else if (follow) {
 		std::string what = wb::monitor_caption(m.info.make, m.info.model, "", m.name);
-		char *t = g_strdup_printf(_("Follows this monitor (%s) on any port."), what.c_str());
-		text = t;
-		g_free(t);
+		text = wb::printf_string(_("Follows this monitor (%s) on any port."), what.c_str());
 		if (m.info.serial.empty()) {
 			text += std::string(" ") + _("It doesn't say its serial number: another of the "
 					"same model would get these settings too.");
 			for (const Ui::Monitor &o : ui->monitors)
 				if (&o != &m && o.info.make == m.info.make && o.info.model == m.info.model) {
-					char *w = g_strdup_printf(_("%s is one, connected now."), o.name.c_str());
-					text += std::string(" ") + w;
-					g_free(w);
+					text += " " + wb::printf_string(_("%s is one, connected now."), o.name.c_str());
 				}
 		}
 	} else {
-		char *t = g_strdup_printf(_("Applies to whatever is connected to %s."), m.name.c_str());
-		text = t;
-		g_free(t);
+		text = wb::printf_string(_("Applies to whatever is connected to %s."), m.name.c_str());
 	}
 	gtk_label_set_text(m.matched_by, text.c_str());
 }
@@ -305,9 +291,8 @@ void populate_monitors(Ui *ui, const std::vector<wb::OutputSetting> &outputs) {
 		gtk_widget_set_sensitive(GTK_WIDGET(m.transform), known);
 		gtk_widget_set_sensitive(GTK_WIDGET(m.flip), known);
 		if (!known) {
-			char *t = g_strdup_printf(_("Set by hand in rc.xml: %s"), transform.c_str());
-			gtk_widget_set_tooltip_text(GTK_WIDGET(m.transform), t);
-			g_free(t);
+			gtk_widget_set_tooltip_text(GTK_WIDGET(m.transform),
+					wb::printf_string(_("Set by hand in rc.xml: %s"), transform.c_str()).c_str());
 		} else {
 			gtk_widget_set_tooltip_text(GTK_WIDGET(m.transform), nullptr);
 		}
@@ -373,9 +358,7 @@ GtkWidget *build_monitors_block(Ui *ui) {
 		/* A framed card per monitor. */
 		GtkWidget *frame = gtk_frame_new(nullptr);
 		GtkWidget *label = gtk_label_new(nullptr);
-		char *markup = g_markup_printf_escaped("<b>%s</b>", title.c_str());
-		gtk_label_set_markup(GTK_LABEL(label), markup);
-		g_free(markup);
+		gtk_label_set_markup(GTK_LABEL(label), ("<b>" + wb::markup_escape(title) + "</b>").c_str());
 		gtk_frame_set_label_widget(GTK_FRAME(frame), label);
 		gtk_widget_set_halign(frame, GTK_ALIGN_START);
 		GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -518,11 +501,9 @@ void finish(KeepDialog *k, bool keep) {
 }
 
 void show_left(KeepDialog *k) {
-	char *t = g_strdup_printf(ngettext("Keep these monitor settings? Going back to the "
-			"previous ones in %d second.", "Keep these monitor settings? Going back to the "
-			"previous ones in %d seconds.", k->left), k->left);
-	gtk_label_set_text(k->label, t);
-	g_free(t);
+	gtk_label_set_text(k->label, wb::printf_string(ngettext("Keep these monitor settings? Going "
+			"back to the previous ones in %d second.", "Keep these monitor settings? Going back "
+			"to the previous ones in %d seconds.", k->left), k->left).c_str());
 }
 
 }  // namespace
@@ -619,9 +600,7 @@ Ui::ProgramRow *startup_row(Ui *ui, const wb::Integration &in) {
 void stop_copies(Ui *ui, const wb::Integration *in) {
 	for (const ProcessInfo &p : own_copies(in->binary))
 		signal_process(p, SIGTERM);
-	char *t = g_strdup_printf(_("Stopped %s for this session."), in->name.c_str());
-	set_status(ui, t);
-	g_free(t);
+	set_status(ui, wb::printf_string(_("Stopped %s for this session."), in->name.c_str()));
 	/* Gone in a moment: look again then. */
 	g_timeout_add_once(500, [](gpointer data) {
 		refresh_output_manager_notice(static_cast<Ui *>(data));
@@ -651,11 +630,10 @@ void refresh_output_manager_notice(Ui *ui) {
 		gtk_widget_set_margin_start(v, 10);
 		gtk_widget_set_margin_end(v, 10);
 		gtk_frame_set_child(GTK_FRAME(frame), v);
-		char *t = g_strdup_printf(_("%s is running. It sets the monitors itself, from its own "
-				"profiles, whenever one is connected (and after switching to a text console "
-				"and back), so the settings here can be undone by it."), in.name.c_str());
-		GtkWidget *label = gtk_label_new(t);
-		g_free(t);
+		std::string t = wb::printf_string(_("%s is running. It sets the monitors itself, from "
+				"its own profiles, whenever one is connected (and after switching to a text "
+				"console and back), so the settings here can be undone by it."), in.name.c_str());
+		GtkWidget *label = gtk_label_new(t.c_str());
 		gtk_label_set_wrap(GTK_LABEL(label), TRUE);
 		gtk_label_set_xalign(GTK_LABEL(label), 0);
 		gtk_box_append(GTK_BOX(v), label);
