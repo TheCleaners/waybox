@@ -765,7 +765,7 @@ namespace {
 
 /* Resuming raises power again, so the user confirms it, on a card of the
  * compositor's own (never while locked: the card waits). */
-void ask_resume(AgentCompositor *ac) {
+void ask_resume(AgentCompositor *ac, bool proposed) {
 	if (ac->resume_asked)
 		return;
 	ac->resume_asked = true;
@@ -774,6 +774,10 @@ void ask_resume(AgentCompositor *ac) {
 	q.confirm = true;
 	q.kind = "resume";
 	q.summary = {"what the agent tools settings let them do", "questions, where those ask"};
+	/* Asked for by a program (a surface's Propose), not the user's key or
+	 * click: the card says so (the program may be the stopped assistant). */
+	if (proposed)
+		q.reason = "A program asked to show this. If you didn't ask, choose Stay Stopped.";
 	q.arguments = q.summary[0] + "\n" + q.summary[1];
 	ask_enqueue(ac->server, std::move(q), 500);
 }
@@ -815,7 +819,7 @@ bool agent_compositor_stop_key(struct wb_server *server, uint32_t modifiers, uin
 		agent_compositor_stop(server);
 		return true;
 	}
-	ask_resume(ac);
+	ask_resume(ac, false);
 	return true;
 }
 
@@ -829,7 +833,7 @@ void agent_compositor_propose_resume(struct wb_server *) {
 		stopped = ac->snap->stopped;
 	}
 	if (stopped)
-		ask_resume(ac);  /* (not stopped: nothing to resume) */
+		ask_resume(ac, true);  /* (not stopped: nothing to resume) */
 }
 
 bool agent_compositor_indicator_press(struct wb_server *, double x, double y) {
@@ -837,7 +841,7 @@ bool agent_compositor_indicator_press(struct wb_server *, double x, double y) {
 	if (ac == nullptr || ac->indicator == nullptr || !ac->indicator->hit(x, y))
 		return false;
 	if (ac->indicator->state() == wb::AgentIndicator::State::Stopped)
-		ask_resume(ac);
+		ask_resume(ac, false);
 	return true;  /* (taken either way: it's the compositor's own) */
 }
 

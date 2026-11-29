@@ -59,6 +59,8 @@ AskCard::AskCard(struct wb_server *server, const SwitcherStyle &style, AskModel 
 			}, this);
 	double wait = model_.accept_from() - ask_now_ms();
 	wl_event_source_timer_update(pause_timer_, std::max(1, static_cast<int>(wait) + 1));
+	if (!model_.question().reason.empty() && model_.question().confirm)
+		wlr_log(WLR_INFO, "wb-ask asked-by-program %u", model_.question().id);
 	wlr_log(WLR_INFO, "wb-ask open %u %s", model_.question().id,
 			model_.question().confirm ? ("confirm " + model_.question().kind).c_str()
 			: AskModel::escaped(model_.question().tool, 64).c_str());
@@ -189,15 +191,25 @@ void AskCard::render() {
 		paint_text(cr, kPad, y, resume ? "Resume assistants?" : "Allow assistants more?", normal.fg,
 				title);
 		y += measure_text("Ag", title).height + kGap;
-		paint_text(cr, kPad, y, resume ? "They were stopped with the stop key. Resuming gives back:"
-				: "The agent tools settings now allow more:", normal.fg, font, w);
-		y += line_h + 2;
-		/* (it can't know who edited the file: an assistant with a shell
-		 * can too; the user's own judgment is the check) */
-		paint_text(cr, kPad, y, resume ? "Until then, they may only read."
-				: "Allow only a change you made yourself. Otherwise, keep it as is.",
-				dimmed(normal.fg, 0.8), small, w);
-		y += line_h + 2;
+		if (resume) {
+			/* First what to watch for (a card a program asked for says so, in
+			 * the compositor's words: it may be the stopped assistant), then
+			 * the line that leads into the list. */
+			bool proposed = !q.reason.empty();
+			paint_text(cr, kPad, y, proposed ? q.reason : "Until you resume, they may only read.",
+					proposed ? normal.fg : dimmed(normal.fg, 0.8), proposed ? font : small, w);
+			y += line_h + 2;
+			paint_text(cr, kPad, y, "Resuming gives back:", normal.fg, font, w);
+			y += line_h + 2;
+		} else {
+			paint_text(cr, kPad, y, "The agent tools settings now allow more:", normal.fg, font, w);
+			y += line_h + 2;
+			/* (it can't know who edited the file: an assistant with a shell
+			 * can too; the user's own judgment is the check) */
+			paint_text(cr, kPad, y, "Allow only a change you made yourself. Otherwise, keep it as is.",
+					dimmed(normal.fg, 0.8), small, w);
+			y += line_h + 2;
+		}
 	} else {
 		/* What it is, in words (the manifest's title, in the user's
 		 * language); then the compositor's words and the tool's name, an
