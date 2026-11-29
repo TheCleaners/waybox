@@ -181,7 +181,7 @@ void session_lock_arrange(struct wb_server *server) {
 		wl_list_for_each(output, &server->outputs, link)
 			if (output->wlr_output->enabled &&
 					wlr_scene_get_scene_output(server->scene, output->wlr_output) &&
-					!st->shown_locked.count(output->wlr_output))
+					!st->shown_locked.contains(output->wlr_output))
 				st->awaiting_frame.emplace(output->wlr_output, std::nullopt);
 }
 

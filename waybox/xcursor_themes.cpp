@@ -14,7 +14,7 @@ namespace {
 std::string expand_home(const std::string &dir, const std::string &home) {
 	if (dir == "~")
 		return home;
-	if (dir.rfind("~/", 0) == 0)
+	if (dir.starts_with("~/"))
 		return home + dir.substr(1);
 	return dir;
 }
@@ -32,7 +32,7 @@ std::vector<std::string> read_inherits(const fs::path &index) {
 	std::ifstream in(index);
 	std::string line;
 	while (std::getline(in, line)) {
-		if (line.rfind("Inherits", 0) != 0)
+		if (!line.starts_with("Inherits"))
 			continue;
 		size_t i = 8;
 		while (i < line.size() && line[i] == ' ')

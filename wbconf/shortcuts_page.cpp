@@ -1456,7 +1456,7 @@ std::vector<std::pair<std::string, std::string>> script_sources(const wb::RcDocu
 			p.pop_back();
 		while (!p.empty() && isspace(static_cast<unsigned char>(p.front())))
 			p.erase(0, 1);
-		if (p.rfind("~/", 0) == 0 && home)
+		if (p.starts_with("~/") && home)
 			p = std::string(home) + p.substr(1);
 		else if (!p.empty() && p[0] != '/')
 			p = config + "/" + p;
@@ -1785,7 +1785,7 @@ void shortcut_test_step(Ui *ui, const std::string &step) {
 		pick(e->button, e->buttons, rest);
 	} else if (verb == "shortcut-event" && e->mouse) {
 		pick(e->event, e->events, rest);
-	} else if (verb == "shortcut-mod" && e->mouse && e->mods.count(rest)) {
+	} else if (verb == "shortcut-mod" && e->mouse && e->mods.contains(rest)) {
 		GtkToggleButton *t = GTK_TOGGLE_BUTTON(e->mods[rest]);
 		gtk_toggle_button_set_active(t, !gtk_toggle_button_get_active(t));
 	} else if (verb == "shortcut-action") {

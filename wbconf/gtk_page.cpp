@@ -118,7 +118,7 @@ std::string ini_set(const std::string &text, const std::map<std::string, std::st
 	}
 	std::vector<std::string> add;
 	for (const auto &[k, v] : values)
-		if (done.count(k) == 0 && !v.empty())
+		if (!done.contains(k) && !v.empty())
 			add.push_back(k + "=" + v);
 	lines.insert(lines.begin() + settings_end, add.begin(), add.end());
 	std::string out;
@@ -233,7 +233,7 @@ void rescan_icons(Ui *ui) {
 	 * user's folder). The session script does the same at login. */
 	bool removed = false;
 	for (const auto &[id, t] : ui->gtk.icon_themes) {
-		if (!t.stand_in || !t.hides_real || t.path.rfind(data_home() + "/icons/", 0) != 0)
+		if (!t.stand_in || !t.hides_real || !t.path.starts_with(data_home() + "/icons/"))
 			continue;
 		std::error_code ec;
 		fs::remove(fs::path(t.path) / "index.theme", ec);
@@ -279,7 +279,7 @@ void on_undo(GtkButton *, gpointer data) {
 	for (const std::string &m : stand_ins_for(ui, id)) {
 		const wb::IconTheme &t = ui->gtk.icon_themes.at(m);
 		/* Only ever its own: marked, and in the user's folder. */
-		if (t.stand_in && t.path.rfind(data_home() + "/icons/", 0) == 0) {
+		if (t.stand_in && t.path.starts_with(data_home() + "/icons/")) {
 			std::error_code ec;
 			fs::remove(fs::path(t.path) / "index.theme", ec);
 			fs::remove(t.path, ec);

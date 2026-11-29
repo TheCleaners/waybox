@@ -37,11 +37,11 @@ std::string expand_home(const std::string &v) {
 	const char *home = getenv("HOME");
 	std::string h = home != nullptr ? home : "";
 	std::string out;
-	if (v == "~" || v.rfind("~/", 0) == 0)
+	if (v == "~" || v.starts_with("~/"))
 		out = h + v.substr(1);
-	else if (v.rfind("$HOME/", 0) == 0)
+	else if (v.starts_with("$HOME/"))
 		out = h + v.substr(5);
-	else if (v.rfind("${HOME}/", 0) == 0)
+	else if (v.starts_with("${HOME}/"))
 		out = h + v.substr(7);
 	else
 		out = v;
@@ -104,7 +104,7 @@ void on_chosen(GObject *source, GAsyncResult *result, gpointer data, bool folder
 		/* Under the home folder: written as ~/..., as people type it. */
 		std::string p = path;
 		const char *home = getenv("HOME");
-		if (home != nullptr && home[0] && p.rfind(std::string(home) + "/", 0) == 0)
+		if (home != nullptr && home[0] && p.starts_with(std::string(home) + "/"))
 			p = "~" + p.substr(strlen(home));
 		gtk_editable_set_text(GTK_EDITABLE(f->entry), p.c_str());
 		g_free(path);

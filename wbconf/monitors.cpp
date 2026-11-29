@@ -166,7 +166,7 @@ std::map<std::string, std::string> card_attrs(const Ui::Monitor &m) {
 	put("mode", selected_value(m.mode, m.modes));
 	put("scale", selected_value(m.scale, m.scales));
 	put("position", gtk_editable_get_text(GTK_EDITABLE(m.position)));
-	if (m.kept.count("transform") == 0)
+	if (!m.kept.contains("transform"))
 		put("transform", monitor_transform(m));
 	guint a = gtk_drop_down_get_selected(m.adaptive);
 	if (a == m.adaptive_initial && !m.adaptive_raw.empty())
@@ -303,10 +303,10 @@ void populate_monitors(Ui *ui, const std::vector<wb::OutputSetting> &outputs) {
 				: (a == "no" || a == "false" || a == "off" || a == "0") ? 2 : 0;
 		if (!a.empty() && m.adaptive_initial == 0)
 			attrs["adaptiveSync"] = a;  /* not understood: kept as written */
-		if (attrs.count("adaptiveSync"))
+		if (attrs.contains("adaptiveSync"))
 			m.adaptive_raw.clear();
 		gtk_drop_down_set_selected(m.adaptive, m.adaptive_initial);
-		gtk_widget_set_sensitive(GTK_WIDGET(m.adaptive), attrs.count("adaptiveSync") == 0);
+		gtk_widget_set_sensitive(GTK_WIDGET(m.adaptive), !attrs.contains("adaptiveSync"));
 		m.kept = attrs;
 		if (m.shared)
 			/* What the card shows if left alone: the shared rule's values. */

@@ -152,10 +152,10 @@ std::vector<std::string> missing_fallbacks(const std::string &id,
 		for (const std::string &parent : t->second.inherits)
 			queue.push_back(parent);
 	}
-	if (seen.count("hicolor") == 0 && themes.count("hicolor") == 0)
+	if (!seen.contains("hicolor") && !themes.contains("hicolor"))
 		missing.push_back("hicolor");
 	/* The theme itself not being installed is a different problem. */
-	if (themes.count(id) == 0 && id != "hicolor")
+	if (!themes.contains(id) && id != "hicolor")
 		missing.insert(missing.begin(), id);
 	return missing;
 }

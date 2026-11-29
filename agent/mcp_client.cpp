@@ -104,7 +104,7 @@ std::vector<std::string> McpClient::call(const std::string &tool, const json::Ob
 }
 
 std::vector<std::string> McpClient::cancel(const std::string &tool_call) {
-	if (calls_.count(tool_call) == 0)
+	if (!calls_.contains(tool_call))
 		return {};
 	json::Object params{{"requestId", tool_call}};
 	if (era_ == Era::Stateless)
@@ -203,7 +203,7 @@ std::vector<std::string> McpClient::on_response(const std::string &rid, const js
 	}
 	if (rid == kListen)
 		return {};  /* the stream ended */
-	if (rid.rfind("list:", 0) == 0) {
+	if (rid.starts_with("list:")) {
 		if (result == nullptr) {
 			listing_now_ = false;
 			state_ = State::Failed;

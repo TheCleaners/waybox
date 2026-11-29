@@ -3,6 +3,7 @@
  */
 #include "mcp_agent.hpp"
 
+#include <format>
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -103,7 +104,6 @@ std::string handshake_answer(const Handshake &hs, const std::string &profile,
 std::string display_name(std::string_view s, size_t max) {
 	std::string out;
 	size_t shown = 0;
-	char esc[16];
 	for (size_t i = 0; i < s.size();) {
 		if (shown == max) {
 			out += "\xe2\x80\xa6";  /* … */
@@ -130,8 +130,7 @@ std::string display_name(std::string_view s, size_t max) {
 				valid = false;
 		}
 		if (!valid) {
-			snprintf(esc, sizeof(esc), "\\x%02x", b);
-			out += esc;
+			out += std::format("\\x{:02x}", static_cast<unsigned>(static_cast<unsigned char>(b)));
 			++i;
 			++shown;
 			continue;
@@ -140,8 +139,8 @@ std::string display_name(std::string_view s, size_t max) {
 		bool bidi = cp == 0x061c || cp == 0x200e || cp == 0x200f ||
 				(cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069);
 		if (control || bidi) {
-			snprintf(esc, sizeof(esc), cp < 0x100 ? "\\x%02x" : "\\u%04x", static_cast<unsigned>(cp));
-			out += esc;
+			out += cp < 0x100 ? std::format("\\x{:02x}", static_cast<unsigned>(cp))
+					: std::format("\\u{:04x}", static_cast<unsigned>(cp));
 		} else {
 			out.append(s.substr(i, len));
 		}
@@ -437,7 +436,7 @@ json::Value McpServer::request(const std::string &method, const json::Value &id,
 		if (listens_.size() >= max_listens_)
 			return error_response(id, kInvalidRequest, "too many open listen streams (MaxListens)");
 		listens_.push_back(id);
-		if (honored.count("toolsListChanged"))
+		if (honored.contains("toolsListChanged"))
 			tool_listens_.push_back(id);
 		extra.push_back(json::dump(json::Object{
 			{"jsonrpc", "2.0"},

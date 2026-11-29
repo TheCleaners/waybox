@@ -193,7 +193,7 @@ AboutCard::AboutCard(struct wb_server *server, const SwitcherStyle &style, About
 	/* Moving: its mark turning where the renderer is a GPU (a frame of
 	 * this is a few hundredths of a millisecond; the GPU puts it on
 	 * screen), confetti on New Year's Eve and Day (still, on software). */
-	spin_ = info_.renderer.rfind("GPU", 0) == 0 || getenv("WAYBOX_TEST_SPIN") != nullptr;
+	spin_ = info_.renderer.starts_with("GPU") || getenv("WAYBOX_TEST_SPIN") != nullptr;
 	confetti_ = new_year();
 	render();
 	if (spin_ || confetti_) {

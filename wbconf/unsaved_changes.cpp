@@ -163,11 +163,11 @@ std::vector<UnsavedChange> unsaved_changes(Ui *ui) {
 			rule_changes(ui, where, r.row, out);
 		} else if (w == "keybindings" || w == "mousebindings") {
 			shortcut_changes(ui, w, where, r.row, out);
-		} else if (w.rfind("binding:", 0) == 0) {
+		} else if (w.starts_with("binding:")) {
 			bindings_done.insert(w.substr(8));
 			binding_changes(ui, w.substr(8), where, r.row, out);
 			lua_page_changes(ui, w.substr(8), where, r.row, out);
-		} else if (w.rfind("program:", 0) == 0) {
+		} else if (w.starts_with("program:")) {
 			for (auto &p : ui->programs)
 				if (p->in != nullptr && p->in->id == w.substr(8)) {
 					startup_done.insert(p->name);
@@ -184,7 +184,7 @@ std::vector<UnsavedChange> unsaved_changes(Ui *ui) {
 			for (auto &[n, s] : now_started)
 				names.insert(n);
 			for (const std::string &n : names) {
-				if (startup_done.count(n))
+				if (startup_done.contains(n))
 					continue;
 				bool known = false;
 				for (auto &p : ui->programs)
@@ -216,7 +216,7 @@ std::vector<UnsavedChange> unsaved_changes(Ui *ui) {
 	if (!xdg)
 		sources_changes(ui, false, _("Desktop autostart"), nullptr, out);
 	for (auto &b : ui->bindings)
-		if (b->in != nullptr && !bindings_done.count(b->in->id))
+		if (b->in != nullptr && !bindings_done.contains(b->in->id))
 			binding_changes(ui, b->in->id, b->in->name, nullptr, out);
 	std::set<std::string> names;
 	for (auto &[n, s] : was_started)
@@ -224,7 +224,7 @@ std::vector<UnsavedChange> unsaved_changes(Ui *ui) {
 	for (auto &[n, s] : now_started)
 		names.insert(n);
 	for (const std::string &n : names)
-		if (!startup_done.count(n)) {
+		if (!startup_done.contains(n)) {
 			auto a = was_started.find(n), b = now_started.find(n);
 			startup_change(a == was_started.end() ? nullptr : a->second,
 					b == now_started.end() ? nullptr : b->second, n, nullptr, out);

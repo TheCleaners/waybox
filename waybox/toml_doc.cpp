@@ -1,6 +1,7 @@
 #include "waybox/numbers.hpp"
 #include "waybox/toml_doc.hpp"
 
+#include <format>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -272,7 +273,7 @@ struct Reader {
 		}
 		errno = 0;
 		char *end = nullptr;
-		if (body.rfind("0x", 0) == 0 || body.rfind("0o", 0) == 0 || body.rfind("0b", 0) == 0) {
+		if (body.starts_with("0x") || body.starts_with("0o") || body.starts_with("0b")) {
 			int base = body[1] == 'x' ? 16 : body[1] == 'o' ? 8 : 2;
 			long long i = std::strtoll(body.c_str() + 2, &end, base);
 			if (errno || !end || *end || body.size() == 2)
@@ -570,9 +571,7 @@ std::string quote(const std::string &s) {
 		case '\f': out += "\\f"; break;
 		default:
 			if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) {
-				char buf[8];
-				std::snprintf(buf, sizeof buf, "\\u%04x", static_cast<unsigned char>(c));
-				out += buf;
+				out += std::format("\\u{:04x}", static_cast<unsigned>(static_cast<unsigned char>(c)));
 			} else {
 				out += c;
 			}

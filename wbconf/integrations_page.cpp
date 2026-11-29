@@ -28,7 +28,7 @@ std::set<std::string> running_processes() {
 }
 
 bool is_running(Ui *ui, const std::string &binary) {
-	return ui->running.count(binary.substr(0, 15)) > 0;
+	return ui->running.contains(binary.substr(0, 15));
 }
 
 bool installed(const std::string &binary) {
@@ -227,7 +227,7 @@ void version_done(GObject *source, GAsyncResult *result, gpointer data) {
  * over a service; and it gets three seconds. */
 void fetch_versions(Ui *ui) {
 	for (const wb::Integration &in : ui->integrations) {
-		if (in.version_command.empty() || ui->versions.count(in.binary) || !installed(in.binary))
+		if (in.version_command.empty() || ui->versions.contains(in.binary) || !installed(in.binary))
 			continue;
 		ui->versions[in.binary] = "";
 		wb::GStrvPtr argv;
@@ -335,7 +335,7 @@ void ask_move(Ui *ui, Ui::ProgramRow *row, const wb::ScriptStarters &starters) {
 	std::string binary = program_binary(row);
 	std::vector<ProcessInfo> running = running_copies(binary);
 	if (!ui->test_choice.empty()) {
-		if (ui->test_choice.rfind("waybox", 0) == 0)
+		if (ui->test_choice.starts_with("waybox"))
 			move_to_waybox(ui, row, starters, ui->test_choice == "waybox+stop", running,
 					proposed_command(row, starters));
 		else
@@ -863,8 +863,8 @@ Ui::ProgramRow *add_program_row(Ui *ui, GtkWidget *parent, const wb::Integration
 			row->options[o.id] = std::move(f);
 		}
 		/* Location=: a map for its two options, above them; each the other's. */
-		if (in->location.size() == 2 && row->options.count(in->location[0]) &&
-				row->options.count(in->location[1])) {
+		if (in->location.size() == 2 && row->options.contains(in->location[0]) &&
+				row->options.contains(in->location[1])) {
 			OptionField *lat = row->options[in->location[0]].get();
 			OptionField *lon = row->options[in->location[1]].get();
 			if (lat->entry != nullptr && lon->entry != nullptr) {
@@ -1044,7 +1044,7 @@ std::vector<wb::SettingDef> program_settings(Ui *ui) {
 	for (const wb::Integration &in : ui->integrations) {
 		if (in.input_method)
 			continue;  /* chosen under Keyboard: Input method */
-		if (!installed(in.binary) && ui->listed_integrations.count(in.id) == 0) {
+		if (!installed(in.binary) && !ui->listed_integrations.contains(in.id)) {
 			missing.push_back(in.name);
 			continue;
 		}

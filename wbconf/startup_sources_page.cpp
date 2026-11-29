@@ -373,15 +373,15 @@ void refill_startup_sources(Ui *ui, bool outside) {
 			++t.switched;
 		}
 		/* Still new until saved. */
-		if (outside && added_before.count((r->script ? "s:" : "x:") + key))
+		if (outside && added_before.contains((r->script ? "s:" : "x:") + key))
 			r->added = true;
 		source_status(ui, r.get());
 	}
 	for (const auto &[k, on] : had_script)
-		if (!has_script.count(k))
+		if (!has_script.contains(k))
 			++script.removed, script.dropped += pending_script.count(k) ? 1 : 0;
 	for (const auto &[k, on] : had_xdg)
-		if (!has_xdg.count(k))
+		if (!has_xdg.contains(k))
 			++xdg.removed, xdg.dropped += pending_xdg.count(k) ? 1 : 0;
 	auto kept = [ui](bool script) {
 		return std::any_of(ui->source_rows.begin(), ui->source_rows.end(), [script](auto &r) {
@@ -585,9 +585,9 @@ void source_test_value(Ui *ui, const std::string &key, const std::string &value)
 	for (auto &r : ui->source_rows) {
 		if (r->on == nullptr)
 			continue;
-		if ((key.rfind("script.", 0) == 0 && r->script &&
+		if ((key.starts_with("script.") && r->script &&
 				std::to_string(r->line + 1) == key.substr(7)) ||
-				(key.rfind("xdg.", 0) == 0 && !r->script && r->file == key.substr(4)))
+				(key.starts_with("xdg.") && !r->script && r->file == key.substr(4)))
 			gtk_switch_set_active(r->on, on);
 	}
 }

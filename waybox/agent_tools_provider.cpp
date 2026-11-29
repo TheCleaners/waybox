@@ -349,7 +349,7 @@ Object kill_window(struct wb_server *server, const Object &args, std::string *er
 	double now = toplevel_ping_now_ms();
 	auto &asked = asked_to_end();
 	std::erase_if(asked, [now](const auto &e) { return now - e.second > kKillForceMs; });
-	if (force && !asked.count(pid)) {
+	if (force && !asked.contains(pid)) {
 		*error = "force only within " + std::to_string(static_cast<int>(kKillForceMs / 1000)) +
 				" seconds of a first call that asked the program to end (without force)";
 		return {};
@@ -608,7 +608,7 @@ public:
 		/* The arguments its schema names, as their type: nothing else. */
 		const Tool &tool = it->second;
 		for (const auto &[k, v] : args)
-			if (!tool.input.count(k)) {
+			if (!tool.input.contains(k)) {
 				server.fail(id, -32602, name + ": no argument " + k);
 				return;
 			}
@@ -630,7 +630,7 @@ public:
 			}
 		}
 		for (const std::string &r : tool.required)
-			if (!args.count(r)) {
+			if (!args.contains(r)) {
 				server.fail(id, -32602, name + ": " + r + " is needed");
 				return;
 			}

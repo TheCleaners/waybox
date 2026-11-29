@@ -208,7 +208,7 @@ std::optional<MenuDocument> MenuDocument::from_string(std::string_view text, std
 	MenuDocument d;
 	d.impl_ = std::make_unique<Impl>();
 	d.impl_->doc = doc;
-	if (text.rfind("<?xml", 0) == 0) {
+	if (text.starts_with("<?xml")) {
 		size_t end = text.find("?>");
 		if (end != std::string_view::npos) {
 			end += 2;
@@ -241,7 +241,7 @@ std::string MenuDocument::to_string() const {
 			static_cast<size_t>(size)) : std::string();
 	xmlFree(buf);
 	/* The file's own declaration line, as it was. */
-	if (!impl_->prolog.empty() && out.rfind("<?xml", 0) == 0) {
+	if (!impl_->prolog.empty() && out.starts_with("<?xml")) {
 		size_t end = out.find("?>");
 		if (end != std::string::npos) {
 			end += 2;

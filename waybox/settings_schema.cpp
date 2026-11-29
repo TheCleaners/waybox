@@ -194,7 +194,7 @@ bool setting_matches(const SettingDef &s, std::string_view category_title,
 		} else if (lw == "@problems") {
 			if (!problem)
 				return false;
-		} else if (lw.rfind("@id:", 0) == 0) {
+		} else if (lw.starts_with("@id:")) {
 			if (lower(s.id).find(lw.substr(4)) == std::string::npos)
 				return false;
 		} else if (hay.find(lw) == std::string::npos) {

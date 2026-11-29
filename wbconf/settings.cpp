@@ -110,7 +110,7 @@ void populate_hdr(Ui *ui, const std::optional<std::string> &hdr_outputs) {
 	ui->hdr_others.clear();
 	std::vector<std::string> hdr = split_names(hdr_outputs.value_or(""));
 	for (const std::string &n : hdr)
-		if (ui->hdr.count(n) == 0)
+		if (!ui->hdr.contains(n))
 			ui->hdr_others.push_back(n);
 	for (auto &[name, check] : ui->hdr)
 		gtk_check_button_set_active(check,
@@ -155,7 +155,7 @@ wb::WayboxSettings collect(Ui *ui) {
 
 	std::vector<std::string> hdr;
 	for (const Ui::Monitor &m : ui->monitors)
-		if (ui->hdr.count(m.name) && gtk_check_button_get_active(ui->hdr.at(m.name)))
+		if (ui->hdr.contains(m.name) && gtk_check_button_get_active(ui->hdr.at(m.name)))
 			hdr.push_back(m.name);
 	for (const std::string &n : ui->hdr_others)
 		hdr.push_back(n);

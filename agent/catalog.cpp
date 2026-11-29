@@ -61,7 +61,7 @@ Manifest read_manifest(std::string_view ini_text) {
 		return m;
 	}
 	for (const std::string &section : doc.sections()) {
-		if (section.rfind("Tool ", 0) != 0)
+		if (!section.starts_with("Tool "))
 			continue;
 		std::string name = section.substr(5);
 		ManifestTool t;
@@ -130,7 +130,7 @@ std::vector<OfferedTool> merge_tools(const Manifest &m, const json::Array &live,
 			continue;
 		}
 		const ManifestTool &mt = it->second;
-		bool known = kSensitivities.count(mt.sensitivity) != 0;
+		bool known = kSensitivities.contains(mt.sensitivity);
 		bool reads = mt.sensitivity == "read" || mt.sensitivity == "content" ||
 				mt.sensitivity == "capture";
 		bool destroys = mt.sensitivity == "destroy" || mt.sensitivity == "exec" ||
@@ -187,7 +187,7 @@ std::vector<OfferedTool> merge_tools(const Manifest &m, const json::Array &live,
 
 Level preset_level(const std::string &preset, const OfferedTool &t) {
 	const std::string &s = t.manifest.sensitivity;
-	if (kSensitivities.count(s) == 0)
+	if (!kSensitivities.contains(s))
 		return Level::Off;  /* unknown: the most guarded */
 	if (preset == "full")
 		return Level::Allow;

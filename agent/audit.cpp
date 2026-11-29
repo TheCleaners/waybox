@@ -4,6 +4,7 @@
 #include "waybox/unique_fd.hpp"
 #include "audit.hpp"
 
+#include <format>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -99,12 +100,9 @@ std::string Audit::now_iso() {
 	clock_gettime(CLOCK_REALTIME, &ts);
 	struct tm tm;
 	gmtime_r(&ts.tv_sec, &tm);
-	/* (room for any int, as compilers reckon: the values are a date's) */
-	char buf[96];
-	snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", tm.tm_year + 1900,
+	return std::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z", tm.tm_year + 1900,
 			tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
 			static_cast<int>(ts.tv_nsec / 1000000) % 1000);
-	return buf;
 }
 
 bool Audit::write(json::Object line, bool important) {
@@ -148,7 +146,7 @@ size_t Audit::recover() {
 			if (call.empty())
 				continue;
 			if (v->str("event") == "intent") {
-				if (!open.count(call))
+				if (!open.contains(call))
 					order.push_back(call);
 				open[call] = *v->object();
 			} else if (v->str("event") == "call") {

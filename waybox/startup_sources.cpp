@@ -512,7 +512,7 @@ ScriptStarters script_starters(std::string_view script, const std::string &progr
 		bool direct = !e.function && (e.program == program ||
 				std::find(e.alternatives.begin(), e.alternatives.end(), program) !=
 						e.alternatives.end());
-		bool via = e.function && runs.count(e.program) && runs[e.program];
+		bool via = e.function && runs.contains(e.program) && runs[e.program];
 		if (direct || via) {
 			out.lines.push_back(e);
 			entry_lines.insert(e.line);
@@ -522,7 +522,7 @@ ScriptStarters script_starters(std::string_view script, const std::string &progr
 	}
 	for (size_t n = 0; n < lines.size(); ++n) {
 		std::string commented;
-		if (in_body[n] || data(n) || entry_lines.count(static_cast<int>(n)) ||
+		if (in_body[n] || data(n) || entry_lines.contains(static_cast<int>(n)) ||
 				uncomment(lines[n], commented))
 			continue;
 		if (mentions(lines[n], program))

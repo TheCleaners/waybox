@@ -236,7 +236,7 @@ struct timespec mtime_of(const std::string &dir) {
 
 std::vector<std::string> locale_names(std::string_view locale) {
 	std::string_view l = locale;
-	if (l.empty() || l == "C" || l == "POSIX" || l.rfind("C.", 0) == 0)
+	if (l.empty() || l == "C" || l == "POSIX" || l.starts_with("C."))
 		return {};
 	std::string modifier;
 	if (size_t at = l.find('@'); at != std::string_view::npos) {
@@ -284,7 +284,7 @@ bool parse_desktop_entry(std::string_view text, const std::vector<std::string> &
 		if (eq == std::string_view::npos)
 			continue;
 		std::string_view key = trim(l.substr(0, eq)), value = trim(l.substr(eq + 1));
-		if (key.rfind("Name", 0) == 0 && (key.size() == 4 || key[4] == '[')) {
+		if (key.starts_with("Name") && (key.size() == 4 || key[4] == '[')) {
 			size_t rank = langs.size();
 			if (key.size() > 4) {
 				if (key.back() != ']')
@@ -371,7 +371,7 @@ MenuFile build_applications_menu(const std::string &id, const std::string &label
 	root.label = label;
 	std::vector<const Category *> cats;
 	for (const Category &c : kCategories)
-		if (by_category.count(c.key))
+		if (by_category.contains(c.key))
 			cats.push_back(&c);
 	/* By label, "Other" last. */
 	std::sort(cats.begin(), cats.end(), [](const Category *a, const Category *b) {

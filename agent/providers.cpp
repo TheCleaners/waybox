@@ -1,6 +1,7 @@
 /*
  * The hub's providers (providers.hpp).
  */
+#include "say.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "providers.hpp"
 
@@ -22,14 +23,6 @@ namespace {
 constexpr guint kDiscoverWaitMs = 2000;
 constexpr gsize kReadChunk = 64 * 1024;
 
-void say(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
-void say(const char *fmt, ...) {
-	va_list ap;
-	va_start(ap, fmt);
-	wb::GCharPtr text(g_strdup_vprintf(fmt, ap));
-	va_end(ap);
-	g_printerr("waybox-agent-hub: %s\n", text.get());
-}
 
 struct Provider {
 	std::string id;
@@ -104,7 +97,7 @@ void settle(Provider *p) {
 		p->discover_wait = 0;
 	}
 	if (p->client->state() == McpClient::State::Failed) {
-		say("%s: %s", p->id.c_str(), p->client->error().c_str());
+		say("{}: {}", p->id.c_str(), p->client->error().c_str());
 		return;
 	}
 	if (!p->client->take_tools_changed())
@@ -112,8 +105,8 @@ void settle(Provider *p) {
 	std::vector<std::string> notes;
 	g_offered = merge_tools(p->manifest, p->client->tools(), notes, true);
 	for (const std::string &n : notes)
-		say("%s: %s", p->id.c_str(), n.c_str());
-	say("%s: %zu tools (MCP %s)", p->id.c_str(), g_offered.size(),
+		say("{}: {}", p->id.c_str(), n.c_str());
+	say("{}: {} tools (MCP {})", p->id.c_str(), g_offered.size(),
 			p->client->era() == McpClient::Era::Stateless ? "2026-07-28" : "with initialize");
 	if (g_on_change)
 		g_on_change();
@@ -130,7 +123,7 @@ void on_read(GObject *src, GAsyncResult *res, gpointer) {
 	gsize n = 0;
 	const char *data = bytes ? static_cast<const char *>(g_bytes_get_data(bytes.get(), &n)) : nullptr;
 	if (n == 0) {
-		say("%s: its connection closed", p->id.c_str());
+		say("{}: its connection closed", p->id.c_str());
 		p->client->lost("the provider went away");
 		g_offered.clear();
 		if (g_on_change)
@@ -150,7 +143,7 @@ void on_read(GObject *src, GAsyncResult *res, gpointer) {
 	}
 	p->buf.erase(0, start);
 	if (p->buf.size() > p->max_frame) {
-		say("%s: a message longer than MaxFrame: closed", p->id.c_str());
+		say("{}: a message longer than MaxFrame: closed", p->id.c_str());
 		p->client->lost("a message longer than MaxFrame");
 		g_offered.clear();
 		if (g_on_change)
@@ -195,7 +188,7 @@ void providers_start_compositor(int fd, const std::string &id, const std::string
 	providers_stop();
 	Manifest m = find_manifest(id);
 	if (!m.error.empty()) {
-		say("the compositor's tools: %s: none offered", m.error.c_str());
+		say("the compositor's tools: {}: none offered", m.error.c_str());
 		close(fd);
 		return;
 	}
@@ -203,7 +196,7 @@ void providers_start_compositor(int fd, const std::string &id, const std::string
 	wb::GObjectPtr<GSocket> sock(g_socket_new_from_fd(fd, wb::out_ptr(err)));
 	if (!sock) {
 		close(fd);
-		say("the compositor's tools socket: %s", err->message);
+		say("the compositor's tools socket: {}", err->message);
 		return;
 	}
 	g_compositor = std::make_unique<Provider>();

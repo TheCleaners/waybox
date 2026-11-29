@@ -1,6 +1,7 @@
 #include "waybox/numbers.hpp"
 #include "waybox/jsonc_doc.hpp"
 
+#include <format>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -285,9 +286,7 @@ std::string quote(const std::string &s) {
 		case '\f': out += "\\f"; break;
 		default:
 			if (static_cast<unsigned char>(c) < 0x20) {
-				char buf[8];
-				std::snprintf(buf, sizeof buf, "\\u%04x", c);
-				out += buf;
+				out += std::format("\\u{:04x}", static_cast<unsigned>(static_cast<unsigned char>(c)));
 			} else {
 				out += c;
 			}

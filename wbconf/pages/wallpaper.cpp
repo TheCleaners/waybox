@@ -40,11 +40,11 @@ std::string home_dir() {
 std::string expand(const std::string &v) {
 	std::string h = home_dir();
 	std::string out = v;
-	if (v == "~" || v.rfind("~/", 0) == 0)
+	if (v == "~" || v.starts_with("~/"))
 		out = h + v.substr(1);
-	else if (v.rfind("$HOME/", 0) == 0)
+	else if (v.starts_with("$HOME/"))
 		out = h + v.substr(5);
-	else if (v.rfind("${HOME}/", 0) == 0)
+	else if (v.starts_with("${HOME}/"))
 		out = h + v.substr(7);
 	if (out.find_first_of("$`\"'\\*?") != std::string::npos)
 		return "";
@@ -54,7 +54,7 @@ std::string expand(const std::string &v) {
 /* A path as people write it: ~/... under the home folder. */
 std::string tilde(const std::string &path) {
 	std::string h = home_dir();
-	if (!h.empty() && path.rfind(h + "/", 0) == 0)
+	if (!h.empty() && path.starts_with(h + "/"))
 		return "~" + path.substr(h.size());
 	return path;
 }
@@ -794,14 +794,14 @@ bool wallpaper_test_choose(void *page, const std::string &what) {
 		gtk_check_button_set_active(p->random, what == "random=on");
 		return true;
 	}
-	if (what.rfind("every=", 0) == 0) {
+	if (what.starts_with("every=")) {
 		if (p->every_on == nullptr)
 			return false;
 		gtk_check_button_set_active(p->every_on, TRUE);
 		gtk_spin_button_set_value(p->every_spin, g_ascii_strtod(what.c_str() + 6, nullptr));
 		return true;
 	}
-	if (what.rfind("mode=", 0) == 0) {
+	if (what.starts_with("mode=")) {
 		if (p->mode_drop == nullptr)
 			return false;
 		for (size_t i = 0; i < p->mode->drop_values.size(); ++i)

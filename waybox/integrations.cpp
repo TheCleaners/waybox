@@ -163,9 +163,9 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 				if (seen_integration)
 					warn(n, "a second [Integration]: its keys go over the first's");
 				seen_integration = true;
-			} else if (section.rfind("Option ", 0) == 0) {
+			} else if (section.starts_with("Option ")) {
 				std::string oid(trim(section.substr(7)));
-				if (option_ids.count(oid))
+				if (option_ids.contains(oid))
 					warn(n, "a second [Option " + oid + "]: only the first is used");
 				option_ids.insert(oid);
 				in.options.push_back({});
@@ -191,11 +191,11 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 		if (!in_integration && opt == nullptr)
 			continue;  /* in an unknown section: said so once */
 		const std::unordered_set<std::string> &known = in_integration ? kIntegrationKeys : kOptionKeys;
-		if (!known.count(key)) {
+		if (!known.contains(key)) {
 			warn(n, "unknown key " + key + "= in [" + section + "]: ignored");
 			continue;
 		}
-		if (keys_here.count(key) && key != "Env")
+		if (keys_here.contains(key) && key != "Env")
 			warn(n, key + "= given again: this one is used");
 		keys_here.insert(key);
 		if (in_integration) {
@@ -232,7 +232,7 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 				for (std::string w; in_words >> w;)
 					words.push_back(w);
 				std::string sig = words.size() == 2 ? words[1] : "";
-				if (sig.rfind("SIG", 0) == 0)
+				if (sig.starts_with("SIG"))
 					sig = sig.substr(3);
 				if (words.size() == 1 && words[0] == "none") {
 					in.reload.kind = IntegrationReload::Kind::None;
@@ -281,7 +281,7 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 			else if (key == "Hint") opt->hint = value;
 			else if (key == "Type") {
 				opt->type = option_type_from_name(value);
-				if (!kTypeNames.count(value))
+				if (!kTypeNames.contains(value))
 					warn(n, "Type=" + value + ": not a known type; text");
 			}
 			else if (key == "Default") opt->default_value = value;
@@ -341,7 +341,7 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 		auto named = read_options(in, in.exec);
 		for (const IntegrationOption &o : in.options)
 			if ((o.type == OptionType::File || o.type == OptionType::Folder) &&
-					named.count(o.id) && !named[o.id].empty() &&
+					named.contains(o.id) && !named[o.id].empty() &&
 					std::find(in.files.begin(), in.files.end(), named[o.id]) == in.files.end())
 				warn(0, "Exec= gives " + o.flag + " " + named[o.id] + ", which isn't in Files=: "
 						"its page may edit it only once the user sets it");
@@ -448,7 +448,7 @@ std::string full_access_run(const std::string &program) {
 		/* typing keys: into a terminal, as anything */
 		"wtype", "ydotool", "xdotool", "kdotool", "dotool", "wlrctl",
 	};
-	return any.count(name) ? "it can run any command" : "";
+	return any.contains(name) ? "it can run any command" : "";
 }
 
 std::string full_access_file(const std::string &path, const std::string &home) {
@@ -458,7 +458,7 @@ std::string full_access_file(const std::string &path, const std::string &home) {
 	{
 		std::string raw = path;
 		std::string prefix;
-		if (raw.rfind("~/", 0) == 0) {
+		if (raw.starts_with("~/")) {
 			prefix = "~";
 			raw = raw.substr(1);
 		}
@@ -471,10 +471,10 @@ std::string full_access_file(const std::string &path, const std::string &home) {
 			norm.pop_back();
 		p = prefix + norm;
 	}
-	if (!home.empty() && p.compare(0, home.size(), home) == 0 &&
+	if (!home.empty() && p.starts_with(home) &&
 			(p.size() == home.size() || p[home.size()] == '/'))
 		p = "~" + p.substr(home.size());
-	if (p.rfind("~/", 0) != 0)
+	if (!p.starts_with("~/"))
 		return "";
 	std::string rel = p.substr(2);
 	static const std::unordered_set<std::string> startup = {
@@ -483,7 +483,7 @@ std::string full_access_file(const std::string &path, const std::string &home) {
 		".xinitrc", ".xprofile", ".xsession", ".xsessionrc", ".Xresources",
 		".pam_environment", ".inputrc", ".gitconfig",
 	};
-	if (startup.count(rel))
+	if (startup.contains(rel))
 		return "it runs at your next login";
 	static const std::vector<std::pair<std::string, const char *>> dirs = {
 		{".config/waybox/", "Waybox runs what it says"},
@@ -499,7 +499,7 @@ std::string full_access_file(const std::string &path, const std::string &home) {
 		{".config/git/", "it runs commands when you use git"},
 	};
 	for (const auto &[dir, why] : dirs)
-		if (rel.compare(0, dir.size(), dir) == 0)
+		if (rel.starts_with(dir))
 			return why;
 	return "";
 }
@@ -515,7 +515,7 @@ bool own_file(const std::string &tilde_path, const std::string &binary) {
 	for (const char *base : {"~/.config/", "~/.local/share/", "~/.local/state/", "~/.cache/",
 			"~/.", "/etc/xdg/"}) {
 		std::string dir = std::string(base) + binary + "/";
-		if (tilde_path.size() > dir.size() && tilde_path.compare(0, dir.size(), dir) == 0 &&
+		if (tilde_path.size() > dir.size() && tilde_path.starts_with(dir) &&
 				tilde_path.find("/../") == std::string::npos)
 			return true;
 	}
@@ -531,10 +531,10 @@ PageAccess run_access(const Integration &in, const std::string &program) {
 	 * footclient. Exactly so: the page names its program itself, and a
 	 * prefix would let "s" cover strace or steam. */
 	const std::string &b = in.binary;
-	if (!b.empty() && program.compare(0, b.size(), b) == 0) {
+	if (!b.empty() && program.starts_with(b)) {
 		static const std::unordered_set<std::string> companion = {"", "ctl", "-ctl", "msg", "-msg",
 				"client", "-client", "cli", "-cli"};
-		if (companion.count(program.substr(b.size())))
+		if (companion.contains(program.substr(b.size())))
 			return {Reach::Own, ""};
 	}
 	return {Reach::Other, ""};
@@ -545,7 +545,7 @@ PageAccess file_access(const Integration &in, const std::string &path,
 	if (std::string why = full_access_file(path, home); !why.empty())
 		return {Reach::Full, why};
 	std::string p = path;
-	if (!home.empty() && p.compare(0, home.size(), home) == 0 &&
+	if (!home.empty() && p.starts_with(home) &&
 			(p.size() == home.size() || p[home.size()] == '/'))
 		p = "~" + p.substr(home.size());
 	if (own_file(p, in.binary))
@@ -574,7 +574,7 @@ std::vector<Integration> load_integrations(const std::vector<std::string> &dirs)
 		std::sort(files.begin(), files.end());
 		for (const fs::path &f : files) {
 			std::string id = f.stem().string();
-			if (seen.count(id))
+			if (seen.contains(id))
 				continue;
 			std::ifstream in(f);
 			std::stringstream text;
@@ -860,7 +860,7 @@ std::vector<std::string> shell_words(std::string_view l) {
 
 /* "name()", "name() {", "function name {": the function a line defines. */
 std::string defines_function(std::string_view l) {
-	if (l.rfind("function ", 0) == 0) {
+	if (l.starts_with("function ")) {
 		l.remove_prefix(9);
 		size_t e = l.find_first_of(" \t({");
 		return std::string(l.substr(0, e));
@@ -940,7 +940,7 @@ std::vector<std::string> programs_in_script(std::string_view script,
 		const std::vector<std::string> *words = todo.back();
 		todo.pop_back();
 		for (const std::string &w : *words)
-			if (bodies.count(w) && called.insert(w).second)
+			if (bodies.contains(w) && called.insert(w).second)
 				todo.push_back(&bodies[w]);
 	}
 	std::set<std::string> found;

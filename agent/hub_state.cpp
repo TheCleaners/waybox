@@ -1,6 +1,7 @@
 /*
  * The hub's state for surfaces (hub_state.hpp).
  */
+#include "say.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "hub_state.hpp"
 
@@ -145,14 +146,6 @@ gboolean send_changes(gpointer) {
 	return G_SOURCE_REMOVE;
 }
 
-void say(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
-void say(const char *fmt, ...) {
-	va_list ap;
-	va_start(ap, fmt);
-	wb::GCharPtr text(g_strdup_vprintf(fmt, ap));
-	va_end(ap);
-	g_printerr("waybox-agent-hub: %s\n", text.get());
-}
 
 std::string str(GVariant *dict, const char *key) {
 	const char *v = nullptr;
@@ -328,15 +321,17 @@ void hub_state_start(Audit *audit, size_t recent_max) {
 				g->registration = g_dbus_connection_register_object(conn, kPath,
 						g->node->interfaces[0], &kVtable, nullptr, nullptr, wb::out_ptr(err));
 				if (g->registration == 0) {
-					say("the state for surfaces isn't published: %s", err->message);
+					say("the state for surfaces isn't published: {}", err->message);
 					return;
 				}
 				g->conn.reset(wb::ref(conn));  /* (the bus's, borrowed) */
 			},
-			[](GDBusConnection *, const char *name, gpointer) { say("published as %s", name); },
+			[](GDBusConnection *, const char *name, gpointer) { say("published as {}", name); },
 			[](GDBusConnection *conn, const char *name, gpointer) {
-				say(conn == nullptr ? "no session bus: the state for surfaces isn't published"
-						: "%s is someone else's: the state for surfaces isn't published", name);
+				if (conn == nullptr)
+					say("no session bus: the state for surfaces isn't published");
+				else
+					say("{} is someone else's: the state for surfaces isn't published", name);
 			},
 			nullptr, nullptr);
 }
@@ -376,10 +371,10 @@ void hub_state_confirmed(uint32_t id, bool yes) {
 	std::string error;
 	auto b = bindings_create(a.profile, a.label, a.shown, a.remote, &error);
 	if (!b) {
-		say("a binding couldn't be made: %s", error.c_str());
+		say("a binding couldn't be made: {}", error.c_str());
 		return;
 	}
-	say("bound %s: profile %s, token in %s", b->id.c_str(), b->profile.c_str(), b->token_file.c_str());
+	say("bound {}: profile {}, token in {}", b->id.c_str(), b->profile.c_str(), b->token_file.c_str());
 	if (g->audit != nullptr)
 		g->audit->write(json::Object{{"event", "binding"}, {"what", "created"}, {"binding", b->id},
 				{"profile", b->profile}, {"label", b->label}}, true);
