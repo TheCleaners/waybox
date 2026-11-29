@@ -18,6 +18,7 @@
 #include <libxml/xpath.h>
 #include <libxml/xpathInternals.h>
 
+#include "waybox/xml_ptr.hpp"
 #include "waybox/numbers.hpp"
 #include "waybox/geometry.hpp"
 #include "waybox/app_rule_xml.hpp"
@@ -127,34 +128,14 @@ static wb::MenuFile load_menu_file() {
 
 namespace {
 
-/* libxml2's results, each freed its own way as it goes. */
-struct XPathFree {
-	void operator()(xmlXPathObject *o) const { xmlXPathFreeObject(o); }
-};
-struct XPathContextFree {
-	void operator()(xmlXPathContext *c) const { xmlXPathFreeContext(c); }
-};
-struct XmlDocFree {
-	void operator()(xmlDoc *d) const { xmlFreeDoc(d); }
-};
-struct XmlCharsFree {
-	void operator()(xmlChar *p) const { xmlFree(p); }
-};
-using XPathResult = std::unique_ptr<xmlXPathObject, XPathFree>;
-using XPathContext = std::unique_ptr<xmlXPathContext, XPathContextFree>;
-using XmlDoc = std::unique_ptr<xmlDoc, XmlDocFree>;
+using XPathResult = wb::xml::XPathResult;
+using XPathContext = wb::xml::XPathContext;
+using XmlDoc = wb::xml::Doc;
 
 XPathResult eval(const char *expr, xmlXPathContextPtr ctxt) {
 	return XPathResult(xmlXPathEvalExpression(reinterpret_cast<const xmlChar *>(expr), ctxt));
 }
 
-/* A node's text (libxml2's copy freed), or nothing. */
-std::optional<std::string> node_text(xmlNode *n) {
-	std::unique_ptr<xmlChar, XmlCharsFree> text(xmlNodeGetContent(n));
-	if (!text)
-		return std::nullopt;
-	return std::string(reinterpret_cast<const char *>(text.get()));
-}
 
 }  // namespace
 
@@ -167,7 +148,7 @@ static std::optional<std::string> parse_xpath_expr(const char *expr, xmlXPathCon
 	}
 	if (object->nodesetval == nullptr || object->nodesetval->nodeNr == 0)
 		return std::nullopt;
-	return node_text(object->nodesetval->nodeTab[0]);
+	return wb::xml::text(object->nodesetval->nodeTab[0]);
 }
 
 /* Whether `expr` matches anything. */
@@ -402,7 +383,7 @@ static void parse_desktops(struct wb_config *config, xmlXPathContextPtr ctxt) {
 				if (c->type != XML_ELEMENT_NODE ||
 						strcmp((const char *) c->name, "name") != 0)
 					continue;
-				config->desktops.names.emplace_back(node_text(c).value_or(""));
+				config->desktops.names.emplace_back(wb::xml::text(c).value_or(""));
 			}
 		}
 	}
@@ -525,8 +506,7 @@ static void parse_outputs(struct wb_config *config, xmlXPathContextPtr ctxt) {
 	for (int i = 0; object->nodesetval && i < object->nodesetval->nodeNr; i++) {
 		xmlNode *node = object->nodesetval->nodeTab[i];
 		auto attr = [node](const char *name) -> std::string {
-			std::unique_ptr<xmlChar, XmlCharsFree> v(xmlGetProp(node, reinterpret_cast<const xmlChar *>(name)));
-			return v ? std::string(reinterpret_cast<const char *>(v.get())) : std::string();
+			return wb::xml::attr(node, name).value_or("");
 		};
 		auto bad = [](const char *what, const std::string &value) {
 			wlr_log(WLR_ERROR, "%s %s=\"%s\"", _("Ignoring the output setting"),
@@ -599,7 +579,7 @@ static void parse_startup(struct wb_config *config, xmlXPathContextPtr ctxt) {
 		return;
 	for (int i = 0; object->nodesetval && i < object->nodesetval->nodeNr; i++) {
 		xmlNode *node = object->nodesetval->nodeTab[i];
-		std::string command = node_text(node).value_or("");
+		std::string command = wb::xml::text(node).value_or("");
 		size_t b = command.find_first_not_of(" \t\r\n");
 		command = b == std::string::npos ? ""
 			: command.substr(b, command.find_last_not_of(" \t\r\n") - b + 1);
@@ -753,7 +733,7 @@ static void parse_scripts(struct wb_config *config, xmlXPathContextPtr ctxt) {
 		for (xmlNode *c = n->children; c != nullptr; c = c->next) {
 			if (c->type != XML_ELEMENT_NODE || strcmp((const char *) c->name, "script") != 0)
 				continue;
-			if (auto text = node_text(c)) {
+			if (auto text = wb::xml::text(c)) {
 				std::string path = std::move(*text);
 				while (!path.empty() && isspace(static_cast<unsigned char>(path.back())))
 					path.pop_back();
@@ -853,7 +833,7 @@ static void parse_fonts(struct wb_config *config, xmlXPathContextPtr ctxt) {
 			for (xmlNode *c = node->children; c != NULL; c = c->next) {
 				if (c->type != XML_ELEMENT_NODE)
 					continue;
-				std::string content = node_text(c).value_or("");
+				std::string content = wb::xml::text(c).value_or("");
 				const char *v = content.c_str();
 				if (xmlStrcmp(c->name, (const xmlChar *) "name") == 0 &&
 						v[0] != '\0') {

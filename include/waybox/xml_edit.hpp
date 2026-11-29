@@ -14,11 +14,12 @@
 #include <libxml/tree.h>
 
 #include "waybox/action_catalog.hpp"
+#include "waybox/xml_ptr.hpp"
 
 namespace wb::xml_edit {
 
-bool is_element(const xmlNode *n, const char *name);
-std::optional<std::string> attr(const xmlNode *n, const char *name);
+using xml::attr;
+using xml::is_element;
 void set_attr(xmlNode *n, const char *name, const std::string &value);  /* "" removes it */
 
 /* A new element at the end of `parent`, on its own line, indented one

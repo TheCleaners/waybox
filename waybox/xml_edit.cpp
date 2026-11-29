@@ -27,20 +27,6 @@ std::string trimmed(const std::string &s) {
 
 }  // namespace
 
-bool is_element(const xmlNode *n, const char *name) {
-	return n != nullptr && n->type == XML_ELEMENT_NODE &&
-			strcmp(reinterpret_cast<const char *>(n->name), name) == 0;
-}
-
-std::optional<std::string> attr(const xmlNode *n, const char *name) {
-	xmlChar *v = xmlGetProp(n, xc(name));
-	if (v == nullptr)
-		return std::nullopt;
-	std::string s = reinterpret_cast<const char *>(v);
-	xmlFree(v);
-	return s;
-}
-
 void set_attr(xmlNode *n, const char *name, const std::string &value) {
 	if (value.empty())
 		xmlUnsetProp(n, xc(name));

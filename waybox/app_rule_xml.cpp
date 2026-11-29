@@ -1,3 +1,4 @@
+#include "waybox/xml_ptr.hpp"
 #include "waybox/numbers.hpp"
 #include "waybox/app_rule_xml.hpp"
 
@@ -10,39 +11,18 @@ namespace wb {
 
 namespace {
 
-const xmlChar *xc(const char *s) {
-	return reinterpret_cast<const xmlChar *>(s);
-}
-
-bool is_element(const xmlNode *n, const char *name) {
-	return n != nullptr && n->type == XML_ELEMENT_NODE &&
-			strcmp(reinterpret_cast<const char *>(n->name), name) == 0;
-}
-
-xmlNode *child(xmlNode *parent, const char *name) {
-	for (xmlNode *c = parent->children; c != nullptr; c = c->next)
-		if (is_element(c, name))
-			return c;
-	return nullptr;
-}
+using xml::child;
+using xml::is_element;
+using xml::xc;
 
 /* Its text, trimmed; nullopt with no such element. */
 std::optional<std::string> text_of(xmlNode *parent, const char *name) {
 	xmlNode *c = child(parent, name);
 	if (c == nullptr)
 		return std::nullopt;
-	xmlChar *t = xmlNodeGetContent(c);
-	std::string s = t != nullptr ? reinterpret_cast<const char *>(t) : "";
-	xmlFree(t);
+	std::string s = xml::text(c).value_or("");
 	size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
 	return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
-}
-
-std::string attr(xmlNode *n, const char *name) {
-	xmlChar *v = xmlGetProp(n, xc(name));
-	std::string s = v != nullptr ? reinterpret_cast<const char *>(v) : "";
-	xmlFree(v);
-	return s;
 }
 
 std::optional<bool> parse_bool(const std::optional<std::string> &s) {
@@ -149,12 +129,12 @@ void remove_if_empty(xmlNode *parent, const char *name) {
 AppRuleXml read_app_rule(xmlNode *app) {
 	AppRuleXml out;
 	AppRule &r = out.rule;
-	r.class_pattern = attr(app, "class");
-	r.name_pattern = attr(app, "name");
-	r.title_pattern = attr(app, "title");
-	r.tag_pattern = attr(app, "tag");
+	r.class_pattern = xml::attr(app, "class").value_or("");
+	r.name_pattern = xml::attr(app, "name").value_or("");
+	r.title_pattern = xml::attr(app, "title").value_or("");
+	r.tag_pattern = xml::attr(app, "tag").value_or("");
 	/* Waybox's opt-in: the patterns as regular expressions. */
-	if (std::string m = attr(app, "match"); m == "regex")
+	if (std::string m = xml::attr(app, "match").value_or(""); m == "regex")
 		r.patterns = AppRule::Patterns::Regex;
 	else if (m == "iregex")
 		r.patterns = AppRule::Patterns::IRegex;

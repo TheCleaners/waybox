@@ -2,12 +2,15 @@
 #define WB_WBCONF_HPP
 
 #include <map>
+#include <memory>
 #include <optional>
 
 #include "waybox/applications.hpp"
 #include "waybox/action_catalog.hpp"
 #include <string>
 #include <vector>
+
+struct _xmlDoc;
 
 namespace wb {
 
@@ -277,8 +280,13 @@ public:
 	bool save_file(const std::string &path, std::string *error = nullptr) const;
 
 private:
-	explicit RcDocument(void *doc) : doc_(doc) {}
-	void *doc_ = nullptr;  /* xmlDocPtr, owned */
+	/* (libxml2's document: declared, not included, so this header stays
+	 * free of libxml2) */
+	struct DocFree {
+		void operator()(_xmlDoc *d) const;
+	};
+	explicit RcDocument(_xmlDoc *doc) : doc_(doc) {}
+	std::unique_ptr<_xmlDoc, DocFree> doc_;
 };
 
 /*
