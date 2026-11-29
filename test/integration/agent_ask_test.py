@@ -219,6 +219,8 @@ def main():
         q = ask()
         if not shown(q):
             failures.append("the question wasn't shown")
+        elif f"wb-ask queued {q} lines=1 scopes=3" not in text():
+            failures.append("the question's summary and scopes didn't come through")
         key("Return")  # (within InputPause: nothing)
         time.sleep(0.1)
         if answer_of(q, 0.1)[0] is not None:

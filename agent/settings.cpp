@@ -1,6 +1,7 @@
 /*
  * The hub's levels from the settings, kept current (settings.hpp).
  */
+#include "waybox/glib_ptr.hpp"
 #include "settings.hpp"
 
 #include <gio/gio.h>
@@ -42,7 +43,7 @@ struct Settings {
 	bool loaded = false;
 	LevelSettings levels;
 	std::string confirmed_path, user_path;
-	GFileMonitor *monitor = nullptr;
+	wb::GObjectPtr<GFileMonitor> monitor;
 	~Settings();
 	guint settle = 0;
 	/* The confirmation up: its id (0 while being asked), what it shows. */
@@ -55,23 +56,19 @@ struct Settings {
 Settings::~Settings() {
 	if (settle != 0)
 		g_source_remove(settle);
-	if (monitor != nullptr) {
-		g_file_monitor_cancel(monitor);
-		g_object_unref(monitor);
-	}
+	if (monitor)
+		g_file_monitor_cancel(monitor.get());
 }
 
 std::unique_ptr<Settings> g;
 
 std::string read_file(const std::string &path, bool *found = nullptr) {
-	gchar *text = nullptr;
+	wb::GCharPtr text;
 	gsize len = 0;
-	bool ok = g_file_get_contents(path.c_str(), &text, &len, nullptr);
+	bool ok = g_file_get_contents(path.c_str(), wb::out_ptr(text), &len, nullptr);
 	if (found != nullptr)
 		*found = ok;
-	std::string s = ok ? std::string(text, len) : std::string();
-	g_free(text);
-	return s;
+	return ok ? std::string(text.get(), len) : std::string();
 }
 
 json::Array keys_of(const std::vector<Unconfirmed> &us) {
@@ -97,25 +94,19 @@ std::string digest_of(const std::vector<std::string> &lines) {
 	std::string all;
 	for (const std::string &l : lines)
 		all += l + "\n";
-	gchar *d = g_compute_checksum_for_string(G_CHECKSUM_SHA256, all.c_str(), -1);
-	std::string s = std::string("sha256:") + d;
-	g_free(d);
-	return s;
+	return std::string("sha256:") +
+			wb::GCharPtr(g_compute_checksum_for_string(G_CHECKSUM_SHA256, all.c_str(), -1)).get();
 }
 
 void write_confirmed() {
 	std::string text = g->levels.confirmed_text();
 	if (read_file(g->confirmed_path) == text)
 		return;
-	gchar *dir = g_path_get_dirname(g->confirmed_path.c_str());
-	g_mkdir_with_parents(dir, 0700);
-	g_free(dir);
-	GError *err = nullptr;
+	g_mkdir_with_parents(wb::GCharPtr(g_path_get_dirname(g->confirmed_path.c_str())).get(), 0700);
+	wb::GErrorPtr err;
 	if (!g_file_set_contents_full(g->confirmed_path.c_str(), text.c_str(), -1,
-			G_FILE_SET_CONTENTS_CONSISTENT, 0600, &err)) {
+			G_FILE_SET_CONTENTS_CONSISTENT, 0600, wb::out_ptr(err)))
 		say("%s: %s", g->confirmed_path.c_str(), err->message);
-		g_error_free(err);
-	}
 }
 
 void ask_if_needed() {
@@ -190,10 +181,7 @@ void on_changed(GFileMonitor *, GFile *file, GFile *other, GFileMonitorEvent ev,
 	auto is_settings = [](GFile *f) {
 		if (f == nullptr)
 			return false;
-		gchar *name = g_file_get_basename(f);
-		bool yes = g_strcmp0(name, "settings.ini") == 0;
-		g_free(name);
-		return yes;
+		return g_strcmp0(wb::GCharPtr(g_file_get_basename(f)).get(), "settings.ini") == 0;
 	};
 	if (!is_settings(file) && !is_settings(other))
 		return;
@@ -223,16 +211,15 @@ void settings_start(const Tunables &t, Audit *audit, bool watch) {
 	if (!watch)
 		return;
 	g_mkdir_with_parents(dir.c_str(), 0700);
-	GFile *d = g_file_new_for_path(dir.c_str());
-	GError *err = nullptr;
-	g->monitor = g_file_monitor_directory(d, G_FILE_MONITOR_WATCH_MOVES, nullptr, &err);
-	g_object_unref(d);
-	if (g->monitor == nullptr) {
+	wb::GObjectPtr<GFile> d(g_file_new_for_path(dir.c_str()));
+	wb::GErrorPtr err;
+	g->monitor.reset(g_file_monitor_directory(d.get(), G_FILE_MONITOR_WATCH_MOVES, nullptr,
+			wb::out_ptr(err)));
+	if (!g->monitor) {
 		say("%s: not watched (%s): changes apply when the hub restarts", dir.c_str(), err->message);
-		g_error_free(err);
 		return;
 	}
-	g_signal_connect(g->monitor, "changed", G_CALLBACK(on_changed), nullptr);
+	g_signal_connect(g->monitor.get(), "changed", G_CALLBACK(on_changed), nullptr);
 }
 
 void settings_stop() {

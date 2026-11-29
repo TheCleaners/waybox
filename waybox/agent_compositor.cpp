@@ -2,6 +2,7 @@
  * The compositor's side of org.freedesktop.AgentCompositor1
  * (agent_compositor.hpp).
  */
+#include "waybox/glib_ptr.hpp"
 #include "waybox/agent_compositor.hpp"
 
 #include <gio/gio.h>
@@ -54,21 +55,27 @@ constexpr std::chrono::milliseconds kHubRestartDelay{1000};
 struct Snapshot {
 	std::mutex mutex;
 	bool locked = false, away = false, stopped = false, busy = false;
-	GDBusConnection *conn = nullptr;  /* set once connected; ref held */
+	wb::GObjectPtr<GDBusConnection> conn;  /* set once connected */
 	std::atomic<uint32_t> next_question{1};
 	std::weak_ptr<wb::MainQueue> queue;  /* where Ask's questions go */
+
+	/* The connection, with a reference of the caller's own (it may go on
+	 * another thread meanwhile), or none. */
+	wb::GObjectPtr<GDBusConnection> connection() {
+		std::lock_guard lock(mutex);
+		return wb::GObjectPtr<GDBusConnection>(wb::ref(conn.get()));
+	}
 };
 
 /* The connection, on the shared GLib thread: only ever touched there. */
 struct Conn {
-	GCancellable *cancel = g_cancellable_new();
-	GDBusConnection *conn = nullptr;
+	wb::GObjectPtr<GCancellable> cancel{g_cancellable_new()};
+	wb::GObjectPtr<GDBusConnection> conn;
 	guint registration = 0;
 	std::shared_ptr<Snapshot> snap;
 	std::weak_ptr<wb::MainQueue> queue;
 	/* The hub closed it: the main thread ends that hub (once). */
 	std::function<void()> on_closed;
-	~Conn() { g_object_unref(cancel); }
 };
 
 /* For the session, while agent tools are on: the hub it runs (one at a
@@ -113,6 +120,19 @@ void refresh_indicator(AgentCompositor *ac) {
 
 GVariant *bool_prop(bool v) { return g_variant_new_boolean(v); }
 
+/* A dictionary's string list ("as") by its key: empty if it has none. */
+std::vector<std::string> strings(GVariant *dict, const char *key) {
+	std::vector<std::string> out;
+	GVariantIter *raw = nullptr;
+	if (!g_variant_lookup(dict, key, "as", &raw))
+		return out;
+	wb::GVariantIterPtr it(raw);
+	const char *s = nullptr;
+	while (g_variant_iter_next(it.get(), "&s", &s))
+		out.emplace_back(s);
+	return out;
+}
+
 void on_method(GDBusConnection *, const char *, const char *, const char *,
 		const char *method, GVariant *params, GDBusMethodInvocation *invocation, gpointer data) {
 	auto *snap = static_cast<Snapshot *>(data);
@@ -139,8 +159,10 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 	}
 	if (g_strcmp0(method, "Ask") == 0) {
 		/* Read here (the GLib thread), shown on the main thread. */
-		GVariant *q = nullptr;
-		g_variant_get(params, "(@a{sv})", &q);
+		GVariant *raw = nullptr;
+		g_variant_get(params, "(@a{sv})", &raw);
+		wb::GVariantPtr held(raw);
+		GVariant *q = raw;
 		wb::AskQuestion question;
 		question.id = snap->next_question++;
 		auto str = [&](const char *k) {
@@ -172,19 +194,8 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		g_variant_lookup(q, "input_pause_ms", "u", &pause);
 		/* (a floor and a ceiling, whatever the hub sends) */
 		double pause_ms = std::clamp<double>(pause, 100, 5000);
-		GVariantIter *it = nullptr;
-		const char *line = nullptr;
-		if (g_variant_lookup(q, "summary", "as", &it)) {
-			while (g_variant_iter_next(it, "&s", &line))
-				question.summary.emplace_back(line);
-			g_variant_iter_free(it);
-		}
-		if (g_variant_lookup(q, "scopes", "as", &it)) {
-			while (g_variant_iter_next(it, "&s", &line))
-				question.scopes.emplace_back(line);
-			g_variant_iter_free(it);
-		}
-		g_variant_unref(q);
+		question.summary = strings(q, "summary");
+		question.scopes = strings(q, "scopes");
 		uint32_t id = question.id;
 		if (auto qu = snap->queue.lock())
 			qu->post([question = std::move(question), pause_ms] {
@@ -197,13 +208,14 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 	if (g_strcmp0(method, "Confirm") == 0) {
 		/* A change that raises power: drawn and answered as a question.
 		 * Kinds this version draws: "level" (the settings' values). */
-		GVariant *c = nullptr;
-		g_variant_get(params, "(@a{sv})", &c);
+		GVariant *raw = nullptr;
+		g_variant_get(params, "(@a{sv})", &raw);
+		wb::GVariantPtr held(raw);
+		GVariant *c = raw;
 		const char *kind = nullptr;
 		/* "resume" (a surface's Propose, through the hub): the compositor's
 		 * own card, while stopped; answered by Resumed, not Confirmed. */
 		if (g_variant_lookup(c, "kind", "&s", &kind) && g_strcmp0(kind, "resume") == 0) {
-			g_variant_unref(c);
 			if (auto qu = snap->queue.lock())
 				qu->post([] {
 					if (g_ac != nullptr)
@@ -213,7 +225,6 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 			return;
 		}
 		if (kind == nullptr || (g_strcmp0(kind, "level") != 0 && g_strcmp0(kind, "binding") != 0)) {
-			g_variant_unref(c);
 			g_dbus_method_invocation_return_dbus_error(invocation,
 					"org.freedesktop.DBus.Error.NotSupported",
 					"this version of the compositor confirms only kinds \"level\", \"binding\" and \"resume\"");
@@ -226,19 +237,13 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		const char *digest = nullptr;
 		if (g_variant_lookup(c, "digest", "&s", &digest) && digest != nullptr)
 			question.digest = digest;
-		GVariantIter *it = nullptr;
-		const char *line = nullptr;
-		if (g_variant_lookup(c, "lines", "as", &it)) {
-			while (g_variant_iter_next(it, "&s", &line)) {
-				question.summary.emplace_back(line);
-				question.arguments += (question.arguments.empty() ? "" : "\n") + std::string(line);
-			}
-			g_variant_iter_free(it);
+		for (std::string &line : strings(c, "lines")) {
+			question.arguments += (question.arguments.empty() ? "" : "\n") + line;
+			question.summary.push_back(std::move(line));
 		}
 		guint32 pause = 500;
 		g_variant_lookup(c, "input_pause_ms", "u", &pause);
 		double pause_ms = std::clamp<double>(pause, 100, 5000);
-		g_variant_unref(c);
 		uint32_t id = question.id;
 		if (auto qu = snap->queue.lock())
 			qu->post([question = std::move(question), pause_ms] {
@@ -303,36 +308,33 @@ void log_on_main(const std::shared_ptr<Conn> &c, std::string text, enum wlr_log_
 void on_connected(GObject *, GAsyncResult *res, gpointer data) {
 	std::unique_ptr<std::shared_ptr<Conn>> holder(static_cast<std::shared_ptr<Conn> *>(data));
 	std::shared_ptr<Conn> c = *holder;
-	GError *err = nullptr;
-	GDBusConnection *conn = g_dbus_connection_new_finish(res, &err);
-	if (conn == nullptr) {
-		if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+	wb::GErrorPtr err;
+	wb::GObjectPtr<GDBusConnection> made(g_dbus_connection_new_finish(res, wb::out_ptr(err)));
+	if (!made) {
+		if (!g_error_matches(err.get(), G_IO_ERROR, G_IO_ERROR_CANCELLED))
 			log_on_main(c, std::string("the hub's connection failed: ") + err->message, WLR_ERROR);
-		g_clear_error(&err);
 		return;
 	}
-	if (g_cancellable_is_cancelled(c->cancel)) {  /* finished meanwhile */
-		g_dbus_connection_close_sync(conn, nullptr, nullptr);
-		g_object_unref(conn);
+	if (g_cancellable_is_cancelled(c->cancel.get())) {  /* finished meanwhile */
+		g_dbus_connection_close_sync(made.get(), nullptr, nullptr);
 		return;
 	}
-	c->conn = conn;
-	GDBusNodeInfo *node = g_dbus_node_info_new_for_xml(kAgentCompositorXml, &err);
+	c->conn = std::move(made);
+	GDBusConnection *conn = c->conn.get();
+	GDBusNodeInfo *node = g_dbus_node_info_new_for_xml(kAgentCompositorXml, wb::out_ptr(err));
 	if (node == nullptr) {
 		log_on_main(c, std::string("the interface's description: ") + err->message, WLR_ERROR);
-		g_clear_error(&err);
 	} else {
 		static const GDBusInterfaceVTable vtable = {on_method, on_get, nullptr, {nullptr}};
 		c->registration = g_dbus_connection_register_object(conn, kPath, node->interfaces[0],
-				&vtable, c->snap.get(), nullptr, &err);
-		g_clear_error(&err);
+				&vtable, c->snap.get(), nullptr, nullptr);
 		g_dbus_node_info_unref(node);
 	}
 	auto *closed_data = new std::weak_ptr<Conn>(c);
 	g_signal_connect_data(conn, "closed", G_CALLBACK(+[](GDBusConnection *, gboolean, GError *,
 			gpointer d) {
 		auto c = static_cast<std::weak_ptr<Conn> *>(d)->lock();
-		if (!c || g_cancellable_is_cancelled(c->cancel))
+		if (!c || g_cancellable_is_cancelled(c->cancel.get()))
 			return;  /* (closed by us) */
 		if (auto q = c->queue.lock())
 			q->post(c->on_closed);
@@ -341,7 +343,7 @@ void on_connected(GObject *, GAsyncResult *res, gpointer data) {
 	}, GConnectFlags(0));
 	{
 		std::lock_guard lock(c->snap->mutex);
-		c->snap->conn = G_DBUS_CONNECTION(g_object_ref(conn));
+		c->snap->conn.reset(wb::ref(conn));
 	}
 	/* Only now: a hub calling the moment it's connected finds the object
 	 * there (messages wait until this). */
@@ -350,59 +352,50 @@ void on_connected(GObject *, GAsyncResult *res, gpointer data) {
 
 /* On the GLib thread: start the connection over our end of the socket. */
 void connect_hub(const std::shared_ptr<Conn> &c, int fd) {
-	GError *err = nullptr;
-	GSocket *sock = g_socket_new_from_fd(fd, &err);
-	if (sock == nullptr) {
+	wb::GErrorPtr err;
+	wb::GObjectPtr<GSocket> sock(g_socket_new_from_fd(fd, wb::out_ptr(err)));
+	if (!sock) {
 		close(fd);
 		log_on_main(c, std::string("the hub's socket: ") + err->message, WLR_ERROR);
-		g_clear_error(&err);
 		return;
 	}
-	GSocketConnection *stream = g_socket_connection_factory_create_connection(sock);
-	g_object_unref(sock);
-	gchar *guid = g_dbus_generate_guid();
+	wb::GObjectPtr<GSocketConnection> stream(g_socket_connection_factory_create_connection(sock.get()));
+	wb::GCharPtr guid(g_dbus_generate_guid());
 	/* Asynchronous: a hub slow to authenticate never holds the thread
 	 * everything GLib in Waybox shares. */
-	g_dbus_connection_new(G_IO_STREAM(stream), guid,
+	g_dbus_connection_new(G_IO_STREAM(stream.get()), guid.get(),
 			GDBusConnectionFlags(G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_SERVER |
 					G_DBUS_CONNECTION_FLAGS_DELAY_MESSAGE_PROCESSING),
-			nullptr, c->cancel, on_connected,
+			nullptr, c->cancel.get(), on_connected,
 			new std::shared_ptr<Conn>(c));
-	g_free(guid);
-	g_object_unref(stream);
 }
 
 /* On the GLib thread: the connection ended. */
 void disconnect_hub(const std::shared_ptr<Conn> &c) {
-	g_cancellable_cancel(c->cancel);
+	g_cancellable_cancel(c->cancel.get());
 	{
 		std::lock_guard lock(c->snap->mutex);
-		g_clear_object(&c->snap->conn);
+		c->snap->conn.reset();
 	}
-	if (c->conn != nullptr) {
+	if (c->conn) {
 		if (c->registration != 0)
-			g_dbus_connection_unregister_object(c->conn, c->registration);
-		g_dbus_connection_close_sync(c->conn, nullptr, nullptr);
-		g_clear_object(&c->conn);
+			g_dbus_connection_unregister_object(c->conn.get(), c->registration);
+		g_dbus_connection_close_sync(c->conn.get(), nullptr, nullptr);
+		c->conn.reset();
 	}
 }
 
 void emit_changed(Snapshot *snap, const char *name, bool value) {
-	GDBusConnection *conn;
-	{
-		std::lock_guard lock(snap->mutex);
-		conn = snap->conn != nullptr ? G_DBUS_CONNECTION(g_object_ref(snap->conn)) : nullptr;
-	}
-	if (conn == nullptr)
+	auto conn = snap->connection();
+	if (!conn)
 		return;
 	GVariantBuilder changed;
 	g_variant_builder_init(&changed, G_VARIANT_TYPE("a{sv}"));
 	g_variant_builder_add(&changed, "{sv}", name, bool_prop(value));
 	/* (Emitting is thread-safe: GDBus sends from its own thread.) */
-	g_dbus_connection_emit_signal(conn, nullptr, kPath, "org.freedesktop.DBus.Properties",
+	g_dbus_connection_emit_signal(conn.get(), nullptr, kPath, "org.freedesktop.DBus.Properties",
 			"PropertiesChanged", g_variant_new("(sa{sv}as)", kIface, &changed, nullptr),
 			nullptr);
-	g_object_unref(conn);
 }
 
 }  // namespace
@@ -418,15 +411,13 @@ bool agent_tools_enabled() {
 		dirs.emplace_back(*d);
 	for (const std::string &dir : dirs) {
 		std::string path = dir + "/agents/tools/settings.ini";
-		GKeyFile *kf = g_key_file_new();
-		GError *err = nullptr;
-		bool loaded = g_key_file_load_from_file(kf, path.c_str(), G_KEY_FILE_NONE, &err);
-		bool missing = !loaded && g_error_matches(err, G_FILE_ERROR, G_FILE_ERROR_NOENT);
+		wb::GKeyFilePtr kf(g_key_file_new());
+		wb::GErrorPtr err;
+		bool loaded = g_key_file_load_from_file(kf.get(), path.c_str(), G_KEY_FILE_NONE, wb::out_ptr(err));
+		bool missing = !loaded && g_error_matches(err.get(), G_FILE_ERROR, G_FILE_ERROR_NOENT);
 		if (!loaded && !missing)
 			wlr_log(WLR_ERROR, "agent tools: %s: %s", path.c_str(), err->message);
-		g_clear_error(&err);
-		bool on = loaded && g_key_file_get_boolean(kf, "Agent Tools", "Enabled", nullptr);
-		g_key_file_unref(kf);
+		bool on = loaded && g_key_file_get_boolean(kf.get(), "Agent Tools", "Enabled", nullptr);
 		if (!missing)
 			return on;
 	}
@@ -443,15 +434,13 @@ void read_stop_key(AgentCompositor *ac) {
 	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
 		dirs.emplace_back(*d);
 	for (const std::string &dir : dirs) {
-		GKeyFile *kf = g_key_file_new();
+		wb::GKeyFilePtr kf(g_key_file_new());
 		std::string path = dir + "/agents/tools/settings.ini";
-		gchar *v = nullptr;
-		if (g_key_file_load_from_file(kf, path.c_str(), G_KEY_FILE_NONE, nullptr))
-			v = g_key_file_get_string(kf, "Agent Tools", "StopKey", nullptr);
-		g_key_file_unref(kf);
-		if (v != nullptr) {
-			spec = v;
-			g_free(v);
+		wb::GCharPtr v;
+		if (g_key_file_load_from_file(kf.get(), path.c_str(), G_KEY_FILE_NONE, nullptr))
+			v.reset(g_key_file_get_string(kf.get(), "Agent Tools", "StopKey", nullptr));
+		if (v) {
+			spec = v.get();
 			break;
 		}
 	}
@@ -499,10 +488,7 @@ std::string hub_command() {
 	const char *hub = getenv("WAYBOX_AGENT_HUB");
 	if (hub != nullptr && *hub != '\0')
 		return hub;
-	gchar *quoted = g_shell_quote(WB_AGENT_HUB);
-	std::string cmd = quoted;
-	g_free(quoted);
-	return cmd;
+	return wb::GCharPtr(g_shell_quote(WB_AGENT_HUB)).get();
 }
 
 void hub_lost(AgentCompositor *ac);
@@ -725,20 +711,14 @@ void agent_compositor_reconfigure(struct wb_server *server) {
 
 static void emit_signal(const char *name, GVariant *args) {
 	AgentCompositor *ac = g_ac;
-	GDBusConnection *conn = nullptr;
-	if (ac != nullptr) {
-		std::lock_guard lock(ac->snap->mutex);
-		if (ac->snap->conn != nullptr)
-			conn = G_DBUS_CONNECTION(g_object_ref(ac->snap->conn));
-	}
-	if (conn == nullptr) {
+	auto conn = ac != nullptr ? ac->snap->connection() : wb::GObjectPtr<GDBusConnection>();
+	if (!conn) {
 		if (args != nullptr)
-			g_variant_unref(g_variant_ref_sink(args));
+			wb::GVariantPtr(g_variant_ref_sink(args));  /* (a floating one: dropped) */
 		return;
 	}
 	/* (thread-safe: GDBus sends from its own thread) */
-	g_dbus_connection_emit_signal(conn, nullptr, kPath, kIface, name, args, nullptr);
-	g_object_unref(conn);
+	g_dbus_connection_emit_signal(conn.get(), nullptr, kPath, kIface, name, args, nullptr);
 }
 
 void agent_compositor_answered(struct wb_server *, uint32_t id, const std::string &answer,
