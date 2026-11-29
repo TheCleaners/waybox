@@ -1260,19 +1260,29 @@ void wb_keyboard::on_key(void *data) {
 		return;
 	}
 
-	/* A consent question up (ask.hpp): a physical keyboard's presses answer
-	 * it; a virtual keyboard's go nowhere; no binding fires. Releases pass
-	 * on, so a key held when it appeared doesn't stick in a client. */
-	if (ask_showing()) {
+	/* A consent question up with the keyboard (ask.hpp): a physical
+	 * keyboard's keys the card answers with are its; its other keys run the
+	 * user's shortcuts (one that runs gives the keyboard back to the
+	 * desktop), and reach no client; a virtual keyboard's go nowhere.
+	 * Releases pass on, so a key held when it appeared doesn't stick in a
+	 * client. Without the keyboard (a click elsewhere), keys go as ever. */
+	bool card_keys = false;
+	if (ask_has_keys()) {
 		if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-			for (int i = 0; i < nsyms && ask_showing(); i++)
-				ask_key(server, &keyboard->base, syms[i]);
-		} else if (!wb_input_is_virtual(&keyboard->base)) {
-			wlr_seat_set_keyboard(seat, keyboard);
-			wlr_seat_keyboard_notify_key(seat, event->time_msec, event->keycode, event->state);
+			for (int i = 0; i < nsyms; i++)
+				if (ask_key(server, &keyboard->base, syms[i])) {
+					idle_activity(server, seat);
+					return;
+				}
+			card_keys = true;
+		} else {
+			if (!wb_input_is_virtual(&keyboard->base)) {
+				wlr_seat_set_keyboard(seat, keyboard);
+				wlr_seat_keyboard_notify_key(seat, event->time_msec, event->keycode, event->state);
+			}
+			idle_activity(server, seat);
+			return;
 		}
-		idle_activity(server, seat);
-		return;
 	}
 
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
@@ -1408,6 +1418,12 @@ void wb_keyboard::on_key(void *data) {
 		return;
 	}
 
+	if (card_keys) {
+		if (handled)
+			ask_release_keys();  /* (a shortcut: the desktop's in use) */
+		idle_activity(server, seat);
+		return;
+	}
 	if (!handled && input_method_key(server, keyboard, event)) {
 		/* The input method has the keyboard; what it doesn't use it passes
 		 * on through its virtual keyboard. */

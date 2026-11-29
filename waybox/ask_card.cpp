@@ -146,6 +146,8 @@ void AskCard::layout() {
 	rect_.height = std::min(y, output_.height * 9 / 10);
 	rect_.x = output_.x + (output_.width - rect_.width) / 2;
 	rect_.y = output_.y + (output_.height - rect_.height) / 2;
+	wlr_log(WLR_INFO, "wb-ask rect %u %d %d %d %d", model_.question().id, rect_.x, rect_.y,
+			rect_.width, rect_.height);
 
 	buttons_.assign(bs.size(), Rect{0, 0, 0, 0});
 	int x = rect_.width - kPad;
@@ -336,7 +338,7 @@ void AskCard::render() {
 	const auto &bs = model_.buttons();
 	for (size_t i = 0; i < bs.size(); ++i) {
 		const Rect &r = buttons_[i];
-		bool focus = i == model_.focus();
+		bool focus = has_keys_ && i == model_.focus();  /* (not when the desktop has the keys) */
 		if (bs[i] == AskModel::Button::ShowAll) {
 			/* A link: underlined when focused or under the pointer. */
 			std::string label = model_.expanded() ? "Show less" : "Show all";
@@ -402,6 +404,18 @@ int AskCard::on_ack_timer(void *data) {
 					done();
 			}, card);
 	return 0;
+}
+
+bool AskCard::contains(double x, double y) const {
+	return x >= rect_.x && x < rect_.x + rect_.width && y >= rect_.y && y < rect_.y + rect_.height;
+}
+
+void AskCard::set_has_keys(bool on) {
+	if (on == has_keys_)
+		return;
+	has_keys_ = on;
+	if (!acknowledged())
+		render();
 }
 
 int AskCard::button_at(double x, double y) const {
