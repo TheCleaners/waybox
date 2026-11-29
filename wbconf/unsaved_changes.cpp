@@ -6,6 +6,7 @@
  * the popover to a fixed size, scrolling: a long list or a value with line
  * breaks can't stretch it across the screen.
  */
+#include "waybox/numbers.hpp"
 #include "wbconf_ui.hpp"
 #include "waybox/key_label.hpp"
 
@@ -56,10 +57,8 @@ std::string shown_value(const wb::SettingDef &d, const std::optional<std::string
 	case wb::SettingType::Int: {
 		std::string s = *v;
 		if (d.scale > 1) {
-			char *end = nullptr;
-			long n = strtol(v->c_str(), &end, 10);
-			if (end != v->c_str() && *end == '\0')
-				s = std::to_string(n / d.scale);
+			if (auto n = wb::parse_number<long>(*v))
+				s = std::to_string(*n / d.scale);
 		}
 		return d.unit.empty() ? s : s + " " + d.unit;
 	}

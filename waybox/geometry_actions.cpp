@@ -1,3 +1,4 @@
+#include "waybox/numbers.hpp"
 #include "waybox/geometry_actions.hpp"
 
 #include <algorithm>
@@ -14,13 +15,10 @@ std::string arg(const ActionArgs &args, const char *key) {
 }
 
 std::optional<int> integer(const std::string &s) {
-	if (s.empty())
+	auto v = wb::parse_number<long>(s);
+	if (!v)
 		return std::nullopt;
-	char *end = nullptr;
-	long v = std::strtol(s.c_str(), &end, 10);
-	if (end == s.c_str() || *end != '\0')
-		return std::nullopt;
-	return static_cast<int>(std::clamp(v, -100000L, 100000L));
+	return static_cast<int>(std::clamp(*v, -100000L, 100000L));
 }
 
 /* "N%" of `extent`, or nullopt. */

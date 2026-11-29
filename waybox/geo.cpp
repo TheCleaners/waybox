@@ -174,7 +174,7 @@ std::optional<double> iso6709(std::string_view s, int degree_digits) {
 	for (char c : s.substr(1))
 		if (c < '0' || c > '9')
 			return std::nullopt;
-	auto num = [&s](size_t from, size_t n) { return std::stoi(std::string(s.substr(from, n))); };
+	auto num = [&s](size_t from, size_t n) { return wb::parse_number<int>(s.substr(from, n)).value_or(0); };
 	double v = num(1, static_cast<size_t>(degree_digits)) +
 			num(1 + static_cast<size_t>(degree_digits), 2) / 60.0;
 	if (s.size() >= static_cast<size_t>(1 + degree_digits + 4))

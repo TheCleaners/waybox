@@ -3,6 +3,7 @@
  * POSIX regex (for match="regex"), so it links into the standalone unit
  * test.
  */
+#include "waybox/numbers.hpp"
 #include "waybox/applications.hpp"
 
 #include <regex.h>
@@ -109,7 +110,7 @@ std::optional<int> resolve_position(std::string_view spec, int start, int size, 
 		n.remove_suffix(1);
 	if (n.empty() || n.size() > 6 || n.find_first_not_of("0123456789") != std::string_view::npos)
 		return std::nullopt;
-	int v = std::stoi(std::string(n));
+	int v = wb::parse_number<int>(n).value_or(0);  /* (six digits at most: checked) */
 	if (percent)
 		v = size * std::min(v, 100) / 100;
 	return far ? start + size - window - v : start + v;
@@ -137,7 +138,7 @@ std::optional<size_t> rule_monitor(const std::vector<MonitorPlace> &monitors,
 			return i;
 	int want = spec == "primary" ? 1 : 0;
 	if (want == 0 && !spec.empty() && spec.find_first_not_of("0123456789") == std::string_view::npos)
-		want = std::stoi(std::string(spec.substr(0, 6)));
+		want = wb::parse_number<int>(spec.substr(0, 6)).value_or(0);
 	if (want < 1 || static_cast<size_t>(want) > monitors.size())
 		return std::nullopt;
 	std::vector<size_t> order(monitors.size());

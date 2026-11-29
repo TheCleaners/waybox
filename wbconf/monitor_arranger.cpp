@@ -10,6 +10,7 @@
  * being what each monitor has now; moving one writes every monitor's
  * position.
  */
+#include "waybox/numbers.hpp"
 #include "wbconf_ui.hpp"
 
 #include <pango/pangocairo.h>
@@ -37,8 +38,11 @@ Effective effective(const Ui::Monitor &m) {
 	e.enabled = gtk_switch_get_active(m.enabled);
 	std::string mode = selected_value(m.mode, m.modes);
 	int mw = m.info.width, mh = m.info.height;
-	if (!mode.empty())
-		sscanf(mode.c_str(), "%dx%d", &mw, &mh);
+	if (size_t x = mode.find('x'); x != std::string::npos) {
+		/* ("WxH", or "WxH@Hz") */
+		mw = wb::parse_number<int>(std::string_view(mode).substr(0, x)).value_or(0);
+		mh = wb::parse_number<int>(std::string_view(mode).substr(x + 1, mode.find('@') - x - 1)).value_or(0);
+	}
 	if (mw <= 0 || mh <= 0) {
 		mw = 1920;
 		mh = 1080;

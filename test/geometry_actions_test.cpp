@@ -38,6 +38,10 @@ WB_TEST(move_and_resize_relative) {
 	WB_CHECK(same(wb::move_relative(kWin, {{"x", "-50"}, {"y", "25"}}), {50, 155, 200, 100}));
 	WB_CHECK(same(wb::resize_relative(kWin, {{"left", "10"}, {"right", "20"}, {"top", "5"},
 			{"bottom", "-50"}}), {90, 125, 230, 55}));
+	/* Past a hundred thousand either way: held there (a typo's 9999999999
+	 * doesn't fling the window off every screen). */
+	WB_CHECK(same(wb::move_relative(kWin, {{"x", "9999999999"}, {"y", "-9999999999"}}),
+			{100100, -99870, 200, 100}));
 	/* Openbox's older <x> <y>: the right and bottom edges. */
 	WB_CHECK(same(wb::resize_relative(kWin, {{"x", "30"}, {"y", "40"}}), {100, 130, 230, 140}));
 	WB_CHECK(same(wb::move_to_center(kWin, kArea), {400, 380, 200, 100}));

@@ -5,6 +5,7 @@
  * plain WayboxSettings struct; this file is the XML glue and is unit-tested via
  * in-memory round-trips (test/wbconf_test.cpp).
  */
+#include "waybox/numbers.hpp"
 #include "waybox/atomic_file.hpp"
 #include "waybox/xml_edit.hpp"
 #include "waybox/app_rule_xml.hpp"
@@ -146,17 +147,7 @@ OutputMatch output_match_of(xmlNode *o) {
 }
 
 std::optional<int> to_int(const std::optional<std::string> &s) {
-	if (!s)
-		return std::nullopt;
-	try {
-		size_t pos = 0;
-		int v = std::stoi(*s, &pos);
-		if (pos != s->size())  /* "12abc", "1.5" */
-			return std::nullopt;
-		return v;
-	} catch (...) {
-		return std::nullopt;
-	}
+	return s ? wb::parse_number<int>(*s) : std::nullopt;  /* (not "12abc", not "1.5") */
 }
 
 std::optional<bool> to_bool(const std::optional<std::string> &s) {

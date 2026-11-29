@@ -1,3 +1,4 @@
+#include "waybox/numbers.hpp"
 #include "waybox/app_rule_xml.hpp"
 
 #include <cstdlib>
@@ -180,8 +181,8 @@ AppRuleXml read_app_rule(xmlNode *app) {
 	if (auto d = text_of(app, "desktop")) {
 		if (*d == "all")
 			r.desktop = AppRule::kAllDesktops;
-		else if (int n = atoi(d->c_str()); n >= 1)
-			r.desktop = n - 1;
+		else if (auto n = wb::parse_number<int>(*d); n && *n >= 1)
+			r.desktop = *n - 1;
 	}
 	if (xmlNode *pos = child(app, "position")) {
 		/* A plain number, or Openbox's other forms ("center", "50%",
@@ -191,8 +192,8 @@ AppRuleXml read_app_rule(xmlNode *app) {
 			auto t = text_of(pos, name);
 			if (!t)
 				return;
-			if (plain_int(*t))
-				n = atoi(t->c_str());
+			if (auto v = plain_int(*t) ? wb::parse_number<int>(*t) : std::nullopt)
+				n = *v;
 			else if (position_spec_ok(*t))
 				spec = *t;
 			else
@@ -210,10 +211,15 @@ AppRuleXml read_app_rule(xmlNode *app) {
 	}
 	if (xmlNode *size = child(app, "size")) {
 		/* A size below 1 means nothing: ignored. */
-		if (auto w = text_of(size, "width"); w && atoi(w->c_str()) >= 1)
-			r.width = atoi(w->c_str());
-		if (auto h = text_of(size, "height"); h && atoi(h->c_str()) >= 1)
-			r.height = atoi(h->c_str());
+		auto at_least_1 = [&](const char *name) -> std::optional<int> {
+			auto t = text_of(size, name);
+			auto v = t ? wb::parse_number<int>(*t) : std::nullopt;
+			return v && *v >= 1 ? v : std::nullopt;
+		};
+		if (auto w = at_least_1("width"))
+			r.width = *w;
+		if (auto h = at_least_1("height"))
+			r.height = *h;
 	}
 	for (xmlNode *c = app->children; c != nullptr; c = c->next)
 		if (c->type == XML_ELEMENT_NODE && !read_here(reinterpret_cast<const char *>(c->name)))

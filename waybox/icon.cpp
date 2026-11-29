@@ -2,6 +2,7 @@
  * Pure XDG icon-theme path resolution. No filesystem access (candidate paths
  * only) and no wlroots/Cairo, so it links into the standalone unit test.
  */
+#include "waybox/numbers.hpp"
 #include "waybox/icon.hpp"
 
 #include <algorithm>
@@ -122,11 +123,7 @@ std::vector<std::string> split_list(std::string_view s, char sep) {
 }
 
 int to_int(const std::string &s, int fallback) {
-	try {
-		return std::stoi(s);
-	} catch (...) {
-		return fallback;
-	}
+	return wb::parse_number<int>(s).value_or(fallback);
 }
 
 bool dir_matches(const IconThemeDir &d, int size) {
