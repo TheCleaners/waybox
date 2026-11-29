@@ -61,6 +61,7 @@ EDITS = ";".join([
     "rule-set:3=desktop=", "rule-set:3=monitor=HEADLESS-1",  # by name, as listed
     "rule-remove:6",
     "rule-add", "rule-set:7=program=firefox", "rule-set:7=maximized=yes",
+    "rule-set:7=private=yes",
     "rule-later:1",       # mpv after foot
     "rule-earlier:7",     # firefox before the removed one
     "rules", "changes", "save", "status", "rules"])
@@ -170,7 +171,7 @@ def main():
         "rule|gimp||At center, auto;On HEADLESS-1||changed",
         "rule||Picture-in-Picture|Always on top|",
         "rule|^(foot|alacritty)$||On desktop 2||regex",
-        "rule|firefox||Maximized||changed",
+        "rule|firefox||Maximized;Kept from assistants' captures||changed",
         "rule||(unclosed|Starts minimized||iregex|never|removed",
     ]
     if before != want_before:
@@ -189,7 +190,7 @@ def main():
         ({"class": "gimp"}, {"position": {"x": "center", "monitor": "HEADLESS-1"}}),
         ({"title": "Picture-in-Picture"}, {"layer": "above"}),
         ({"match": "regex", "class": "^(foot|alacritty)$"}, {"desktop": "2"}),
-        ({"class": "firefox"}, {"maximized": "yes"}),
+        ({"class": "firefox"}, {"maximized": "yes", "private": "yes"}),
     ]
     if got != want:
         failures.append(f"rc.xml rules: {got}")

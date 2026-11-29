@@ -773,7 +773,7 @@ model: full" and "cloud assistant: safe".
   for one kind of call.
 - grant time limits;
 - rate limits;
-- excluding private windows (a window rule) from capture;
+- excluding private windows from capture (see "Private windows");
 - refusing reads and actions while the screen is locked;
 - the flow guard (see "Where data comes from, and where it may go");
 - the on-screen indicator while capture or input is active (turning it off
@@ -1249,6 +1249,46 @@ for their attention instead (raised, urgent), as a program's own request
 made without input is; a tool whose effect moves the focus anyway
 (another desktop shown, the focused window minimized or sent away) is
 refused, saying so, and may be tried again once they pause.
+
+### Private windows
+
+Some windows aren't for assistants to see: a password manager, a banking
+app. A private window is never captured (`Capture` refuses it, whoever
+asks) and its title is withheld from tools that list titles (shown as
+withheld, not left out). It's about assistants only: the user's own
+screenshots, recordings and screen sharing aren't the agent tools', and
+this doesn't touch them.
+
+Who decides, first first:
+1. **The user's window rules:** the first rule that matches the window
+   and says `<private>` decides, `yes` or `no`; `no` over the app's own
+   wish too, the user's to make.
+2. **The app's own hint:** `X-AgentTools-Sensitive=true` in the
+   `[Desktop Entry]` of its desktop file (named for its app id, as the
+   window's app id is; Flatpak exports it as it is): the app says its
+   content is sensitive, and the policy is the desktop's (here: kept from
+   assistants). A hint that can only keep the app itself out is safe to
+   honor from any app, and it lets a vendor ship good defaults rather than
+   wait for each user's rule. It's a hint, never a lock: the user's rule
+   says otherwise when they want.
+3. **Otherwise** the window isn't private.
+
+Decided when a capture or a listing happens, from the window's app id and
+title then (a title changes; rules match on it). Waybox's rules carry it as
+`<private>yes</private>` in an `<application>` rule, and the settings show
+it with the rule's other choices.
+
+**A window marking itself at run time,** whole or in part, while it
+shows something sensitive (an unlocked vault, a password field), is a
+Wayland protocol's: wayland-protocols issue #95 settles on a hint a
+surface sets on itself ("sensitive content", regions as `wl_region`),
+which the compositor and the user may override, apart from any
+user-directed toggle (proposals in !450 and !554). Once one is agreed, a
+compositor honors it as the desktop file's hint: a sensitive surface
+kept from assistants under the user's rules, an assistant's capture with
+its regions blacked out. The two here match the two there: the user's
+rule is the user-directed toggle, the desktop file's key the app's hint
+before there's a protocol for it.
 
 ### A compositor's own tools: Waybox's
 
@@ -2422,6 +2462,9 @@ The spec uses the names proposed for sharing: `org.freedesktop.AgentHub1`,
   object; `AgentClient1` is also the interface an agent app may implement
   on its own name ("The agent's own interface"), which apps implement too,
   so it keeps its name for the same reason.
+- **The desktop-file key `X-AgentTools-Sensitive`** is a vendor (`X-`)
+  key until the names are agreed (with the Wayland hint's, when there is
+  one); read under both names for a while then.
 - **On the session bus,** the hub ships its state as `org.waybox.AgentHub1`
   until the names are agreed. Agent UI has no bus name (it runs over each
   provider's registration socket), so only its interface name changes: the

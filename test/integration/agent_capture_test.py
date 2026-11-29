@@ -7,6 +7,11 @@ hub; the distribution's settings set Preset=full, so calls run unasked.
 2. a capture: the window's PNG, its size and its own pixels (the client's
    green), marked untrusted; the compositor's indicator says so
    ("captured") and goes once the hold is over;
+2b. private windows: one by the user's rule, one by its own desktop
+   file (X-AgentTools-Sensitive; found by its app id, by StartupWMClass,
+   by a reverse-DNS id's last part): refused, their titles withheld from
+   window_titles; one whose own wish the user's rule overrides
+   (<private>no</private>): captured;
 3. max_size: the image no longer than it on its longer side;
 4. no such window: refused, nothing captured;
 5. the screen locked: refused (by the hub: the compositor's own refusal
@@ -49,7 +54,25 @@ def start(waybox, hub, root, work, preset, tunables=""):
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman", XDG_RUNTIME_DIR=run,
                XDG_CONFIG_HOME=os.path.join(work, "config"), XDG_CONFIG_DIRS=os.path.join(work, "etc"),
                XDG_DATA_HOME=os.path.join(work, "data"), XDG_DATA_DIRS=os.path.join(root, "data"),
-               WB_RC_XML="", WB_MENU_XML="", WAYBOX_AGENT_HUB=hub)
+               WB_RC_XML=os.path.join(work, "rc.xml"), WB_MENU_XML="", WAYBOX_AGENT_HUB=hub)
+    with open(os.path.join(work, "rc.xml"), "w") as f:
+        f.write('<?xml version="1.0"?>\n<openbox_config xmlns="http://openbox.org/3.4/rc"><applications>'
+                '<application class="*"><decor>yes</decor></application>'
+                '<application class="wb-private"><private>yes</private></application>'
+                '<application class="wb-vendor-ok"><private>no</private></application>'
+                '</applications></openbox_config>\n')
+    apps = os.path.join(work, "data", "applications")
+    os.makedirs(apps)
+    for app in ("wb-vendor", "wb-vendor-ok"):
+        with open(os.path.join(apps, app + ".desktop"), "w") as f:
+            f.write(f"[Desktop Entry]\nType=Application\nName={app}\nExec=true\nX-AgentTools-Sensitive=true\n")
+    # (desktop files named otherwise than the app id: by StartupWMClass, and
+    # by a reverse-DNS id's last part)
+    with open(os.path.join(apps, "some-other-name.desktop"), "w") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=Wm\nExec=true\nStartupWMClass=wb-wmclass\n"
+                "X-AgentTools-Sensitive=true\n")
+    with open(os.path.join(apps, "wblast.desktop"), "w") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=Last\nExec=true\nX-AgentTools-Sensitive=true\n")
     for k in ("WAYLAND_DISPLAY", "DISPLAY", "WAYBOX_SOCK", "WAYBOX_PID", "AGENT_TOOLS_SOCKET"):
         env.pop(k, None)
     log_path = os.path.join(work, "waybox.log")
@@ -168,6 +191,26 @@ def main():
             failures.append("the indicator didn't show the capture")
         if not wait_for(lambda: text().rfind("wb-indicator hidden") > text().rfind("wb-indicator captured"), 8):
             failures.append("the indicator kept showing the capture")
+        # 2b
+        ids = {}
+        for app in ("wb-private", "wb-vendor", "wb-vendor-ok", "wb-wmclass", "org.example.wblast"):
+            w = subprocess.Popen([activate_client, app], env=dict(env, WAYLAND_DISPLAY=sock),
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            procs.append(w)
+            w.stdout.readline()
+            ids[app] = window(agent, app)
+        for app in ("wb-private", "wb-vendor", "wb-wmclass", "org.example.wblast"):
+            r = capture(agent, {"window": ids[app]})
+            if image(r) is not None or "private window" not in json.dumps(r):
+                failures.append(f"{app}: captured, or not refused as private: {str(r)[:300]}")
+        if image(capture(agent, {"window": ids["wb-vendor-ok"]})) is None:
+            failures.append("the user's <private>no</private> didn't override the app's own wish")
+        r = agent([("tools/call", {"name": "waybox__window_titles", "arguments": {}})]).get(0, {})
+        titles = {w["id"]: w for w in r.get("result", {}).get("structuredContent", {}).get("windows", [])}
+        if titles.get(ids["wb-private"], {}).get("private") is not True or \
+                titles.get(ids["wb-private"], {}).get("title") is not None or \
+                titles.get(ids["wb-vendor-ok"], {}).get("private"):
+            failures.append(f"window_titles and private windows: {titles}")
         # 3
         info = image(capture(agent, {"window": wid, "max_size": 100}))
         if info is None or max(info[0], info[1]) != 100:

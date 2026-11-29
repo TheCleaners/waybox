@@ -6,6 +6,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "waybox/private_windows.hpp"
 #include "waybox/output_state.hpp"
 #include "waybox/output.h"
 #include "waybox/stall.hpp"
@@ -120,6 +121,7 @@ bool wb_reconfigure(struct wb_server *server, std::string *problem) {
 	server->menu.reset();
 	if (server->icon_cache)
 		server->icon_cache->clear();  /* the theme or icon theme may have changed */
+	wb::private_windows_forget();  /* (an app installed or changed meanwhile) */
 	server->switcher.reset();
 	server->about_card.reset();
 	server->confirm.reset();

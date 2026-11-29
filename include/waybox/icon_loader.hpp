@@ -8,6 +8,7 @@
 
 #include "waybox/cairo_surface.hpp"
 #include "waybox/async.hpp"
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <string_view>
@@ -77,6 +78,17 @@ private:
  * also lowercased, in $XDG_DATA_HOME and $XDG_DATA_DIRS applications/), or
  * "". */
 std::string desktop_file_icon(std::string_view app_id);
+
+/* An app's desktop file, by a window's app id: "<name>.desktop" in the XDG
+ * data folders' applications/ (the user's first), as given, then
+ * lowercased; its text, or nothing. `name` is the window's choice: never
+ * a path, and only a regular file is read. */
+std::optional<std::string> desktop_file_text(std::string_view name);
+/* The one whose StartupWMClass= is `app_id` (an app whose desktop file is
+ * named otherwise: many older and Electron apps), from an index of the
+ * folders made on first use; dropped by desktop_files_forget. */
+std::optional<std::string> desktop_file_by_wm_class(std::string_view app_id);
+void desktop_files_forget();
 
 }  // namespace wb
 

@@ -38,6 +38,7 @@ extern char **environ;
 #include "waybox/threads.hpp"
 #include "waybox/agent_capture.hpp"
 #include "waybox/agent_indicator.hpp"
+#include "waybox/private_windows.hpp"
 #include "waybox/xdg_shell.h"
 
 namespace {
@@ -178,6 +179,9 @@ void capture_on_main(wb::GObjectPtr<GDBusMethodInvocation> inv, const std::strin
 	struct wb_toplevel *t = toplevel_by_id(ac->server, window);
 	if (t == nullptr)
 		return refuse("org.freedesktop.DBus.Error.UnknownObject", "no such window");
+	if (wb::window_is_private(ac->server, t))
+		return refuse("org.freedesktop.DBus.Error.AccessDenied",
+				"a private window (the user's rule, or the app's own wish): not captured");
 	std::string why;
 	auto image = wb::capture_window(t, max_size, &why);
 	if (!image)

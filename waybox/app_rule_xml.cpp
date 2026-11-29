@@ -39,7 +39,7 @@ bool plain_int(const std::string &s) {
 
 /* Waybox's own settings in a rule (all else is kept as written). */
 const char *const kRead[] = {"maximized", "fullscreen", "iconic", "focus", "decor", "layer",
-		"desktop", "position", "size"};
+		"desktop", "position", "size", "private"};
 
 bool read_here(std::string_view name) {
 	for (const char *k : kRead)
@@ -143,6 +143,7 @@ AppRuleXml read_app_rule(xmlNode *app) {
 	r.fullscreen = parse_bool(text_of(app, "fullscreen"));
 	r.iconic = parse_bool(text_of(app, "iconic"));
 	r.focus = parse_bool(text_of(app, "focus"));
+	r.keep_private = parse_bool(text_of(app, "private"));
 	r.decor = parse_bool(text_of(app, "decor"));
 	if (auto l = text_of(app, "layer")) {
 		if (*l == "above" || *l == "top")
@@ -226,6 +227,7 @@ void write_app_rule(xmlNode *app, const AppRule &r, bool position_kept) {
 	set_text(app, "maximized", yes_no(r.maximized));
 	set_text(app, "fullscreen", yes_no(r.fullscreen));
 	set_text(app, "iconic", yes_no(r.iconic));
+	set_text(app, "private", yes_no(r.keep_private));
 	if (!position_kept) {
 		auto coord = [](const std::optional<int> &n, const std::string &spec) {
 			return n ? number(n) : spec.empty() ? std::nullopt : std::optional<std::string>(spec);
