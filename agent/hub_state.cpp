@@ -53,6 +53,8 @@ struct State {
 		bool remote = false;
 	};
 	std::unordered_map<uint32_t, Asked> binding_asked;
+	/* Providers being approved: the id and the manifest's digest shown. */
+	std::unordered_map<uint32_t, std::pair<std::string, std::string>> provider_asked;
 	~State();
 };
 
@@ -186,6 +188,18 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 		g_dbus_method_invocation_return_value(inv, g_variant_new("(@aa{sv})", records(list)));
 		return;
 	}
+	if (m == "RefuseProvider") {
+		const char *id = nullptr;
+		g_variant_get(params, "(&s)", &id);
+		bool found = providers_refuse(id != nullptr ? id : "");
+		note("refuse-provider", json::Object{{"provider", id != nullptr ? id : ""}, {"found", found}});
+		if (found && g->audit != nullptr)
+			g->audit->write(json::Object{{"event", "provider"}, {"what", "refused"},
+					{"provider", id}}, true);
+		g_dbus_method_invocation_return_value(inv, nullptr);
+		hub_state_changed();
+		return;
+	}
 	if (m == "Revoke") {
 		const char *id = nullptr;
 		g_variant_get(params, "(&s)", &id);
@@ -267,6 +281,27 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 			compositor_confirm(change, [asked](uint32_t id) {
 				if (g && id != 0)
 					g->binding_asked[id] = asked;
+			});
+			shown = true;
+		} else if (kind == "provider") {
+			/* The manifest as it is now, every tool shown; approved only for
+			 * that manifest (changed meanwhile: not approved). */
+			std::string id = str(params_change, "id");
+			auto review = providers_review(id);
+			if (!review) {
+				g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.InvalidArgs",
+						("no provider " + id + " (no usable manifest of that Id)").c_str());
+				return;
+			}
+			json::Array lines;
+			for (const std::string &l : review->lines)
+				lines.push_back(l);
+			json::Object change{{"kind", "provider"}, {"lines", lines}, {"digest", review->digest},
+					{"input_pause_ms", 500.0}};
+			std::pair<std::string, std::string> asked{id, review->digest};
+			compositor_confirm(change, [asked](uint32_t qid) {
+				if (g && qid != 0)
+					g->provider_asked[qid] = asked;
 			});
 			shown = true;
 		} else if (kind == "level") {
@@ -378,6 +413,17 @@ void hub_state_stop() {
 void hub_state_confirmed(uint32_t id, bool yes) {
 	if (!g)
 		return;
+	if (auto p = g->provider_asked.find(id); p != g->provider_asked.end()) {
+		auto [provider, digest] = p->second;
+		g->provider_asked.erase(p);
+		bool approved = yes && providers_approve(provider, digest);
+		if (g->audit != nullptr)
+			g->audit->write(json::Object{{"event", "provider"},
+					{"what", approved ? "approved" : yes ? "changed-meanwhile" : "not-approved"},
+					{"provider", provider}, {"digest", digest}}, true);
+		hub_state_changed();
+		return;
+	}
 	auto it = g->binding_asked.find(id);
 	if (it == g->binding_asked.end())
 		return;

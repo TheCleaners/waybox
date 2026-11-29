@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Integration test: other programs' providers (doc/agent-tools.md, "The
+manifest", "Existing MCP servers as providers", "Identity"), activated by
+the hub, on a private session bus, with a stand-in compositor
+(agent_harness.py). The provider is echo_provider.py, a plain stdio MCP
+server, behind a manifest naming two of its three tools. Preset=trusted.
+
+1. installed, not yet approved: listed as pending; started by no one; its
+   tools offered to no agent;
+2. Propose (kind provider): the compositor's confirmation shows the
+   program and each manifest tool with its sensitivity; refused: still
+   pending;
+3. approved: started; echo offered (the manifest's description, not its
+   live one) and called; extra, not in the manifest, never offered;
+4. its program ends (quit): started again;
+5. approved across a hub restart (pinned to the manifest's digest);
+6. its manifest changed: pending again, stopped, its tools gone;
+6b. the manifest changed again while its confirmation is up: the yes
+   approves nothing (it was for the manifest shown);
+7. RefuseProvider: refused, stopped; a Propose for an unknown id refused.
+
+Usage: agent_providers_test.py <hub> <compositor interface XML>
+"""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from agent_harness import Harness
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib  # noqa: E402
+except (ImportError, ValueError):
+    print("SKIP: python3-gi not found", file=sys.stderr)
+    sys.exit(77)
+import wbtest
+
+NAME, PATH, IFACE = "org.waybox.AgentHub1", "/org/waybox/AgentHub1", "org.waybox.AgentHub1"
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def main():
+    hub, xml = sys.argv[1:3]
+    if shutil.which("dbus-daemon") is None:
+        print("SKIP: no dbus-daemon", file=sys.stderr)
+        return 77
+    work = tempfile.mkdtemp(prefix="waybox-agentproviders-", dir="/tmp")
+    bus, address = wbtest.private_bus(work)
+    sysdir = os.path.join(work, "etc", "agents", "tools")
+    os.makedirs(sysdir)
+    with open(os.path.join(sysdir, "settings.ini"), "w") as f:
+        f.write("[Agent Tools]\nPreset=trusted\n")
+    tools = os.path.join(work, "data", "agents", "tools")
+    os.makedirs(tools)
+    manifest = os.path.join(tools, "org.example.Echo.ini")
+    pids = os.path.join(work, "echo-pids")
+
+    def write_manifest(extra=""):
+        with open(manifest, "w") as f:
+            f.write(f"[Provider]\nVersion=1\nId=org.example.Echo\nName=Echo\nMode=activated\n"
+                    f"Exec={sys.executable} {os.path.join(HERE, 'echo_provider.py')}\n"
+                    f"Description=Echoes text back\n{extra}\n"
+                    "[Tool echo]\nSensitivity=read\nDescription=Says the text back\n\n"
+                    "[Tool quit]\nSensitivity=read\nDescription=Ends the provider\n")
+    write_manifest()
+    h = Harness(hub, work, xml, env_extra={"DBUS_SESSION_BUS_ADDRESS": address, "ECHO_PIDS": pids})
+    failures = []
+    conn = Gio.DBusConnection.new_for_address_sync(
+        address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+        Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+
+    def wait(pred, timeout=8):
+        end = time.time() + timeout
+        while time.time() < end:
+            if pred():
+                return True
+            time.sleep(0.05)
+        return pred()
+
+    def prop(name):
+        r = conn.call_sync(NAME, PATH, "org.freedesktop.DBus.Properties", "Get",
+                           GLib.Variant("(ss)", (IFACE, name)), None, Gio.DBusCallFlags.NONE, 3000, None)
+        return r.unpack()[0]
+
+    def call(method, args=None):
+        try:
+            conn.call_sync(NAME, PATH, IFACE, method, args, None, Gio.DBusCallFlags.NONE, 3000, None)
+            return "ok"
+        except GLib.Error as e:
+            return e.message
+
+    def propose(**change):
+        return call("Propose", GLib.Variant("(a{sv})", ({k: GLib.Variant("s", v) for k, v in change.items()},)))
+
+    def echo_state():
+        try:
+            return next((p for p in prop("Providers") if p.get("id") == "org.example.Echo"), {})
+        except GLib.Error:
+            return {}  # (no hub on the bus just now: a restart)
+
+    def started():
+        return len(open(pids).read().split()) if os.path.exists(pids) else 0
+
+    def tools_of(agent, rid):
+        agent.send({"jsonrpc": "2.0", "id": rid, "method": "tools/list",
+                    "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                                         "io.modelcontextprotocol/clientCapabilities": {}}}})
+        r = agent.answer(rid) or {}
+        return {t["name"]: t for t in r.get("result", {}).get("tools", [])}
+
+    try:
+        wait(lambda: "published as org.waybox.AgentHub1" in h.hub_log(), 10)
+        # 1
+        if echo_state().get("state") != "pending":
+            failures.append(f"a new provider isn't pending: {echo_state()}")
+        time.sleep(0.5)
+        if started() != 0:
+            failures.append("a pending provider was started")
+        a = h.agent()
+        if any(n.startswith("echo__") for n in tools_of(a, 1)):
+            failures.append("a pending provider's tools were offered")
+        # 2
+        h.confirm_answers = [False]
+        if propose(kind="provider", id="org.example.Echo") != "ok":
+            failures.append("Propose provider refused")
+        if not wait(lambda: any(c.get("kind") == "provider" for c in h.confirms)):
+            failures.append("the provider wasn't sent to be confirmed")
+        else:
+            lines = [c for c in h.confirms if c.get("kind") == "provider"][-1].get("lines", [])
+            if not any(l.startswith("Program: ") and "echo_provider.py" in l for l in lines) or \
+                    "Tool echo (read): Says the text back" not in lines:
+                failures.append(f"the provider's confirmation: {lines}")
+        time.sleep(0.4)
+        if echo_state().get("state") != "pending" or started() != 0:
+            failures.append(f"not approved, yet: {echo_state()}")
+        # 3
+        h.confirm_answers = [True]
+        propose(kind="provider", id="org.example.Echo")
+        if not wait(lambda: echo_state().get("state") == "approved" and echo_state().get("connected")):
+            failures.append(f"approved: not started: {echo_state()} {h.hub_log()[-800:]}")
+        wait(lambda: "org.example.Echo: 2 tools" in h.hub_log())
+        offered = tools_of(a, 2)
+        echo = offered.get("echo__echo")
+        if echo is None or echo.get("description") != "Says the text back" or "echo__extra" in offered:
+            failures.append(f"offered: {sorted(offered)} {echo}")
+        if "extra: not in the manifest: refused" not in h.hub_log():
+            failures.append("a tool not in the manifest wasn't refused (logged)")
+        a.call(3, "echo__echo", {"text": "hello"})
+        r = a.answer(3) or {}
+        if "echo: hello" not in json.dumps(r):
+            failures.append(f"echo: {r}")
+        # 4
+        a.call(4, "echo__quit", {})
+        a.answer(4)
+        if not wait(lambda: started() >= 2 and echo_state().get("connected")):
+            failures.append(f"an approved provider that ended wasn't started again: {started()}")
+        # 5
+        a.close()
+        published = h.hub_log().count("published as org.waybox.AgentHub1")
+        h.restart()
+        wait(lambda: h.hub_log().count("published as org.waybox.AgentHub1") > published, 10)
+        if not wait(lambda: echo_state().get("state") == "approved" and started() >= 3):
+            failures.append(f"approval not kept across a restart: {echo_state()}")
+        # 6
+        write_manifest("X-Changed=yes")
+        propose(kind="provider", id="org.example.Echo")  # (a rescan: shown again, not answered)
+        h.confirm_answers = [None]
+        if not wait(lambda: echo_state().get("state") == "pending" and not echo_state().get("connected")):
+            failures.append(f"a changed manifest isn't pending again: {echo_state()}")
+        b = h.agent()
+        if any(n.startswith("echo__") for n in tools_of(b, 5)):
+            failures.append("a changed manifest's tools still offered")
+        # 6b
+        h.confirm_answers = []
+        n = len([c for c in h.confirms if c.get("kind") == "provider"])
+        propose(kind="provider", id="org.example.Echo")
+        wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) > n)
+        shown = [c for c in h.confirms if c.get("kind") == "provider"][-1]
+        write_manifest("X-Changed=again")
+        h.confirm_answer(shown["id"], True)
+        time.sleep(0.6)
+        if echo_state().get("state") != "pending" or '"changed-meanwhile"' not in json.dumps(h.audit()):
+            failures.append(f"approved a manifest other than the one shown: {echo_state()}")
+        # 7
+        call("RefuseProvider", GLib.Variant("(s)", ("org.example.Echo",)))
+        if not wait(lambda: echo_state().get("state") == "refused"):
+            failures.append(f"RefuseProvider: {echo_state()}")
+        if "no provider" not in propose(kind="provider", id="org.example.Nothing"):
+            failures.append("Propose for an unknown provider wasn't refused")
+        b.close()
+    finally:
+        h.stop()
+        bus.terminate()
+    if failures:
+        for f in failures:
+            print("FAIL:", f, file=sys.stderr)
+        print(h.hub_log()[-3000:], file=sys.stderr)
+        return 1
+    shutil.rmtree(work, ignore_errors=True)
+    print("ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

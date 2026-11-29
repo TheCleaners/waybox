@@ -42,6 +42,11 @@ struct ManifestTool {
 
 struct Manifest {
 	std::string id, name, error;  /* error: why it can't be used */
+	/* How the hub reaches it: "activated" (the hub starts Exec), "registers"
+	 * (a running program connects), "compositor" (the compositor's own). */
+	std::string mode = "activated";
+	std::string exec;         /* Exec=, quoted as desktop files are */
+	std::string description;  /* the provider's own Description= */
 	std::map<std::string, ManifestTool> tools;
 };
 Manifest read_manifest(std::string_view ini_text);

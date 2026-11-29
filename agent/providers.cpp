@@ -6,13 +6,19 @@
 #include "providers.hpp"
 
 #include <gio/gio.h>
+#include <signal.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
-#include <cstdarg>
+#include <algorithm>
+#include <chrono>
 #include <deque>
+#include <format>
 #include <map>
 #include <memory>
 #include <unordered_map>
+
+#include "provider_store.hpp"
 
 namespace wb::agent {
 
@@ -22,11 +28,16 @@ namespace {
  * is tried (as MCP recommends: "a moment"). */
 constexpr guint kDiscoverWaitMs = 2000;
 constexpr gsize kReadChunk = 64 * 1024;
-
+/* An activated provider that ends is started again, a growing delay
+ * apart, at most this many times a minute. */
+constexpr int kRestarts = 3;
+constexpr guint kRestartDelayMs = 1000;
 
 struct Provider {
 	std::string id;
 	Manifest manifest;
+	std::string digest;  /* (its manifest's: an external one's approval) */
+	bool compositor = false;
 	wb::GObjectPtr<GSocketConnection> sc;
 	wb::GObjectPtr<GCancellable> cancel{g_cancellable_new()};
 	std::unique_ptr<McpClient> client;
@@ -35,33 +46,67 @@ struct Provider {
 	bool writing = false;
 	guint discover_wait = 0;
 	size_t max_frame = 0;
+	std::vector<OfferedTool> offered;
 	std::unordered_map<unsigned, std::string> calls;  /* handle → the client's call id */
+	/* An activated one's process. */
+	GPid pid = 0;
+	guint child_watch = 0;
 	~Provider() {
 		if (discover_wait != 0)
 			g_source_remove(discover_wait);
+		if (child_watch != 0)
+			g_source_remove(child_watch);
 		g_cancellable_cancel(cancel.get());
 		if (sc)
 			g_io_stream_close(G_IO_STREAM(sc.get()), nullptr, nullptr);
+		if (pid > 0) {
+			/* (the hub's own child, not yet reaped: its pid is still its) */
+			kill(pid, SIGTERM);
+			g_child_watch_add(pid, [](GPid pid, gint, gpointer) { g_spawn_close_pid(pid); }, nullptr);
+		}
 	}
 };
+using Weak = std::weak_ptr<Provider>;
 
-std::unique_ptr<Provider> g_compositor;
-std::vector<OfferedTool> g_offered;  /* the compositor's */
-std::vector<OfferedTool> g_all;      /* every provider's: rebuilt when either changes */
+/* An external provider the hub knows of: its manifest, what the user said,
+ * and its restarts. */
+struct Known {
+	ManifestFile file;
+	Approvals::State state = Approvals::State::Pending;
+	std::deque<std::chrono::steady_clock::time_point> restarts;
+	guint restart = 0;
+};
 
-void rebuild_all() {
-	g_all = g_offered;
-	const auto &mine = desktop_tools();
-	g_all.insert(g_all.end(), mine.begin(), mine.end());
-}
+struct State {
+	std::string hub_version, state_dir;
+	Tunables t;
+	Approvals approvals;
+	std::map<std::string, Known> known;  /* by id */
+	std::map<std::string, std::shared_ptr<Provider>> running;  /* by id: the compositor's too */
+	bool started = false;
+};
+State g;
 
-/* Handles: the desktop's calls numbered apart from the compositor's
- * (the high bit), so either is cancelled where it went. */
+std::vector<OfferedTool> g_all;  /* every provider's: rebuilt when asked */
+/* Handles: the desktop's calls numbered apart (the high bit), so either is
+ * cancelled where it went; the others by the provider they went to. */
 constexpr unsigned kDesktopHandle = 1u << 31;
+std::unordered_map<unsigned, std::string> g_handles;  /* handle → provider id */
 std::function<void()> g_on_change;
 unsigned g_next_handle = 1;
 
+void changed() {
+	if (g_on_change)
+		g_on_change();
+}
+
+std::shared_ptr<Provider> running(const std::string &id) {
+	auto it = g.running.find(id);
+	return it != g.running.end() ? it->second : nullptr;
+}
+
 void send_lines(Provider *p, std::vector<std::string> lines);
+void gone(const std::shared_ptr<Provider> &p, std::string_view why);
 
 void write_next(Provider *p) {
 	if (p->outq.empty()) {
@@ -71,24 +116,27 @@ void write_next(Provider *p) {
 	p->writing = true;
 	auto data = p->outq.front();
 	p->outq.pop_front();
-	auto *keep = new std::shared_ptr<std::string>(data);
+	struct Op {
+		Weak who;
+		std::shared_ptr<std::string> data;
+	};
+	auto *op = new Op{running(p->id), data};
 	g_output_stream_write_all_async(g_io_stream_get_output_stream(G_IO_STREAM(p->sc.get())),
 			data->data(), data->size(), G_PRIORITY_DEFAULT, p->cancel.get(),
 			[](GObject *src, GAsyncResult *res, gpointer d) {
-				std::unique_ptr<std::shared_ptr<std::string>> keep(
-						static_cast<std::shared_ptr<std::string> *>(d));
+				std::unique_ptr<Op> op(static_cast<Op *>(d));
 				wb::GErrorPtr err;
 				bool ok = g_output_stream_write_all_finish(G_OUTPUT_STREAM(src), res, nullptr,
 						wb::out_ptr(err));
-				bool cancelled = g_error_matches(err.get(), G_IO_ERROR, G_IO_ERROR_CANCELLED);
-				if (cancelled || g_compositor == nullptr)
+				auto p = op->who.lock();
+				if (g_error_matches(err.get(), G_IO_ERROR, G_IO_ERROR_CANCELLED) || !p)
 					return;
 				if (!ok) {
-					g_compositor->client->lost("the provider's socket closed");
+					gone(p, "its socket closed");
 					return;
 				}
-				write_next(g_compositor.get());
-			}, keep);
+				write_next(p.get());
+			}, op);
 }
 
 void send_lines(Provider *p, std::vector<std::string> lines) {
@@ -96,7 +144,7 @@ void send_lines(Provider *p, std::vector<std::string> lines) {
 		l += '\n';
 		p->outq.push_back(std::make_shared<std::string>(std::move(l)));
 	}
-	if (!p->writing)
+	if (!p->writing && p->sc)
 		write_next(p);
 }
 
@@ -114,48 +162,73 @@ void settle(Provider *p) {
 	if (!p->client->take_tools_changed())
 		return;
 	std::vector<std::string> notes;
-	g_offered = merge_tools(p->manifest, p->client->tools(), notes, true);
+	p->offered = merge_tools(p->manifest, p->client->tools(), notes, p->compositor);
 	for (const std::string &n : notes)
 		say("{}: {}", p->id, n);
-	say("{}: {} tools (MCP {})", p->id, g_offered.size(),
+	say("{}: {} tools (MCP {})", p->id, p->offered.size(),
 			p->client->era() == McpClient::Era::Stateless ? "2026-07-28" : "with initialize");
-	if (g_on_change)
-		g_on_change();
+	changed();
 }
 
-void read_more(Provider *p);
+void read_more(const std::shared_ptr<Provider> &p);
+void start_activated(const std::string &id);
 
-/* The provider's connection is over: its calls end, its tools go. */
-void gone(Provider *p, std::string_view why) {
+/* The provider's connection is over: its calls end, its tools go; an
+ * activated one is started again (if still approved), a growing delay
+ * apart, a few times a minute at most. */
+void gone(const std::shared_ptr<Provider> &p, std::string_view why) {
 	say("{}: {}", p->id, why);
+	std::string id = p->id;
+	g.running.erase(id);  /* (the last reference may be this one's caller's) */
 	p->client->lost(std::string(why));
-	g_offered.clear();
-	if (g_on_change)
-		g_on_change();
+	changed();
+	auto k = g.known.find(id);
+	if (k == g.known.end() || k->second.state != Approvals::State::Approved || k->second.restart != 0)
+		return;
+	auto now = std::chrono::steady_clock::now();
+	auto &r = k->second.restarts;
+	while (!r.empty() && now - r.front() > std::chrono::minutes(1))
+		r.pop_front();
+	if (static_cast<int>(r.size()) >= kRestarts) {
+		say("{}: ended {} times within a minute: not started again until the hub is", id, kRestarts);
+		return;
+	}
+	r.push_back(now);
+	guint delay = kRestartDelayMs << (r.size() - 1);
+	k->second.restart = g_timeout_add_full(G_PRIORITY_DEFAULT, delay, [](gpointer d) -> gboolean {
+		const std::string &id = *static_cast<std::string *>(d);
+		if (auto k = g.known.find(id); k != g.known.end()) {
+			k->second.restart = 0;
+			if (k->second.state == Approvals::State::Approved && !running(id))
+				start_activated(id);
+		}
+		return G_SOURCE_REMOVE;
+	}, new std::string(id), [](gpointer d) { delete static_cast<std::string *>(d); });
 }
 
-void on_read(GObject *src, GAsyncResult *res, gpointer) {
+void on_read(GObject *src, GAsyncResult *res, gpointer data) {
+	std::unique_ptr<Weak> who(static_cast<Weak *>(data));
 	wb::GErrorPtr err;
 	wb::GBytesPtr bytes(g_input_stream_read_bytes_finish(G_INPUT_STREAM(src), res, wb::out_ptr(err)));
-	if (g_error_matches(err.get(), G_IO_ERROR, G_IO_ERROR_CANCELLED) || g_compositor == nullptr)
+	auto p = who->lock();
+	if (g_error_matches(err.get(), G_IO_ERROR, G_IO_ERROR_CANCELLED) || !p)
 		return;
-	Provider *p = g_compositor.get();
 	gsize n = 0;
-	const char *data = bytes ? static_cast<const char *>(g_bytes_get_data(bytes.get(), &n)) : nullptr;
+	const char *bytes_data = bytes ? static_cast<const char *>(g_bytes_get_data(bytes.get(), &n)) : nullptr;
 	if (n == 0) {
 		gone(p, "the provider went away");
 		return;
 	}
-	p->buf.append(data, n);
+	p->buf.append(bytes_data, n);
 	bytes.reset();
 	size_t start = 0;
 	for (size_t nl; (nl = p->buf.find('\n', start)) != std::string::npos; start = nl + 1) {
 		std::string_view line(p->buf.data() + start, nl - start);
 		if (!line.empty())
-			send_lines(p, p->client->receive(line));
-		if (g_compositor.get() != p)
-			return;
-		settle(p);
+			send_lines(p.get(), p->client->receive(line));
+		if (running(p->id) != p)
+			return;  /* (gone meanwhile) */
+		settle(p.get());
 	}
 	p->buf.erase(0, start);
 	if (p->buf.size() > p->max_frame) {
@@ -165,9 +238,92 @@ void on_read(GObject *src, GAsyncResult *res, gpointer) {
 	read_more(p);
 }
 
-void read_more(Provider *p) {
+void read_more(const std::shared_ptr<Provider> &p) {
 	g_input_stream_read_bytes_async(g_io_stream_get_input_stream(G_IO_STREAM(p->sc.get())), kReadChunk,
-			G_PRIORITY_DEFAULT, p->cancel.get(), on_read, nullptr);
+			G_PRIORITY_DEFAULT, p->cancel.get(), on_read, new Weak(p));
+}
+
+/* A provider on its socket: MCP from the start (server/discover, the
+ * older era after a moment). */
+void connect(const std::shared_ptr<Provider> &p, wb::GObjectPtr<GSocket> sock) {
+	p->max_frame = g.t.max_frame;
+	p->sc.reset(g_socket_connection_factory_create_connection(sock.get()));
+	p->client = std::make_unique<McpClient>("waybox-agent-hub", g.hub_version, g.t.max_result);
+	p->discover_wait = g_timeout_add_full(G_PRIORITY_DEFAULT, kDiscoverWaitMs, [](gpointer d) -> gboolean {
+		if (auto p = static_cast<Weak *>(d)->lock()) {
+			p->discover_wait = 0;
+			send_lines(p.get(), p->client->timed_out());
+		}
+		return G_SOURCE_REMOVE;
+	}, new Weak(p), [](gpointer d) { delete static_cast<Weak *>(d); });
+	g.running[p->id] = p;
+	send_lines(p.get(), p->client->start());
+	read_more(p);
+}
+
+/* An approved activated provider started: Exec (quoted as desktop files
+ * are, no shell), the hub's end of a socket pair as its standard input
+ * and output. */
+void start_activated(const std::string &id) {
+	auto k = g.known.find(id);
+	if (k == g.known.end() || running(id))
+		return;
+	const Manifest &m = k->second.file.manifest;
+	wb::GStrvPtr argv;
+	wb::GErrorPtr err;
+	if (m.exec.empty() || !g_shell_parse_argv(m.exec.c_str(), nullptr, wb::out_ptr(argv), wb::out_ptr(err))) {
+		say("{}: Exec= can't be run: {}", id, m.exec.empty() ? "none" : err->message);
+		return;
+	}
+	int pair[2];
+	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) != 0) {
+		say("{}: no socket pair: {}", id, g_strerror(errno));
+		return;
+	}
+	auto p = std::make_shared<Provider>();
+	p->id = id;
+	p->manifest = m;
+	p->digest = k->second.file.digest;
+	GPid pid = 0;
+	if (!g_spawn_async_with_fds(nullptr, argv.get(), nullptr,
+			GSpawnFlags(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD), nullptr, nullptr, &pid,
+			pair[1], pair[1], -1, wb::out_ptr(err))) {
+		say("{}: couldn't be started: {}", id, err->message);
+		close(pair[0]);
+		close(pair[1]);
+		return;
+	}
+	close(pair[1]);
+	p->pid = pid;
+	p->child_watch = g_child_watch_add_full(G_PRIORITY_DEFAULT, pid, [](GPid pid, gint status, gpointer d) {
+		auto p = static_cast<Weak *>(d)->lock();
+		g_spawn_close_pid(pid);
+		if (!p)
+			return;
+		p->child_watch = 0;
+		p->pid = 0;  /* (reaped: nothing to end) */
+		gone(p, std::format("its program ended ({})", g_spawn_check_wait_status(status, nullptr)
+				? "exit 0" : "a failure"));
+	}, new Weak(p), [](gpointer d) { delete static_cast<Weak *>(d); });
+	wb::GObjectPtr<GSocket> sock(g_socket_new_from_fd(pair[0], wb::out_ptr(err)));
+	if (!sock) {
+		close(pair[0]);
+		say("{}: its socket: {}", id, err->message);
+		return;  /* (p ends here: its program ended with it) */
+	}
+	say("{}: started ({})", id, m.exec);
+	connect(p, std::move(sock));
+}
+
+void stop_one(const std::string &id, const char *why) {
+	if (auto p = running(id)) {
+		g.running.erase(id);
+		p->client->lost(why);
+	}
+	if (auto k = g.known.find(id); k != g.known.end() && k->second.restart != 0) {
+		g_source_remove(k->second.restart);
+		k->second.restart = 0;
+	}
 }
 
 /* The manifest `id`, from the user's data folder, else the system's. */
@@ -193,13 +349,20 @@ Manifest find_manifest(const std::string &id) {
 	return none;
 }
 
-}  // namespace
+std::vector<std::string> data_dirs() {
+	std::vector<std::string> dirs;
+	for (const char *const *d = g_get_system_data_dirs(); *d != nullptr; ++d)
+		dirs.emplace_back(*d);
+	return dirs;
+}
 
-void stop_compositor(const char *why);
+}  // namespace
 
 void providers_start_compositor(int fd, const std::string &id, const std::string &hub_version,
 		const Tunables &t) {
-	stop_compositor("the hub is ending");
+	stop_one(id, "the hub is ending");
+	g.hub_version = hub_version;
+	g.t = t;
 	Manifest m = find_manifest(id);
 	if (!m.error.empty()) {
 		say("the compositor's tools: {}: none offered", m.error);
@@ -213,77 +376,178 @@ void providers_start_compositor(int fd, const std::string &id, const std::string
 		say("the compositor's tools socket: {}", err->message);
 		return;
 	}
-	g_compositor = std::make_unique<Provider>();
-	Provider *p = g_compositor.get();
+	auto p = std::make_shared<Provider>();
 	p->id = id;
 	p->manifest = std::move(m);
-	p->max_frame = t.max_frame;
-	p->sc.reset(g_socket_connection_factory_create_connection(sock.get()));
-	p->client = std::make_unique<McpClient>("waybox-agent-hub", hub_version, t.max_result);
-	p->discover_wait = g_timeout_add(kDiscoverWaitMs, [](gpointer) -> gboolean {
-		if (g_compositor != nullptr) {
-			g_compositor->discover_wait = 0;
-			send_lines(g_compositor.get(), g_compositor->client->timed_out());
-		}
-		return G_SOURCE_REMOVE;
-	}, nullptr);
-	send_lines(p, p->client->start());
-	read_more(p);
+	p->compositor = true;
+	connect(p, std::move(sock));
 }
 
-/* The compositor's provider ended (the hub's own tools stay). */
-void stop_compositor(const char *why) {
-	/* (gone from the global before it's told: as it was) */
-	if (std::unique_ptr<Provider> p = std::move(g_compositor))
-		p->client->lost(why);
-	g_offered.clear();
+void providers_start_external(const std::string &state_dir, const std::string &hub_version,
+		const Tunables &t) {
+	g.hub_version = hub_version;
+	g.t = t;
+	g.state_dir = state_dir;
+	g.approvals.load(state_dir + "/providers.ini");
+	g.started = true;
+	providers_rescan();
+}
+
+void providers_rescan() {
+	if (!g.started)
+		return;
+	std::map<std::string, Known> next;
+	for (ManifestFile &f : discover_manifests(g_get_user_data_dir(), data_dirs())) {
+		const Manifest &m = f.manifest;
+		if (!m.error.empty()) {
+			say("{}: {}", f.path, m.error);
+			continue;
+		}
+		if (m.mode == "compositor")
+			continue;  /* (the compositor's own: its socket, not ours to start) */
+		if (m.mode != "activated") {
+			say("{}: Mode={}: not yet (registering providers come later)", m.id, m.mode);
+			continue;
+		}
+		if (next.contains(m.id)) {
+			say("{}: Id {} is another manifest's too: skipped", f.path, m.id);
+			continue;
+		}
+		Known k;
+		k.state = g.approvals.state(m.id, f.digest);
+		std::string id = m.id;
+		k.file = std::move(f);
+		if (auto old = g.known.find(id); old != g.known.end() && old->second.file.digest == k.file.digest)
+			k.restarts = old->second.restarts;
+		next[id] = std::move(k);
+	}
+	/* Gone, changed (pending again) or refused: stopped. */
+	for (auto &[id, k] : g.known) {
+		auto n = next.find(id);
+		if (n == next.end() || n->second.file.digest != k.file.digest ||
+				n->second.state != Approvals::State::Approved)
+			stop_one(id, "its manifest changed or it isn't approved");
+	}
+	g.known = std::move(next);
+	for (auto &[id, k] : g.known) {
+		if (k.state == Approvals::State::Pending)
+			say("{}: pending (the user hasn't approved this manifest)", id);
+		if (k.state == Approvals::State::Approved && !running(id))
+			start_activated(id);
+	}
+	changed();
+}
+
+std::optional<ProviderReview> providers_review(const std::string &id) {
+	providers_rescan();  /* (the manifest as it is now) */
+	auto k = g.known.find(id);
+	if (k == g.known.end())
+		return std::nullopt;
+	const Manifest &m = k->second.file.manifest;
+	ProviderReview r;
+	r.name = m.name;
+	r.digest = k->second.file.digest;
+	r.lines.push_back("Provider: " + m.name + " (" + m.id + ")");
+	r.lines.push_back("Program: " + m.exec);
+	if (!m.description.empty())
+		r.lines.push_back("It says: " + m.description);
+	for (const auto &[name, tool] : m.tools)
+		r.lines.push_back("Tool " + name + " (" + tool.sensitivity +
+				(tool.reach == "outside" ? ", reaches outside" : "") + "): " + tool.description);
+	return r;
+}
+
+bool providers_approve(const std::string &id, const std::string &digest) {
+	providers_rescan();
+	auto k = g.known.find(id);
+	if (k == g.known.end() || k->second.file.digest != digest)
+		return false;  /* (changed since it was shown: shown again) */
+	g.approvals.approve(id, digest);
+	g.approvals.save();
+	k->second.state = Approvals::State::Approved;
+	k->second.restarts.clear();
+	say("{}: approved", id);
+	start_activated(id);
+	changed();
+	return true;
+}
+
+bool providers_refuse(const std::string &id) {
+	auto k = g.known.find(id);
+	if (k == g.known.end())
+		return false;
+	g.approvals.refuse(id, k->second.file.digest);
+	g.approvals.save();
+	k->second.state = Approvals::State::Refused;
+	stop_one(id, "refused by the user");
+	say("{}: refused", id);
+	changed();
+	return true;
 }
 
 void providers_stop() {
-	stop_compositor("the hub is ending");
+	for (auto &[id, k] : g.known)
+		if (k.restart != 0)
+			g_source_remove(k.restart);
+	g.known.clear();
+	auto all = std::exchange(g.running, {});
+	for (auto &[id, p] : all)
+		p->client->lost("the hub is ending");
+	all.clear();
 	desktop_tools_stop();
 	g_all.clear();
+	g.started = false;
 }
 
 const std::vector<OfferedTool> &offered_tools() {
-	rebuild_all();  /* (a few tools: cheaper than keeping it current by hand) */
+	/* (a few dozen tools: cheaper than keeping it current by hand) */
+	g_all.clear();
+	for (const auto &[id, p] : g.running)
+		g_all.insert(g_all.end(), p->offered.begin(), p->offered.end());
+	const auto &mine = desktop_tools();
+	g_all.insert(g_all.end(), mine.begin(), mine.end());
 	return g_all;
 }
 
 void providers_start_desktop(bool capture, bool indicator, const Tunables &t) {
 	desktop_tools_start(capture, indicator, t);
-	if (g_on_change)
-		g_on_change();
+	changed();
 }
 
 json::Array providers_state() {
 	json::Array out;
-	Provider *p = g_compositor.get();
-	if (p == nullptr)
-		return out;
 	static const char *order[] = {"read", "content", "ui", "act", "destroy", "capture", "input", "exec"};
-	size_t tools = 0, highest = 0;
-	for (const OfferedTool &t : g_offered) {
-		if (t.provider != p->id)
-			continue;
-		++tools;
-		for (size_t i = 0; i < std::size(order); ++i)
-			if (t.manifest.sensitivity == order[i])
-				highest = std::max(highest, i);
-	}
+	auto entry = [&](const std::string &id, const std::string &name, const char *state, bool connected,
+			const auto &tools) {
+		size_t n = 0, highest = 0;
+		for (const auto &s : tools) {
+			++n;
+			for (size_t i = 0; i < std::size(order); ++i)
+				if (s == order[i])
+					highest = std::max(highest, i);
+		}
+		out.push_back(json::Object{{"id", id}, {"name", name}, {"state", state},
+				{"connected", connected}, {"tools", static_cast<double>(n)},
+				{"highest", n > 0 ? order[highest] : ""}});
+	};
 	/* (the compositor's own: approved by being the compositor's) */
-	out.push_back(json::Object{
-		{"id", p->id}, {"name", p->manifest.name}, {"state", "approved"},
-		{"connected", p->sc != nullptr}, {"tools", static_cast<double>(tools)},
-		{"highest", tools > 0 ? order[highest] : ""},
-	});
+	for (const auto &[id, p] : g.running)
+		if (p->compositor) {
+			std::vector<std::string> s;
+			for (const OfferedTool &t : p->offered)
+				s.push_back(t.manifest.sensitivity);
+			entry(id, p->manifest.name, "approved", p->sc != nullptr, s);
+		}
+	for (const auto &[id, k] : g.known) {
+		std::vector<std::string> s;
+		for (const auto &[name, tool] : k.file.manifest.tools)
+			s.push_back(tool.sensitivity);
+		entry(id, k.file.manifest.name, Approvals::name(k.state), running(id) != nullptr, s);
+	}
 	/* (the hub's own: approved by being the hub's) */
 	if (!desktop_tools().empty())
-		out.push_back(json::Object{
-			{"id", std::string(kDesktopProvider)}, {"name", "The desktop"}, {"state", "approved"},
-			{"connected", true}, {"tools", static_cast<double>(desktop_tools().size())},
-			{"highest", "capture"},
-		});
+		entry(std::string(kDesktopProvider), "The desktop", "approved", true,
+				std::vector<std::string>{"capture"});
 	return out;
 }
 
@@ -297,16 +561,17 @@ unsigned providers_call(const OfferedTool &t, const json::Object &args, McpClien
 		unsigned h = desktop_call(t, args, who, by_ask, std::move(done));
 		return h != 0 ? (h | kDesktopHandle) : 0;
 	}
-	Provider *p = g_compositor.get();
-	if (p == nullptr || t.provider != p->id) {
+	auto p = running(t.provider);
+	if (!p || !p->client) {
 		done(false, json::Object{{"code", -32603.0}, {"message", "its provider isn't connected"},
 				{"not_sent", true}});
 		return 0;
 	}
-	unsigned handle = g_next_handle++;
-	auto wrapped = [handle, done = std::move(done)](bool ok, const json::Object &body) {
-		if (g_compositor != nullptr)
-			g_compositor->calls.erase(handle);
+	unsigned handle = g_next_handle++ & ~kDesktopHandle;
+	auto wrapped = [handle, id = p->id, done = std::move(done)](bool ok, const json::Object &body) {
+		g_handles.erase(handle);
+		if (auto p = running(id))
+			p->calls.erase(handle);
 		done(ok, body);
 	};
 	std::vector<std::string> lines = p->client->call(t.tool, args, std::move(wrapped),
@@ -314,7 +579,8 @@ unsigned providers_call(const OfferedTool &t, const json::Object &args, McpClien
 	if (lines.empty())
 		return 0;  /* (answered already: not ready) */
 	p->calls[handle] = p->client->last_call();
-	send_lines(p, std::move(lines));
+	g_handles[handle] = p->id;
+	send_lines(p.get(), std::move(lines));
 	return handle;
 }
 
@@ -323,14 +589,17 @@ void providers_cancel(unsigned handle) {
 		desktop_cancel(handle & ~kDesktopHandle);
 		return;
 	}
-	Provider *p = g_compositor.get();
-	if (p == nullptr)
+	auto h = g_handles.find(handle);
+	if (h == g_handles.end())
+		return;
+	auto p = running(h->second);
+	if (!p)
 		return;
 	auto it = p->calls.find(handle);
 	if (it == p->calls.end())
 		return;
 	/* (kept: its answer still comes, and ends it) */
-	send_lines(p, p->client->cancel(it->second));
+	send_lines(p.get(), p->client->cancel(it->second));
 }
 
 }  // namespace wb::agent

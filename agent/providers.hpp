@@ -3,12 +3,13 @@
 
 /*
  * The hub's providers (doc/agent-tools.md, "Providers"), on its GLib main
- * loop. So far the compositor's own: its tools on the socket the
- * compositor hands the hub (AGENT_COMPOSITOR_TOOLS_FD), its manifest the
- * one Hello names, read from the XDG data folders (agents/tools/). Other
- * providers (manifests, activation, registration, approval) come later.
+ * loop: the compositor's own (its tools on the socket the compositor hands
+ * the hub, AGENT_COMPOSITOR_TOOLS_FD, its manifest the one Hello names),
+ * other programs' activated providers (approved by the user), and the
+ * hub's own (desktop_tools). Registering providers come later.
  */
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,30 @@ namespace wb::agent {
 void providers_start_compositor(int fd, const std::string &id, const std::string &hub_version,
 		const Tunables &t);
 void providers_stop();
+
+/* Other programs' providers (doc/agent-tools.md, "The manifest",
+ * "Identity"): the manifests installed in the data folders, each pending
+ * until the user approves it (the compositor's confirmation); approved
+ * activated ones started (Exec, on a socket pair as their standard input
+ * and output), restarted if they end. `state_dir` holds providers.ini. */
+void providers_start_external(const std::string &state_dir, const std::string &hub_version,
+		const Tunables &t);
+/* The manifests read again (installed, changed, removed): a changed one
+ * pending again, its provider stopped. */
+void providers_rescan();
+/* What the approval shows (its lines: the program, each tool with its
+ * sensitivity and description) and the manifest's digest it's for;
+ * nothing if there's no such provider (or it can't be used). */
+struct ProviderReview {
+	std::vector<std::string> lines;
+	std::string digest, name;
+};
+std::optional<ProviderReview> providers_review(const std::string &id);
+/* The user's answer, for the manifest they were shown (its digest): a
+ * manifest changed meanwhile isn't approved. */
+bool providers_approve(const std::string &id, const std::string &digest);
+/* Refused (D-Bus may do this, never approve): offered to no agent. */
+bool providers_refuse(const std::string &id);
 
 /* The hub's own tools (the desktop provider): what the compositor
  * supports, from Hello. */
