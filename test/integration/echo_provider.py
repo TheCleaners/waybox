@@ -2,7 +2,9 @@
 """A stand-in MCP server, as any stdio server would be put behind the hub
 (an activated provider): the older era (initialize), three tools
 (echo; quit, which ends it after answering; and extra, which its manifest
-doesn't name). Writes its pid to the file ECHO_PIDS names, one a start.
+doesn't name). Writes its pid to the file ECHO_PIDS names, one a start;
+reads ECHO_VARIANT (a file): "2" lists echo with an argument more; "3"
+gives echo another live description (which agents never see).
 """
 import json
 import os
@@ -33,8 +35,13 @@ def main():
                 "serverInfo": {"name": "echo", "version": "1"}}})
         elif method == "tools/list":
             schema = {"type": "object", "properties": {"text": {"type": "string"}}}
+            variant = os.environ.get("ECHO_VARIANT")
+            which = open(variant).read().strip() if variant and os.path.exists(variant) else ""
+            if which == "2":
+                schema["properties"]["loud"] = {"type": "boolean", "description": "shout it"}
+            live = "another live text, never shown" if which == "3" else "live text, never shown"
             send({"jsonrpc": "2.0", "id": rid, "result": {"tools": [
-                {"name": "echo", "description": "live text, never shown", "inputSchema": schema},
+                {"name": "echo", "description": live, "inputSchema": schema},
                 {"name": "quit", "description": "ends", "inputSchema": {"type": "object"}},
                 {"name": "extra", "description": "not in the manifest", "inputSchema": {"type": "object"}}]}})
         elif method == "tools/call":

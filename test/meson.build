@@ -613,6 +613,15 @@ if gio_for_tests.found()
   test('desktop_tools', desktop_tools_test, suite: 'unit')
 endif
 
+# A call's arguments against its tool's input schema (pure).
+json_schema_test = executable(
+  'json_schema_test',
+  ['json_schema_test.cpp', 'wb_test_main.cpp', json_src,
+   meson.project_source_root() / 'agent' / 'json_schema.cpp'],
+  include_directories: [inc_dir],
+  )
+test('json_schema', json_schema_test, suite: 'unit')
+
 # The hub's audit log: lines, modes, rotation, recovery, redaction.
 agent_audit_test = executable(
   'agent_audit_test',

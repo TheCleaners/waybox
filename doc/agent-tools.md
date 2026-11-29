@@ -287,15 +287,17 @@ Description=Play or pause the current media player
   the hub holds it to that: a tool not in the manifest, or one whose MCP
   annotations contradict the manifest, is refused and logged.
 - **The whole model-facing definition is pinned,** not only the
-  description: at approval the hub takes each tool's definition from the
-  provider (its input and output schemas with every text in them: titles,
-  descriptions, examples, enum values, property names), shows the
-  arguments in the confirmation, and pins a digest of it with the
-  manifest. Agents get the pinned definition (with the manifest's
-  description), never the live one; a provider whose live definition
-  differs is pending again until approved anew. Arguments are checked
-  against the pinned input schema before a call is dispatched, and a call
-  that doesn't fit is refused.
+  description. The user approves the manifest before the provider ever
+  runs; the first tool list it gives once approved is pinned with that
+  approval: each tool's definition (its input and output schemas with
+  every text in them: titles, descriptions, examples, enum values,
+  property names), as a digest. Agents get that definition (with the
+  manifest's description); a provider whose later list differs has its
+  approval withdrawn: stopped, pending, its next confirmation saying its
+  tools changed. Arguments are checked against the tool's input schema
+  before a call is dispatched (every provider's, the compositor's and the
+  hub's own too), and a call that doesn't fit is refused (JSON-RPC's
+  invalid params), never sent.
 - **Trust in code, not labels.** A third-party provider runs as the user, so
   a tool declared `read` can do anything inside the provider's own process.
   Sensitivities protect the user from an agent misusing a *trusted*

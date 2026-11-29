@@ -12,7 +12,13 @@ server, behind a manifest naming two of its three tools. Preset=trusted.
    pending;
 3. approved: started; echo offered (the manifest's description, not its
    live one) and called; extra, not in the manifest, never offered;
+   arguments that don't fit echo's schema: refused (invalid params), not
+   sent;
 4. its program ends (quit): started again;
+4b. only its live description changed (agents get the manifest's): still
+   approved; its tools' definitions changed (an argument more, the manifest the
+   same): pending again, stopped, not offered; its card says its tools
+   changed; approved again: offered;
 5. approved across a hub restart (pinned to the manifest's digest);
 6. its manifest changed: pending again, stopped, its tools gone;
 6b. the manifest changed again while its confirmation is up: the yes
@@ -67,7 +73,9 @@ def main():
                     "[Tool echo]\nSensitivity=read\nDescription=Says the text back\n\n"
                     "[Tool quit]\nSensitivity=read\nDescription=Ends the provider\n")
     write_manifest()
-    h = Harness(hub, work, xml, env_extra={"DBUS_SESSION_BUS_ADDRESS": address, "ECHO_PIDS": pids})
+    variant = os.path.join(work, "echo-variant")
+    h = Harness(hub, work, xml, env_extra={"DBUS_SESSION_BUS_ADDRESS": address, "ECHO_PIDS": pids,
+                                           "ECHO_VARIANT": variant})
     failures = []
     conn = Gio.DBusConnection.new_for_address_sync(
         address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
@@ -104,6 +112,11 @@ def main():
 
     def started():
         return len(open(pids).read().split()) if os.path.exists(pids) else 0
+
+    rids = iter(range(1000, 100000))
+
+    def fresh_tools(agent):
+        return tools_of(agent, next(rids))  # (a new request each time: answers are kept by id)
 
     def tools_of(agent, rid):
         agent.send({"jsonrpc": "2.0", "id": rid, "method": "tools/list",
@@ -153,17 +166,48 @@ def main():
         r = a.answer(3) or {}
         if "echo: hello" not in json.dumps(r):
             failures.append(f"echo: {r}")
+        a.call(30, "echo__echo", {"text": 5})
+        r = a.answer(30) or {}
+        if r.get("error", {}).get("code") != -32602 or "text: a string" not in json.dumps(r):
+            failures.append(f"arguments not fitting the schema: {r}")
         # 4
         a.call(4, "echo__quit", {})
         a.answer(4)
         if not wait(lambda: started() >= 2 and echo_state().get("connected")):
             failures.append(f"an approved provider that ended wasn't started again: {started()}")
+        # 4b
+        with open(variant, "w") as f:
+            f.write("3\n")
+        a.call(39, "echo__quit", {})
+        a.answer(39)
+        wait(lambda: started() >= 3)
+        time.sleep(1.0)
+        if echo_state().get("state") != "approved" or "echo__echo" not in fresh_tools(a):
+            failures.append(f"a changed live description withdrew the approval: {echo_state()}")
+        with open(variant, "w") as f:
+            f.write("2\n")
+        a.call(40, "echo__quit", {})
+        a.answer(40)
+        if not wait(lambda: echo_state().get("state") == "pending" and not echo_state().get("connected")):
+            failures.append(f"changed definitions: not pending again: {echo_state()}")
+        if any(n.startswith("echo__") for n in tools_of(a, 41)):
+            failures.append("changed definitions still offered")
+        h.confirm_answers = [True]
+        n = len([c for c in h.confirms if c.get("kind") == "provider"])
+        propose(kind="provider", id="org.example.Echo")
+        wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) > n)
+        lines = [c for c in h.confirms if c.get("kind") == "provider"][-1].get("lines", [])
+        if not any("changed since you approved" in l for l in lines):
+            failures.append(f"the card didn't say its tools changed: {lines}")
+        if not wait(lambda: echo_state().get("state") == "approved" and echo_state().get("connected")) or \
+                not wait(lambda: "echo__echo" in fresh_tools(a)):
+            failures.append(f"approved again: not offered: {echo_state()}")
         # 5
         a.close()
         published = h.hub_log().count("published as org.waybox.AgentHub1")
         h.restart()
         wait(lambda: h.hub_log().count("published as org.waybox.AgentHub1") > published, 10)
-        if not wait(lambda: echo_state().get("state") == "approved" and started() >= 3):
+        if not wait(lambda: echo_state().get("state") == "approved" and started() >= 6):
             failures.append(f"approval not kept across a restart: {echo_state()}")
         # 6
         write_manifest("X-Changed=yes")
