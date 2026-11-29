@@ -226,8 +226,11 @@
 
     <!-- What the hub offers that the compositor shows: "asks" (a(ss):
          id and label of each ask for "Ask AI about this window", in order;
-         empty: no entry, one: the entry itself, several: a submenu). Sent
-         at Hello and whenever it changes. -->
+         empty: no entry, one: the entry itself, several: a submenu);
+         "shares" (a(sss): for "Share with": binding id, conversation id ("":
+         the assistant itself) and label, in order; each binding's own entry
+         first, its conversations after it; empty: no entry). Labels are shown
+         as plain text. Sent at Hello and whenever either changes. -->
     <method name="SetOffers">
       <arg name="offers" type="a{sv}" direction="in"/>
     </method>
@@ -236,10 +239,24 @@
          click: physical input in a menu the compositor draws, the consent
          for that window and that ask). window: its
          ext-foreign-toplevel-list id; ask: the chosen ask's id, from
-         SetOffers. -->
+         SetOffers. details: app_id (s), the window's app id, as its
+         program set it (untrusted: it names the window in the question,
+         nothing more). -->
     <signal name="AskAbout">
       <arg name="window" type="s"/>
       <arg name="ask" type="s"/>
+      <arg name="details" type="a{sv}"/>
+    </signal>
+
+    <!-- The user chose a "Share with" entry in the window menu (a
+         physical click, the consent for that window and that target).
+         window: its ext-foreign-toplevel-list id; binding and conversation:
+         the entry's, from SetOffers' "shares" ("" conversation: the
+         assistant itself). details: app_id (s), the window's own. -->
+    <signal name="ShareWith">
+      <arg name="window" type="s"/>
+      <arg name="binding" type="s"/>
+      <arg name="conversation" type="s"/>
       <arg name="details" type="a{sv}"/>
     </signal>
 

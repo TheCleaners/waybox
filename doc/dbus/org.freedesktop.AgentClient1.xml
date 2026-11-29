@@ -1,0 +1,70 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!--
+  org.freedesktop.AgentClient1: what an agent app may offer the desktop
+  (doc/agent-tools.md, "The agent's own interface"). Optional: an agent
+  without it works through the generic paths.
+
+  On the app's own name, its app id (org.example.Assistant), at the object
+  path its app id makes (/org/example/Assistant), as DBusActivatable apps
+  are. The same name as the [org.freedesktop.AgentClient1] group of its
+  desktop file, which lists it in Implements=.
+
+  Nothing here carries power: the grant a share or an ask gives is the
+  hub's, made after the user's click in the compositor's menu. A call from
+  anyone else names a window the assistant gets no access to through it.
+  An app that can tell (one not sandboxed) accepts these calls only from
+  the owner of the hub's name (org.freedesktop.AgentHub1; while the names
+  move, org.waybox.AgentHub1).
+-->
+<node>
+  <interface name="org.freedesktop.AgentClient1">
+
+    <!-- 1 for this draft. -->
+    <property name="Version" type="u" access="read"/>
+
+    <!--
+      The conversations the app lets the desktop list ("Share with"), in
+      the order to show them. The app chooses which: none, the ones the
+      desktop started (the default the spec suggests), the ones the user
+      chose in the app, or all; it changes them as the user does
+      (PropertiesChanged). Readable by any program on the session bus, so
+      it holds only what the user would have listed.
+        id (s)          the app's id for it, stable while it lasts
+        title (s)       its title, as the app shows it (shown by the
+                        desktop as plain text, never trusted)
+        from_desktop (b) started by the desktop's ask
+        active (x)      last active, Unix seconds (0: unknown)
+    -->
+    <property name="Conversations" type="aa{sv}" access="read"/>
+
+    <!--
+      The user shared a window with this conversation (a click in the
+      compositor's menu). The app adds it there for the user to see and
+      ask about; the assistant reads the window through the tools, under
+      the hub's grant. window: its id (ext-foreign-toplevel-list);
+      details: app_id (s), the window's own (untrusted). Its title is never
+      sent. An unknown conversation: the error
+      org.freedesktop.AgentClient1.Error.UnknownConversation.
+    -->
+    <method name="Share">
+      <arg name="conversation" type="s" direction="in"/>
+      <arg name="window" type="s" direction="in"/>
+      <arg name="details" type="a{sv}" direction="in"/>
+    </method>
+
+    <!--
+      Optional (an app may leave it out): start a conversation with a
+      question, prefilled for the user to send, in place of an Ask= command
+      or URL; the hub calls it for an ask without an Ask= of its own.
+      details: window (s) and app_id (s), the window's. Returns the new
+      conversation's id ("" if it has none to give). The app is shared, as
+      AskShared=true says: the grant goes to its binding's connections.
+    -->
+    <method name="Ask">
+      <arg name="question" type="s" direction="in"/>
+      <arg name="details" type="a{sv}" direction="in"/>
+      <arg name="conversation" type="s" direction="out"/>
+    </method>
+  </interface>
+</node>
