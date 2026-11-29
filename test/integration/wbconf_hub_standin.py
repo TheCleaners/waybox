@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""A stand-in for waybox-agent-hub's state on the session bus
+(org.waybox.AgentHub1), for wbconf's Assistants page.
+
+Agents: one connected, "phone" (client "Some Agent", safe). Bindings: none
+at first. Propose (kind binding) is taken as the user confirming it: a
+moment later a binding shows with a token file under TOKENS. Revoke takes
+a binding away. Each call is written to LOG, one JSON line each.
+
+Usage: agent_hub_standin.py LOG TOKENS
+"""
+import json
+import os
+import sys
+
+import gi
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+NAME = "org.waybox.AgentHub1"
+PATH = "/org/waybox/AgentHub1"
+XML = """<node><interface name="org.waybox.AgentHub1">
+  <property name="Agents" type="aa{sv}" access="read"/>
+  <property name="Bindings" type="aa{sv}" access="read"/>
+  <method name="Propose"><arg name="change" type="a{sv}" direction="in"/></method>
+  <method name="Revoke"><arg name="id" type="s" direction="in"/></method>
+</interface></node>"""
+
+log_path, tokens = sys.argv[1], sys.argv[2]
+agents = [{"id": "7", "label": "phone", "client": "Some Agent", "profile": "safe"}]
+bindings = []
+conn = None
+next_id = [1]
+
+
+def log(entry):
+    with open(log_path, "a") as f:
+        f.write(json.dumps(entry) + "\n")
+
+
+def as_variant(records):
+    return GLib.Variant("aa{sv}", [{k: GLib.Variant("s", v) for k, v in r.items()}
+                                   for r in records])
+
+
+def changed(name, records):
+    conn.emit_signal(None, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                     GLib.Variant("(sa{sv}as)", (NAME, {name: as_variant(records)}, [])))
+
+
+def bind(profile, label):
+    bid = f"b-{next_id[0]}"
+    next_id[0] += 1
+    token = os.path.join(tokens, f"{label}.token")
+    with open(token, "w") as f:
+        f.write("secret\n")
+    bindings.append({"id": bid, "label": label, "profile": profile, "token_file": token})
+    changed("Bindings", bindings)
+    return False
+
+
+def on_call(c, sender, path, iface, method, params, invocation):
+    if method == "Propose":
+        change = params.unpack()[0]
+        log({"Propose": change})
+        if change.get("kind") == "binding":
+            GLib.timeout_add(300, bind, change.get("profile", ""), change.get("label", ""))
+    elif method == "Revoke":
+        bid = params.unpack()[0]
+        log({"Revoke": bid})
+        bindings[:] = [b for b in bindings if b["id"] != bid]
+        changed("Bindings", bindings)
+    invocation.return_value(None)
+
+
+def on_get(c, sender, path, iface, prop):
+    return as_variant(agents if prop == "Agents" else bindings)
+
+
+conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+node = Gio.DBusNodeInfo.new_for_xml(XML)
+conn.register_object(PATH, node.interfaces[0], on_call, on_get, None)
+Gio.bus_own_name_on_connection(conn, NAME, Gio.BusNameOwnerFlags.NONE,
+                               lambda *a: print("ready", flush=True), None)
+GLib.MainLoop().run()

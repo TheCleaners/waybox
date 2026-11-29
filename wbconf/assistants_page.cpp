@@ -1,0 +1,601 @@
+/*
+ * The Assistants page: agent tools on or off, the assistants connected and
+ * bound, and "Add assistant" (doc/agent-tools.md, "Binding an agent to a
+ * profile", "Agent integrations").
+ *
+ * Nothing here raises power by itself: binding is proposed to the hub
+ * (Propose, kind binding), and only the compositor's confirmation, answered
+ * by the user, makes it. Once the binding shows in the hub's Bindings, the
+ * page writes the agent's configuration from its integration file: its
+ * McpAdd= command run (never by a shell), or its McpConfig= JSON edited in
+ * place (the old one kept as .bak). Revoking lowers power: at once.
+ */
+#include "wbconf_ui.hpp"
+
+#include <gio/gio.h>
+#include <gtk/gtk.h>
+
+#include <ranges>
+#include <filesystem>
+#include <format>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "waybox/agent_clients.hpp"
+#include "waybox/assistant_setup.hpp"
+#include "waybox/atomic_file.hpp"
+#include "waybox/glib_ptr.hpp"
+#include "waybox/ini_doc.hpp"
+#include "waybox/parse.hpp"
+
+namespace fs = std::filesystem;
+
+namespace wbconf {
+
+namespace {
+
+constexpr const char *kHub = "org.waybox.AgentHub1";
+constexpr const char *kHubPath = "/org/waybox/AgentHub1";
+constexpr const char *kProfiles[] = {"safe", "trusted", "full"};
+
+/* A record of the hub's (a{sv}): its strings, by key. */
+using Record = std::unordered_map<std::string, std::string>;
+
+std::vector<Record> records(GVariant *v) {
+	std::vector<Record> out;
+	if (v == nullptr || !g_variant_is_of_type(v, G_VARIANT_TYPE("aa{sv}")))
+		return out;
+	GVariantIter it;
+	g_variant_iter_init(&it, v);
+	GVariant *dict = nullptr;
+	while ((dict = g_variant_iter_next_value(&it)) != nullptr) {
+		wb::GVariantPtr held(dict);
+		Record r;
+		GVariantIter kv;
+		g_variant_iter_init(&kv, dict);
+		const char *key = nullptr;
+		GVariant *value = nullptr;
+		while (g_variant_iter_next(&kv, "{&sv}", &key, &value)) {
+			wb::GVariantPtr v_held(value);
+			if (g_variant_is_of_type(value, G_VARIANT_TYPE_STRING))
+				r[key] = g_variant_get_string(value, nullptr);
+			else if (g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN))
+				r[key] = g_variant_get_boolean(value) ? "true" : "";
+		}
+		out.push_back(std::move(r));
+	}
+	return out;
+}
+
+/* An "Add assistant" waiting for the user's confirmation, then for its
+ * binding to show. */
+struct Pending {
+	std::string app_id;  /* "" : an agent nothing describes */
+	std::string label, profile;
+	bool shell_off = false;
+	std::unordered_set<std::string> before;  /* the bindings there already */
+};
+
+struct Page {
+	Ui *ui = nullptr;
+	GtkWidget *box = nullptr;
+	GtkSwitch *enabled = nullptr;
+	GtkWidget *hub_note = nullptr;
+	GtkWidget *connected = nullptr;
+	GtkWidget *bound = nullptr;
+	GtkDropDown *client = nullptr;
+	GtkEntry *name = nullptr;
+	GtkDropDown *profile = nullptr;
+	GtkCheckButton *shell_off = nullptr;
+	GtkWidget *add = nullptr;
+	GtkWidget *status = nullptr;
+	bool updating = false;
+	std::vector<wb::AgentClient> clients;  /* the dropdown's, then "Another assistant" */
+	wb::GObjectPtr<GDBusProxy> hub;
+	std::optional<Pending> pending;
+	std::vector<Record> bindings, agents;
+	/* What each binding was added for (its id -> app id): to remove it from
+	 * the agent's configuration when it's revoked. */
+	std::unordered_map<std::string, std::string> added_for;
+};
+
+Page *current = nullptr;
+
+std::string config_dir() {
+	return std::string(g_get_user_config_dir()) + "/agents/tools";
+}
+
+std::string state_file() {
+	return std::string(g_get_user_state_dir()) + "/wbconf/assistants.ini";
+}
+
+void load_added(Page *p) {
+	wb::GCharPtr text;
+	if (!g_file_get_contents(state_file().c_str(), wb::out_ptr(text), nullptr, nullptr))
+		return;
+	auto doc = wb::ini::Document::parse(text.get());
+	for (const auto &[id, app] : doc.entries("Added"))
+		p->added_for[id] = app;
+}
+
+void save_added(Page *p) {
+	wb::ini::Document doc = wb::ini::Document::parse("");
+	for (const auto &[id, app] : p->added_for)
+		doc.set("Added", id, app);
+	g_mkdir_with_parents((std::string(g_get_user_state_dir()) + "/wbconf").c_str(), 0700);
+	wb::write_file_atomic(state_file(), doc.text(), nullptr);
+}
+
+/* Agent tools on: the first settings file that says, the user's first (as
+ * Waybox reads it). */
+bool tools_enabled() {
+	std::vector<std::string> dirs{g_get_user_config_dir()};
+	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
+		dirs.emplace_back(*d);
+	for (const std::string &dir : dirs) {
+		wb::GCharPtr text;
+		if (!g_file_get_contents((dir + "/agents/tools/settings.ini").c_str(), wb::out_ptr(text),
+				nullptr, nullptr))
+			continue;
+		auto doc = wb::ini::Document::parse(text.get());
+		return wb::parse<bool>(doc.get("Agent Tools", "Enabled").value_or("")).value_or(false);
+	}
+	return false;
+}
+
+void set_status(Page *p, const std::string &text, bool warning = false) {
+	gtk_label_set_text(GTK_LABEL(p->status), text.c_str());
+	if (warning)
+		gtk_widget_add_css_class(p->status, "warning");
+	else
+		gtk_widget_remove_css_class(p->status, "warning");
+}
+
+const wb::AgentClient *client_of(Page *p, const std::string &app_id) {
+	for (const wb::AgentClient &c : p->clients)
+		if (c.app_id == app_id)
+			return &c;
+	return nullptr;
+}
+
+bool installed(const wb::AgentClient &c) {
+	if (c.sandboxed())
+		return true;  /* (its desktop file is there) */
+	return !c.binary.empty() && wb::GCharPtr(g_find_program_in_path(c.binary.c_str())) != nullptr;
+}
+
+/* A command of the agent's, run without a shell: its exit, and what it
+ * said if it failed. */
+bool run(const std::vector<std::string> &argv, std::string *why) {
+	std::vector<char *> args;
+	for (const std::string &a : argv)
+		args.push_back(const_cast<char *>(a.c_str()));
+	args.push_back(nullptr);
+	wb::GCharPtr err_text;
+	gint status = 0;
+	wb::GErrorPtr err;
+	if (!g_spawn_sync(nullptr, args.data(), nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr,
+			nullptr, wb::out_ptr(err_text), &status, wb::out_ptr(err))) {
+		*why = err->message;
+		return false;
+	}
+	if (!g_spawn_check_wait_status(status, nullptr)) {
+		std::string said = err_text ? g_strstrip(err_text.get()) : "";
+		*why = std::format("{} failed{}{}", argv.front(), said.empty() ? "" : ": ", said);
+		return false;
+	}
+	return true;
+}
+
+/* The agent's configuration made to name the binding's token file. */
+bool configure(Page *p, const wb::AgentClient &c, const std::string &token_file,
+		bool shell_off, std::string *why) {
+	if (c.sandboxed()) {
+		/* (never a sandboxed app's command on the host: it connects
+		 * through the portal; the reader drops its commands too) */
+		*why = _("it's a sandboxed app: it asks to connect when it first does");
+		return false;
+	}
+	const std::vector<std::string> shim = wb::assistant::shim_words(token_file);
+	if (!c.mcp_add.empty()) {
+		auto argv = wb::agent_command(c.mcp_add, shim);
+		if (!argv) {
+			*why = "McpAdd=: " + c.mcp_add;
+			return false;
+		}
+		if (!run(*argv, why))
+			return false;
+	} else if (!c.mcp_config.empty()) {
+		std::string path = wb::assistant::expand_home(c.mcp_config, g_get_home_dir());
+		std::string text = wb::read_regular_file(path, 4 << 20).value_or("");
+		auto edited = wb::assistant::add_server(text, c.mcp_key, shim);
+		if (!edited) {
+			*why = path + _(": not JSON wbconf can add to");
+			return false;
+		}
+		if (!text.empty())
+			wb::write_file_atomic(path + ".bak", text, nullptr);
+		g_mkdir_with_parents(fs::path(path).parent_path().c_str(), 0700);
+		if (!wb::write_file_atomic(path, *edited, why))
+			return false;
+	} else {
+		*why = _("its description says neither how to add a server nor where its file is");
+		return false;
+	}
+	if (shell_off && !c.shell_off.empty())
+		if (auto argv = wb::agent_command(c.shell_off, shim); argv && !run(*argv, why))
+			return false;
+	(void) p;
+	return true;
+}
+
+void unconfigure(const wb::AgentClient &c) {
+	if (c.sandboxed())
+		return;  /* (nothing of its was run or written) */
+	std::string ignored;
+	if (!c.mcp_remove.empty()) {
+		if (auto argv = wb::agent_command(c.mcp_remove, {}))
+			run(*argv, &ignored);
+	} else if (!c.mcp_config.empty()) {
+		std::string path = wb::assistant::expand_home(c.mcp_config, g_get_home_dir());
+		if (auto text = wb::read_regular_file(path, 4 << 20))
+			if (auto edited = wb::assistant::remove_server(*text, c.mcp_key); edited && *edited != *text)
+				wb::write_file_atomic(path, *edited, nullptr);
+	}
+}
+
+void refresh(Page *p);
+
+void propose(Page *p, GVariant *change) {
+	g_dbus_proxy_call(p->hub.get(), "Propose", g_variant_new("(@a{sv})", change),
+			G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, nullptr, nullptr);
+}
+
+GVariant *binding_change(const std::string &profile, const std::string &label,
+		const std::string &connection = {}) {
+	GVariantBuilder b;
+	g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
+	g_variant_builder_add(&b, "{sv}", "kind", g_variant_new_string("binding"));
+	g_variant_builder_add(&b, "{sv}", "profile", g_variant_new_string(profile.c_str()));
+	g_variant_builder_add(&b, "{sv}", "label", g_variant_new_string(label.c_str()));
+	if (!connection.empty())
+		g_variant_builder_add(&b, "{sv}", "connection", g_variant_new_string(connection.c_str()));
+	return g_variant_builder_end(&b);
+}
+
+std::string chosen_profile(Page *p) {
+	guint i = gtk_drop_down_get_selected(p->profile);
+	return i < std::size(kProfiles) ? kProfiles[i] : "safe";
+}
+
+void start_add(Page *p) {
+	if (!p->hub || wb::GCharPtr(g_dbus_proxy_get_name_owner(p->hub.get())) == nullptr) {
+		set_status(p, _("Turn agent tools on first."), true);
+		return;
+	}
+	std::string label = gtk_editable_get_text(GTK_EDITABLE(p->name));
+	if (label.empty()) {
+		set_status(p, _("Give it a name: it's how questions and the settings call it."), true);
+		return;
+	}
+	guint i = gtk_drop_down_get_selected(p->client);
+	Pending pending;
+	pending.app_id = i < p->clients.size() ? p->clients[i].app_id : "";
+	pending.label = label;
+	pending.profile = chosen_profile(p);
+	pending.shell_off = gtk_check_button_get_active(p->shell_off);
+	for (const Record &b : p->bindings)
+		pending.before.insert(b.contains("id") ? b.at("id") : "");
+	p->pending = pending;
+	propose(p, binding_change(pending.profile, pending.label));
+	set_status(p, wb::printf_string(_("Waybox asks you to confirm \"%s\" (%s): answer its card."),
+			pending.label.c_str(), pending.profile.c_str()));
+}
+
+/* A new binding showed: the one asked for, if its label is. */
+void finish_add(Page *p) {
+	if (!p->pending)
+		return;
+	for (const Record &b : p->bindings) {
+		auto id = b.find("id");
+		auto label = b.find("label");
+		if (id == b.end() || p->pending->before.contains(id->second) || label == b.end() ||
+				label->second != p->pending->label)
+			continue;
+		Pending done = std::move(*p->pending);
+		p->pending.reset();
+		std::string token = b.contains("token_file") ? b.at("token_file") : "";
+		const wb::AgentClient *c = client_of(p, done.app_id);
+		if (c == nullptr) {
+			set_status(p, wb::printf_string(_("Bound \"%s\". Add this to the assistant as a stdio MCP "
+					"server: %s"), done.label.c_str(), wb::assistant::shim_line(token).c_str()));
+			return;
+		}
+		if (c->sandboxed()) {
+			set_status(p, wb::printf_string(_("Bound \"%s\". %s is a sandboxed app: it connects "
+					"through the desktop's portal, nothing to set up here."), done.label.c_str(),
+					c->name.c_str()));
+			return;
+		}
+		std::string why;
+		if (!configure(p, *c, token, done.shell_off, &why)) {
+			set_status(p, wb::printf_string(_("Bound \"%s\", but %s couldn't be set up: %s. Add "
+					"this to it as a stdio MCP server: %s"), done.label.c_str(), c->name.c_str(),
+					why.c_str(), wb::assistant::shim_line(token).c_str()), true);
+			return;
+		}
+		p->added_for[id->second] = c->app_id;
+		save_added(p);
+		set_status(p, wb::printf_string(_("%s is set up as \"%s\" (%s). It connects from its "
+				"next start."), c->name.c_str(), done.label.c_str(), done.profile.c_str()));
+		return;
+	}
+}
+
+void revoke(Page *p, const std::string &id) {
+	if (!p->hub)
+		return;
+	g_dbus_proxy_call(p->hub.get(), "Revoke", g_variant_new("(s)", id.c_str()),
+			G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, nullptr, nullptr);
+	if (auto it = p->added_for.find(id); it != p->added_for.end()) {
+		if (const wb::AgentClient *c = client_of(p, it->second))
+			unconfigure(*c);
+		p->added_for.erase(it);
+		save_added(p);
+	}
+	set_status(p, _("Revoked: its token no longer works."));
+}
+
+GtkWidget *row_label(const std::string &text, bool dim = false) {
+	GtkWidget *l = gtk_label_new(text.c_str());
+	gtk_label_set_xalign(GTK_LABEL(l), 0);
+	gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+	if (dim)
+		gtk_widget_add_css_class(l, "dim-label");
+	return l;
+}
+
+void clear(GtkWidget *box) {
+	while (GtkWidget *c = gtk_widget_get_first_child(box))
+		gtk_box_remove(GTK_BOX(box), c);
+}
+
+void fill_lists(Page *p) {
+	clear(p->connected);
+	clear(p->bound);
+	for (const Record &a : p->agents) {
+		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+		std::string label = a.contains("label") && !a.at("label").empty() ? a.at("label") : _("(unnamed)");
+		std::string client = a.contains("client") ? a.at("client") : "";
+		GtkWidget *name = row_label(client.empty() ? label : label + " · " + client);
+		gtk_widget_set_hexpand(name, TRUE);
+		gtk_box_append(GTK_BOX(row), name);
+		gtk_box_append(GTK_BOX(row), row_label(a.contains("profile") ? a.at("profile") : "", true));
+		gtk_box_append(GTK_BOX(p->connected), row);
+	}
+	if (p->agents.empty())
+		gtk_box_append(GTK_BOX(p->connected), row_label(_("None connected now."), true));
+	for (const Record &b : p->bindings) {
+		std::string id = b.contains("id") ? b.at("id") : "";
+		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+		GtkWidget *name = row_label(b.contains("label") ? b.at("label") : id);
+		gtk_widget_set_hexpand(name, TRUE);
+		gtk_box_append(GTK_BOX(row), name);
+		gtk_box_append(GTK_BOX(row), row_label(b.contains("profile") ? b.at("profile") : "", true));
+		if (auto it = p->added_for.find(id); it != p->added_for.end())
+			if (const wb::AgentClient *c = client_of(p, it->second))
+				gtk_box_append(GTK_BOX(row), row_label(c->name, true));
+		GtkWidget *button = gtk_button_new_with_label(_("Revoke"));
+		gtk_widget_set_tooltip_text(button, _("Its token stops working at once"));
+		g_object_set_data_full(G_OBJECT(button), "wb-id", g_strdup(id.c_str()), g_free);
+		g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer data) {
+			revoke(static_cast<Page *>(data),
+					static_cast<const char *>(g_object_get_data(G_OBJECT(b), "wb-id")));
+		}), p);
+		gtk_box_append(GTK_BOX(row), button);
+		gtk_box_append(GTK_BOX(p->bound), row);
+	}
+	if (p->bindings.empty())
+		gtk_box_append(GTK_BOX(p->bound), row_label(_("None bound yet."), true));
+}
+
+void refresh(Page *p) {
+	bool running = p->hub && wb::GCharPtr(g_dbus_proxy_get_name_owner(p->hub.get())) != nullptr;
+	p->updating = true;
+	gtk_switch_set_active(p->enabled, tools_enabled());
+	p->updating = false;
+	gtk_label_set_text(GTK_LABEL(p->hub_note), running ? ""
+			: gtk_switch_get_active(p->enabled) ? _("Waybox's agent hub isn't running.")
+			: _("Off: no assistant can reach the desktop."));
+	gtk_widget_set_visible(p->hub_note, !running);
+	p->agents = running ? records(wb::GVariantPtr(g_dbus_proxy_get_cached_property(
+			p->hub.get(), "Agents")).get()) : std::vector<Record>{};
+	p->bindings = running ? records(wb::GVariantPtr(g_dbus_proxy_get_cached_property(
+			p->hub.get(), "Bindings")).get()) : std::vector<Record>{};
+	fill_lists(p);
+	gtk_widget_set_sensitive(p->add, running);
+	finish_add(p);
+}
+
+void set_enabled(Page *p, bool on) {
+	std::string dir = config_dir(), path = dir + "/settings.ini";
+	std::string text = wb::read_regular_file(path, 1 << 20).value_or("");
+	auto doc = wb::ini::Document::parse(text);
+	doc.set("Agent Tools", "Enabled", on ? "true" : "false");
+	g_mkdir_with_parents(dir.c_str(), 0700);
+	std::string why;
+	if (!wb::write_file_atomic(path, doc.text(), &why)) {
+		set_status(p, why, true);
+		return;
+	}
+	/* Waybox starts or ends the hub as its settings are applied. */
+	if (JsonObject *o = waybox_request(R"({"request":"action","action":"Reconfigure"})"))
+		json_object_unref(o);
+	set_status(p, on ? _("Agent tools on: assistants start at the safe profile.")
+			: _("Agent tools off."));
+}
+
+void update_shell_off(Page *p) {
+	guint i = gtk_drop_down_get_selected(p->client);
+	bool has = i < p->clients.size() && !p->clients[i].shell_off.empty();
+	gtk_widget_set_visible(GTK_WIDGET(p->shell_off), has);
+}
+
+GtkWidget *heading(const char *text) {
+	GtkWidget *l = gtk_label_new(text);
+	gtk_widget_add_css_class(l, "heading");
+	gtk_label_set_xalign(GTK_LABEL(l), 0);
+	gtk_widget_set_margin_top(l, 8);
+	return l;
+}
+
+}  // namespace
+
+GtkWidget *build_assistants_block(Ui *ui) {
+	auto *p = new Page;
+	p->ui = ui;
+	load_added(p);
+	for (wb::AgentClient &c : wb::load_agent_clients())
+		if (installed(c))
+			p->clients.push_back(std::move(c));
+
+	p->box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	g_object_set_data_full(G_OBJECT(p->box), "wb-page", p, [](gpointer d) {
+		auto *page = static_cast<Page *>(d);
+		if (current == page)
+			current = nullptr;
+		delete page;
+	});
+
+	GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	GtkWidget *title = row_label(_("Agent tools"));
+	gtk_widget_set_hexpand(title, TRUE);
+	gtk_box_append(GTK_BOX(top), title);
+	p->enabled = GTK_SWITCH(gtk_switch_new());
+	gtk_widget_set_tooltip_text(GTK_WIDGET(p->enabled),
+			_("Lets assistants (MCP clients) see and act on the desktop, as you allow"));
+	g_signal_connect(p->enabled, "notify::active", G_CALLBACK(+[](GObject *, GParamSpec *, gpointer d) {
+		auto *page = static_cast<Page *>(d);
+		if (!page->updating)
+			set_enabled(page, gtk_switch_get_active(page->enabled));
+	}), p);
+	gtk_box_append(GTK_BOX(top), GTK_WIDGET(p->enabled));
+	gtk_box_append(GTK_BOX(p->box), top);
+	p->hub_note = row_label("", true);
+	gtk_box_append(GTK_BOX(p->box), p->hub_note);
+
+	gtk_box_append(GTK_BOX(p->box), heading(_("Connected now")));
+	p->connected = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+	gtk_box_append(GTK_BOX(p->box), p->connected);
+	gtk_box_append(GTK_BOX(p->box), heading(_("Bound assistants")));
+	p->bound = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+	gtk_box_append(GTK_BOX(p->box), p->bound);
+
+	/* Add assistant */
+	gtk_box_append(GTK_BOX(p->box), heading(_("Add assistant")));
+	GtkWidget *grid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
+	gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
+	GtkStringList *names = gtk_string_list_new(nullptr);
+	for (const wb::AgentClient &c : p->clients)
+		gtk_string_list_append(names, c.name.c_str());
+	gtk_string_list_append(names, _("Another assistant (set it up by hand)"));
+	p->client = GTK_DROP_DOWN(gtk_drop_down_new(G_LIST_MODEL(names), nullptr));
+	g_signal_connect(p->client, "notify::selected", G_CALLBACK(+[](GObject *, GParamSpec *, gpointer d) {
+		update_shell_off(static_cast<Page *>(d));
+	}), p);
+	gtk_grid_attach(GTK_GRID(grid), row_label(_("Assistant")), 0, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), GTK_WIDGET(p->client), 1, 0, 1, 1);
+	p->name = GTK_ENTRY(gtk_entry_new());
+	gtk_entry_set_placeholder_text(p->name, _("laptop, local model…"));
+	gtk_grid_attach(GTK_GRID(grid), row_label(_("Name")), 0, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), GTK_WIDGET(p->name), 1, 1, 1, 1);
+	p->profile = GTK_DROP_DOWN(gtk_drop_down_new_from_strings(kProfiles));
+	gtk_widget_set_tooltip_text(GTK_WIDGET(p->profile),
+			_("safe: reads and asks before acting; trusted: acts, asks for the riskiest; "
+			"full: acts without asking"));
+	gtk_grid_attach(GTK_GRID(grid), row_label(_("Profile")), 0, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), GTK_WIDGET(p->profile), 1, 2, 1, 1);
+	p->shell_off = GTK_CHECK_BUTTON(gtk_check_button_new_with_label(
+			_("Turn off its own command tool (it then acts only through the desktop's tools)")));
+	gtk_grid_attach(GTK_GRID(grid), GTK_WIDGET(p->shell_off), 1, 3, 1, 1);
+	p->add = gtk_button_new_with_label(_("Add…"));
+	gtk_widget_set_halign(p->add, GTK_ALIGN_START);
+	gtk_widget_set_tooltip_text(p->add, _("Waybox asks you to confirm; then wbconf sets the assistant up"));
+	g_signal_connect(p->add, "clicked", G_CALLBACK(+[](GtkButton *, gpointer d) {
+		start_add(static_cast<Page *>(d));
+	}), p);
+	gtk_grid_attach(GTK_GRID(grid), p->add, 1, 4, 1, 1);
+	gtk_box_append(GTK_BOX(p->box), grid);
+	p->status = row_label("");
+	gtk_label_set_wrap(GTK_LABEL(p->status), TRUE);
+	gtk_label_set_ellipsize(GTK_LABEL(p->status), PANGO_ELLIPSIZE_NONE);
+	gtk_label_set_selectable(GTK_LABEL(p->status), TRUE);  /* (a command to copy) */
+	gtk_box_append(GTK_BOX(p->box), p->status);
+
+	p->hub.reset(g_dbus_proxy_new_for_bus_sync(G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_NONE,
+			nullptr, kHub, kHubPath, kHub, nullptr, nullptr));
+	if (p->hub) {
+		g_signal_connect(p->hub.get(), "g-properties-changed", G_CALLBACK(+[](GDBusProxy *,
+				GVariant *, GStrv, gpointer d) { refresh(static_cast<Page *>(d)); }), p);
+		g_signal_connect(p->hub.get(), "notify::g-name-owner", G_CALLBACK(+[](GObject *,
+				GParamSpec *, gpointer d) { refresh(static_cast<Page *>(d)); }), p);
+	}
+	update_shell_off(p);
+	refresh(p);
+	current = p;
+	return p->box;
+}
+
+/* For tests: "assistants:dump" -> "|tools=on|connected=LABEL:PROFILE,...|
+ * bound=LABEL:PROFILE,...|status=TEXT"; "assistants:add=APP_ID,LABEL,PROFILE";
+ * "assistants:revoke=LABEL"; "assistants:enable=on|off". */
+std::string assistants_test(const std::string &step) {
+	Page *p = current;
+	if (p == nullptr)
+		return "none";
+	if (step.starts_with("add=")) {
+		std::vector<std::string> f;
+		for (auto part : std::string_view(step).substr(4) | std::views::split(','))
+			f.emplace_back(part.begin(), part.end());
+		if (f.size() >= 3) {
+			guint at = static_cast<guint>(p->clients.size());  /* (unknown: "another") */
+			for (size_t i = 0; i < p->clients.size(); ++i)
+				if (p->clients[i].app_id == f[0])
+					at = static_cast<guint>(i);
+			gtk_drop_down_set_selected(p->client, at);
+			gtk_editable_set_text(GTK_EDITABLE(p->name), f[1].c_str());
+			for (guint i = 0; i < std::size(kProfiles); ++i)
+				if (f[2] == kProfiles[i])
+					gtk_drop_down_set_selected(p->profile, i);
+			gtk_check_button_set_active(p->shell_off, f.size() > 3 && f[3] == "shelloff");
+			start_add(p);
+		}
+	} else if (step.starts_with("revoke=")) {
+		for (const Record &b : p->bindings)
+			if (b.contains("label") && b.at("label") == step.substr(7) && b.contains("id"))
+				revoke(p, b.at("id"));
+	} else if (step.starts_with("enable=")) {
+		gtk_switch_set_active(p->enabled, step.substr(7) == "on");
+	}
+	if (step != "dump")
+		return "";
+	auto list = [](const std::vector<Record> &rs) {
+		std::string out;
+		for (const Record &r : rs)
+			out += (out.empty() ? "" : ",") + (r.contains("label") ? r.at("label") : "") + ":" +
+					(r.contains("profile") ? r.at("profile") : "");
+		return out;
+	};
+	std::string clients;
+	for (const wb::AgentClient &c : p->clients)
+		clients += (clients.empty() ? "" : ",") + c.app_id;
+	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}",
+			gtk_switch_get_active(p->enabled) ? "on" : "off", clients, list(p->agents),
+			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)));
+}
+
+}  // namespace wbconf

@@ -42,7 +42,9 @@ struct AgentClient {
 	std::vector<std::string> problems;  /* what was ignored, and why */
 
 	/* A sandboxed app (its description from its desktop file): it connects
-	 * through the Agent portal, not the shim, and its commands run as it. */
+	 * through the Agent portal, not the shim. Its McpAdd=, McpRemove=,
+	 * McpConfig= and ShellOff= are dropped when read: nothing of a sandboxed
+	 * app's is run on the host. */
 	bool sandboxed() const { return source == Source::DesktopFile; }
 	/* Ask= is a URL (a scheme, "://"), not a command. */
 	bool ask_is_url() const;

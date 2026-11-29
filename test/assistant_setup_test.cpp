@@ -1,0 +1,47 @@
+#include "wb_test.hpp"
+
+#include "waybox/assistant_setup.hpp"
+
+#include <string>
+
+namespace as = wb::assistant;
+
+WB_TEST(assistant_shim_command) {
+	WB_CHECK((as::shim_words("/t/tok") == std::vector<std::string>{"waybox-mcp", "--token-file", "/t/tok"}));
+	WB_CHECK(as::shim_line("/home/me/my tokens/a") == "'waybox-mcp' '--token-file' '/home/me/my tokens/a'");
+}
+
+WB_TEST(assistant_json_config_edited_in_place) {
+	auto shim = as::shim_words("/t/tok");
+	/* The rest kept as it was (a comment, another server, its layout). */
+	const std::string before = "{\n  // mine\n  \"theme\": \"dark\",\n  \"mcpServers\": {\n"
+			"    \"files\": {\"command\": \"fs-mcp\"}\n  }\n}\n";
+	auto after = as::add_server(before, "mcpServers", shim);
+	WB_CHECK(after.has_value());
+	if (after) {
+		WB_CHECK(after->find("// mine") != std::string::npos);
+		WB_CHECK(after->find("\"files\": {\"command\": \"fs-mcp\"}") != std::string::npos);
+		WB_CHECK(after->find("\"desktop\"") != std::string::npos);
+		WB_CHECK(after->find("\"--token-file\"") != std::string::npos &&
+				after->find("\"/t/tok\"") != std::string::npos);
+		/* Again: replaced, not doubled; then taken out, the rest as it was. */
+		auto again = as::add_server(*after, "mcpServers", shim);
+		WB_CHECK(again && *again == *after);
+		auto removed = as::remove_server(*after, "mcpServers");
+		WB_CHECK(removed && removed->find("\"desktop\"") == std::string::npos &&
+				removed->find("\"files\"") != std::string::npos);
+	}
+	/* An empty file, and one without the key: made. */
+	auto fresh = as::add_server("", "mcpServers", shim);
+	WB_CHECK(fresh && fresh->find("\"mcpServers\"") != std::string::npos);
+	WB_CHECK(as::add_server("{\"x\": 1}", "servers", shim).has_value());
+	/* Not JSON, or the key not an object: left alone. */
+	WB_CHECK(!as::add_server("{broken", "mcpServers", shim));
+	WB_CHECK(!as::add_server("{\"mcpServers\": [1]}", "mcpServers", shim));
+}
+
+WB_TEST(assistant_home_spelled_out) {
+	WB_CHECK(as::expand_home("~/.pi/agent/mcp.json", "/home/me") == "/home/me/.pi/agent/mcp.json");
+	WB_CHECK(as::expand_home("$HOME/x", "/home/me") == "/home/me/x");
+	WB_CHECK(as::expand_home("/etc/x", "/home/me") == "/etc/x");
+}

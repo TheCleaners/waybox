@@ -621,6 +621,8 @@ GtkWidget *control_for(Ui *ui, Ui::SettingRow *r) {
 			return build_theme_block(ui);
 		if (d.widget == "monitors")
 			return build_monitors_block(ui);
+		if (d.widget == "assistants")
+			return build_assistants_block(ui);
 		if (d.widget == "keybindings")
 			return build_keybindings_block(ui);
 		if (d.widget == "apprules")
@@ -1450,6 +1452,11 @@ gboolean toc_step(gpointer data) {
 					text(l[1]).c_str(), geo_picker_caption(p->geo).c_str(),
 					geo_picker_view(p->geo).c_str());
 		}
+	} else if (step.starts_with("assistants:")) {
+		/* "assistants:dump" -> "assistants-dump:|tools=on|..."; add=, revoke=, enable= */
+		std::string out = assistants_test(step.substr(11));
+		if (step == "assistants:dump" || out == "none")
+			fprintf(stderr, "assistants-dump:%s\n", out.c_str());
 	} else if (step.starts_with("location:")) {
 		/* "location:dump" -> "location-dump:|APP=WHAT|...|note=TEXT";
 		 * "location:forget:APP", "location:forget-all". */
