@@ -1966,7 +1966,9 @@ for those that don't, the hub's instructions say so.
   and gives it a private connection. Shims find the hub through the
   environment, in a directory only the user can enter, and before their
   token goes, check the socket's other end: the user's own, running the
-  hub's program (the installed one, or a build's beside the shim). That
+  hub's program (the installed one, or a build's beside the shim; where
+  the system can't name a program installed over since it started, by
+  its process name, which is weaker). That
   keeps a token from a program that took the socket's place, by mistake or
   first; it's no barrier to the user's own unconfined programs, which can
   read the token file anyway (that boundary is a sandbox's: "The

@@ -144,8 +144,13 @@ std::string check_hub(int fd) {
 	if (peer->pid == 0)
 		return {};  /* (the system doesn't say: the user, checked, is all) */
 	std::string program = wb::agent::executable_of(peer->pid);
-	if (program.empty())
+	if (program.empty()) {
+		/* (FreeBSD can't name a program installed over since it started:
+		 * by its name, then, the weaker check) */
+		if (wb::agent::replaced_program_name(peer->pid) == "waybox-agent-hub")
+			return {};
 		return "its program can't be known";
+	}
 	if (!is_the_hub(program))
 		return "its program is " + program + ", not the desktop's hub";
 	return {};

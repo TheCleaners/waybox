@@ -30,6 +30,11 @@ pid_t parent_of(pid_t pid);
  * path. */
 std::string executable_of(pid_t pid);
 
+/* Where the system can't name a program replaced on disk since it
+ * started (FreeBSD), the process's own name (as the system keeps it);
+ * "" elsewhere, or if unknown. Weaker than the path: a fallback only. */
+std::string replaced_program_name(pid_t pid);
+
 }  // namespace wb::agent
 
 #endif

@@ -103,4 +103,18 @@ std::string executable_of(pid_t pid) {
 #endif
 }
 
+std::string replaced_program_name(pid_t pid) {
+#if defined(__FreeBSD__) || defined(__DragonFly__)
+	int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, static_cast<int>(pid)};
+	struct kinfo_proc kp {};
+	size_t len = sizeof(kp);
+	if (pid <= 0 || sysctl(mib, 4, &kp, &len, nullptr, 0) != 0 || len < sizeof(kp))
+		return {};
+	return std::string(kp.ki_comm, strnlen(kp.ki_comm, sizeof(kp.ki_comm)));
+#else
+	(void) pid;  /* (Linux names a replaced program by its path) */
+	return {};
+#endif
+}
+
 }  // namespace wb::agent
