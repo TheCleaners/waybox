@@ -146,6 +146,8 @@ def main():
                  "assistants:stop",
                  "assistants:revoke=laptop", "x",
                  "assistants:unshare=w-9", "x",
+                 "assistants:provider_review=org.example.New", "x",
+                 "assistants:provider_refuse=org.example.Old", "x",
                  "assistants:dump"]
         wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                     DBUS_SESSION_BUS_ADDRESS=address, GSETTINGS_BACKEND="memory",
@@ -185,6 +187,28 @@ def main():
             failures.append(f"as opened: {dumps[0]}")
         if field(dumps[0], "clients") != "org.example.Boxed,org.example.FakeAgent,org.example.JsonAgent":
             failures.append(f"offered (not the one not installed): {field(dumps[0], 'clients')}")
+        # Tool providers: each as its state says, with what it offers to do.
+        rows = dict(r.split(":", 1) for r in (field(dumps[0], "providers") or "").split(";") if r)
+        want = {
+            "org.example.New": ("New or changed", "Review…"),
+            "org.example.Run": ("its tools wait for your review", "Review Its Tools…/Refuse"),
+            "org.example.Old": ("shown untranslated in fr", "Review Translations…/Refuse"),
+            "org.example.Bad": ("Refused", "Review…"),
+            "org.waybox.Waybox": ("Built in · 12 tools, up to input", ""),
+        }
+        for pid, (status, buttons) in want.items():
+            got = rows.get(pid, "")
+            if status not in got or not got.endswith(":" + buttons):
+                failures.append(f"provider {pid}'s row: {got!r}")
+        if "2 tools, up to act" not in rows.get("org.example.New", ""):
+            failures.append(f"a provider's tools: {rows.get('org.example.New')}")
+        late = dict(r.split(":", 1) for r in (field(dumps[-1], "providers") or "").split(";") if r)
+        if not late.get("org.example.Old", "").startswith("Refused"):
+            failures.append(f"Refuse: {late.get('org.example.Old')}")
+        provider_calls = [json.loads(l) for l in open(calls)]
+        if {"Propose": {"kind": "provider", "id": "org.example.New"}} not in provider_calls or \
+                {"RefuseProvider": "org.example.Old"} not in provider_calls:
+            failures.append(f"a provider reviewed or refused: {provider_calls}")
         # Fake Agent: proposed, bound, its commands run.
         proposed = [json.loads(l) for l in open(calls)] if os.path.exists(calls) else []
         kinds = [c.get("Propose", {}) for c in proposed if "Propose" in c]

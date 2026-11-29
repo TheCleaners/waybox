@@ -58,6 +58,8 @@
         new_languages (as)  languages the user reads now that its translations
                        weren't reviewed in (shown untranslated): Propose kind
                        "provider" shows them; only when there are some
+        builtin (b)    the compositor's own or the hub's own: approved by being
+                       theirs, nothing to review or refuse; only when true
     -->
     <property name="Providers" type="aa{sv}" access="read"/>
 

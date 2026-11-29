@@ -277,7 +277,7 @@
       "title": "Assistants",
       "settings": [
         { "id": "agents.assistants", "title": "Assistants", "type": "custom", "widget": "assistants",
-          "description": "Assistants (MCP clients such as Claude Code) reaching the desktop through Waybox's agent tools: on or off, the ones connected and bound, and adding one. Binding asks you to confirm in a card Waybox draws.",
+          "description": "Assistants (MCP clients such as Claude Code) reaching the desktop through Waybox's agent tools: on or off, the ones connected and bound, adding one, and the programs offering them tools. Binding one, or approving a program's tools, asks you to confirm in a card Waybox draws.",
           "keywords": "ai agent assistant mcp claude llm model tools bind token revoke profile safe trusted full" }
       ]
     },

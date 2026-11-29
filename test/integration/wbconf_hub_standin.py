@@ -6,7 +6,10 @@ Agents: two connected, "phone" (client "Some Agent", safe) and
 "claude-code" (its own name the same, connected at a set time). Bindings: none
 at first. Propose (kind binding) is taken as the user confirming it: a
 moment later a binding shows with a token file under TOKENS. Revoke takes
-a binding away. Each call is written to LOG, one JSON line each.
+a binding away. Providers: one pending, one waiting for its tools'
+review, one approved with a language not reviewed, one refused, and the
+compositor's own (built in); RefuseProvider refuses one. Each call is
+written to LOG, one JSON line each.
 
 Usage: agent_hub_standin.py LOG TOKENS
 """
@@ -24,6 +27,8 @@ XML = """<node><interface name="org.waybox.AgentHub1">
   <property name="Agents" type="aa{sv}" access="read"/>
   <property name="Bindings" type="aa{sv}" access="read"/>
   <property name="Grants" type="aa{sv}" access="read"/>
+  <property name="Providers" type="aa{sv}" access="read"/>
+  <method name="RefuseProvider"><arg name="id" type="s" direction="in"/></method>
   <method name="Propose"><arg name="change" type="a{sv}" direction="in"/></method>
   <method name="Revoke"><arg name="id" type="s" direction="in"/></method>
   <method name="Stop"/>
@@ -38,6 +43,17 @@ bindings = []
 # (a window shared with the connected claude-code by "Ask AI": its grant)
 grants = [{"id": "w-9", "window": "abc123", "app_id": "org.keepassxc.KeePassXC", "ask": "laptop",
            "sensitivity": "content, capture", "agent": "8", "since": 1795500300, "until": 0}]
+providers = [
+    {"id": "org.example.New", "name": "New", "state": "pending", "connected": False, "tools": 2,
+     "highest": "act"},
+    {"id": "org.example.Run", "name": "Run", "state": "review", "connected": True, "tools": 1,
+     "highest": "read"},
+    {"id": "org.example.Old", "name": "Old", "state": "approved", "connected": True, "tools": 1,
+     "highest": "read", "new_languages": ["fr"]},
+    {"id": "org.example.Bad", "name": "Bad", "state": "refused", "connected": False, "tools": 1,
+     "highest": "exec"},
+    {"id": "org.waybox.Waybox", "name": "Waybox", "state": "approved", "connected": True, "tools": 12,
+     "highest": "input", "builtin": True}]
 conn = None
 next_id = [1]
 
@@ -47,9 +63,18 @@ def log(entry):
         f.write(json.dumps(entry) + "\n")
 
 
+def variant_of(k, v):
+    if isinstance(v, bool):
+        return GLib.Variant("b", v)
+    if isinstance(v, list):
+        return GLib.Variant("as", v)
+    if isinstance(v, int):
+        return GLib.Variant("u" if k == "tools" else "x", v)
+    return GLib.Variant("s", v)
+
+
 def as_variant(records):
-    return GLib.Variant("aa{sv}", [{k: GLib.Variant("x" if isinstance(v, int) else "s", v)
-                                    for k, v in r.items()} for r in records])
+    return GLib.Variant("aa{sv}", [{k: variant_of(k, v) for k, v in r.items()} for r in records])
 
 
 def changed(name, records):
@@ -74,6 +99,14 @@ def on_call(c, sender, path, iface, method, params, invocation):
         log({"Propose": change})
         if change.get("kind") == "binding":
             GLib.timeout_add(300, bind, change.get("profile", ""), change.get("label", ""))
+    elif method == "RefuseProvider":
+        pid = params.unpack()[0]
+        log({"RefuseProvider": pid})
+        for p in providers:
+            if p["id"] == pid:
+                p["state"] = "refused"
+                p.pop("new_languages", None)
+        changed("Providers", providers)
     elif method == "Stop":
         log({"Stop": True})
     elif method == "Revoke":
@@ -87,7 +120,8 @@ def on_call(c, sender, path, iface, method, params, invocation):
 
 
 def on_get(c, sender, path, iface, prop):
-    return as_variant(agents if prop == "Agents" else grants if prop == "Grants" else bindings)
+    return as_variant(agents if prop == "Agents" else grants if prop == "Grants"
+                      else providers if prop == "Providers" else bindings)
 
 
 conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)

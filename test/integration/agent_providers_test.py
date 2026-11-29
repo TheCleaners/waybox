@@ -128,6 +128,13 @@ def main():
 
     try:
         wait(lambda: "published as org.waybox.AgentHub1" in h.hub_log(), 10)
+        # (the compositor's own: built in; a program's: not)
+        listed = {}
+        wait(lambda: bool(listed.update({p.get("id"): p for p in prop("Providers")}) or
+                          "org.test.Harness" in listed))
+        if listed.get("org.test.Harness", {}).get("builtin") is not True or \
+                "builtin" in listed.get("org.example.Echo", {}):
+            failures.append(f"built in, or not: {listed}")
         # 1
         if echo_state().get("state") != "pending":
             failures.append(f"a new provider isn't pending: {echo_state()}")
