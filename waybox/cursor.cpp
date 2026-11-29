@@ -79,7 +79,7 @@ static void clear_tile_preview(struct wb_server *server) {
 void reset_cursor_mode(struct wb_server *server) {
 	/* Reset the cursor mode to passthrough */
 	server->cursor->cursor_mode = wb_cursor_mode::Passthrough;
-	server->grabbed_toplevel = NULL;
+	server->grabbed_toplevel = nullptr;
 	clear_tile_preview(server);
 }
 
@@ -412,7 +412,7 @@ static void process_cursor_motion(struct wb_server *server, uint32_t time) {
 	/* Otherwise, find the toplevel under the pointer and send the event along. */
 	double sx, sy;
 	struct wlr_seat *seat = server->seat->seat;
-	struct wlr_surface *surface = NULL;
+	struct wlr_surface *surface = nullptr;
 	struct wb_toplevel *toplevel = get_toplevel_at(server,
 			server->cursor->cursor->x, server->cursor->cursor->y, &surface, &sx, &sy);
 	if (!toplevel) {

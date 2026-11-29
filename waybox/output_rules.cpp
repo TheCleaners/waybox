@@ -91,7 +91,7 @@ const OutputRule *match_output(const std::vector<OutputRule> &rules,
 int pick_mode(const std::vector<ModeInfo> &modes, int width, int height,
 		double refresh) {
 	int best = -1;
-	for (int i = 0; i < (int) modes.size(); i++) {
+	for (int i = 0; i < static_cast<int>(modes.size()); i++) {
 		const ModeInfo &m = modes[i];
 		if (m.width != width || m.height != height)
 			continue;
@@ -116,12 +116,12 @@ int default_mode(const std::vector<ModeInfo> &modes) {
 		if (m.preferred)
 			return pick_mode(modes, m.width, m.height, 0);
 	int best = -1;
-	for (int i = 0; i < (int) modes.size(); i++) {
+	for (int i = 0; i < static_cast<int>(modes.size()); i++) {
 		const ModeInfo &m = modes[i];
 		if (best < 0)
 			best = i;
-		long area = (long) m.width * m.height;
-		long barea = (long) modes[best].width * modes[best].height;
+		long area = static_cast<long>(m.width) * m.height;
+		long barea = static_cast<long>(modes[best].width) * modes[best].height;
 		if (area > barea || (area == barea && m.refresh_mhz > modes[best].refresh_mhz))
 			best = i;
 	}

@@ -46,7 +46,7 @@
 #include "waybox/xdg_session.h"
 
 void wb_spawn(const char *cmd) {
-	if (cmd == NULL || cmd[0] == '\0') {
+	if (cmd == nullptr || cmd[0] == '\0') {
 		return;
 	}
 
@@ -69,15 +69,15 @@ void wb_spawn(const char *cmd) {
 			 * program could not be interrupted or terminated normally. */
 			sigset_t none;
 			sigemptyset(&none);
-			sigprocmask(SIG_SETMASK, &none, NULL);
-			execl("/bin/sh", "/bin/sh", "-c", cmd, (char *) NULL);
+			sigprocmask(SIG_SETMASK, &none, nullptr);
+			execl("/bin/sh", "/bin/sh", "-c", cmd, (char *) nullptr);
 			/* Only reached if exec fails. */
 			_exit(EXIT_FAILURE);
 		}
 		_exit(EXIT_SUCCESS);
 	}
 	/* Reap the intermediate child so it does not linger as a zombie. */
-	waitpid(pid, NULL, 0);
+	waitpid(pid, nullptr, 0);
 }
 
 /* main_sched's timers: one-shot, on the compositor's event loop. */
@@ -329,13 +329,13 @@ bool wb_create_backend(struct wb_server* server) {
 	/* The Wayland display is managed by libwayland. It handles accepting
 	 * clients from the Unix socket, manging Wayland globals, and so on. */
 	server->wl_display = wl_display_create();
-	if (server->wl_display == NULL) {
+	if (server->wl_display == nullptr) {
 		wlr_log(WLR_ERROR, "%s", _("Failed to connect to a Wayland display"));
 		return false;
 	}
 
 	server->wl_event_loop = wl_display_get_event_loop(server->wl_display);
-	if (server->wl_event_loop == NULL) {
+	if (server->wl_event_loop == nullptr) {
 		wlr_log(WLR_ERROR, "%s", _("Failed to get an event loop"));
 		return false;
 	}
@@ -345,7 +345,7 @@ bool wb_create_backend(struct wb_server* server) {
 	 * backend based on the current environment, such as opening an X11 window
 	 * if an X11 server is running. */
 	server->backend = wlr_backend_autocreate(server->wl_event_loop, &server->session);
-	if (server->backend == NULL) {
+	if (server->backend == nullptr) {
 		wlr_log(WLR_ERROR, "%s", _("Failed to create backend"));
 		return false;
 	}
@@ -355,7 +355,7 @@ bool wb_create_backend(struct wb_server* server) {
          * The renderer is responsible for defining the various pixel formats it
          * supports for shared memory, this configures that for clients. */
 	server->renderer = create_renderer(server);
-	if (server->renderer == NULL) {
+	if (server->renderer == nullptr) {
 		wlr_log(WLR_ERROR, "%s", _("Failed to create renderer"));
 		return false;
 	}
@@ -373,7 +373,7 @@ bool wb_create_backend(struct wb_server* server) {
 			server->backend->features.timeline) {
 		int drm_fd = wlr_renderer_get_drm_fd(server->renderer);
 		if (drm_fd >= 0 && wlr_linux_drm_syncobj_manager_v1_create(
-				server->wl_display, 1, drm_fd) != NULL)
+				server->wl_display, 1, drm_fd) != nullptr)
 			wlr_log(WLR_INFO, "%s", _("Explicit sync (linux-drm-syncobj-v1) enabled"));
 	} else {
 		wlr_log(WLR_INFO, "%s", _("Explicit sync unavailable with this renderer/backend"));
@@ -384,7 +384,7 @@ bool wb_create_backend(struct wb_server* server) {
          * handles the buffer creation, allowing wlroots to render onto the
          * screen */
         server->allocator = wlr_allocator_autocreate(server->backend, server->renderer);
-	if (server->allocator == NULL) {
+	if (server->allocator == nullptr) {
 		wlr_log(WLR_ERROR, "%s", _("Failed to create allocator"));
 		return false;
 	}
@@ -493,14 +493,14 @@ bool wb_start_server(struct wb_server* server) {
 		bool from_user = event->token != nullptr && event->token->seat != nullptr;
 		struct wlr_xdg_surface *xdg_surface =
 			wlr_xdg_surface_try_from_wlr_surface(event->surface);
-		if (xdg_surface == NULL ||
+		if (xdg_surface == nullptr ||
 				xdg_surface->role != WLR_XDG_SURFACE_ROLE_TOPLEVEL ||
 				!xdg_surface->surface->mapped)
 			return;
 		auto *tree = static_cast<struct wlr_scene_tree *>(xdg_surface->data);
 		struct wb_toplevel *toplevel =
-			toplevel_from_node(tree ? &tree->node : NULL);
-		if (toplevel != NULL)
+			toplevel_from_node(tree ? &tree->node : nullptr);
+		if (toplevel != nullptr)
 			toplevel_request_activation(toplevel, from_user);
 	});
 

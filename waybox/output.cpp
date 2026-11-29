@@ -45,10 +45,10 @@ static float compute_default_scale(struct wlr_output *output,
 			width <= 0 || height <= 0) {
 		return 1.0f;
 	}
-	double diag_px = sqrt((double) width * width + (double) height * height);
+	double diag_px = sqrt(static_cast<double>(width) * width + static_cast<double>(height) * height);
 	double diag_mm = sqrt(
-			(double) output->phys_width * output->phys_width +
-			(double) output->phys_height * output->phys_height);
+			static_cast<double>(output->phys_width) * output->phys_width +
+			static_cast<double>(output->phys_height) * output->phys_height);
 	double diag_in = diag_mm / 25.4;
 	if (diag_in <= 0.0) {
 		return 1.0f;
@@ -60,7 +60,7 @@ static float compute_default_scale(struct wlr_output *output,
 	} else if (scale > 3.0) {
 		scale = 3.0;
 	}
-	return (float) scale;
+	return static_cast<float>(scale);
 }
 
 /* Add HDR10 (BT.2020 primaries, the PQ transfer function, a 10-bit buffer)
@@ -199,7 +199,7 @@ static bool configure_output(struct wb_server *server, struct wlr_output *wlr_ou
 
 	double scale = (rule != nullptr && rule->scale) ? *rule->scale
 			: compute_default_scale(wlr_output, mode);
-	wlr_output_state_set_scale(state.get(), (float) scale);
+	wlr_output_state_set_scale(state.get(), static_cast<float>(scale));
 	if (rule != nullptr && rule->transform)
 		wlr_output_state_set_transform(state.get(),
 				static_cast<enum wl_output_transform>(*rule->transform));
@@ -230,7 +230,7 @@ static bool configure_output(struct wb_server *server, struct wlr_output *wlr_ou
 				_("the output refused that rotation or scale; using none"));
 		wlr_output_state_set_transform(state.get(), WL_OUTPUT_TRANSFORM_NORMAL);
 		scale = compute_default_scale(wlr_output, mode);
-		wlr_output_state_set_scale(state.get(), (float) scale);
+		wlr_output_state_set_scale(state.get(), static_cast<float>(scale));
 	}
 	bool committed = wlr_output_commit_state(wlr_output, state.get());
 	if (!committed)
@@ -243,7 +243,7 @@ static bool configure_output(struct wb_server *server, struct wlr_output *wlr_ou
 }
 
 static void reconfigure_output(struct wb_output *output) {
-	if (output == NULL) {
+	if (output == nullptr) {
 		return;
 	}
 	wlr_output_layout_get_box(output->server->output_layout,
@@ -317,7 +317,7 @@ static bool apply_output_config(struct wb_server *server,
 			continue;
 		}
 		if (head->state.enabled) {
-			if (head->state.mode != NULL) {
+			if (head->state.mode != nullptr) {
 				wlr_output_state_set_mode(state.get(), head->state.mode);
 			} else {
 				wlr_output_state_set_custom_mode(state.get(),
@@ -395,7 +395,7 @@ static void commit_frame(wb_output *output, struct wlr_scene_output *scene_outpu
 		if (!wlr_scene_output_needs_frame(scene_output))
 			return;  /* nothing new (as wlr_scene_output_commit) */
 		wb::OutputState state;
-		if (wlr_scene_output_build_state(scene_output, state.get(), NULL)) {
+		if (wlr_scene_output_build_state(scene_output, state.get(), nullptr)) {
 			state->tearing_page_flip = true;
 			/* The hardware (or driver) may not do it: then synced. */
 			if (!wlr_output_test_state(output->wlr_output, state.get()))
@@ -426,7 +426,7 @@ static void commit_frame(wb_output *output, struct wlr_scene_output *scene_outpu
 		{
 			wb::StallScope build_timing("frame-build");
 			wb::StallScope build_output_timing(output->stall_build.c_str());
-			built = wlr_scene_output_build_state(scene_output, state.get(), NULL);
+			built = wlr_scene_output_build_state(scene_output, state.get(), nullptr);
 		}
 		if (built) {
 			wb::StallScope commit_timing("frame-commit");
