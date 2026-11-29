@@ -138,7 +138,7 @@ std::vector<std::string> xcursor_themes_with_cursors(const std::vector<std::stri
 
 std::string xcursor_fallback_theme(const std::vector<std::string> &path) {
 	std::vector<std::string> themes = xcursor_themes_with_cursors(path);
-	if (std::find(themes.begin(), themes.end(), "Adwaita") != themes.end())
+	if (std::ranges::find(themes, "Adwaita") != themes.end())
 		return "Adwaita";
 	return themes.empty() ? std::string() : themes.front();
 }

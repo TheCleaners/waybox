@@ -9,6 +9,7 @@
  * Apply: then its writes are made (only files in Files=, each backed up as
  * FILE.bak) and its programs run (only Runs=), checked again here.
  */
+#include <algorithm>
 #include "waybox/glib_ptr.hpp"
 #include "wbconf_ui.hpp"
 
@@ -116,7 +117,7 @@ std::string numbered(const std::string &code) {
 	int n = 1;
 	size_t start = 0;
 	int width = 1;
-	for (size_t lines = std::count(code.begin(), code.end(), '\n') + 1; lines >= 10;
+	for (size_t lines = std::ranges::count(code, '\n') + 1; lines >= 10;
 			lines /= 10)
 		++width;
 	while (start <= code.size()) {
@@ -815,8 +816,8 @@ GtkWidget *approval_card(LuaPage *p, Asking why) {
 	if (in.reload.kind == RK::Command)
 		reload_run = wb::run_access(in, in.reload.argv[0]);
 	auto is_full = [](const wb::PageAccess &a) { return a.reach == wb::Reach::Full; };
-	bool full = std::any_of(runs.begin(), runs.end(), is_full) ||
-			std::any_of(files.begin(), files.end(), is_full) ||
+	bool full = std::ranges::any_of(runs, is_full) ||
+			std::ranges::any_of(files, is_full) ||
 			(reload_run && is_full(*reload_run));
 	p->approval_full = full;
 	GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -1054,8 +1055,7 @@ namespace {
 /* The pages shown now, as they are (those of rows gone left out). */
 std::vector<LuaPage *> live_pages(Ui *ui) {
 	std::vector<LuaPage *> out;
-	ui->lua_pages.erase(std::remove_if(ui->lua_pages.begin(), ui->lua_pages.end(),
-			[](const std::weak_ptr<void> &w) { return w.expired(); }), ui->lua_pages.end());
+	std::erase_if(ui->lua_pages, [](const std::weak_ptr<void> &w) { return w.expired(); });
 	for (auto &w : ui->lua_pages)
 		if (auto sp = w.lock())
 			out.push_back(static_cast<LuaPage *>(sp.get()));

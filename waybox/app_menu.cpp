@@ -171,7 +171,7 @@ void scan_dir(const std::string &dir, const std::string &prefix, int depth,
 		if (e->d_name[0] != '.')
 			names.push_back(e->d_name);
 	closedir(d);
-	std::sort(names.begin(), names.end());
+	std::ranges::sort(names);
 	for (const std::string &name : names) {
 		if (all.size() >= kMaxEntries)
 			return;
@@ -290,7 +290,7 @@ bool parse_desktop_entry(std::string_view text, const std::vector<std::string> &
 				if (key.back() != ']')
 					continue;
 				std::string_view lang = key.substr(5, key.size() - 6);
-				auto it = std::find(langs.begin(), langs.end(), lang);
+				auto it = std::ranges::find(langs, lang);
 				if (it == langs.end())
 					continue;
 				rank = static_cast<size_t>(it - langs.begin());
@@ -331,7 +331,7 @@ bool desktop_entry_shown(const DesktopEntry &e, const std::vector<std::string> &
 		return false;
 	auto here = [&desktops](const std::vector<std::string> &list) {
 		for (const std::string &d : list)
-			if (std::find(desktops.begin(), desktops.end(), d) != desktops.end())
+			if (std::ranges::find(desktops, d) != desktops.end())
 				return true;
 		return false;
 	};
@@ -374,7 +374,7 @@ MenuFile build_applications_menu(const std::string &id, const std::string &label
 		if (by_category.contains(c.key))
 			cats.push_back(&c);
 	/* By label, "Other" last. */
-	std::sort(cats.begin(), cats.end(), [](const Category *a, const Category *b) {
+	std::ranges::sort(cats, [](const Category *a, const Category *b) {
 		bool ao = std::string_view(a->key) == "Other", bo = std::string_view(b->key) == "Other";
 		if (ao != bo)
 			return bo;
@@ -382,7 +382,7 @@ MenuFile build_applications_menu(const std::string &id, const std::string &label
 	});
 	for (const Category *c : cats) {
 		std::vector<const DesktopEntry *> list = by_category[c->key];
-		std::sort(list.begin(), list.end(), [](const DesktopEntry *a, const DesktopEntry *b) {
+		std::ranges::sort(list, [](const DesktopEntry *a, const DesktopEntry *b) {
 			std::string la = lower(a->name), lb = lower(b->name);
 			return la != lb ? la < lb : a->id < b->id;
 		});
@@ -426,7 +426,7 @@ std::vector<std::string> application_dirs(const char *data_home, const char *hom
 			while (dir.size() > 1 && dir.back() == '/')
 				dir.pop_back();
 			std::string apps = dir + "/applications";
-			if (std::find(out.begin(), out.end(), apps) == out.end())
+			if (std::ranges::find(out, apps) == out.end())
 				out.push_back(apps);
 		}
 		if (colon == std::string_view::npos)

@@ -412,7 +412,7 @@ const Menu *MenuWidget::with_labels(const Menu *menu) {
 	auto unlabelled = [](const MenuItem &item) {
 		return item.kind == MenuItem::Kind::Submenu && item.label.empty();
 	};
-	if (std::none_of(menu->items.begin(), menu->items.end(), unlabelled))
+	if (std::ranges::none_of(menu->items, unlabelled))
 		return menu;
 	Menu copy = *menu;
 	for (MenuItem &item : copy.items)

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "wbconf_ui.hpp"
 
 namespace wbconf {
@@ -20,7 +21,7 @@ const std::vector<std::string> &font_families() {
 				out.emplace_back(name);
 		}
 		g_free(fams);
-		std::sort(out.begin(), out.end());
+		std::ranges::sort(out);
 		out.erase(std::unique(out.begin(), out.end()), out.end());
 		return out;
 	}();

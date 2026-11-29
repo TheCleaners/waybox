@@ -218,7 +218,7 @@ std::optional<Point> zone_position(std::string_view tab, std::string_view zone) 
 std::string zone_city(std::string_view zone) {
 	size_t slash = zone.rfind('/');
 	std::string city(slash == std::string_view::npos ? zone : zone.substr(slash + 1));
-	std::replace(city.begin(), city.end(), '_', ' ');
+	std::ranges::replace(city, '_', ' ');
 	return city;
 }
 
@@ -230,10 +230,10 @@ std::optional<double> parse_degrees(std::string_view text, double min, double ma
 		t.erase(0, 1);
 	if (t.empty() || t.size() > 16)
 		return std::nullopt;
-	std::replace(t.begin(), t.end(), ',', '.');
+	std::ranges::replace(t, ',', '.');
 	size_t i = t[0] == '-' || t[0] == '+' ? 1 : 0;
 	if (i >= t.size() || t.find_first_not_of("0123456789.", i) != std::string::npos ||
-			std::count(t.begin(), t.end(), '.') > 1 || t.find_first_of("0123456789") ==
+			std::ranges::count(t, '.') > 1 || t.find_first_of("0123456789") ==
 			std::string::npos)
 		return std::nullopt;
 	/* Not strtod: that reads the locale's decimal separator. */

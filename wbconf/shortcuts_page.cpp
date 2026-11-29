@@ -114,7 +114,7 @@ void remove_now(ShortcutEdit *e) {
 std::vector<std::string> category_order() {
 	std::vector<std::string> out;
 	for (const wb::ActionInfo &a : wb::action_catalog())
-		if (std::find(out.begin(), out.end(), a.category) == out.end())
+		if (std::ranges::find(out, a.category) == out.end())
 			out.push_back(a.category);
 	out.push_back("Other");
 	return out;
@@ -128,8 +128,7 @@ std::string category_of(const std::vector<wb::BoundAction> &actions) {
 }
 
 bool any_advanced(const std::vector<wb::BoundAction> &actions) {
-	return std::any_of(actions.begin(), actions.end(),
-			[](const wb::BoundAction &a) { return a.advanced; });
+	return std::ranges::any_of(actions, [](const wb::BoundAction &a) { return a.advanced; });
 }
 
 std::string chain_text(const std::vector<std::string> &chain) {
@@ -194,7 +193,7 @@ bool grouped(const ShortcutEdit *e) {
 		return has_space(m.context) || has_space(m.button);
 	}
 	const auto &chain = e->now ? e->now->chain : e->was->chain;
-	return std::any_of(chain.begin(), chain.end(), has_space);
+	return std::ranges::any_of(chain, has_space);
 }
 /* The row's identity for tests and the dump: "W-a x", "Root Right Press". */
 std::string id_of(const ShortcutEdit *e) {
@@ -552,7 +551,7 @@ std::string option_value(const wb::BoundAction &a, const std::string &name) {
 
 void set_option(ShortcutEdit *e, const std::string &name, const std::string &value) {
 	auto &opts = first_action(e).options;
-	auto it = std::find_if(opts.begin(), opts.end(), [&](const auto &kv) {
+	auto it = std::ranges::find_if(opts, [&](const auto &kv) {
 		return kv.first == name || (name == "command" && kv.first == "execute");
 	});
 	if (value.empty()) {
@@ -716,8 +715,7 @@ void forget(ShortcutEdit *e) {
 	if (ui->capturing == e)
 		end_capture(ui);
 	gtk_box_remove(GTK_BOX(gtk_widget_get_parent(e->outer)), e->outer);
-	auto it = std::find_if(ui->shortcut_edits.begin(), ui->shortcut_edits.end(),
-			[e](const auto &p) { return p.get() == e; });
+	auto it = std::ranges::find_if(ui->shortcut_edits, [e](const auto &p) { return p.get() == e; });
 	if (it != ui->shortcut_edits.end())
 		ui->shortcut_edits.erase(it);  /* e is gone from here on */
 	refresh_clashes(ui);
@@ -943,8 +941,7 @@ void refresh_clashes(Ui *ui) {
 					const auto &all = wb::mouse_contexts();
 					std::vector<std::string> ctxs = words(order[i]->mnow->context), unknown;
 					for (const std::string &c : ctxs)
-						if (std::none_of(all.begin(), all.end(),
-								[&c](const auto &p) { return p.first == c; }))
+						if (std::ranges::none_of(all, [&c](const auto &p) { return p.first == c; }))
 							unknown.push_back(c);
 					if (!unknown.empty()) {
 						std::string names;
@@ -1205,8 +1202,8 @@ bool row_matches(const ShortcutEdit *e, const std::vector<std::string> &words) {
 	}
 	for (const std::string &w : words) {
 		if (g_utf8_strlen(w.c_str(), -1) == 1) {
-			if (std::find(caps_seen.begin(), caps_seen.end(), w) == caps_seen.end() &&
-					std::find(said.begin(), said.end(), w) == said.end())
+			if (std::ranges::find(caps_seen, w) == caps_seen.end() &&
+					std::ranges::find(said, w) == said.end())
 				return false;
 		} else if (hay.find(w) == std::string::npos) {
 			return false;
@@ -1240,8 +1237,7 @@ void suggest(Ui *ui, const std::vector<std::string> &words) {
 	int n = 0;
 	for (const wb::ActionInfo &a : wb::action_catalog()) {
 		std::string hay = fold(a.label + " " + a.name + " " + a.category);
-		bool match = std::all_of(words.begin(), words.end(),
-				[&hay](const std::string &w) { return hay.find(w) != std::string::npos; });
+		bool match = std::ranges::all_of(words, [&hay](const std::string &w) { return hay.find(w) != std::string::npos; });
 		if (!match)
 			continue;
 		bool bound = false;

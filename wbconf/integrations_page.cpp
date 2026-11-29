@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "waybox/glib_ptr.hpp"
 #include "geo_picker.hpp"
 #include "wbconf_ui.hpp"
@@ -102,7 +103,7 @@ std::vector<std::pair<Ui::ProgramRow *, std::string>> competitors(Ui *ui,
 				!gtk_switch_get_active(o->on))
 			continue;
 		for (const std::string &w : row->in->provides)
-			if (std::find(o->in->provides.begin(), o->in->provides.end(), w) !=
+			if (std::ranges::find(o->in->provides, w) !=
 					o->in->provides.end()) {
 				out.emplace_back(o.get(), w);
 				break;
@@ -141,8 +142,7 @@ void program_status(Ui *ui, Ui::ProgramRow *row) {
 		return;
 	std::string binary = row->in ? row->in->binary
 		: wb::startup_name("", gtk_editable_get_text(GTK_EDITABLE(row->command)));
-	bool scripted = std::find(ui->in_autostart.begin(), ui->in_autostart.end(),
-			binary) != ui->in_autostart.end();
+	bool scripted = std::ranges::find(ui->in_autostart, binary) != ui->in_autostart.end();
 	wb::ProgramStatus st = wb::program_status(row->in == nullptr || installed(binary),
 			is_running(ui, binary), scripted, gtk_switch_get_active(row->on));
 	std::string text;
@@ -498,7 +498,7 @@ void stop_moved_programs(Ui *ui) {
 					if (parent.pid != p.ppid || parent.uid != me || parent.pid <= 1)
 						continue;
 					std::vector<std::string> args = process_args(parent.pid);
-					bool runs_script = std::find(args.begin(), args.end(), ui->script_path) !=
+					bool runs_script = std::ranges::find(args, ui->script_path) !=
 							args.end();
 					if (parent.name == script_name || runs_script)
 						signal_process(parent, SIGTERM);
@@ -1125,7 +1125,7 @@ void binding_status(Ui *ui, Ui::BindingRow *b) {
 	} else if (gtk_switch_get_active(b->on)) {
 		std::string key = gtk_editable_get_text(GTK_EDITABLE(b->key));
 		bool ours = b->saved && b->saved->first == key;
-		if (!ours && std::find(ui->bound_keys.begin(), ui->bound_keys.end(), key) !=
+		if (!ours && std::ranges::find(ui->bound_keys, key) !=
 				ui->bound_keys.end()) {
 			text = key + " " + _("already does something else: saving replaces it");
 			warn = true;
@@ -1242,8 +1242,7 @@ void apply_bindings(Ui *ui, wb::RcDocument &doc) {
 void bindings_saved(Ui *ui) {
 	for (auto &b : ui->bindings) {
 		b->saved = binding_now(b.get());
-		if (b->saved && std::find(ui->bound_keys.begin(), ui->bound_keys.end(),
-				b->saved->first) == ui->bound_keys.end())
+		if (b->saved && std::ranges::find(ui->bound_keys, b->saved->first) == ui->bound_keys.end())
 			ui->bound_keys.push_back(b->saved->first);
 		binding_status(ui, b.get());
 	}

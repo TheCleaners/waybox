@@ -163,7 +163,7 @@ McpServer::McpServer(std::string server_name, std::string server_version,
 void McpServer::progress(const json::Value &id, double progress, const json::Value &total,
 		const std::string &message) {
 	auto it = tokens_.find(json::dump(id));
-	if (it == tokens_.end() || std::find(calls_.begin(), calls_.end(), id) == calls_.end())
+	if (it == tokens_.end() || std::ranges::find(calls_, id) == calls_.end())
 		return;
 	json::Object params{{"progressToken", it->second}, {"progress", progress}};
 	if (!total.is_null())
@@ -175,7 +175,7 @@ void McpServer::progress(const json::Value &id, double progress, const json::Val
 }
 
 void McpServer::complete(const json::Value &id, json::Object result) {
-	auto it = std::find(calls_.begin(), calls_.end(), id);
+	auto it = std::ranges::find(calls_, id);
 	if (it == calls_.end())
 		return;
 	calls_.erase(it);
@@ -184,7 +184,7 @@ void McpServer::complete(const json::Value &id, json::Object result) {
 }
 
 void McpServer::fail(const json::Value &id, int code, const std::string &message) {
-	auto it = std::find(calls_.begin(), calls_.end(), id);
+	auto it = std::ranges::find(calls_, id);
 	if (it == calls_.end())
 		return;
 	calls_.erase(it);
@@ -284,7 +284,7 @@ std::vector<std::string> McpServer::receive(std::string_view line) {
 					std::erase(listens_, *rid);
 					std::erase(tool_listens_, *rid);
 					/* A call cancelled: no answer from now. */
-					auto it = std::find(calls_.begin(), calls_.end(), *rid);
+					auto it = std::ranges::find(calls_, *rid);
 					if (it != calls_.end()) {
 						calls_.erase(it);
 						tokens_.erase(json::dump(*rid));
@@ -314,7 +314,7 @@ json::Value McpServer::begin_call(const json::Value &id, const json::Value *para
 	const json::Value *args = params->get("arguments");
 	if (args != nullptr && args->object() == nullptr)
 		return error_response(id, kInvalidParams, "arguments aren't an object");
-	if (std::find(calls_.begin(), calls_.end(), id) != calls_.end())
+	if (std::ranges::find(calls_, id) != calls_.end())
 		return error_response(id, kInvalidRequest, "a call with this id is under way");
 	if (tools_ == nullptr)
 		return error_response(id, kInvalidParams, "unknown tool: " + *name->string());
@@ -357,7 +357,7 @@ json::Value McpServer::request(const std::string &method, const json::Value &id,
 			 * newer date gets the newest spoken, as MCP's initialize has it:
 			 * the agent then goes on or leaves. */
 			bool date = want.size() == 10 && want[4] == '-' && want[7] == '-' &&
-					std::all_of(want.begin(), want.end(), [](char ch) {
+					std::ranges::all_of(want, [](char ch) {
 						return ch == '-' || (ch >= '0' && ch <= '9');
 					});
 			if (!date || want < known.front()) {
@@ -366,7 +366,7 @@ json::Value McpServer::request(const std::string &method, const json::Value &id,
 						json::Object{{"supported", strings(known)}, {"requested", want}});
 			}
 			/* A known one, or the newest older one for anything newer. */
-			revision_ = std::find(known.begin(), known.end(), want) != known.end()
+			revision_ = std::ranges::find(known, want) != known.end()
 					? want : known.back();
 			initialized_ = true;
 			claim(params->get("clientInfo"));
@@ -431,7 +431,7 @@ json::Value McpServer::request(const std::string &method, const json::Value &id,
 			if (const json::Value *t = wanted->get("toolsListChanged"))
 				if (t->boolean() != nullptr && *t->boolean())
 					honored["toolsListChanged"] = true;
-		if (std::find(listens_.begin(), listens_.end(), id) != listens_.end())
+		if (std::ranges::find(listens_, id) != listens_.end())
 			return error_response(id, kInvalidRequest, "a listen stream with this id is open");
 		if (listens_.size() >= max_listens_)
 			return error_response(id, kInvalidRequest, "too many open listen streams (MaxListens)");

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "wbconf_ui.hpp"
 
 namespace wbconf {
@@ -124,7 +125,7 @@ std::vector<std::string> split_names(const std::string &list) {
  * value written by hand stays exactly as written). */
 void select_value(GtkDropDown *dd, std::vector<std::string> &values,
 		const std::string &value) {
-	auto it = std::find(values.begin(), values.end(), value);
+	auto it = std::ranges::find(values, value);
 	if (it == values.end()) {
 		gtk_string_list_append(GTK_STRING_LIST(gtk_drop_down_get_model(dd)),
 				value.c_str());

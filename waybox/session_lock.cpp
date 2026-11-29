@@ -97,8 +97,7 @@ bool session_lock_owns_surface(const struct wb_server *server,
 				wlr_surface_get_root_surface(surface));
 	if (ls == nullptr)
 		return false;
-	return std::any_of(st->surfaces.begin(), st->surfaces.end(),
-			[ls](const std::unique_ptr<LockSurface> &s) {
+	return std::ranges::any_of(st->surfaces, [ls](const std::unique_ptr<LockSurface> &s) {
 		return s->lock_surface == ls;
 	});
 }

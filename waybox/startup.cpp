@@ -73,9 +73,7 @@ std::optional<int> restart_delay_ms(bool clean_exit, bool restart,
 		std::vector<int64_t> &crashes, int64_t now_ms) {
 	if (clean_exit || !restart)
 		return std::nullopt;
-	crashes.erase(std::remove_if(crashes.begin(), crashes.end(),
-			[now_ms](int64_t t) { return now_ms - t > kCrashWindowMs; }),
-			crashes.end());
+	std::erase_if(crashes, [now_ms](int64_t t) { return now_ms - t > kCrashWindowMs; });
 	crashes.push_back(now_ms);
 	int n = static_cast<int>(crashes.size());
 	if (n >= kMaxCrashes)

@@ -10,6 +10,7 @@
  * being what each monitor has now; moving one writes every monitor's
  * position.
  */
+#include <algorithm>
 #include "waybox/numbers.hpp"
 #include "wbconf_ui.hpp"
 
@@ -276,7 +277,7 @@ void write_positions(Ui *ui, std::vector<wb::LayoutBox> b, const std::vector<int
 bool drop(Ui *ui, int index, int x, int y, bool exact) {
 	std::vector<int> which;
 	std::vector<wb::LayoutBox> b = boxes(ui, &which);
-	auto at = std::find(which.begin(), which.end(), index);
+	auto at = std::ranges::find(which, index);
 	if (at == which.end())
 		return false;
 	size_t k = static_cast<size_t>(at - which.begin());
@@ -315,7 +316,7 @@ void on_drag_update(GtkGestureDrag *, double dx, double dy, gpointer data) {
 	int y = a.start_y + static_cast<int>(std::lround(dy / a.scale));
 	std::vector<int> which;
 	std::vector<wb::LayoutBox> b = boxes(ui, &which);
-	auto at = std::find(which.begin(), which.end(), a.dragging);
+	auto at = std::ranges::find(which, a.dragging);
 	if (at != which.end()) {
 		auto s = wb::snap_position(b, static_cast<size_t>(at - which.begin()), x, y,
 				static_cast<int>(kSnap / a.scale));

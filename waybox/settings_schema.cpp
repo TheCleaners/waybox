@@ -161,7 +161,7 @@ std::vector<SettingCategory> load_settings_schema(const std::vector<std::string>
 		for (; !ec && it != end; it.increment(ec))
 			if (it->path().extension() == ".json")
 				files.push_back(it->path());
-		std::sort(files.begin(), files.end());
+		std::ranges::sort(files);
 		for (const fs::path &f : files) {
 			std::ifstream in(f);
 			std::stringstream text;
@@ -173,10 +173,9 @@ std::vector<SettingCategory> load_settings_schema(const std::vector<std::string>
 	}
 	/* Categories without settings (all skipped) aren't shown; except
 	 * integrations, whose programs wbconf adds from their own files. */
-	out.erase(std::remove_if(out.begin(), out.end(),
-			[](const SettingCategory &c) {
+	std::erase_if(out, [](const SettingCategory &c) {
 				return c.settings.empty() && c.id != "integrations";
-			}), out.end());
+			});
 	return out;
 }
 

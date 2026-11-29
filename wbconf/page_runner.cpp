@@ -104,7 +104,7 @@ void emit_error(const std::string &raw) {
 		size_t colon = raw.find(':', prefix.size());
 		std::string num = raw.substr(prefix.size(), colon == std::string::npos ? 0
 				: colon - prefix.size());
-		if (!num.empty() && std::all_of(num.begin(), num.end(), ::isdigit)) {
+		if (!num.empty() && std::ranges::all_of(num, ::isdigit)) {
 			line = wb::parse_number<int>(num).value_or(0);
 			msg = raw.substr(colon + 1);
 			while (!msg.empty() && msg[0] == ' ')
@@ -561,7 +561,7 @@ wb::jsonc::Value lua_to_jsonc(lua_State *L, int at, int depth) {
 			if (keys != names.size())
 				luaL_error(L, "a table with both string keys and numbered ones");
 			v.type = T::Object;
-			std::sort(names.begin(), names.end());
+			std::ranges::sort(names);
 			for (const std::string &k : names) {
 				lua_pushlstring(L, k.data(), k.size());
 				lua_rawget(L, at);

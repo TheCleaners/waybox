@@ -98,7 +98,7 @@ std::vector<std::string> images_in(const std::string &dir) {
 				break;
 		}
 	}
-	std::sort(out.begin(), out.end());
+	std::ranges::sort(out);
 	return out;
 }
 
@@ -515,7 +515,7 @@ void on_thumb_activated(GtkFlowBox *, GtkFlowBoxChild *child, gpointer data) {
 void set_folders(Page *p, const std::string &want) {
 	std::vector<std::string> list;
 	auto add = [&](const std::string &d) {
-		if (is_dir(d) && std::find(list.begin(), list.end(), d) == list.end())
+		if (is_dir(d) && std::ranges::find(list, d) == list.end())
 			list.push_back(d);
 	};
 	add(want);
@@ -530,7 +530,7 @@ void set_folders(Page *p, const std::string &want) {
 	for (const std::string &d : list)
 		gtk_string_list_append(p->folder_model, tilde(d).c_str());
 	p->folders = list;
-	auto it = std::find(list.begin(), list.end(), want);
+	auto it = std::ranges::find(list, want);
 	if (it != list.end())
 		gtk_drop_down_set_selected(p->folder_drop, static_cast<guint>(it - list.begin()));
 	p->updating = false;

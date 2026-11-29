@@ -104,9 +104,7 @@ void reap_now(struct wb_ipc_state *st) {
 		wl_event_source_remove(st->reap);
 		st->reap = nullptr;
 	}
-	st->clients.erase(std::remove_if(st->clients.begin(), st->clients.end(),
-			[](const std::unique_ptr<Client> &c) { return c->closing; }),
-			st->clients.end());
+	std::erase_if(st->clients, [](const std::unique_ptr<Client> &c) { return c->closing; });
 	if (st->dead && st->clients.empty()) {
 		if (st->resume != nullptr)
 			wl_event_source_remove(st->resume);
@@ -724,8 +722,7 @@ int on_listen(int fd, uint32_t, void *data) {
 	struct wb_ipc_state *st = server->ipc;
 	/* Clients closed but not freed (no idle callback could be had): here,
 	 * outside any client's callback, they can be. */
-	if (st->reap == nullptr && std::any_of(st->clients.begin(), st->clients.end(),
-			[](const std::unique_ptr<Client> &c) { return c->closing; }))
+	if (st->reap == nullptr && std::ranges::any_of(st->clients, [](const std::unique_ptr<Client> &c) { return c->closing; }))
 		reap_now(st);
 	/* Enough at once: this one is refused (accepted and closed, so the
 	 * listener isn't readable for it forever). */

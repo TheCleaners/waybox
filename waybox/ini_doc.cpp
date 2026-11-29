@@ -223,7 +223,7 @@ std::vector<std::string> Document::sections() const {
 	std::vector<std::string> out;
 	for (const Line &l : lines_) {
 		bool counts = l.kind == Kind::Section || (l.kind == Kind::Entry && l.section.empty());
-		if (counts && std::find(out.begin(), out.end(), l.section) == out.end())
+		if (counts && std::ranges::find(out, l.section) == out.end())
 			out.push_back(l.section);
 	}
 	return out;
@@ -235,8 +235,7 @@ std::vector<std::pair<std::string, std::string>> Document::entries(
 	for (const Line &l : lines_) {
 		if (l.kind != Kind::Entry || l.section != section)
 			continue;
-		auto it = std::find_if(out.begin(), out.end(),
-				[&l](const auto &e) { return e.first == l.key; });
+		auto it = std::ranges::find_if(out, [&l](const auto &e) { return e.first == l.key; });
 		if (it != out.end())
 			it->second = l.value;
 		else

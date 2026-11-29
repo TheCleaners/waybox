@@ -73,7 +73,7 @@ bool option_value_valid(const IntegrationOption &o, std::string_view value) {
 		return n && (!o.min || *n >= *o.min) && (!o.max || *n <= *o.max);
 	}
 	case OptionType::Choice:
-		return std::find(o.choices.begin(), o.choices.end(), value) != o.choices.end();
+		return std::ranges::find(o.choices, value) != o.choices.end();
 	case OptionType::Switch:
 		return value == "on";
 	default:
@@ -95,7 +95,7 @@ std::vector<std::string> comma_list(const std::string &value) {
 		size_t comma = value.find(',', start);
 		std::string item(trim(std::string_view(value).substr(start,
 				comma == std::string::npos ? std::string::npos : comma - start)));
-		if (!item.empty() && std::find(out.begin(), out.end(), item) == out.end())
+		if (!item.empty() && std::ranges::find(out, item) == out.end())
 			out.push_back(item);
 		if (comma == std::string::npos)
 			break;
@@ -116,7 +116,7 @@ std::optional<std::pair<int, int>> format_version(std::string_view v) {
 			: std::string(v.substr(dot + 1));
 	auto digits = [](const std::string &s) {
 		return !s.empty() && s.size() <= 6 &&
-				std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); });
+				std::ranges::all_of(s, [](unsigned char c) { return std::isdigit(c); });
 	};
 	if (!digits(hi) || !digits(lo))
 		return std::nullopt;
@@ -292,7 +292,7 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 					size_t comma = value.find(',', start);
 					std::string c(trim(std::string_view(value).substr(start,
 							comma == std::string::npos ? std::string::npos : comma - start)));
-					if (!c.empty() && std::find(opt->choices.begin(), opt->choices.end(), c) ==
+					if (!c.empty() && std::ranges::find(opt->choices, c) ==
 							opt->choices.end())
 						opt->choices.push_back(c);
 					if (comma == std::string::npos)
@@ -313,8 +313,7 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 		fail(0, "no Name= in [Integration]");
 	/* A command: some word that isn't empty ("" '' isn't one). */
 	std::vector<std::string> words = split_command(in.exec);
-	bool command = std::any_of(words.begin(), words.end(),
-			[](const std::string &w) { return !w.empty(); });
+	bool command = std::ranges::any_of(words, [](const std::string &w) { return !w.empty(); });
 	if (seen_integration && in.exec.empty())
 		fail(0, "no Exec= in [Integration]");
 	else if (!in.exec.empty() && !command)
@@ -342,7 +341,7 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 		for (const IntegrationOption &o : in.options)
 			if ((o.type == OptionType::File || o.type == OptionType::Folder) &&
 					named.contains(o.id) && !named[o.id].empty() &&
-					std::find(in.files.begin(), in.files.end(), named[o.id]) == in.files.end())
+					std::ranges::find(in.files, named[o.id]) == in.files.end())
 				warn(0, "Exec= gives " + o.flag + " " + named[o.id] + ", which isn't in Files=: "
 						"its page may edit it only once the user sets it");
 	}
@@ -393,8 +392,7 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 		kept.push_back(std::move(o));
 	}
 	in.options = std::move(kept);
-	std::stable_sort(out.problems.begin(), out.problems.end(),
-			[](const IntegrationProblem &a, const IntegrationProblem &b) {
+	std::ranges::stable_sort(out.problems, [](const IntegrationProblem &a, const IntegrationProblem &b) {
 				return a.line < b.line;
 			});
 	bool usable = !newer && !in.name.empty() && command;
@@ -571,7 +569,7 @@ std::vector<Integration> load_integrations(const std::vector<std::string> &dirs)
 		for (; !ec && it != end; it.increment(ec))
 			if (it->path().extension() == ".integration")
 				files.push_back(it->path());
-		std::sort(files.begin(), files.end());
+		std::ranges::sort(files);
 		for (const fs::path &f : files) {
 			std::string id = f.stem().string();
 			if (seen.contains(id))
@@ -586,7 +584,7 @@ std::vector<Integration> load_integrations(const std::vector<std::string> &dirs)
 			}
 		}
 	}
-	std::stable_sort(out.begin(), out.end(), [](const Integration &a, const Integration &b) {
+	std::ranges::stable_sort(out, [](const Integration &a, const Integration &b) {
 		int ra = category_rank(a.category), rb = category_rank(b.category);
 		if (ra != rb)
 			return ra < rb;
@@ -602,7 +600,7 @@ std::vector<std::string> integration_dirs(const std::string &home,
 		const std::string &installed) {
 	std::vector<std::string> dirs;
 	auto add = [&](const std::string &d) {
-		if (!d.empty() && std::find(dirs.begin(), dirs.end(), d) == dirs.end())
+		if (!d.empty() && std::ranges::find(dirs, d) == dirs.end())
 			dirs.push_back(d);
 	};
 	if (!xdg_config_home.empty())
@@ -946,7 +944,7 @@ std::vector<std::string> programs_in_script(std::string_view script,
 	std::set<std::string> found;
 	auto look = [&](const std::vector<std::string> &words) {
 		for (const std::string &w : words)
-			if (std::find(names.begin(), names.end(), w) != names.end())
+			if (std::ranges::find(names, w) != names.end())
 				found.insert(w);
 	};
 	look(top);

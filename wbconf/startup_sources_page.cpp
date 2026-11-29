@@ -4,6 +4,7 @@
  * XDG autostart (switched with Hidden=true, written to the user's
  * directory). See #190.
  */
+#include <algorithm>
 #include "wbconf_ui.hpp"
 
 #include "waybox/atomic_file.hpp"
@@ -182,7 +183,7 @@ void load_startup_sources(Ui *ui) {
 		for (const auto &de : fs::directory_iterator(dirs[i], ec))
 			if (de.path().extension() == ".desktop")
 				names.push_back(de.path().filename().string());
-		std::sort(names.begin(), names.end());
+		std::ranges::sort(names);
 		for (const std::string &name : names) {
 			if (!seen.insert(name).second)
 				continue;  /* shadowed by an earlier directory */
@@ -384,7 +385,7 @@ void refill_startup_sources(Ui *ui, bool outside) {
 		if (!has_xdg.contains(k))
 			++xdg.removed, xdg.dropped += pending_xdg.count(k) ? 1 : 0;
 	auto kept = [ui](bool script) {
-		return std::any_of(ui->source_rows.begin(), ui->source_rows.end(), [script](auto &r) {
+		return std::ranges::any_of(ui->source_rows, [script](auto &r) {
 			return r->script == script && r->on != nullptr &&
 					gtk_switch_get_active(r->on) != r->saved;
 		});
