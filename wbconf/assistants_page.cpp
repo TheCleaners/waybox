@@ -105,6 +105,8 @@ struct Page {
 	wb::GObjectPtr<GDBusProxy> hub;
 	std::optional<Pending> pending;
 	std::vector<Record> bindings, agents;
+	std::vector<Record> shared;  /* windows shared by "Ask AI about this window" */
+	GtkWidget *shared_heading = nullptr, *shared_box = nullptr;
 	/* What each binding was added for (its id -> app id): to remove it from
 	 * the agent's configuration when it's revoked. */
 	std::unordered_map<std::string, std::string> added_for;
@@ -449,6 +451,34 @@ std::string connected_name(const Record &a) {
 	return name;
 }
 
+/* A shared window as its row names it: the assistant (its binding's label,
+ * or the connected one's), the window by its app id (its own word), since
+ * when. */
+std::string shared_name(Page *p, const Record &w) {
+	std::string who;
+	if (w.contains("binding"))
+		for (const Record &b : p->bindings)
+			if (b.contains("id") && b.at("id") == w.at("binding"))
+				who = b.contains("label") ? b.at("label") : "";
+	if (w.contains("agent"))
+		for (const Record &a : p->agents)
+			if (a.contains("id") && a.at("id") == w.at("agent"))
+				who = a.contains("label") && !a.at("label").empty() ? a.at("label") : _("(unnamed)");
+	if (who.empty())
+		who = w.contains("ask") ? w.at("ask") : _("An assistant");
+	std::string app = w.contains("app_id") && !w.at("app_id").empty() ? w.at("app_id") : _("a window");
+	std::string name = who + ": " + app;
+	if (auto since = w.contains("since") ? wb::parse_number<int64_t>(w.at("since")) : std::nullopt;
+			since && *since > 0) {
+		wb::GDateTimePtr t(g_date_time_new_from_unix_local(*since));
+		if (t) {
+			wb::GCharPtr hm(g_date_time_format(t.get(), "%H:%M"));
+			name += wb::printf_string(_("  (since %s)"), hm.get());
+		}
+	}
+	return name;
+}
+
 void fill_lists(Page *p) {
 	clear(p->connected);
 	clear(p->bound);
@@ -515,6 +545,26 @@ void fill_lists(Page *p) {
 	}
 	if (p->bindings.empty())
 		gtk_box_append(GTK_BOX(p->bound), row_label(_("None bound yet."), true));
+	clear(p->shared_box);
+	for (const Record &w : p->shared) {
+		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+		GtkWidget *name = row_label(shared_name(p, w));
+		gtk_widget_set_hexpand(name, TRUE);
+		gtk_box_append(GTK_BOX(row), name);
+		GtkWidget *button = gtk_button_new_with_label(_("Stop Sharing"));
+		gtk_widget_set_tooltip_text(button, _("The assistant can't see this window any more"));
+		g_object_set_data_full(G_OBJECT(button), "wb-id",
+				g_strdup(w.contains("id") ? w.at("id").c_str() : ""), g_free);
+		g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer data) {
+			revoke(static_cast<Page *>(data),
+					static_cast<const char *>(g_object_get_data(G_OBJECT(b), "wb-id")));
+		}), p);
+		gtk_box_append(GTK_BOX(row), button);
+		gtk_box_append(GTK_BOX(p->shared_box), row);
+	}
+	/* (only while there's one: most of the time, nothing to say) */
+	gtk_widget_set_visible(p->shared_heading, !p->shared.empty());
+	gtk_widget_set_visible(p->shared_box, !p->shared.empty());
 }
 
 void refresh(Page *p) {
@@ -530,6 +580,12 @@ void refresh(Page *p) {
 			p->hub.get(), "Agents")).get()) : std::vector<Record>{};
 	p->bindings = running ? records(wb::GVariantPtr(g_dbus_proxy_get_cached_property(
 			p->hub.get(), "Bindings")).get()) : std::vector<Record>{};
+	p->shared.clear();
+	if (running)
+		for (Record &g : records(wb::GVariantPtr(g_dbus_proxy_get_cached_property(
+				p->hub.get(), "Grants")).get()))
+			if (g.contains("window"))
+				p->shared.push_back(std::move(g));
 	fill_lists(p);
 	gtk_widget_set_sensitive(p->add, running);
 	gtk_widget_set_sensitive(p->stop, running);
@@ -616,6 +672,10 @@ GtkWidget *build_assistants_block(Ui *ui) {
 	gtk_box_append(GTK_BOX(p->box), heading(_("Bound assistants")));
 	p->bound = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
 	gtk_box_append(GTK_BOX(p->box), p->bound);
+	p->shared_heading = heading(_("Windows shared with assistants"));
+	gtk_box_append(GTK_BOX(p->box), p->shared_heading);
+	p->shared_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+	gtk_box_append(GTK_BOX(p->box), p->shared_box);
 
 	/* Add assistant */
 	gtk_box_append(GTK_BOX(p->box), heading(_("Add assistant")));
@@ -708,6 +768,8 @@ std::string assistants_test(const std::string &step) {
 			f.emplace_back(part.begin(), part.end());
 		if (f.size() == 3)
 			bind_connected(p, f[0], f[1], f[2]);
+	} else if (step.starts_with("unshare=")) {
+		revoke(p, step.substr(8));  /* (as its Stop Sharing does) */
 	} else if (step == "stop") {
 		stop_all(p);
 	} else if (step.starts_with("enable=")) {
@@ -725,12 +787,15 @@ std::string assistants_test(const std::string &step) {
 	std::string clients;
 	for (const wb::AgentClient &c : p->clients)
 		clients += (clients.empty() ? "" : ",") + c.app_id;
-	std::string rows;
+	std::string rows, shared;
 	for (const Record &a : p->agents)
 		rows += (rows.empty() ? "" : ";") + connected_name(a);
-	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}|rows={}",
+	if (gtk_widget_get_visible(p->shared_box))
+		for (const Record &w : p->shared)
+			shared += (shared.empty() ? "" : ";") + shared_name(p, w);
+	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}|rows={}|shared={}",
 			gtk_switch_get_active(p->enabled) ? "on" : "off", clients, list(p->agents),
-			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)), rows);
+			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)), rows, shared);
 }
 
 }  // namespace wbconf

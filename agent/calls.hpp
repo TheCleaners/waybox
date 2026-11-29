@@ -107,8 +107,9 @@ std::string outcome_unknown_text(const std::string &why);
  * the user's click in the window menu. Held by one connection (an
  * assistant started with a ticket: while it lasts) or by a binding's
  * connections (a shared one: for `for_` ). Its id, for Revoke. */
-std::string calls_grant_window(const std::string &window, const std::string &ask, unsigned conn,
-		const std::string &binding_id, std::chrono::milliseconds for_);
+std::string calls_grant_window(const std::string &window, const std::string &app_id,
+		const std::string &ask, unsigned conn, const std::string &binding_id,
+		std::chrono::milliseconds for_);
 /* Whether a connection has one now (its tools that read one window are
  * offered meanwhile). */
 bool calls_has_window_grant(unsigned conn, const std::string &binding_id);

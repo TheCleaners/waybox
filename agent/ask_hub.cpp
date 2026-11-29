@@ -143,10 +143,10 @@ void ask_hub_about(const std::string &window, const std::string &ask, const std:
 	bool shared = a.shared || a.is_url();
 	std::string ticket;
 	if (shared) {
-		calls_grant_window(window, a.id, 0, a.binding_id, g->t.ask_grant);
+		calls_grant_window(window, app_id, a.id, 0, a.binding_id, g->t.ask_grant);
 	} else {
 		g->tickets.expire(std::chrono::steady_clock::now(), g->t.ask_ticket);
-		ticket = g->tickets.mint({a.binding_id, window, a.id, std::chrono::steady_clock::now()});
+		ticket = g->tickets.mint({a.binding_id, window, a.id, std::chrono::steady_clock::now(), app_id});
 		if (ticket.empty()) {
 			say("asks: no randomness for a ticket: {} not started", a.id);
 			return;

@@ -65,6 +65,13 @@
         tool (s)       tool name, or "" for every tool of that sensitivity
         sensitivity (s)
         until (x)      expiry, 0: the end of the session
+      and windows shared by "Ask AI about this window" (content and capture
+      for one window, whatever the profile says):
+        id (s), window (s, its id), app_id (s, the window's own: untrusted),
+        ask (s), sensitivity (s, "content, capture"), since (x), until (x,
+        0: while its connection lasts), and agent (s, the connection it was
+        started with) or binding (s, a shared assistant's)
+      Revoke takes either kind's id.
     -->
     <property name="Grants" type="aa{sv}" access="read"/>
 

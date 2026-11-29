@@ -145,6 +145,7 @@ def main():
                  "assistants:bind=7,phone,trusted", "x",
                  "assistants:stop",
                  "assistants:revoke=laptop", "x",
+                 "assistants:unshare=w-9", "x",
                  "assistants:dump"]
         wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                     DBUS_SESSION_BUS_ADDRESS=address, GSETTINGS_BACKEND="memory",
@@ -169,6 +170,13 @@ def main():
             return None
 
         # The page as opened.
+        shared_at = time.strftime("%H:%M", time.localtime(1795500300))
+        if field(dumps[0], "shared") != f"claude-code: org.keepassxc.KeePassXC  (since {shared_at})":
+            failures.append(f"the shared window's row: {field(dumps[0], 'shared')}")
+        if field(dumps[-1], "shared") != "":
+            failures.append(f"Stop Sharing left it listed: {field(dumps[-1], 'shared')}")
+        if not any(json.loads(l).get("Revoke") == "w-9" for l in open(calls)):
+            failures.append("Stop Sharing didn't revoke the window's grant")
         since = time.strftime("%H:%M", time.localtime(1795500000))
         if field(dumps[0], "rows") != f"phone \u00b7 Some Agent;claude-code  (since {since})":
             failures.append(f"the connected rows: {field(dumps[0], 'rows')}")
@@ -219,7 +227,7 @@ def main():
             failures.append(f"Stop all: {all_calls}")
         # Revoked: Revoke called, McpRemove= run, the list follows.
         revoked = [c["Revoke"] for c in (json.loads(l) for l in open(calls)) if "Revoke" in c]
-        if revoked != ["b-1"] or "fakeagent|mcp|remove|desktop|" not in \
+        if revoked[:1] != ["b-1"] or "fakeagent|mcp|remove|desktop|" not in \
                 open(runs).read().splitlines():
             failures.append(f"revoking: {revoked}, {open(runs).read()}")
         if "laptop" in (field(dumps[4], "bound") or ""):

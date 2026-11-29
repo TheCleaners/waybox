@@ -392,7 +392,7 @@ void on_line(Conn *c, std::string_view line) {
 		 * binding it was made for; the window grant is this connection's. */
 		if (!hs.ask.empty()) {
 			if (auto p = bound ? ask_hub_redeem(hs.ask, bound->id) : std::nullopt) {
-				calls_grant_window(p->window, p->ask, c->id, {}, {});
+				calls_grant_window(p->window, p->app_id, p->ask, c->id, {}, {});
 				say("{}: started to ask about a window ({}): window {}", c->who, p->ask, p->window);
 			} else {
 				say("{}: an ask ticket that isn't good (used, late, another binding's, or no "

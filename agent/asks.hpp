@@ -83,6 +83,7 @@ public:
 	struct Pending {
 		std::string binding_id, window, ask;
 		std::chrono::steady_clock::time_point made;
+		std::string app_id;  /* the window's own (shown with the grant) */
 	};
 	/* A new ticket (128 random bits, hex) for that binding and window;
 	 * "" if no randomness could be had. */
