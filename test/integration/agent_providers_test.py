@@ -70,7 +70,7 @@ def main():
         with open(manifest, "w") as f:
             f.write(f"[Provider]\nVersion=1\nId=org.example.Echo\nName=Echo\nMode=activated\n"
                     f"Exec={sys.executable} {os.path.join(HERE, 'echo_provider.py')}\n"
-                    f"Description=Echoes text back\n{extra}\n"
+                    f"Description=Echoes text back\nIcon=echo-icon\n{extra}\n"
                     "[Tool echo]\nSensitivity=read\nDescription=Says the text back\n\n"
                     "[Tool quit]\nSensitivity=read\nDescription=Ends the provider\n")
     write_manifest()
@@ -168,6 +168,29 @@ def main():
             failures.append("its tools weren't shown for review")
         else:
             review = [c for c in h.confirms if c.get("kind") == "provider"][-1]
+            first = [c for c in h.confirms if c.get("kind") == "provider"][n]
+            # (as fields: the manifest's before it ran; its arguments after)
+            if first.get("arguments_known") is not False or \
+                    sorted(t.get("name") for t in first.get("tools", [])) != ["echo", "quit"] or \
+                    "echo_provider.py" not in first.get("exec", ""):
+                failures.append(f"the first card's fields: {first}")
+            echo_tool = next((t for t in review.get("tools", []) if t.get("name") == "echo"), {})
+            if review.get("arguments_known") is not True or echo_tool.get("sensitivity") != "read" or \
+                    [(a.get("name"), a.get("type"), a.get("description")) for a in echo_tool.get("arguments", [])] \
+                    != [("text", "string", "what to say back")]:
+                failures.append(f"the review card's fields: {review}")
+            try:
+                d = conn.call_sync(NAME, PATH, IFACE, "ProviderDetails", GLib.Variant("(s)", ("org.example.Echo",)),
+                                   None, Gio.DBusCallFlags.NONE, 3000, None).unpack()[0]
+                if d.get("state") != "review" or d.get("icon") != "echo-icon" or \
+                        [t.get("name") for t in d.get("tools", [])] != ["echo", "quit"]:
+                    failures.append(f"ProviderDetails: {d}")
+            except GLib.Error as e:
+                failures.append(f"ProviderDetails: {e.message}")
+            if "no provider" not in call("ProviderDetails", GLib.Variant("(s)", ("org.example.Nothing",))):
+                failures.append("ProviderDetails of an unknown provider wasn't refused")
+            if not any(p.get("icon") == "echo-icon" for p in prop("Providers")):
+                failures.append("Providers doesn't give the icon")
             lines = review.get("lines", [])
             if "  text (string): what to say back" not in lines or \
                     not any("as assistants will read them" in l for l in lines):

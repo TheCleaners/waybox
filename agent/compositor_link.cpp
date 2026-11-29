@@ -23,6 +23,8 @@ std::function<void(const std::string &, const std::string &, const std::string &
 std::function<void(uint32_t, const std::string &, const AnswerDetails &)> g_answered;
 std::function<void(uint32_t, bool, const std::string &)> g_confirmed;
 
+}  // namespace
+
 GVariant *to_vardict(const json::Object &o) {
 	GVariantBuilder b;
 	g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
@@ -35,17 +37,26 @@ GVariant *to_vardict(const json::Object &o) {
 			if (*n >= 0)
 				g_variant_builder_add(&b, "{sv}", k.c_str(),
 						g_variant_new_uint32(static_cast<guint32>(*n)));
+		} else if (const json::Object *inner = v.object()) {
+			g_variant_builder_add(&b, "{sv}", k.c_str(), to_vardict(*inner));
 		} else if (const json::Array *a = v.array()) {
+			/* A list of objects (aa{sv}), else of strings (as). */
+			bool objects = !a->empty() && (*a)[0].object() != nullptr;
 			GVariantBuilder ab;
-			g_variant_builder_init(&ab, G_VARIANT_TYPE("as"));
-			for (const json::Value &e : *a)
-				if (const std::string *s = e.string())
+			g_variant_builder_init(&ab, objects ? G_VARIANT_TYPE("aa{sv}") : G_VARIANT_TYPE("as"));
+			for (const json::Value &e : *a) {
+				if (objects && e.object())
+					g_variant_builder_add_value(&ab, to_vardict(*e.object()));
+				else if (const std::string *s = e.string(); !objects && s)
 					g_variant_builder_add(&ab, "s", s->c_str());
+			}
 			g_variant_builder_add(&b, "{sv}", k.c_str(), g_variant_builder_end(&ab));
 		}
 	}
 	return g_variant_builder_end(&b);
 }
+
+namespace {
 
 void on_answered(GDBusConnection *, const char *, const char *, const char *, const char *,
 		GVariant *params, gpointer) {

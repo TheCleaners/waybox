@@ -119,9 +119,16 @@
       - "digest" (s): of what is shown (the values, the manifest, the
         profile); a yes applies exactly that;
       - "input_pause_ms" (u): as Ask's;
-      - for "provider": "id", "name", "exec" (s) and "tools" (aa{sv}: name,
-        description, sensitivity, reach, untrusted (b), arguments (s, the
-        input schema shown readably));
+      - for "provider": "id", "name", "exec" (s), "icon" (s, its manifest's
+        Icon=, when it has one: its own claim), "description" (s), "note"
+        (s: what a yes does now: run it, offer its tools, show its
+        translations), "arguments_known" (b), and "tools" (aa{sv}: name,
+        sensitivity, reach, description (s), title, description_plain (s:
+        what assistants read, where a translation differs) when it has
+        them, and arguments (aa{sv}: name, type, description, depth (u),
+        required (b), values (as)) once the program listed them); in the
+        user's language where a pinned translation has it. "lines" carries
+        the same for a compositor that doesn't lay these out;
       - for "binding": "profile" (s), "exec" and "script" (s, shown, not
         trusted), "remote" (b, a bridge for an assistant on another device).
       "resume" is the compositor's own card (shown only while stopped): it

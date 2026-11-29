@@ -747,6 +747,87 @@ void providers_rescan() {
 	changed();
 }
 
+namespace {
+
+/* A tool as the user is shown it: its texts in `shown` languages (the
+ * untranslated beside, where it differs), and its arguments when the
+ * program listed them (`schema`). */
+json::Object tool_details(const std::string &name, const ManifestTool &t, const json::Value *schema,
+		const std::vector<std::string> &shown) {
+	json::Object o{{"name", name}, {"sensitivity", t.sensitivity}, {"reach", t.reach}};
+	if (std::string title = t.title_for(shown); !title.empty())
+		o["title"] = title;
+	std::string d = t.descriptions.for_(shown);
+	o["description"] = d.empty() ? t.description : d;
+	if (!d.empty() && d != t.description)
+		o["description_plain"] = t.description;  /* (what assistants read) */
+	if (schema != nullptr) {
+		size_t more = 0;
+		o["arguments"] = argument_fields(*schema, 40, &more);
+		if (more > 0)
+			o["arguments_more"] = static_cast<double>(more);
+	}
+	return o;
+}
+
+/* Its tools' input schemas as the program listed them, by name (none
+ * if it isn't running, or hasn't listed). */
+std::map<std::string, json::Value> listed_schemas(const Provider *p) {
+	std::map<std::string, json::Value> out;
+	if (p == nullptr || p->client == nullptr || p->client->state() != McpClient::State::Ready)
+		return out;
+	for (const json::Value &def : p->client->tools())
+		if (const json::Value *s = def.get("inputSchema"))
+			out[def.str("name")] = *s;
+	return out;
+}
+
+}  // namespace
+
+std::optional<json::Object> providers_details(const std::string &id, const std::vector<std::string> *languages) {
+	std::vector<std::string> shown = languages != nullptr ? *languages : providers_shown_languages(id);
+	auto from_manifest = [&](const Manifest &m, const Provider *p, const char *state, bool builtin) {
+		json::Object o{{"id", m.id}, {"state", state}, {"builtin", builtin}, {"program", m.exec}};
+		std::string name = m.names.for_(shown);
+		o["name"] = name.empty() ? m.name : name;
+		if (!m.icon.empty())
+			o["icon"] = m.icon;
+		std::string d = m.descriptions.for_(shown);
+		o["description"] = d.empty() ? m.description : d;
+		if (!d.empty() && d != m.description)
+			o["description_plain"] = m.description;
+		auto schemas = listed_schemas(p);
+		json::Array tools;
+		for (const auto &[tname, t] : m.tools) {
+			auto s = schemas.find(tname);
+			tools.push_back(tool_details(tname, t, s != schemas.end() ? &s->second : nullptr, shown));
+		}
+		o["tools"] = std::move(tools);
+		o["arguments_known"] = !schemas.empty();
+		return o;
+	};
+	if (id == kDesktopProvider) {
+		if (desktop_tools().empty())
+			return std::nullopt;
+		json::Object o{{"id", id}, {"name", "The desktop"}, {"state", "approved"}, {"builtin", true},
+				{"description", "The agent hub's own tools"}, {"arguments_known", true}};
+		json::Array tools;
+		for (const OfferedTool &t : desktop_tools())
+			tools.push_back(tool_details(t.tool, t.manifest, t.definition.contains("inputSchema")
+					? &t.definition.at("inputSchema") : nullptr, shown));
+		o["tools"] = std::move(tools);
+		return o;
+	}
+	if (auto p = running(id); p && p->compositor)
+		return from_manifest(p->manifest, p.get(), "approved", true);
+	auto k = g.known.find(id);
+	if (k == g.known.end())
+		return std::nullopt;
+	bool review = k->second.state == Approvals::State::Approved && g.approvals.definitions(id).empty();
+	return from_manifest(k->second.file.manifest, running(id).get(),
+			review ? "review" : Approvals::name(k->second.state), false);
+}
+
 std::optional<ProviderReview> providers_review(const std::string &id) {
 	providers_rescan();  /* (the manifest as it is now) */
 	auto k = g.known.find(id);
@@ -804,6 +885,7 @@ std::optional<ProviderReview> providers_review(const std::string &id) {
 					r.lines.push_back(std::move(l));
 			}
 	}
+	r.details = providers_details(id, &shown).value_or(json::Object{});
 	if (languages_review) {
 		std::string langs;
 		for (const std::string &l : known.new_languages)
@@ -943,7 +1025,8 @@ json::Array providers_state() {
 	json::Array out;
 	static const char *order[] = {"read", "content", "ui", "act", "destroy", "capture", "input", "exec"};
 	auto entry = [&](const std::string &id, const std::string &name, const char *state, bool connected,
-			const auto &tools, const std::vector<std::string> &new_languages = {}, bool builtin = false) {
+			const auto &tools, const std::vector<std::string> &new_languages = {}, bool builtin = false,
+			const std::string &icon = {}) {
 		size_t n = 0, highest = 0;
 		for (const auto &s : tools) {
 			++n;
@@ -963,7 +1046,9 @@ json::Array providers_state() {
 			o["new_languages"] = std::move(langs);
 		}
 		if (builtin)
-			o["builtin"] = true;  /* (the compositor's or the hub's own: nothing to approve) */
+			o["builtin"] = true;
+		if (!icon.empty())
+			o["icon"] = icon;  /* (the compositor's or the hub's own: nothing to approve) */
 		out.push_back(std::move(o));
 	};
 	/* (the compositor's own: approved by being the compositor's) */
@@ -972,7 +1057,7 @@ json::Array providers_state() {
 			std::vector<std::string> s;
 			for (const OfferedTool &t : p->offered)
 				s.push_back(t.manifest.sensitivity);
-			entry(id, p->manifest.name, "approved", p->sc != nullptr, s, {}, true);
+			entry(id, p->manifest.name, "approved", p->sc != nullptr, s, {}, true, p->manifest.icon);
 		}
 	for (const auto &[id, k] : g.known) {
 		std::vector<std::string> s;
@@ -981,7 +1066,7 @@ json::Array providers_state() {
 		/* (approved to run, its tools not yet reviewed: "review") */
 		bool review = k.state == Approvals::State::Approved && g.approvals.definitions(id).empty();
 		entry(id, k.file.manifest.name, review ? "review" : Approvals::name(k.state),
-				running(id) != nullptr, s, k.new_languages);
+				running(id) != nullptr, s, k.new_languages, false, k.file.manifest.icon);
 	}
 	/* (the hub's own: approved by being the hub's) */
 	if (!desktop_tools().empty())

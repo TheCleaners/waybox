@@ -233,8 +233,7 @@ void Approvals::set_token_hash(const std::string &id, const std::string &hash) {
 
 namespace {
 
-void argument_lines_of(const json::Value &schema, const std::string &indent,
-		std::vector<std::string> &out, size_t &more, size_t max, int depth) {
+void argument_fields_of(const json::Value &schema, int depth, json::Array &out, size_t &more, size_t max) {
 	const json::Value *props = schema.get("properties");
 	if (props == nullptr || props->object() == nullptr || depth > 6)
 		return;
@@ -255,29 +254,52 @@ void argument_lines_of(const json::Value &schema, const std::string &indent,
 				if (e.string())
 					type += (type.empty() ? "" : " or ") + *e.string();
 		}
-		std::string line = indent + name + " (" + (type.empty() ? "any" : type) +
-				(std::ranges::find(required, name) != required.end() ? ", required" : "") + ")";
+		json::Object f{{"name", name}, {"depth", static_cast<double>(depth)},
+				{"type", type.empty() ? "any" : type},
+				{"required", std::ranges::find(required, name) != required.end()}};
 		if (std::string d = p.str("description"); !d.empty())
-			line += ": " + d;
+			f["description"] = d;
 		if (const json::Value *e = p.get("enum"); e && e->array()) {
-			std::string values;
+			json::Array values;
 			for (const json::Value &v : *e->array())
-				values += (values.empty() ? "" : ", ") + (v.string() ? *v.string() : json::dump(v));
-			line += " (one of: " + values + ")";
+				values.push_back(v.string() ? *v.string() : json::dump(v));
+			f["values"] = std::move(values);
 		}
-		out.push_back(std::move(line));
-		argument_lines_of(p, indent + "  ", out, more, max, depth + 1);
+		out.push_back(std::move(f));
+		argument_fields_of(p, depth + 1, out, more, max);
 		if (const json::Value *items = p.get("items"))
-			argument_lines_of(*items, indent + "  ", out, more, max, depth + 1);
+			argument_fields_of(*items, depth + 1, out, more, max);
 	}
 }
 
 }  // namespace
 
+json::Array argument_fields(const json::Value &input_schema, size_t max, size_t *more) {
+	json::Array out;
+	size_t left = 0;
+	argument_fields_of(input_schema, 0, out, left, max);
+	if (more != nullptr)
+		*more = left;
+	return out;
+}
+
 std::vector<std::string> argument_lines(const json::Value &input_schema, size_t max) {
 	std::vector<std::string> out;
 	size_t more = 0;
-	argument_lines_of(input_schema, "  ", out, more, max, 0);
+	for (const json::Value &f : argument_fields(input_schema, max, &more)) {
+		auto depth = static_cast<size_t>(*f.get("depth")->number());
+		std::string line = std::string(2 + 2 * depth, ' ') + f.str("name") + " (" + f.str("type") +
+				(f.get("required")->boolean() && *f.get("required")->boolean() ? ", required" : "") + ")";
+		if (std::string d = f.str("description"); !d.empty())
+			line += ": " + d;
+		if (const json::Value *v = f.get("values"); v && v->array()) {
+			std::string values;
+			for (const json::Value &e : *v->array())
+				values += (values.empty() ? "" : ", ") + (e.string() ? *e.string() : "");
+			line += " (one of: " + values + ")";
+		}
+		out.push_back(std::move(line));
+	}
 	if (more > 0)
 		out.push_back("  \u2026 " + std::to_string(more) + " more");
 	if (out.empty())

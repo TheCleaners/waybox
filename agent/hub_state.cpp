@@ -80,6 +80,13 @@ bool confirm_provider(const std::string &id) {
 		lines.push_back(l);
 	json::Object change{{"kind", "provider"}, {"lines", lines}, {"digest", review->digest},
 			{"input_pause_ms", 500.0}};
+	/* (the same as fields, for a compositor that lays them out; "lines"
+	 * for one that doesn't) */
+	for (const auto &[k, v] : review->details)
+		if (k != "state" && k != "builtin")
+			change[k == "program" ? "exec" : k] = v;
+	if (!review->lines.empty())
+		change["note"] = review->lines[0];  /* (what a yes does now) */
 	State::ProviderAsked asked{id, review->digest, review->definitions, review->languages};
 	compositor_confirm(change, [asked](uint32_t qid) {
 		if (!g)
@@ -218,6 +225,18 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 		for (size_t i = g->recent.size() - n; i < g->recent.size(); ++i)
 			list.push_back(g->recent[i]);
 		g_dbus_method_invocation_return_value(inv, g_variant_new("(@aa{sv})", records(list)));
+		return;
+	}
+	if (m == "ProviderDetails") {
+		const char *id = nullptr;
+		g_variant_get(params, "(&s)", &id);
+		auto d = providers_details(id != nullptr ? id : "");
+		if (!d) {
+			g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.InvalidArgs",
+					("no provider " + std::string(id != nullptr ? id : "")).c_str());
+			return;
+		}
+		g_dbus_method_invocation_return_value(inv, g_variant_new("(@a{sv})", to_vardict(*d)));
 		return;
 	}
 	if (m == "RefuseProvider") {

@@ -231,6 +231,11 @@ Description=Play or pause the current media player
 
 **Provider fields** besides those above:
 - **Version:** the manifest format's version (`1`); see "Future-proofing".
+- **Icon:** an icon theme's name or a path, as desktop files have it,
+  shown on the approval card and in the settings. It's the provider's own
+  claim, as its name is: the card shows its `Id` and program beside it.
+  Without one, the settings show the icon of the app whose id is the
+  provider's `Id`, if there's one, else a generic one.
 - **McpName:** the provider's name in the MCP registry's `server.json`
   (`io.github.user/server`), when it's also published for MCP clients:
   the same program then needs only this file to join the hub.
