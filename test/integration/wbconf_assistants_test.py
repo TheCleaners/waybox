@@ -80,13 +80,18 @@ def main():
     with open(os.path.join(clients, "org.example.JsonAgent.ini"), "w") as f:
         f.write("[Agent]\nVersion=1\nName=Json Agent\nBinary=jsonagent\n"
                 "McpConfig=~/.jsonagent/mcp.json\nMcpKey=mcpServers\n")
-    # A sandboxed app (its desktop file's group) whose McpAdd= would make a
-    # marker on the host: never run.
+    # A sandboxed app (a Flatpak: its desktop file's group) whose McpAdd=
+    # would make a marker on the host: never run; its ShellOff= runs in its
+    # sandbox only (flatpak run, here a stub that records it).
     marker = os.path.join(workdir, "escaped")
+    boxed_runs = os.path.join(workdir, "flatpak-runs.txt")
+    with open(os.path.join(bindir, "flatpak"), "w") as f:
+        f.write(f'#!/bin/sh\nprintf "%s|" "$@" >> {boxed_runs}\necho >> {boxed_runs}\n')
+    os.chmod(os.path.join(bindir, "flatpak"), 0o755)
     apps = os.path.join(share, "applications")
     os.makedirs(apps)
     with open(os.path.join(apps, "org.example.Boxed.desktop"), "w") as f:
-        f.write("[Desktop Entry]\nType=Application\nName=Boxed\nExec=true\n"
+        f.write("[Desktop Entry]\nType=Application\nName=Boxed\nExec=true\nX-Flatpak=org.example.Boxed\n"
                 "Implements=org.freedesktop.AgentClient1;\n\n[org.freedesktop.AgentClient1]\n"
                 f"Version=1\nMcpAdd=touch {marker} %s\nShellOff=touch {marker}\n")
     with open(os.path.join(clients, "org.example.Absent.ini"), "w") as f:
@@ -131,6 +136,7 @@ def main():
         steps = ["assistants:dump",
                  "assistants:add=org.example.FakeAgent,laptop,trusted,shelloff", "x",
                  "assistants:dump",
+                 "assistants:add=org.example.JsonAgent,laptop,safe", "x",
                  "assistants:add=org.example.JsonAgent,local,safe", "x",
                  "assistants:dump",
                  "assistants:add=org.example.Boxed,boxed,safe,shelloff", "x",
@@ -171,8 +177,13 @@ def main():
         # Fake Agent: proposed, bound, its commands run.
         proposed = [json.loads(l) for l in open(calls)] if os.path.exists(calls) else []
         kinds = [c.get("Propose", {}) for c in proposed if "Propose" in c]
-        if not kinds or kinds[0] != {"kind": "binding", "profile": "trusted", "label": "laptop"}:
+        # (each for the agent it's set up for; "another assistant" for none)
+        if len(kinds) < 4 or kinds[0] != {"kind": "binding", "profile": "trusted", "label": "laptop",
+                                          "integration": "org.example.FakeAgent"} or \
+                "integration" in kinds[3]:
             failures.append(f"proposed: {kinds}")
+        if [k.get("label") for k in kinds].count("laptop") != 1:
+            failures.append(f"a second assistant of the same name was proposed: {kinds}")
         ran = open(runs).read().splitlines() if os.path.exists(runs) else []
         token = os.path.join(tokens, "laptop.token")
         want_add = f"fakeagent|mcp|add|desktop|--|waybox-mcp|--token-file|{token}|"
@@ -189,6 +200,9 @@ def main():
         # The sandboxed one: bound, nothing of its run on the host.
         if os.path.exists(marker):
             failures.append("a sandboxed app's command ran outside its sandbox")
+        boxed = open(boxed_runs).read() if os.path.exists(boxed_runs) else ""
+        if boxed != f"run|--command=touch|org.example.Boxed|{marker}|\n":
+            failures.append(f"a sandboxed app's ShellOff= not run in its sandbox: {boxed!r}")
         # Another assistant: the command to add by hand, shown.
         if "waybox-mcp" not in (field(dumps[3], "status") or "") or \
                 "elsewhere.token" not in (field(dumps[3], "status") or ""):

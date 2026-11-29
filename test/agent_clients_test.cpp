@@ -60,19 +60,40 @@ WB_TEST(agent_client_from_a_desktop_file) {
 			entry + "[org.freedesktop.AgentClient1]\nVersion=1\nAsk=example://new?q=%u\n",
 			AgentClient::Source::DesktopFile));
 	auto c = wb::parse_agent_client("org.example.Assistant",
-			entry + "Implements=org.gtk.Something;org.freedesktop.AgentClient1;\n\n"
+			entry + "X-Flatpak=org.example.Assistant\n"
+			"Implements=org.gtk.Something;org.freedesktop.AgentClient1;\n\n"
 			"[org.freedesktop.AgentClient1]\nVersion=1\nAsk=example-assistant://new?q=%u\n"
 			"AskShared=true\n",
 			AgentClient::Source::DesktopFile);
 	WB_CHECK(c && c->name == "Example Assistant" && c->icon == "example" && c->ask_shared &&
-			c->ask_is_url() && c->sandboxed());
-	/* A sandboxed app's commands: dropped, said, never to run on the host. */
+			c->ask_is_url() && c->sandboxed() && c->sandbox == AgentClient::Sandbox::Flatpak &&
+			c->sandbox_id == "org.example.Assistant");
+	/* A Flatpak: its server commands dropped, said; its ShellOff= kept, to
+	 * run in its sandbox only. */
+	const std::string group = "Implements=org.freedesktop.AgentClient1;\n[org.freedesktop.AgentClient1]\n"
+			"McpAdd=touch /tmp/x %s\nShellOff=example-assistant --no-shell\nMcpConfig=~/.x.json\n";
 	auto s = wb::parse_agent_client("org.example.Assistant",
-			entry + "Implements=org.freedesktop.AgentClient1;\n[org.freedesktop.AgentClient1]\n"
-			"McpAdd=touch /tmp/x %s\nShellOff=rm -rf ~\nMcpConfig=~/.x.json\n",
+			entry + "X-Flatpak=org.example.Assistant\n" + group, AgentClient::Source::DesktopFile);
+	WB_CHECK(s && s->mcp_add.empty() && s->mcp_config.empty() && s->problems.size() == 2 &&
+			s->shell_off == "example-assistant --no-shell");
+	auto in_box = wb::agent_command_for(*s, s->shell_off, {});
+	WB_CHECK(in_box && (*in_box == std::vector<std::string>{"flatpak", "run",
+			"--command=example-assistant", "org.example.Assistant", "--no-shell"}));
+	/* A Snap: nothing of its run, its command Ask= dropped too. */
+	auto snap = wb::parse_agent_client("org.example.Assistant",
+			entry + "X-SnapInstanceName=example\n" + group + "Ask=example-assistant %q\n",
 			AgentClient::Source::DesktopFile);
-	WB_CHECK(s && s->mcp_add.empty() && s->shell_off.empty() && s->mcp_config.empty() &&
-			s->problems.size() == 3);
+	WB_CHECK(snap && snap->sandbox == AgentClient::Sandbox::Snap && snap->shell_off.empty() &&
+			snap->ask.empty() && snap->problems.size() == 4);
+	WB_CHECK(!wb::agent_command_for(*snap, "example-assistant --no-shell", {}));
+	/* A host app's desktop file: read as its .ini would be (its TryExec=
+	 * tells it's installed). */
+	auto host = wb::parse_agent_client("org.example.Assistant",
+			entry + "TryExec=example-assistant\n" + group, AgentClient::Source::DesktopFile);
+	WB_CHECK(host && !host->sandboxed() && host->mcp_add == "touch /tmp/x %s" &&
+			host->binary == "example-assistant");
+	auto plain = wb::agent_command_for(*host, host->shell_off, {});
+	WB_CHECK(plain && plain->front() == "example-assistant");
 }
 
 WB_TEST(agent_clients_the_agents_own_first) {
@@ -86,7 +107,7 @@ WB_TEST(agent_clients_the_agents_own_first) {
 	t.write("sys1/agents/clients/b.ini", ini("b (package)"));
 	t.write("sys1/agents/clients/fallback/b.ini", ini("b (fallback)"));
 	t.write("sys1/agents/clients/fallback/c.ini", ini("c (fallback)"));
-	t.write("sys2/applications/c.desktop", "[Desktop Entry]\nName=c (desktop)\n"
+	t.write("sys2/applications/c.desktop", "[Desktop Entry]\nName=c (desktop)\nX-Flatpak=c\n"
 			"Implements=org.freedesktop.AgentClient1\n[org.freedesktop.AgentClient1]\nAsk=c://x?q=%u\n");
 	t.write("sys2/agents/clients/fallback/d.ini", ini("d (fallback)"));
 	t.write("sys1/agents/clients/e.ini", ini("e (first)"));

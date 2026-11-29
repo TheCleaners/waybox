@@ -17,6 +17,7 @@
  */
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "waybox/json.hpp"
 
@@ -27,6 +28,9 @@ struct Binding {
 	std::string hash;        /* SHA-256 of the token, hex */
 	std::string profile;     /* safe, trusted or full */
 	std::string label, shown, token_file;
+	/* The agent integration it was set up for (an app id, as the settings
+	 * said: unverified, a pointer to its description, never an identity). */
+	std::string integration;
 	bool remote = false;
 	int64_t created = 0;     /* Unix seconds */
 };
@@ -37,7 +41,13 @@ void bindings_load(const std::string &state_dir, const std::string &config_dir);
 std::optional<Binding> bindings_lookup(const std::string &token);
 /* A new binding, its token minted and written: the binding, or why not. */
 std::optional<Binding> bindings_create(const std::string &profile, const std::string &label,
-		const std::string &shown, bool remote, std::string *error);
+		const std::string &shown, const std::string &integration, bool remote, std::string *error);
+/* A binding labeled so already (labels name bindings: one each; "" names
+ * none). */
+bool bindings_label_taken(std::string_view label);
+/* An app id as an integration may name one (reverse-DNS, as desktop
+ * files are named). */
+bool bindings_valid_integration(std::string_view app_id);
 /* Removed by its id (its token file too): false if there's none such. */
 bool bindings_remove(const std::string &id);
 /* For surfaces (AgentHub1's Bindings): no token, ever. */

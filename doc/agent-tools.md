@@ -1432,6 +1432,9 @@ AskShared=true
 - **Its commands run in its sandbox:** its `ShellOff=` and a command
   `Ask=` run as the app (for Flatpak, `flatpak run --command=…` with its
   app id), never on the host; a URL is opened as the desktop opens links.
+  Snap has no way to run a given command inside an app's sandbox, so a
+  Snap's `ShellOff=` and command `Ask=` are ignored (and the settings say
+  so); its URL `Ask=` works.
 - **Its icon** is the desktop entry's own (`Icon=`), as exported.
 - **It may implement the interface too** ("The agent's own interface"),
   under the same name, on its app id's bus name, which Flatpak lets an app
@@ -2237,8 +2240,9 @@ log; "state" means the hub's D-Bus state (`PropertiesChanged`).
   and lists the binding in `Bindings` (its token file's path, never the
   token; its `integration`); the settings take the path from there and
   write the agent's configuration naming it.
-- **A binding's label is its own:** one binding per label. Proposing a
-  label already bound is refused (the settings say so): the confirmation,
+- **A binding's label is its own:** one binding per label (an empty label
+  names none). Proposing a label already bound is refused (the settings
+  say so): the confirmation,
   `[Ask …]`'s `Binding=` and `AskWith=` all name bindings by label.
 - **A binding's `integration` is a pointer, not an identity:** it says
   which description to read for that agent (its `Ask=`, its `AskShared=`,

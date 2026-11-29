@@ -195,12 +195,26 @@ bool run(const std::vector<std::string> &argv, std::string *why) {
 	return true;
 }
 
+/* Its own command tool turned off (ShellOff=), run as the agent runs: a
+ * sandboxed app's in its sandbox. True if there's none to run. */
+bool turn_shell_off(const wb::AgentClient &c, const std::vector<std::string> &shim,
+		std::string *why) {
+	if (c.shell_off.empty())
+		return true;
+	auto argv = wb::agent_command_for(c, c.shell_off, shim);
+	if (!argv) {
+		*why = "ShellOff=: " + c.shell_off;
+		return false;
+	}
+	return run(*argv, why);
+}
+
 /* The agent's configuration made to name the binding's token file. */
 bool configure(Page *p, const wb::AgentClient &c, const std::string &token_file,
 		bool shell_off, std::string *why) {
 	if (c.sandboxed()) {
-		/* (never a sandboxed app's command on the host: it connects
-		 * through the portal; the reader drops its commands too) */
+		/* (it connects through the portal: nothing to add; the reader drops
+		 * its server commands) */
 		*why = _("it's a sandboxed app: it asks to connect when it first does");
 		return false;
 	}
@@ -230,9 +244,8 @@ bool configure(Page *p, const wb::AgentClient &c, const std::string &token_file,
 		*why = _("its description says neither how to add a server nor where its file is");
 		return false;
 	}
-	if (shell_off && !c.shell_off.empty())
-		if (auto argv = wb::agent_command(c.shell_off, shim); argv && !run(*argv, why))
-			return false;
+	if (shell_off && !turn_shell_off(c, shim, why))
+		return false;
 	(void) p;
 	return true;
 }
@@ -260,7 +273,7 @@ void propose(Page *p, GVariant *change) {
 }
 
 GVariant *binding_change(const std::string &profile, const std::string &label,
-		const std::string &connection = {}) {
+		const std::string &connection = {}, const std::string &integration = {}) {
 	GVariantBuilder b;
 	g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
 	g_variant_builder_add(&b, "{sv}", "kind", g_variant_new_string("binding"));
@@ -268,12 +281,23 @@ GVariant *binding_change(const std::string &profile, const std::string &label,
 	g_variant_builder_add(&b, "{sv}", "label", g_variant_new_string(label.c_str()));
 	if (!connection.empty())
 		g_variant_builder_add(&b, "{sv}", "connection", g_variant_new_string(connection.c_str()));
+	/* (the agent it's set up for: its description's app id, kept with the
+	 * binding to find its Ask= and the rest) */
+	if (!integration.empty())
+		g_variant_builder_add(&b, "{sv}", "integration", g_variant_new_string(integration.c_str()));
 	return g_variant_builder_end(&b);
 }
 
 std::string chosen_profile(Page *p) {
 	guint i = gtk_drop_down_get_selected(p->profile);
 	return i < std::size(kProfiles) ? kProfiles[i] : "safe";
+}
+
+/* A binding has that label (the hub refuses a second one). */
+bool label_taken(Page *p, const std::string &label) {
+	return std::ranges::any_of(p->bindings, [&](const Record &b) {
+		return b.contains("label") && b.at("label") == label;
+	});
 }
 
 void start_add(Page *p) {
@@ -286,6 +310,11 @@ void start_add(Page *p) {
 		set_status(p, _("Give it a name: it's how questions and the settings call it."), true);
 		return;
 	}
+	if (label_taken(p, label)) {
+		set_status(p, wb::printf_string(_("An assistant is named \"%s\" already: names tell them "
+				"apart, so give this one another."), label.c_str()), true);
+		return;
+	}
 	guint i = gtk_drop_down_get_selected(p->client);
 	Pending pending;
 	pending.app_id = i < p->clients.size() ? p->clients[i].app_id : "";
@@ -295,7 +324,7 @@ void start_add(Page *p) {
 	for (const Record &b : p->bindings)
 		pending.before.insert(b.contains("id") ? b.at("id") : "");
 	p->pending = pending;
-	propose(p, binding_change(pending.profile, pending.label));
+	propose(p, binding_change(pending.profile, pending.label, {}, pending.app_id));
 	set_status(p, wb::printf_string(_("Waybox asks you to confirm \"%s\" (%s): answer its card."),
 			pending.label.c_str(), pending.profile.c_str()));
 }
@@ -320,6 +349,12 @@ void finish_add(Page *p) {
 			return;
 		}
 		if (c->sandboxed()) {
+			std::string why;
+			if (done.shell_off && !turn_shell_off(*c, {}, &why)) {
+				set_status(p, wb::printf_string(_("Bound \"%s\", but %s's own command tool couldn't "
+						"be turned off: %s"), done.label.c_str(), c->name.c_str(), why.c_str()), true);
+				return;
+			}
 			set_status(p, wb::printf_string(_("Bound \"%s\". %s is a sandboxed app: it connects "
 					"through the desktop's portal, nothing to set up here."), done.label.c_str(),
 					c->name.c_str()));
@@ -346,6 +381,11 @@ void bind_connected(Page *p, const std::string &connection, const std::string &l
 		const std::string &profile) {
 	if (!p->hub || label.empty())
 		return;
+	if (label_taken(p, label)) {
+		set_status(p, wb::printf_string(_("An assistant is named \"%s\" already: names tell them "
+				"apart, so give this one another."), label.c_str()), true);
+		return;
+	}
 	propose(p, binding_change(profile, label, connection));
 	set_status(p, wb::printf_string(_("Waybox asks you to confirm binding \"%s\" (%s): answer "
 			"its card. It uses its binding from its next start."), label.c_str(), profile.c_str()));

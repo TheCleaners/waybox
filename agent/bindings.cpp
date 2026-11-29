@@ -102,6 +102,8 @@ void save() {
 		doc.set(sec, "Label", b->label);
 		doc.set(sec, "Shown", b->shown);
 		doc.set(sec, "TokenFile", b->token_file);
+		if (!b->integration.empty())
+			doc.set(sec, "Integration", b->integration);
 		doc.set(sec, "Remote", b->remote ? "true" : "false");
 		doc.set(sec, "Created", std::to_string(b->created));
 	}
@@ -141,6 +143,7 @@ void bindings_load(const std::string &state_dir, const std::string &config_dir) 
 			.label = doc.get(sec, "Label").value_or(""),
 			.shown = doc.get(sec, "Shown").value_or(""),
 			.token_file = doc.get(sec, "TokenFile").value_or(""),
+			.integration = doc.get(sec, "Integration").value_or(""),
 			.remote = doc.get(sec, "Remote").value_or("") == "true",
 			.created = to_int(doc.get(sec, "Created").value_or("0")),
 		};
@@ -159,10 +162,43 @@ std::optional<Binding> bindings_lookup(const std::string &token) {
 	return found;
 }
 
+bool bindings_label_taken(std::string_view label) {
+	return g && !label.empty() &&
+			std::ranges::any_of(g->by_id | std::views::values, [&](const Binding &b) { return b.label == label; });
+}
+
+bool bindings_valid_integration(std::string_view id) {
+	/* (as the Desktop Entry spec names files: at least two parts, each of
+	 * [A-Za-z0-9_-], not starting with a digit; at most 255) */
+	if (id.empty() || id.size() > 255 || id.front() == '.' || id.back() == '.' ||
+			id.find('.') == std::string_view::npos || id.find("..") != std::string_view::npos)
+		return false;
+	bool part_start = true;
+	for (char c : id) {
+		if (c == '.') {
+			part_start = true;
+			continue;
+		}
+		bool ok = g_ascii_isalnum(c) || c == '_' || c == '-';
+		if (!ok || (part_start && g_ascii_isdigit(c)))
+			return false;
+		part_start = false;
+	}
+	return true;
+}
+
 std::optional<Binding> bindings_create(const std::string &profile, const std::string &label,
-		const std::string &shown, bool remote, std::string *error) {
+		const std::string &shown, const std::string &integration, bool remote, std::string *error) {
 	if (!g || !bindings_known_profile(profile)) {
 		*error = "not a profile: safe, trusted or full";
+		return std::nullopt;
+	}
+	if (bindings_label_taken(label)) {
+		*error = std::format("a binding labeled \"{}\" exists: labels name bindings, one each", label);
+		return std::nullopt;
+	}
+	if (!integration.empty() && !bindings_valid_integration(integration)) {
+		*error = "not an app id: " + integration;
 		return std::nullopt;
 	}
 	std::array<std::byte, 32> raw{};
@@ -180,6 +216,7 @@ std::optional<Binding> bindings_create(const std::string &profile, const std::st
 		.label = label,
 		.shown = shown,
 		.token_file = std::format("{}/{}-{}.token", g->tokens_dir, slug(label), hash.substr(0, 6)),
+		.integration = integration,
 		.remote = remote,
 		.created = g_get_real_time() / G_USEC_PER_SEC,
 	};
@@ -218,7 +255,8 @@ json::Array bindings_state() {
 		return out;
 	for (const Binding *b : in_order())
 		out.push_back(json::Object{{"id", b->id}, {"profile", b->profile}, {"label", b->label},
-				{"token_file", b->token_file}, {"app_id", ""}, {"remote", b->remote},
+				{"token_file", b->token_file}, {"app_id", ""}, {"integration", b->integration},
+				{"remote", b->remote},
 				{"created", static_cast<double>(b->created)}});
 	return out;
 }
