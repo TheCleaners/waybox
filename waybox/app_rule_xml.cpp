@@ -181,7 +181,7 @@ AppRuleXml read_app_rule(xmlNode *app) {
 	if (auto d = text_of(app, "desktop")) {
 		if (*d == "all")
 			r.desktop = AppRule::kAllDesktops;
-		else if (auto n = wb::parse_number<int>(*d); n && *n >= 1)
+		else if (auto n = wb::leading_number<int>(*d); n && *n >= 1)
 			r.desktop = *n - 1;
 	}
 	if (xmlNode *pos = child(app, "position")) {
@@ -213,7 +213,7 @@ AppRuleXml read_app_rule(xmlNode *app) {
 		/* A size below 1 means nothing: ignored. */
 		auto at_least_1 = [&](const char *name) -> std::optional<int> {
 			auto t = text_of(size, name);
-			auto v = t ? wb::parse_number<int>(*t) : std::nullopt;
+			auto v = t ? wb::leading_number<int>(*t) : std::nullopt;
 			return v && *v >= 1 ? v : std::nullopt;
 		};
 		if (auto w = at_least_1("width"))

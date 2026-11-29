@@ -423,7 +423,7 @@ static void parse_menu_behavior(struct wb_config *config,
 				if (auto m = wb::submenu_open_from_name(v))
 					config->menu_behavior.submenu_open = *m;
 			if (const char *v = (const char *) get_attribute(node, "hoverDelay"))
-				if (auto n = wb::parse_number<int>(v); n && *n >= 0)
+				if (auto n = wb::leading_number<int>(v); n && *n >= 0)
 					config->menu_behavior.submenu_delay_ms = *n;
 			if (auto w = parse_bool((const char *) get_attribute(node, "wrap")))
 				config->menu_behavior.wrap = *w;
@@ -573,7 +573,7 @@ static void parse_edge_tiling(struct wb_config *config, xmlXPathContextPtr ctxt)
 		if (node != nullptr) {
 			if (auto v = parse_bool((const char *) get_attribute(node, "enabled")))
 				config->edge_tiling.enabled = *v;
-			if (auto r = wb::parse_number<int>((const char *) get_attribute(node, "range")); r && *r >= 0)
+			if (auto r = wb::leading_number<int>((const char *) get_attribute(node, "range")); r && *r >= 0)
 				config->edge_tiling.range = *r;
 		}
 	}
@@ -748,7 +748,7 @@ static void parse_scripts(struct wb_config *config, xmlXPathContextPtr ctxt) {
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *n = object->nodesetval->nodeTab[0];
-		if (auto budget = wb::parse_number<int>((const char *) get_attribute(n, "budget")); budget && *budget > 0)
+		if (auto budget = wb::leading_number<int>((const char *) get_attribute(n, "budget")); budget && *budget > 0)
 			config->script_budget_ms = std::min(*budget, 1000);
 		for (xmlNode *c = n->children; c != nullptr; c = c->next) {
 			if (c->type != XML_ELEMENT_NODE || strcmp((const char *) c->name, "script") != 0)
@@ -803,9 +803,9 @@ static void parse_titlebar(struct wb_config *config, xmlXPathContextPtr ctxt) {
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *node = object->nodesetval->nodeTab[0];
 		if (node != NULL) {
-			/* (each a whole number; anything else keeps its default) */
+			/* (each read as Openbox reads a number; no digits keeps the default) */
 			auto whole = [&](const char *name) {
-				return wb::parse_number<int>((const char *) get_attribute(node, name));
+				return wb::leading_number<int>((const char *) get_attribute(node, name));
 			};
 			if (auto v = whole("paddingY"))
 				config->titlebar.pad_y = *v;
@@ -860,7 +860,7 @@ static void parse_fonts(struct wb_config *config, xmlXPathContextPtr ctxt) {
 					target->family = v;
 				} else if (xmlStrcmp(c->name, (const xmlChar *) "size") == 0 &&
 						v[0] != '\0') {
-					if (auto pt = wb::parse_number<int>(v); pt && *pt > 0)
+					if (auto pt = wb::leading_number<int>(v); pt && *pt > 0)
 						target->size_pt = *pt;
 				} else if (xmlStrcmp(c->name, (const xmlChar *) "weight") == 0) {
 					/* Openbox's bold or normal; Waybox also takes the

@@ -31,6 +31,19 @@ WB_TEST(numbers_integers) {
 	WB_CHECK(!parse_number<unsigned>("-1"));
 }
 
+WB_TEST(numbers_leading_digits_as_openbox_reads_them) {
+	using wb::leading_number;
+	WB_CHECK(leading_number<int>("12px") == 12);
+	WB_CHECK(leading_number<int>("1.5") == 1);
+	WB_CHECK(leading_number<int>("  -3 apples") == -3);
+	WB_CHECK(leading_number<int>("+8") == 8);
+	WB_CHECK(leading_number<unsigned>("24abc") == 24u);
+	/* no digits, or too big: nothing (atoi's 0 would be taken as a value) */
+	for (const char *none : {"abc", "", "  ", "px12", "+-1", "-", "99999999999"})
+		WB_CHECK(!leading_number<int>(none));
+	WB_CHECK(!leading_number<unsigned>("-1"));
+}
+
 WB_TEST(numbers_written_with_a_point_and_shortest) {
 	WB_CHECK(format_number(1.5) == "1.5");
 	WB_CHECK(format_number(30) == "30");

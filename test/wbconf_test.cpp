@@ -1083,7 +1083,7 @@ WB_TEST(app_rules_read_and_edit) {
     </application>
     <application class="foot" title="*scratch*" role="scratch">
       <position><x>200</x><y>120</y></position>
-      <size><width>900</width><height>600</height></size>
+      <size><width>900</width><height>600px</height></size>
       <decor>no</decor>
       <shade>yes</shade>
     </application>
@@ -1103,7 +1103,7 @@ WB_TEST(app_rules_read_and_edit) {
 		return;
 	WB_CHECK(rules[0].rule.class_pattern == "mpv" && rules[0].rule.fullscreen == true);
 	WB_CHECK(rules[1].rule.title_pattern == "*scratch*" && rules[1].rule.x == 200 &&
-			rules[1].rule.height == 600 && rules[1].rule.decor == false);
+			rules[1].rule.height == 600 && rules[1].rule.decor == false);  /* ("600px": as Openbox reads it) */
 	WB_CHECK((rules[1].kept == std::vector<std::string>{"role", "shade"}));
 	WB_CHECK(!rules[1].position_kept);
 	/* "center" read (Openbox's form); "left" isn't one: the position kept. */
