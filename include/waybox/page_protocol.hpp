@@ -28,6 +28,7 @@
 #include <string>
 #include <vector>
 
+#include "waybox/enum_names.hpp"
 #include "waybox/json.hpp"
 
 namespace wb::page {
@@ -41,6 +42,32 @@ enum class Kind {
 	Font,     /* a font, written as its format says (pango, fontconfig) */
 	Button,   /* a button: "click" with its key */
 };
+
+}  // namespace wb::page
+
+namespace wb {
+template <>
+struct EnumNames<page::Kind> {
+	static constexpr std::pair<page::Kind, std::string_view> table[] = {
+		{page::Kind::Group, "group"},
+		{page::Kind::Label, "label"},
+		{page::Kind::Text, "text"},
+		{page::Kind::Number, "number"},
+		{page::Kind::Switch, "switch"},
+		{page::Kind::Choice, "choice"},
+		{page::Kind::Color, "color"},
+		{page::Kind::File, "file"},
+		{page::Kind::Folder, "folder"},
+		{page::Kind::Image, "image"},
+		{page::Kind::List, "list"},
+		{page::Kind::Sections, "sections"},
+		{page::Kind::Font, "font"},
+		{page::Kind::Button, "button"},
+	};
+};
+}  // namespace wb
+
+namespace wb::page {
 
 struct Control {
 	Kind kind = Kind::Text;
@@ -67,8 +94,8 @@ struct Page {
 };
 
 /* "choice" -> Kind::Choice; nullopt for an unknown name. */
-std::optional<Kind> kind_from_name(const std::string &name);
-const char *kind_name(Kind k);
+inline std::optional<Kind> kind_from_name(std::string_view name) { return enum_from_name<Kind>(name); }
+inline const char *kind_name(Kind k) { return enum_name(k).data(); }  /* (each a literal: ends in a NUL) */
 /* A setting (with a value), as opposed to a group, label or button. */
 bool is_setting(Kind k);
 

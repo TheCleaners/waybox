@@ -8,20 +8,6 @@ namespace wb::page {
 
 namespace {
 
-struct KindName {
-	Kind kind;
-	const char *name;
-};
-
-const KindName kKinds[] = {
-	{Kind::Group, "group"}, {Kind::Label, "label"}, {Kind::Text, "text"},
-	{Kind::Number, "number"}, {Kind::Switch, "switch"}, {Kind::Choice, "choice"},
-	{Kind::Color, "color"}, {Kind::File, "file"}, {Kind::Folder, "folder"},
-	{Kind::Image, "image"}, {Kind::List, "list"}, {Kind::Sections, "sections"},
-	{Kind::Font, "font"},
-	{Kind::Button, "button"},
-};
-
 /* A value as text: a number without a needless ".0", a bool "on"/"". */
 std::string as_text(const json::Value &v) {
 	if (const std::string *s = v.string())
@@ -190,20 +176,6 @@ Control *find_in(std::vector<Control> &cs, const std::string &key) {
 }
 
 }  // namespace
-
-std::optional<Kind> kind_from_name(const std::string &name) {
-	for (const KindName &k : kKinds)
-		if (name == k.name)
-			return k.kind;
-	return std::nullopt;
-}
-
-const char *kind_name(Kind k) {
-	for (const KindName &n : kKinds)
-		if (n.kind == k)
-			return n.name;
-	return "text";
-}
 
 std::vector<Section> sections_from_text(const std::string &text) {
 	std::vector<Section> out;

@@ -15,6 +15,7 @@
 #include <string_view>
 #include <vector>
 
+#include "waybox/enum_names.hpp"
 #include "waybox/geometry.hpp"
 
 namespace wb {
@@ -23,12 +24,42 @@ using ActionArgs = std::map<std::string, std::string>;
 
 enum class EdgeDir { North, South, East, West };
 /* "north", "up", "south", "down", "east", "right", "west", "left". */
-std::optional<EdgeDir> edge_dir_from_name(std::string_view name);
+template <>
+struct EnumNames<EdgeDir> {
+	static constexpr std::pair<EdgeDir, std::string_view> table[] = {
+		{EdgeDir::North, "north"},
+		{EdgeDir::North, "up"},
+		{EdgeDir::South, "south"},
+		{EdgeDir::South, "down"},
+		{EdgeDir::East, "east"},
+		{EdgeDir::East, "right"},
+		{EdgeDir::West, "west"},
+		{EdgeDir::West, "left"},
+	};
+};
+inline std::optional<EdgeDir> edge_dir_from_name(std::string_view name) { return enum_from_name<EdgeDir>(name); }
 
 /* Directional focus's eight directions: "north", ..., "northeast",
  * "southwest" (also up, down, left, right). */
 enum class Dir8 { North, NorthEast, East, SouthEast, South, SouthWest, West, NorthWest };
-std::optional<Dir8> dir8_from_name(std::string_view name);
+template <>
+struct EnumNames<Dir8> {
+	static constexpr std::pair<Dir8, std::string_view> table[] = {
+		{Dir8::North, "north"},
+		{Dir8::North, "up"},
+		{Dir8::NorthEast, "northeast"},
+		{Dir8::East, "east"},
+		{Dir8::East, "right"},
+		{Dir8::SouthEast, "southeast"},
+		{Dir8::South, "south"},
+		{Dir8::South, "down"},
+		{Dir8::SouthWest, "southwest"},
+		{Dir8::West, "west"},
+		{Dir8::West, "left"},
+		{Dir8::NorthWest, "northwest"},
+	};
+};
+inline std::optional<Dir8> dir8_from_name(std::string_view name) { return enum_from_name<Dir8>(name); }
 /* The window to go to from `from` in direction `dir`: of `candidates`, one
  * whose middle lies that way, the nearest (straight ahead counting more
  * than off to the side); nullopt if none. */

@@ -40,16 +40,6 @@ std::vector<int> sorted_unique(std::vector<int> values) {
 
 }  // namespace
 
-std::optional<PlacementPolicy> placement_policy_from_name(std::string_view name) {
-	if (name == "Smart")
-		return PlacementPolicy::Smart;
-	if (name == "Center" || name == "Centre")
-		return PlacementPolicy::Center;
-	if (name == "UnderMouse")
-		return PlacementPolicy::UnderMouse;
-	return std::nullopt;
-}
-
 Rect place_smart(const Rect &area, int width, int height,
 		std::span<const Rect> windows) {
 	/* Candidate origins: the area's top-left, and the points just past each

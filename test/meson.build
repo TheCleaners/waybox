@@ -222,6 +222,10 @@ startup_test = executable(
   )
 test('startup', startup_test, suite: 'unit')
 
+# (the tables are header-only: no sources)
+test('enum_names', executable('enum_names_test', ['enum_names_test.cpp', 'wb_test_main.cpp'],
+    include_directories: [inc_dir]), suite: 'unit')
+
 integrations_test = executable(
   'integrations_test',
   ['integrations_test.cpp', 'wb_test_main.cpp', integrations_src, startup_src],

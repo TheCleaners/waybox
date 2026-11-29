@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "waybox/enum_names.hpp"
 #include "waybox/action.hpp"
 
 namespace wb {
@@ -64,10 +65,35 @@ struct MouseBinding {
 };
 
 /* Parse an rc.xml context name ("Root", "Client", ...). nullopt if unknown. */
-std::optional<MouseContext> mouse_context_from_name(std::string_view name);
+template <>
+struct EnumNames<MouseContext> {
+	static constexpr std::pair<MouseContext, std::string_view> table[] = {
+		{MouseContext::Root, "Root"},
+		{MouseContext::Client, "Client"},
+		{MouseContext::Titlebar, "Titlebar"},
+		{MouseContext::Icon, "Icon"},
+		{MouseContext::Frame, "Frame"},
+		{MouseContext::Desktop, "Desktop"},
+		{MouseContext::Top, "Top"},
+		{MouseContext::Bottom, "Bottom"},
+		{MouseContext::Left, "Left"},
+		{MouseContext::Right, "Right"},
+	};
+};
+inline std::optional<MouseContext> mouse_context_from_name(std::string_view name) { return enum_from_name<MouseContext>(name); }
 
 /* Parse an rc.xml mousebind action attribute ("Press", "Click", ...). */
-std::optional<MouseEvent> mouse_event_from_name(std::string_view name);
+template <>
+struct EnumNames<MouseEvent> {
+	static constexpr std::pair<MouseEvent, std::string_view> table[] = {
+		{MouseEvent::Press, "Press"},
+		{MouseEvent::Release, "Release"},
+		{MouseEvent::Click, "Click"},
+		{MouseEvent::DoubleClick, "DoubleClick"},
+		{MouseEvent::Drag, "Drag"},
+	};
+};
+inline std::optional<MouseEvent> mouse_event_from_name(std::string_view name) { return enum_from_name<MouseEvent>(name); }
 
 /* A parsed button spec: its modifier mask and button code. */
 struct MouseButtonSpec {
