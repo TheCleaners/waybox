@@ -106,6 +106,9 @@ test('unique_fd', executable('unique_fd_test', ['unique_fd_test.cpp', 'wb_test_m
 
 gobject_for_tests = dependency('gobject-2.0', required: false)
 if gobject_for_tests.found()
+  test('agent_clients', executable('agent_clients_test',
+      ['agent_clients_test.cpp', 'wb_test_main.cpp', agent_clients_src, ini_doc_src],
+      include_directories: [inc_dir], dependencies: [gobject_for_tests]), suite: 'unit')
   test('glib_ptr', executable('glib_ptr_test', ['glib_ptr_test.cpp', 'wb_test_main.cpp'],
       include_directories: [inc_dir], dependencies: [gobject_for_tests]), suite: 'unit')
 endif
