@@ -62,6 +62,12 @@ private:
 	std::map<std::string, Said> by_id_;
 };
 
+/* A tool's arguments as the model will read them, a line each, for the
+ * user to review: "  name (type, required): description (one of: a, b)".
+ * Every text in them shown, nested properties indented; at most `max`
+ * lines, the rest counted. */
+std::vector<std::string> argument_lines(const json::Value &input_schema, size_t max = 40);
+
 /* Whether a program is an interpreter (python3, sh, node...): any script
  * would match it, so it's no identity of its own. */
 bool interpreter_program(std::string_view path);

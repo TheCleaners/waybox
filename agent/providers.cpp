@@ -177,6 +177,8 @@ void send_lines(Provider *p, std::vector<std::string> lines) {
 }
 
 bool definitions_pinned(Provider *p);
+void offer(Provider *p);
+std::function<void(const std::string &)> g_on_review;
 
 /* The client's state may have moved on: a new tool list is merged with
  * the manifest and offered. */
@@ -193,6 +195,19 @@ void settle(Provider *p) {
 		return;
 	if (!p->compositor && !definitions_pinned(p))
 		return;  /* (changed since approved: stopped, pending again) */
+	offer(p);
+}
+
+/* What it offers: the compositor's always; another program's only once
+ * the user approved it and reviewed its tools as they are now. */
+void offer(Provider *p) {
+	bool reviewed = p->compositor || (g.approvals.state(p->id, p->digest) == Approvals::State::Approved &&
+			!g.approvals.definitions(p->id).empty());
+	if (!reviewed) {
+		p->offered.clear();
+		changed();
+		return;
+	}
 	std::vector<std::string> notes;
 	p->offered = merge_tools(p->manifest, p->client->tools(), notes, p->compositor);
 	for (const std::string &n : notes)
@@ -229,8 +244,13 @@ bool definitions_pinned(Provider *p) {
 	std::string now = definitions_digest(*p);
 	std::string pinned = g.approvals.definitions(p->id);
 	if (pinned.empty()) {
-		g.approvals.pin_definitions(p->id, now);
-		g.approvals.save();
+		/* Approved to run, its tools not yet seen by the user: they're shown
+		 * to them first (the hub asks), and offered once they say yes. */
+		if (g.approvals.state(p->id, p->digest) == Approvals::State::Approved) {
+			say("{}: its tools are waiting for the user's review", p->id);
+			if (g_on_review)
+				g_on_review(p->id);
+		}
 		return true;
 	}
 	if (pinned == now)
@@ -448,12 +468,9 @@ void reg_line(Registering &r, std::string_view line) {
 	answer(json::Object{{"ok", true}, {"state", approved ? "approved" : "pending"}});
 	auto sc = std::move(r.sc);
 	reg_done(r.id);
-	if (approved) {
-		start_registered(id, std::move(sc));
-	} else {
-		say("{}: registered while pending: held until the user approves it", id);
-		g.held[id] = std::move(sc);
-	}
+	if (!approved)
+		say("{}: registered while pending: nothing offered until the user approves it", id);
+	start_registered(id, std::move(sc));  /* (its tools seen, for the approval to show) */
 	changed();
 }
 
@@ -695,10 +712,12 @@ void providers_rescan() {
 	for (auto &[id, k] : g.known) {
 		auto n = next.find(id);
 		bool same = n != next.end() && n->second.file.digest == k.file.digest;
-		/* (a registering one held while pending stays held, for its approval) */
-		if (!same || n->second.state != Approvals::State::Approved)
-			stop_one(id, "its manifest changed or it isn't approved",
-					same && n->second.state == Approvals::State::Pending);
+		/* (a registering one runs on its own: pending, it stays connected,
+		 * nothing offered, for its approval to show its tools) */
+		bool keep = same && n->second.state == Approvals::State::Pending &&
+				k.file.manifest.mode == "registers";
+		if (!same || (n->second.state != Approvals::State::Approved && !keep))
+			stop_one(id, "its manifest changed or it isn't approved");
 	}
 	g.known = std::move(next);
 	for (auto &[id, k] : g.known) {
@@ -725,33 +744,72 @@ std::optional<ProviderReview> providers_review(const std::string &id) {
 	r.lines.push_back("Program: " + m.exec);
 	if (!m.description.empty())
 		r.lines.push_back("It says: " + m.description);
-	for (const auto &[name, tool] : m.tools)
+	/* Its tools as the program lists them, every argument with its texts,
+	 * when it's running (approved to run, or registered); else the
+	 * manifest's, its arguments shown next once it has run. */
+	auto p = running(id);
+	bool listed = p && p->client && p->client->state() == McpClient::State::Ready;
+	for (const auto &[name, tool] : m.tools) {
 		r.lines.push_back("Tool " + name + " (" + tool.sensitivity +
 				(tool.reach == "outside" ? ", reaches outside" : "") + "): " + tool.description);
+		if (!listed)
+			continue;
+		for (const json::Value &def : p->client->tools())
+			if (def.str("name") == name) {
+				const json::Value *schema = def.get("inputSchema");
+				for (std::string &l : argument_lines(schema ? *schema : json::Value(json::Object{})))
+					r.lines.push_back(std::move(l));
+			}
+	}
+	if (listed) {
+		r.definitions = definitions_digest(*p);
+		r.lines.insert(r.lines.begin(), k->second.state == Approvals::State::Approved
+				? "Its tools, as assistants will read them: approve to offer them."
+				: "Approve to run it and offer its tools, as assistants will read them.");
+	} else {
+		r.lines.insert(r.lines.begin(), "Approve to run it; its tools' arguments are shown next, "
+				"before any is offered.");
+	}
 	return r;
 }
 
-bool providers_approve(const std::string &id, const std::string &digest) {
+bool providers_approve(const std::string &id, const std::string &digest,
+		const std::string &definitions) {
 	providers_rescan();
 	auto k = g.known.find(id);
 	if (k == g.known.end() || k->second.file.digest != digest)
 		return false;  /* (changed since it was shown: shown again) */
-	g.approvals.approve(id, digest);
-	g.approvals.save();
-	k->second.state = Approvals::State::Approved;
-	k->second.restarts.clear();
-	k->second.tools_changed = false;
-	say("{}: approved", id);
-	if (k->second.file.manifest.mode == "registers") {
-		mint_token(id);
-		/* (registered while pending: offered from that connection now) */
-		if (auto held = g.held.extract(id); !held.empty())
-			start_registered(id, std::move(held.mapped()));
-	} else {
-		start_activated(id);
+	bool first = k->second.state != Approvals::State::Approved;
+	if (first) {
+		g.approvals.approve(id, digest);
+		k->second.state = Approvals::State::Approved;
+		k->second.restarts.clear();
+		k->second.tools_changed = false;
+		say("{}: approved to run", id);
+		if (k->second.file.manifest.mode == "registers")
+			mint_token(id);
 	}
+	/* Its tools, as shown: pinned, and offered (shown other than they are
+	 * now: not pinned, shown again). */
+	auto p = running(id);
+	bool pinned = false;
+	if (!definitions.empty() && p && p->client && definitions_digest(*p) == definitions) {
+		g.approvals.pin_definitions(id, definitions);
+		say("{}: its tools approved", id);
+		k->second.restarts.clear();  /* (a fresh approval: its restarts counted anew) */
+		pinned = true;
+	}
+	g.approvals.save();
+	if (p && pinned)
+		offer(p.get());
+	else if (first && k->second.file.manifest.mode == "activated")
+		start_activated(id);
 	changed();
-	return true;
+	return first || pinned;
+}
+
+void providers_on_review(std::function<void(const std::string &id)> f) {
+	g_on_review = std::move(f);
 }
 
 bool providers_refuse(const std::string &id) {
@@ -831,7 +889,10 @@ json::Array providers_state() {
 		std::vector<std::string> s;
 		for (const auto &[name, tool] : k.file.manifest.tools)
 			s.push_back(tool.sensitivity);
-		entry(id, k.file.manifest.name, Approvals::name(k.state), running(id) != nullptr, s);
+		/* (approved to run, its tools not yet reviewed: "review") */
+		bool review = k.state == Approvals::State::Approved && g.approvals.definitions(id).empty();
+		entry(id, k.file.manifest.name, review ? "review" : Approvals::name(k.state),
+				running(id) != nullptr, s);
 	}
 	/* (the hub's own: approved by being the hub's) */
 	if (!desktop_tools().empty())

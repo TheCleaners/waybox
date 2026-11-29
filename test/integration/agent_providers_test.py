@@ -30,6 +30,7 @@ Usage: agent_providers_test.py <hub> <compositor interface XML>
 import json
 import os
 import shutil
+import signal
 import sys
 import tempfile
 import time
@@ -150,11 +151,49 @@ def main():
         time.sleep(0.4)
         if echo_state().get("state") != "pending" or started() != 0:
             failures.append(f"not approved, yet: {echo_state()}")
-        # 3
-        h.confirm_answers = [True]
+        # 3: approved to run; its tools shown (their arguments) before any is offered
+        h.confirm_answers = [True, None]
+        n = len([c for c in h.confirms if c.get("kind") == "provider"])
         propose(kind="provider", id="org.example.Echo")
-        if not wait(lambda: echo_state().get("state") == "approved" and echo_state().get("connected")):
-            failures.append(f"approved: not started: {echo_state()} {h.hub_log()[-800:]}")
+        if not wait(lambda: echo_state().get("state") == "review" and echo_state().get("connected")):
+            failures.append(f"approved to run: not started for review: {echo_state()} {h.hub_log()[-800:]}")
+        if not wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) >= n + 2):
+            failures.append("its tools weren't shown for review")
+        else:
+            review = [c for c in h.confirms if c.get("kind") == "provider"][-1]
+            lines = review.get("lines", [])
+            if "  text (string): what to say back" not in lines or \
+                    not any("as assistants will read them" in l for l in lines):
+                failures.append(f"the review card: {lines}")
+            if any(n.startswith("echo__") for n in fresh_tools(a)):
+                failures.append("tools offered before their review")
+            # 3b: its tools change while their card is up: a yes pins nothing; shown again
+            with open(variant, "w") as f:
+                f.write("2\n")
+            echo_pid = int(open(pids).read().split()[-1])
+            os.kill(echo_pid, signal.SIGTERM)  # (the provider this test started, by its own record)
+            wait(lambda: started() >= 2 and echo_state().get("connected"))
+            wait(lambda: h.hub_log().count("its tools are waiting for the user's review") >= 2)
+            with open(variant, "w") as f:
+                f.write("\n")
+            h.confirm_answer(review["id"], True)
+            if not wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) >= n + 3):
+                failures.append("tools changed while shown: not shown again")
+            else:
+                again = [c for c in h.confirms if c.get("kind") == "provider"][-1]
+                if echo_state().get("state") != "review" or "  loud (boolean): shout it" not in again["lines"]:
+                    failures.append(f"tools changed while shown: pinned anyway: {echo_state()} {again['lines']}")
+                os.kill(int(open(pids).read().split()[-1]), signal.SIGTERM)
+                wait(lambda: started() >= 3 and echo_state().get("connected"))
+                wait(lambda: h.hub_log().count("its tools are waiting for the user's review") >= 3)
+                h.confirm_answer(again["id"], True)  # (changed again: shown a third time)
+                wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) >= n + 4)
+                review = [c for c in h.confirms if c.get("kind") == "provider"][-1]
+                if any("loud" in l for l in review["lines"]):
+                    failures.append(f"shown again, but not as they are now: {review['lines']}")
+            h.confirm_answer(review["id"], True)
+        if not wait(lambda: echo_state().get("state") == "approved"):
+            failures.append(f"reviewed: not approved: {echo_state()}")
         wait(lambda: "org.example.Echo: 2 tools" in h.hub_log())
         offered = tools_of(a, 2)
         echo = offered.get("echo__echo")
@@ -173,14 +212,14 @@ def main():
         # 4
         a.call(4, "echo__quit", {})
         a.answer(4)
-        if not wait(lambda: started() >= 2 and echo_state().get("connected")):
+        if not wait(lambda: started() >= 4 and echo_state().get("connected")):
             failures.append(f"an approved provider that ended wasn't started again: {started()}")
         # 4b
         with open(variant, "w") as f:
             f.write("3\n")
         a.call(39, "echo__quit", {})
         a.answer(39)
-        wait(lambda: started() >= 3)
+        wait(lambda: started() >= 5)
         time.sleep(1.0)
         if echo_state().get("state") != "approved" or "echo__echo" not in fresh_tools(a):
             failures.append(f"a changed live description withdrew the approval: {echo_state()}")
@@ -192,11 +231,11 @@ def main():
             failures.append(f"changed definitions: not pending again: {echo_state()}")
         if any(n.startswith("echo__") for n in tools_of(a, 41)):
             failures.append("changed definitions still offered")
-        h.confirm_answers = [True]
+        h.confirm_answers = [True, True]  # (to run, then its tools)
         n = len([c for c in h.confirms if c.get("kind") == "provider"])
         propose(kind="provider", id="org.example.Echo")
         wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) > n)
-        lines = [c for c in h.confirms if c.get("kind") == "provider"][-1].get("lines", [])
+        lines = [c for c in h.confirms if c.get("kind") == "provider"][n].get("lines", [])
         if not any("changed since you approved" in l for l in lines):
             failures.append(f"the card didn't say its tools changed: {lines}")
         if not wait(lambda: echo_state().get("state") == "approved" and echo_state().get("connected")) or \
@@ -207,7 +246,7 @@ def main():
         published = h.hub_log().count("published as org.waybox.AgentHub1")
         h.restart()
         wait(lambda: h.hub_log().count("published as org.waybox.AgentHub1") > published, 10)
-        if not wait(lambda: echo_state().get("state") == "approved" and started() >= 6):
+        if not wait(lambda: echo_state().get("state") == "approved" and started() >= 8):
             failures.append(f"approval not kept across a restart: {echo_state()}")
         # 6
         write_manifest("X-Changed=yes")

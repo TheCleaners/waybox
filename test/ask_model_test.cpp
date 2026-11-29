@@ -93,8 +93,14 @@ WB_TEST(ask_labels) {
 	WB_CHECK(AskModel::label_for(B::Once, 0, false, "ask_private") == "Share It");
 	WB_CHECK(AskModel::label_for(B::Session, 0, false, "ask_private") == "Share, Don't Ask for This App");
 	WB_CHECK(AskModel::label_for(B::Timed, 900, false, "ask_private") == "Share, Don't Ask for Any App");
+	/* A provider's card: approve it, or not now. */
+	WB_CHECK(AskModel::label_for(B::Confirm, 0, true, "provider") == "Approve");
+	WB_CHECK(AskModel::label_for(B::Deny, 0, true, "provider") == "Not Now");
+	WB_CHECK(AskModel::label_for(B::Deny, 0, true, "level") == "Keep As Is");
 	using A = AskModel::Answer;
 	WB_CHECK(AskModel::outcome_of(A{true, "once", 0}, false, "ask_private").text == "Shared");
+	WB_CHECK(AskModel::outcome_of(A{true, "yes", 0}, true, "provider").text == "Approved");
+	WB_CHECK(!AskModel::outcome_of(A{true, "no", 0}, true, "provider").allowed);
 	WB_CHECK(!AskModel::outcome_of(A{true, "deny", 0}, false, "ask_private").allowed);
 	/* All four answers on its card (its "any app" has no time to show). */
 	wb::AskQuestion pq;

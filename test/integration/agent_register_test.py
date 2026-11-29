@@ -9,10 +9,12 @@ and org.example.Bin, whose Exec is a copy of python3 under another name
 
 1. an Id no manifest has, or an activated provider's: refused;
 2. Reg, pending, without a token: refused (an interpreter is no identity);
-3. Bin, pending, by its program: accepted, held, nothing offered;
-4. Bin approved: its held connection's tools offered and called;
-5. Reg approved: a token in a file only the user's; Reg with it:
-   accepted, its tools offered and called; with a wrong one: refused;
+3. Bin, pending, by its program: accepted, connected, nothing offered;
+4. Bin approved: one card, its tools' arguments on it (it's running);
+   its tools offered and called;
+5. Reg approved (not running: its manifest only): a token in a file only
+   the user's; Reg with it: accepted, its tools shown for review, then
+   offered and called; with a wrong one: refused;
    a second registration while it's there: refused;
 6. RefuseProvider (Reg): its connection closed (the program ends), and
    it's refused when it registers again.
@@ -99,7 +101,7 @@ def main():
             return e.message
 
     def approve(pid):
-        h.confirm_answers = [True]
+        h.confirm_answers = [True, True]  # (its manifest, then its tools as listed)
         call("Propose", GLib.Variant("(a{sv})", ({"kind": GLib.Variant("s", "provider"),
                                                   "id": GLib.Variant("s", pid)},)))
 
@@ -159,7 +161,12 @@ def main():
         if any(t.startswith("bin__") for t in offered(a)):
             failures.append("a pending registered provider's tools offered")
         # 4
+        cards = len([c for c in h.confirms if c.get("kind") == "provider"])
         approve("org.example.Bin")
+        wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) > cards)
+        shown = [c for c in h.confirms if c.get("kind") == "provider"][cards:]
+        if len(shown) != 1 or "  text (string)" not in shown[0].get("lines", []):
+            failures.append(f"a running provider's card, its arguments on it: {shown}")
         if not wait(lambda: "bin__hello" in offered(a)):
             failures.append(f"Bin approved: not offered: {state('org.example.Bin')} {h.hub_log()[-600:]}")
         elif "hello: there" not in hello(a, "bin__hello", "there"):
@@ -184,6 +191,9 @@ def main():
         got, reg_proc = register("org.example.Reg", python, token)
         if got != {"ok": True, "state": "approved"}:
             failures.append(f"Reg with its token: {got}")
+        if not wait(lambda: any("  text (string)" in c.get("lines", []) and "Reg" in json.dumps(c)
+                                for c in h.confirms if c.get("kind") == "provider")):
+            failures.append("Reg's tools weren't shown for review once it registered")
         if not wait(lambda: "reg__hello" in offered(a)) or "hello: you" not in hello(a, "reg__hello", "you"):
             failures.append("Reg's tool not offered or called")
         got, _ = register("org.example.Reg", python, token)

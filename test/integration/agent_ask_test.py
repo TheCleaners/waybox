@@ -326,6 +326,16 @@ def main():
         if confirmed_of(bc)[0] != "no":
             failures.append(f"a binding's confirmation, Escape: {confirmed_of(bc)}")
         wait_for(lambda: f"wb-ask done {bc}" in text(), 5)
+        # (a provider's: drawn as one, its arguments in the well; Escape: not approved)
+        pc = confirm(kind="provider", lines=["Provider: Echo (org.example.Echo)",
+                                             "Tool echo (read): Says it back", "  text (string): what to say"])
+        if pc is None or not wait_for(lambda: f"wb-ask open {pc} confirm provider" in text()):
+            failures.append(f"a provider's confirmation wasn't shown: {pc}")
+        time.sleep(0.45)
+        key("Escape")
+        if confirmed_of(pc)[0] != "no":
+            failures.append(f"a provider's confirmation, Escape: {confirmed_of(pc)}")
+        wait_for(lambda: f"wb-ask done {pc}" in text(), 5)
         # 7b
         wait_for(lambda: f"wb-ask done {c}" in text(), 5)
         q = ask()

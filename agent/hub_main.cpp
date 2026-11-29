@@ -306,6 +306,9 @@ int main() {
 		wb::agent::providers_start_external(std::string(g_get_user_state_dir()) + "/agents/tools",
 				WB_HUB_VERSION, tunables);
 		wb::agent::providers_listen(dir + "/hub");
+		wb::agent::providers_on_review([](const std::string &id) {
+			wb::agent::hub_state_review_provider(id);
+		});
 		/* The hub's own tools, as far as the compositor supports them. */
 		wb::agent::providers_start_desktop(hub.capture, hub.indicator, tunables);
 		/* The compositor's own tools, if it offers any. */

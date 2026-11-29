@@ -34,7 +34,7 @@ def main():
                 "protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
                 "serverInfo": {"name": "echo", "version": "1"}}})
         elif method == "tools/list":
-            schema = {"type": "object", "properties": {"text": {"type": "string"}}}
+            schema = {"type": "object", "properties": {"text": {"type": "string", "description": "what to say back"}}}
             variant = os.environ.get("ECHO_VARIANT")
             which = open(variant).read().strip() if variant and os.path.exists(variant) else ""
             if which == "2":

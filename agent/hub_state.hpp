@@ -35,6 +35,9 @@ void hub_state_stop();
 /* Something shown may have changed: properties looked at again (soon,
  * once). */
 void hub_state_changed();
+/* An approved provider's tools, shown to the user to approve (the
+ * compositor's confirmation): its arguments, as assistants will read them. */
+void hub_state_review_provider(const std::string &id);
 /* A call about to run, and one that ended (as the audit has them: no
  * arguments are taken from these). */
 void hub_state_call_started(const json::Object &call);
