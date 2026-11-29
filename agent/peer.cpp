@@ -104,7 +104,10 @@ std::string executable_of(pid_t pid) {
 }
 
 std::string replaced_program_name(pid_t pid) {
-#if defined(__FreeBSD__) || defined(__DragonFly__)
+#if defined(__linux__)
+	(void) pid;  /* (Linux names a replaced program by its path) */
+	return {};
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
 	int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, static_cast<int>(pid)};
 	struct kinfo_proc kp {};
 	size_t len = sizeof(kp);
@@ -112,7 +115,8 @@ std::string replaced_program_name(pid_t pid) {
 		return {};
 	return std::string(kp.ki_comm, strnlen(kp.ki_comm, sizeof(kp.ki_comm)));
 #else
-	(void) pid;  /* (Linux names a replaced program by its path) */
+	WB_PLATFORM_FALLBACK("a replaced program's process name");
+	(void) pid;
 	return {};
 #endif
 }
