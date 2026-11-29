@@ -4,6 +4,7 @@
 #include "say.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "agents.hpp"
+#include "peer.hpp"
 
 #include <gio/gio.h>
 #include <gio/gunixsocketaddress.h>
@@ -11,12 +12,6 @@
 #include <sys/types.h>
 #include <sys/un.h>
 #include <unistd.h>
-#if defined(__FreeBSD__) || defined(__DragonFly__)
-#include <sys/param.h>
-#include <sys/sysctl.h>
-#include <sys/ucred.h>
-#include <sys/user.h>
-#endif
 
 #include <errno.h>
 
@@ -24,6 +19,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <format>
 #include <map>
 #include <memory>
 #include <unordered_map>
@@ -105,7 +101,7 @@ void close_conn(unsigned id, const char *why) {
 	Conn *c = find(id);
 	if (c == nullptr)
 		return;
-	say("{}: left ({})", c->who.c_str(), why);
+	say("{}: left ({})", c->who, why);
 	if (g_audit != nullptr && c->handshaken)
 		g_audit->write(json::Object{{"event", "disconnect"},
 				{"agent", json::Object{{"conn", static_cast<double>(id)}}}, {"why", why}});
@@ -315,89 +311,26 @@ void write_next(Conn *c) {
 			}, op);
 }
 
-/* The peer's user and process, from the socket itself (GLib has no
- * credentials on FreeBSD): false if they can't be had. */
-bool peer_of(int fd, uid_t &uid, pid_t &pid) {
-#if defined(__linux__)
-	struct ucred cr {};
-	socklen_t len = sizeof(cr);
-	if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cr, &len) != 0)
-		return false;
-	uid = cr.uid;
-	pid = cr.pid;
-	return true;
-#elif defined(__FreeBSD__) || defined(__DragonFly__)
-	struct xucred cr {};
-	socklen_t len = sizeof(cr);
-	if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERCRED, &cr, &len) != 0 || cr.cr_version != XUCRED_VERSION)
-		return false;
-	uid = cr.cr_uid;
-	pid = cr.cr_pid;  /* (FreeBSD 13 and later) */
-	return true;
-#else
-	WB_PLATFORM_FALLBACK("a connecting agent's process (its user is still checked)");
-	pid = 0;
-	gid_t gid;
-	return getpeereid(fd, &uid, &gid) == 0;
-#endif
-}
-
-/* The executable of the process that started `pid` (the agent that
- * started a shim): "" if it can't be known. */
-std::string parent_executable(pid_t pid) {
-#if defined(__linux__)
-	wb::GCharPtr stat;
-	std::string stat_path = "/proc/" + std::to_string(pid) + "/stat";
-	if (!g_file_get_contents(stat_path.c_str(), wb::out_ptr(stat), nullptr, nullptr))
-		return {};
-	const char *close = strrchr(stat.get(), ')');
-	int ppid = 0;
-	if (close == nullptr || sscanf(close + 1, " %*c %d", &ppid) != 1 || ppid <= 1)
-		return {};
-	std::string exe_path = "/proc/" + std::to_string(ppid) + "/exe";
-	wb::GCharPtr exe(g_file_read_link(exe_path.c_str(), nullptr));
-	return exe ? std::string(exe.get()) : std::string();
-#elif defined(__FreeBSD__) || defined(__DragonFly__)
-	int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, static_cast<int>(pid)};
-	struct kinfo_proc kp {};
-	size_t len = sizeof(kp);
-	if (sysctl(mib, 4, &kp, &len, nullptr, 0) != 0 || len < sizeof(kp) || kp.ki_ppid <= 1)
-		return {};
-	int path_mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, static_cast<int>(kp.ki_ppid)};
-	char path[PATH_MAX];
-	size_t plen = sizeof(path);
-	if (sysctl(path_mib, 4, path, &plen, nullptr, 0) != 0 || plen == 0)
-		return {};
-	return std::string(path, strnlen(path, plen));
-#else
-	WB_PLATFORM_FALLBACK("the agent that started a shim (for the log)");
-	(void) pid;
-	return {};
-#endif
-}
-
 /* Who's on the other end: only this user; its process, and the agent
  * that started it (shown and audited, never trusted). */
 bool identify(Conn *c) {
 	int fd = g_socket_get_fd(g_socket_connection_get_socket(c->sc.get()));
-	uid_t uid = 0;
-	pid_t pid = 0;
-	if (!peer_of(fd, uid, pid)) {
-		say("{}: no credentials ({}): refused", c->who.c_str(), g_strerror(errno));
+	auto peer = peer_of(fd);
+	if (!peer) {
+		say("{}: no credentials ({}): refused", c->who, g_strerror(errno));
 		return false;
 	}
-	if (uid != getuid()) {
-		say("{}: another user's: refused", c->who.c_str());
+	if (peer->uid != getuid()) {
+		say("{}: another user's: refused", c->who);
 		return false;
 	}
 	std::string desc = "pid ?";
-	if (pid > 0) {
-		desc = "pid " + std::to_string(pid);
-		std::string agent = parent_executable(pid);
-		if (!agent.empty())
+	if (peer->pid > 0) {
+		desc = std::format("pid {}", peer->pid);
+		if (std::string agent = executable_of(parent_of(peer->pid)); !agent.empty())
 			desc += ", agent " + agent;
 	}
-	say("{}: connected ({})", c->who.c_str(), desc.c_str());
+	say("{}: connected ({})", c->who, desc);
 	c->peer = desc;
 	return true;
 }
@@ -417,7 +350,7 @@ void on_line(Conn *c, std::string_view line) {
 			c->binding = bound->id;
 		send(c, handshake_answer(hs, profile, "waybox-agent-hub " + g_agents->hub_version));
 		if (!hs.ok) {
-			say("{}: handshake refused: {}", c->who.c_str(), hs.error.c_str());
+			say("{}: handshake refused: {}", c->who, hs.error);
 			c->done_reading = true;  /* closed once the answer is out */
 			return;
 		}
@@ -440,7 +373,7 @@ void on_line(Conn *c, std::string_view line) {
 			g_audit->write(json::Object{{"event", "connect"}, {"agent", std::move(agent)},
 					{"peer", c->peer}});
 		}
-		say("{}: profile {}{}", c->who.c_str(), profile.c_str(),
+		say("{}: profile {}{}", c->who, profile,
 				bound ? (" (bound: " + bound->id + ")").c_str()
 				: hs.token ? " (a token no binding has: the default)" : "");
 		return;
@@ -449,12 +382,12 @@ void on_line(Conn *c, std::string_view line) {
 	for (std::string &out : c->endpoint->receive(line))
 		send(c, std::move(out));
 	if (era == McpServer::Era::Unknown && c->endpoint->era() != era)
-		say("{}: speaks MCP {}{}", c->who.c_str(),
+		say("{}: speaks MCP {}{}", c->who,
 				c->endpoint->era() == McpServer::Era::Stateless ? "2026-07-28" : "with initialize",
 				c->endpoint->claimed_name().empty() ? ""
 						: (" as \"" + display_name(c->endpoint->claimed_name()) + "\"").c_str());
 	for (const std::string &n : c->endpoint->take_notes())
-		say("{}: {}", c->who.c_str(), n.c_str());
+		say("{}: {}", c->who, n);
 }
 
 void on_read(GObject *src, GAsyncResult *res, gpointer data) {
@@ -574,7 +507,7 @@ bool agents_listen(const std::string &path, const std::string &hub_version,
 	wb::GErrorPtr err;
 	if (!g_socket_listener_add_address(G_SOCKET_LISTENER(a->service.get()), addr.get(),
 			G_SOCKET_TYPE_STREAM, G_SOCKET_PROTOCOL_DEFAULT, nullptr, nullptr, wb::out_ptr(err))) {
-		say("{}: {}", path.c_str(), err->message);
+		say("{}: {}", path, err->message);
 		return false;
 	}
 	g_signal_connect(a->service.get(), "incoming", G_CALLBACK(on_incoming), nullptr);
@@ -582,7 +515,7 @@ bool agents_listen(const std::string &path, const std::string &hub_version,
 	providers_on_change([] { agents_tools_changed(); });
 	g_socket_service_start(a->service.get());
 	g_agents = std::move(a);
-	say("listening for agents at {}", path.c_str());
+	say("listening for agents at {}", path);
 	return true;
 }
 

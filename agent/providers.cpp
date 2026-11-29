@@ -97,7 +97,7 @@ void settle(Provider *p) {
 		p->discover_wait = 0;
 	}
 	if (p->client->state() == McpClient::State::Failed) {
-		say("{}: {}", p->id.c_str(), p->client->error().c_str());
+		say("{}: {}", p->id, p->client->error());
 		return;
 	}
 	if (!p->client->take_tools_changed())
@@ -105,14 +105,23 @@ void settle(Provider *p) {
 	std::vector<std::string> notes;
 	g_offered = merge_tools(p->manifest, p->client->tools(), notes, true);
 	for (const std::string &n : notes)
-		say("{}: {}", p->id.c_str(), n.c_str());
-	say("{}: {} tools (MCP {})", p->id.c_str(), g_offered.size(),
+		say("{}: {}", p->id, n);
+	say("{}: {} tools (MCP {})", p->id, g_offered.size(),
 			p->client->era() == McpClient::Era::Stateless ? "2026-07-28" : "with initialize");
 	if (g_on_change)
 		g_on_change();
 }
 
 void read_more(Provider *p);
+
+/* The provider's connection is over: its calls end, its tools go. */
+void gone(Provider *p, std::string_view why) {
+	say("{}: {}", p->id, why);
+	p->client->lost(std::string(why));
+	g_offered.clear();
+	if (g_on_change)
+		g_on_change();
+}
 
 void on_read(GObject *src, GAsyncResult *res, gpointer) {
 	wb::GErrorPtr err;
@@ -123,11 +132,7 @@ void on_read(GObject *src, GAsyncResult *res, gpointer) {
 	gsize n = 0;
 	const char *data = bytes ? static_cast<const char *>(g_bytes_get_data(bytes.get(), &n)) : nullptr;
 	if (n == 0) {
-		say("{}: its connection closed", p->id.c_str());
-		p->client->lost("the provider went away");
-		g_offered.clear();
-		if (g_on_change)
-			g_on_change();
+		gone(p, "the provider went away");
 		return;
 	}
 	p->buf.append(data, n);
@@ -143,11 +148,7 @@ void on_read(GObject *src, GAsyncResult *res, gpointer) {
 	}
 	p->buf.erase(0, start);
 	if (p->buf.size() > p->max_frame) {
-		say("{}: a message longer than MaxFrame: closed", p->id.c_str());
-		p->client->lost("a message longer than MaxFrame");
-		g_offered.clear();
-		if (g_on_change)
-			g_on_change();
+		gone(p, "a message longer than MaxFrame: closed");
 		return;
 	}
 	read_more(p);
@@ -188,7 +189,7 @@ void providers_start_compositor(int fd, const std::string &id, const std::string
 	providers_stop();
 	Manifest m = find_manifest(id);
 	if (!m.error.empty()) {
-		say("the compositor's tools: {}: none offered", m.error.c_str());
+		say("the compositor's tools: {}: none offered", m.error);
 		close(fd);
 		return;
 	}
@@ -205,7 +206,7 @@ void providers_start_compositor(int fd, const std::string &id, const std::string
 	p->manifest = std::move(m);
 	p->max_frame = t.max_frame;
 	p->sc.reset(g_socket_connection_factory_create_connection(sock.get()));
-	p->client = std::make_unique<McpClient>("waybox-agent-hub", hub_version);
+	p->client = std::make_unique<McpClient>("waybox-agent-hub", hub_version, t.max_result);
 	p->discover_wait = g_timeout_add(kDiscoverWaitMs, [](gpointer) -> gboolean {
 		if (g_compositor != nullptr) {
 			g_compositor->discover_wait = 0;

@@ -35,9 +35,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 
 #include "waybox/unique_fd.hpp"
+#include "peer.hpp"
 #include "shim_session.hpp"
 #include "waybox/json.hpp"
 
@@ -112,6 +114,48 @@ bool write_all(int fd, const char *p, size_t n) {
 	return true;
 }
 
+/* The hub's program, as it may be: the one installed, or the one beside
+ * this shim (a build tree's). Each as the system names it. */
+bool is_the_hub(const std::string &program) {
+	namespace fs = std::filesystem;
+	std::error_code ec;
+	for (fs::path p : {fs::path(WB_AGENT_HUB),
+			fs::path(wb::agent::executable_of(getpid())).parent_path() / "waybox-agent-hub"}) {
+		if (p.is_relative())
+			continue;
+		if (fs::path real = fs::canonical(p, ec); !ec && real == program)
+			return true;
+		/* (replaced since it started: by its path as it was) */
+		if (p == program)
+			return true;
+	}
+	return false;
+}
+
+/* The socket's other end is the desktop's hub: this user's, running the
+ * hub's program (doc/agent-tools.md, "No well-known names in the trust
+ * path"). Checked before the token goes. "" if so, else why not. */
+std::string check_hub(int fd) {
+	auto peer = wb::agent::peer_of(fd);
+	if (!peer)
+		return std::string("no credentials on its socket: ") + strerror(errno);
+	if (peer->uid != getuid())
+		return "it's another user's";
+	if (peer->pid == 0)
+		return {};  /* (the system doesn't say: the user, checked, is all) */
+	std::string program = wb::agent::executable_of(peer->pid);
+	if (program.empty()) {
+		/* (FreeBSD can't name a program installed over since it started:
+		 * by its name, then, the weaker check) */
+		if (wb::agent::replaced_program_name(peer->pid) == "waybox-agent-hub")
+			return {};
+		return "its program can't be known";
+	}
+	if (!is_the_hub(program))
+		return "its program is " + program + ", not the desktop's hub";
+	return {};
+}
+
 /* Connected and through the handshake: the socket, and what came after
  * the hub's answer (MCP already), or -1 and why not. */
 int open_session(const std::string &path, const std::string &handshake, std::string &rest,
@@ -129,6 +173,8 @@ int open_session(const std::string &path, const std::string &handshake, std::str
 				"): agent tools may be off in the desktop's settings";
 		return -1;
 	}
+	if (std::string not_hub = check_hub(sock.get()); !not_hub.empty())
+		fail(path + " isn't the desktop's agent hub (" + not_hub + "): nothing sent to it");
 	if (!write_all(sock.get(), handshake.data(), handshake.size())) {
 		why = "the hub closed the connection";
 		return -1;

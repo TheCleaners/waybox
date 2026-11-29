@@ -65,4 +65,12 @@ WB_TEST(tunables_input_pause_guards_by_being_high) {
 	/* The questions' others guard by being low. */
 	apply_tunables(t, "[Tunables]\nQuestionRate=3\nMaxShownArgs=8 KiB\nTimedGrant=5 min\n", false, notes);
 	WB_CHECK(t.question_rate == 3 && t.max_shown_args == 8192 && t.timed_grant.count() == 300000);
+	/* MaxResult: the user may lower it, not raise it, nor below a page. */
+	notes.clear();
+	apply_tunables(t, "[Tunables]\nMaxResult=256 KiB\n", false, notes);
+	WB_CHECK(t.max_result == 256 * 1024 && notes.empty());
+	apply_tunables(t, "[Tunables]\nMaxResult=2 MiB\n", false, notes);
+	WB_CHECK(t.max_result == 256 * 1024 && notes.size() == 1);
+	apply_tunables(t, "[Tunables]\nMaxResult=100\n", false, notes);
+	WB_CHECK(t.max_result == 256 * 1024 && notes.size() == 2);
 }

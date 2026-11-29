@@ -3,6 +3,7 @@
  */
 #include "mcp_client.hpp"
 
+#include <format>
 #include <utility>
 
 namespace wb::agent {
@@ -20,8 +21,8 @@ constexpr const char *kListen = "listen";
 
 }  // namespace
 
-McpClient::McpClient(std::string name, std::string version)
-	: name_(std::move(name)), version_(std::move(version)) {}
+McpClient::McpClient(std::string name, std::string version, size_t max_result)
+	: name_(std::move(name)), version_(std::move(version)), max_result_(max_result) {}
 
 std::string McpClient::id() {
 	return "c" + std::to_string(next_++);
@@ -155,10 +156,11 @@ std::vector<std::string> McpClient::receive(std::string_view line) {
 	}
 	if (rid == nullptr || rid->string() == nullptr)
 		return {};
-	return on_response(*rid->string(), *msg);
+	return on_response(*rid->string(), *msg, line.size());
 }
 
-std::vector<std::string> McpClient::on_response(const std::string &rid, const json::Value &msg) {
+std::vector<std::string> McpClient::on_response(const std::string &rid, const json::Value &msg,
+		size_t size) {
 	const json::Value *result = msg.get("result");
 	const json::Value *error = msg.get("error");
 	if (rid == kDiscover) {
@@ -227,13 +229,16 @@ std::vector<std::string> McpClient::on_response(const std::string &rid, const js
 			return list();
 		return {};
 	}
-	auto it = calls_.find(rid);
-	if (it == calls_.end())
+	auto node = calls_.extract(rid);
+	if (node.empty())
 		return {};
-	Done done = std::move(it->second);
-	calls_.erase(it);
+	Done done = std::move(node.mapped());
 	progress_.erase(rid);
-	if (result != nullptr && result->object() != nullptr)
+	if (size > max_result_)
+		done(false, json::Object{{"code", -32603.0},
+				{"message", std::format("its result is larger than MaxResult ({} bytes)", max_result_)},
+				{"too_large", true}});
+	else if (result != nullptr && result->object() != nullptr)
 		done(true, *result->object());
 	else if (error != nullptr && error->object() != nullptr)
 		done(false, *error->object());

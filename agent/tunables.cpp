@@ -73,7 +73,7 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 			pause = static_cast<uint64_t>(t.input_pause.count()),
 			qtimeout = static_cast<uint64_t>(t.question_timeout.count()),
 			progress = static_cast<uint64_t>(t.progress_interval.count()),
-			qrate = t.question_rate, shown = t.max_shown_args,
+			qrate = t.question_rate, shown = t.max_shown_args, result = t.max_result,
 			timed = static_cast<uint64_t>(t.timed_grant.count());
 	Key keys[] = {
 		{"MaxFrame", Kind::Size, 4096, &frame},
@@ -90,6 +90,7 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 		{"ProgressInterval", Kind::Duration, 100, &progress},
 		{"QuestionRate", Kind::Count, 1, &qrate},
 		{"MaxShownArgs", Kind::Size, 1024, &shown},
+		{"MaxResult", Kind::Size, 4096, &result},
 		{"TimedGrant", Kind::Duration, 1000, &timed},
 	};
 	for (const Key &k : keys) {
@@ -117,6 +118,7 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 	t.progress_interval = std::chrono::milliseconds(progress);
 	t.question_rate = qrate;
 	t.max_shown_args = shown;
+	t.max_result = result;
 	t.timed_grant = std::chrono::milliseconds(timed);
 	t.call_timeout = std::chrono::milliseconds(timeout);
 	t.call_deadline = std::chrono::milliseconds(deadline);
@@ -126,7 +128,6 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 	uint64_t cut = t.audit_cut, rotate = t.audit_rotate, keep = t.audit_keep;
 	Key audit[] = {
 		{"AuditCut", Kind::Size, 256, &cut},
-		{"AuditKeep", Kind::Count, 1, &keep},
 	};
 	for (const Key &k : audit) {
 		auto raw = doc.get("Tunables", k.name);

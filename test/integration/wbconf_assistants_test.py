@@ -92,10 +92,8 @@ def main():
     with open(os.path.join(clients, "org.example.Absent.ini"), "w") as f:
         f.write("[Agent]\nVersion=1\nName=Absent\nBinary=notinstalled\nMcpAdd=x %s\n")
 
-    bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address"],
-                           stdout=subprocess.PIPE, text=True)
+    bus, address = wbtest.private_bus(workdir)
     procs.append(bus)
-    address = bus.stdout.readline().strip()
     tokens = os.path.join(workdir, "tokens")
     os.makedirs(tokens)
     calls = os.path.join(workdir, "calls.jsonl")

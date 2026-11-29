@@ -11,7 +11,7 @@ agent_hub_xml_h = configure_file(
 agent_hub_exe = executable(
   'waybox-agent-hub',
   ['hub_main.cpp', 'agents.cpp', 'providers.cpp', 'calls.cpp', 'compositor_link.cpp', 'settings.cpp',
-   'hub_state.cpp', 'bindings.cpp', agent_hub_xml_h, agent_hub_src,
+   'hub_state.cpp', 'bindings.cpp', 'peer.cpp', agent_hub_xml_h, agent_hub_src,
    json_src, ini_doc_src],
   include_directories: [inc_dir],
   dependencies: [dependency('gio-unix-2.0')],
@@ -24,8 +24,10 @@ agent_hub_exe = executable(
 # MCP to the hub. Plain C++: every assistant starts one.
 agent_shim_exe = executable(
   'waybox-mcp',
-  ['shim_main.cpp', 'shim_session.cpp', json_src],
+  ['shim_main.cpp', 'shim_session.cpp', 'peer.cpp', json_src],
   include_directories: [inc_dir],
-  cpp_args: ['-DWB_SHIM_VERSION="' + meson.project_version() + '"'],
+  cpp_args: ['-DWB_SHIM_VERSION="' + meson.project_version() + '"',
+             '-DWB_AGENT_HUB="' + get_option('prefix') / get_option('libexecdir') /
+             'waybox-agent-hub' + '"'],
   install: true,
 )

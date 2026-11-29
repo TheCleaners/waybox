@@ -3,7 +3,9 @@
 
 A headless Waybox with agent tools on runs the real hub; the shim is
 driven as an assistant drives it (MCP on its stdin and stdout):
-1. no hub (agent tools off): the shim says so and exits non-zero;
+1. no hub (agent tools off): the shim says so and exits non-zero; a
+   program that isn't the hub on the socket (this test, listening): the
+   shim refuses it and sends it nothing, not even the handshake;
 2. agent tools on: the shim's handshake (profile safe, its label in the
    hub's log, the agent that started it identified);
 3. MCP with initialize (2025-11-25): initialize, an empty tools/list, an
@@ -17,7 +19,9 @@ driven as an assistant drives it (MCP on its stdin and stdout):
 7. straight on the socket: a handshake of another version gets ok false
    and the connection closes; a line longer than MaxFrame closes it;
 8. Waybox exits: the hub's socket is removed; the shims, their agents
-   still there, wait for a hub to come back (and say so).
+   still there, wait for a hub to come back (and say so);
+9. a hub whose program was replaced on disk since it started (an install
+   over it; here, a copy beside a copied shim, deleted): still the hub.
 
 Skips (exit 77) without a headless display.
 
@@ -56,6 +60,41 @@ def main():
     agent_sock = os.path.join(run, "agents", "tools", "agent")
 
     # 1
+    fake_sock = os.path.join(work, "fake-hub")
+    fake = socket.socket(socket.AF_UNIX)
+    fake.bind(fake_sock)
+    fake.listen(1)
+    fake.settimeout(10)
+    tok_fake = os.path.join(work, "fake-token")
+    with open(tok_fake, "w") as f:
+        f.write("never-for-a-fake-hub\n")
+    os.chmod(tok_fake, 0o600)
+    shim_fake = subprocess.Popen([shim, "--token-file", tok_fake],
+                                 env=dict(env, AGENT_TOOLS_SOCKET=fake_sock),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True)
+    got = b""
+    try:
+        conn, _ = fake.accept()
+        conn.settimeout(5)
+        while True:
+            part = conn.recv(4096)
+            if not part:
+                break
+            got += part
+        conn.close()
+    except socket.timeout:
+        failures.append("the shim didn't close its connection to a program that isn't the hub")
+    fake.close()
+    try:
+        _, err = shim_fake.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        shim_fake.kill()
+        _, err = shim_fake.communicate()
+    if got:
+        failures.append(f"the shim sent a program that isn't the hub {got!r}")
+    if shim_fake.returncode == 0 or "isn't the desktop's agent hub" not in err:
+        failures.append(f"a program that isn't the hub, not refused: {shim_fake.returncode} {err!r}")
     r = subprocess.run([shim], env=env, input="", capture_output=True, text=True, timeout=10)
     if r.returncode == 0 or "agent tools may be off" not in r.stderr:
         failures.append(f"no hub: {r.returncode} {r.stderr!r}")
@@ -246,6 +285,31 @@ def main():
                 failures.append(f"a shim when the hub went: {p.poll()} {err!r}")
         if not wait_for(lambda: not os.path.exists(agent_sock), 3):
             failures.append("the agent socket outlived the hub")
+        # 9
+        copies = os.path.join(work, "copies")
+        os.makedirs(copies)
+        hub_copy = shutil.copy2(hub, os.path.join(copies, "waybox-agent-hub"))
+        shim_copy = shutil.copy2(shim, os.path.join(copies, "waybox-mcp"))
+        log2 = open(os.path.join(work, "waybox2.log"), "w")
+        proc2 = subprocess.Popen([waybox, "--debug"], env=dict(env, WAYBOX_AGENT_HUB=hub_copy),
+                                 stdout=log2, stderr=subprocess.STDOUT)
+        wbtest.reap_on_exit(proc2)
+        try:
+            if not wait_for(lambda: os.path.exists(agent_sock), 10):
+                failures.append("the copied hub didn't start")
+            else:
+                os.unlink(hub_copy)
+                r = subprocess.run([shim_copy], env=env, input="", capture_output=True, text=True,
+                                   timeout=10)
+                if "connected to" not in r.stderr:
+                    failures.append(f"a hub replaced on disk, refused: {r.returncode} {r.stderr!r}")
+        finally:
+            proc2.terminate()
+            try:
+                proc2.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc2.kill()
+            log2.close()
     finally:
         for p in shims:
             if p.poll() is None:
