@@ -17,6 +17,7 @@
 #include "waybox/agent_compositor.hpp"
 #include "waybox/ask.hpp"
 #include "waybox/ask_card.hpp"
+#include "waybox/xwayland.h"
 #include "waybox/confirm_card.hpp"
 #include "waybox/geometry_actions.hpp"
 #include "color_pick.h"
@@ -637,12 +638,16 @@ static void run_window_action(wb::ActionType type, struct wb_server *server,
 	using T = wb::ActionType;
 	switch (type) {
 	case T::Kill: {
-		/* X11: the process ID is the program's own say (_NET_WM_PID), so
-		 * a wrong one could name another of the user's programs: asked to
-		 * close instead, no signal. */
+		/* X11: its program cut off from the X server (xkill's way), which
+		 * ends it whatever its state; no signal (its connection's process
+		 * can be a proxy's, ssh -X). */
 		if (t->kind == wb_view_kind::Xwayland) {
-			wlr_log(WLR_INFO, "%s", "wb-kill x11: asked to close");
-			view_close(t);
+			if (x11_kill_client(t)) {
+				wlr_log(WLR_INFO, "wb-kill x11 %s", view_app_id(t) ? view_app_id(t) : "");
+			} else {
+				wlr_log(WLR_INFO, "%s", "wb-kill x11: asked to close");
+				view_close(t);
+			}
 			break;
 		}
 		/* Wayland: the connection's own credentials. Only a process of the

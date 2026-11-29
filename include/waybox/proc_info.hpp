@@ -23,6 +23,7 @@ struct ProcChild {
 struct ProcInfo {
 	bool found = false;
 	pid_t pid = 0;
+	uid_t uid = static_cast<uid_t>(-1);  /* whose it is */
 	std::string name;
 	/* running, sleeping, waiting (uninterruptible: on the disk, a mount,
 	 * the kernel), stopped, zombie, idle, or unknown */

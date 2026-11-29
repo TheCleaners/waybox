@@ -87,6 +87,7 @@ def main():
     <keybind key="W-1"><action name="GoToDesktop"><to>1</to></action></keybind>
     <keybind key="W-2"><action name="GoToDesktop"><to>2</to></action></keybind>
     <keybind key="A-F4"><action name="Close"/></keybind>
+    <keybind key="W-k"><action name="Kill"/></keybind>
     <keybind key="W-x">
       <action name="Execute"><execute>sh -c 'echo "$DISPLAY" &gt; {display_out}'</execute></action>
     </keybind>
@@ -339,6 +340,47 @@ def main():
         expect(settle(lambda: "wb-xwayland-grab inactive" in logtext()),
                "Super+Escape didn't take the shortcuts back from the X11 grab")
         send("ungrab")
+
+        # 11. Kill ends an X11 program: its connection cut off, as xkill. A
+        # running one ends on losing it (no signal); a paused one (stopped:
+        # it can't end, nor answer a close) is ended too, its window gone.
+        def x11_program(name):
+            out = queue.Queue()
+            p = subprocess.Popen(
+                [sys.executable, os.path.join(os.path.dirname(__file__), "x11_client.py")],
+                env=xenv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            threading.Thread(target=lambda: [out.put(l.strip()) for l in p.stdout], daemon=True).start()
+            p.stdin.write(f"window {name} 300 200 00ff00\n")
+            p.stdin.flush()
+            try:
+                got = out.get(timeout=15)
+            except queue.Empty:
+                got = None
+            expect(got == f"mapped {name}", f"{name}'s window wasn't mapped: {got}")
+            time.sleep(0.5)
+            return p
+        for name, pause in (("running", False), ("stuck", True)):
+            prog = x11_program(name)
+            if pause:
+                os.kill(prog.pid, signal.SIGSTOP)  # (the test's own child)
+            keys("-M", "logo", "-k", "k", "-m", "logo")
+            expect(settle(lambda: f"wb-kill x11 {name}" in logtext()), f"Kill didn't cut {name} off")
+            # (where the X server gives no connection's process, FreeBSD's,
+            # a paused one can't be ended: it ends once it runs again)
+            unknown = logtext().count("wb-kill x11: its process isn't known") > 0
+            if unknown and sys.platform.startswith("linux"):
+                failures.append("Linux's X server didn't give the X11 program's process (XRes)")
+            if pause and unknown:
+                os.kill(prog.pid, signal.SIGCONT)
+            try:
+                prog.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                failures.append(f"an X11 program cut off by Kill ({name}) didn't end")
+                prog.kill()
+            paused = f"wb-kill x11 {prog.pid} KILL (paused)" in logtext()
+            if paused != (pause and not unknown):
+                failures.append(f"{name}: ended by a signal: {paused}, wanted {pause} (pid {prog.pid}; "
+                                f"{[l for l in logtext().splitlines() if 'wb-kill' in l]})")
         if proc.poll() is not None:
             failures.append(f"waybox exited (status {proc.returncode})")
     except RuntimeError as e:

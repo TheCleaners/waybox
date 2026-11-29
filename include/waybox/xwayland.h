@@ -21,5 +21,11 @@ struct wb_toplevel;
 bool x11_ping(struct wb_toplevel *toplevel);
 /* Whether an X11 window's ping is still out. */
 bool x11_pinging(struct wb_toplevel *toplevel);
+/* An X11 window's program cut off (XKillClient, as xkill and Openbox's
+ * Kill): the X server closes its connection, its windows gone at once,
+ * whatever state the program is in (hung, stopped); an X program ends on
+ * losing it. Always the window's own client: no process ID, which can be
+ * a proxy's (ssh -X). False if Xwayland isn't up. */
+bool x11_kill_client(struct wb_toplevel *toplevel);
 
 #endif /* _WB_XWAYLAND_H */

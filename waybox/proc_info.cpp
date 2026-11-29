@@ -10,6 +10,7 @@
 
 #if defined(__linux__)
 #include <dirent.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <fstream>
 #include <sstream>
@@ -88,6 +89,8 @@ ProcInfo proc_info(pid_t pid) {
 	if (!stat_fields(pid, info.name, f))
 		return info;
 	info.found = true;
+	if (struct stat st {}; stat(("/proc/" + std::to_string(pid)).c_str(), &st) == 0)
+		info.uid = st.st_uid;
 	/* (fields from the state: [0] state, [1] ppid, … [11] utime, [12] stime,
 	 * [17] threads) */
 	info.state = state_of(f[0].empty() ? '?' : f[0][0]);
@@ -121,6 +124,7 @@ ProcInfo proc_info(pid_t pid) {
 	if (sysctl(mib, 4, &kp, &len, nullptr, 0) != 0 || len < sizeof(kp))
 		return info;
 	info.found = true;
+	info.uid = kp.ki_uid;
 	info.name = kp.ki_comm;
 	info.state = state_of(kp.ki_stat);
 	if (kp.ki_wmesg[0] != '\0' && kp.ki_stat == SSLEEP)
