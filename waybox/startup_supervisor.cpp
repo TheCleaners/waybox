@@ -173,7 +173,7 @@ static void apply_env(struct wb_server *server,
 	}
 	before.clear();
 	for (const auto &[name, value] : env) {
-		if (before.count(name) == 0) {
+		if (!before.contains(name)) {
 			const char *was = getenv(name.c_str());
 			before[name] = was ? std::optional<std::string>(was) : std::nullopt;
 		}
@@ -200,7 +200,7 @@ static void apply_env(struct wb_server *server,
 			set += " " + name;
 	}
 	for (const auto &[name, value] : last_activation) {
-		if (now.count(name))
+		if (now.contains(name))
 			continue;
 		if (getenv(name.c_str()) != nullptr)
 			set += " " + name;  /* the session's value again */

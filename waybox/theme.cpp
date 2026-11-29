@@ -384,7 +384,7 @@ void apply_key(Theme &t, std::string_view key, std::string_view value) {
 		return;
 	}
 	/* An osd colour that parses (one that doesn't sets nothing). */
-	if (key.rfind("osd.", 0) == 0 && parse_color(trim(value)).has_value()) {
+	if (key.starts_with("osd.") && parse_color(trim(value)).has_value()) {
 		if (key == "osd.bg.color" || key == "osd.bg.colorTo")
 			t.osd.bg_set = true;
 		else if (key == "osd.hilight.bg.color" || key == "osd.hilight.bg.colorTo")

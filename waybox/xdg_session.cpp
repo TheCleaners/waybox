@@ -404,7 +404,7 @@ void manager_get_session(struct wl_client *client, struct wl_resource *resource,
 	s->reason = reason;
 	wl_resource_set_implementation(res, &session_impl, s, session_resource_destroyed);
 	bool known = enabled(st) && session_id != nullptr &&
-			st->store.sessions.count(session_id) != 0;
+			st->store.sessions.contains(session_id);
 	s->id = known ? session_id : wb::new_session_id();
 	st->sessions.push_back(s);
 	if (!enabled(st)) {

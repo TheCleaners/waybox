@@ -1,6 +1,7 @@
 /*
  * The hub's levels from the settings, kept current (settings.hpp).
  */
+#include "say.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "settings.hpp"
 
@@ -24,15 +25,6 @@ namespace wb::agent {
 
 namespace {
 
-void say(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
-void say(const char *fmt, ...) {
-	va_list ap;
-	va_start(ap, fmt);
-	fprintf(stderr, "waybox-agent-hub: ");
-	vfprintf(stderr, fmt, ap);
-	fputc('\n', stderr);
-	va_end(ap);
-}
 
 constexpr guint kSettleMs = 250;  /* a file written in pieces: read once it settles */
 
@@ -106,7 +98,7 @@ void write_confirmed() {
 	wb::GErrorPtr err;
 	if (!g_file_set_contents_full(g->confirmed_path.c_str(), text.c_str(), -1,
 			G_FILE_SET_CONTENTS_CONSISTENT, 0600, wb::out_ptr(err)))
-		say("%s: %s", g->confirmed_path.c_str(), err->message);
+		say("{}: {}", g->confirmed_path.c_str(), err->message);
 }
 
 void ask_if_needed() {
@@ -160,7 +152,7 @@ void load() {
 	/* (a missing file sets nothing: everything back to the defaults) */
 	next.apply(read_file(g->user_path), false, notes);
 	for (const std::string &n : notes)
-		say("settings: %s", n.c_str());
+		say("settings: {}", n.c_str());
 	g->levels = std::move(next);
 	agents_set_levels(g->levels);
 	std::string after = g->levels.confirmed_text();
@@ -216,7 +208,7 @@ void settings_start(const Tunables &t, Audit *audit, bool watch) {
 	g->monitor.reset(g_file_monitor_directory(d.get(), G_FILE_MONITOR_WATCH_MOVES, nullptr,
 			wb::out_ptr(err)));
 	if (!g->monitor) {
-		say("%s: not watched (%s): changes apply when the hub restarts", dir.c_str(), err->message);
+		say("{}: not watched ({}): changes apply when the hub restarts", dir.c_str(), err->message);
 		return;
 	}
 	g_signal_connect(g->monitor.get(), "changed", G_CALLBACK(on_changed), nullptr);

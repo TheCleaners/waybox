@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "say.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "agents.hpp"
 #include "audit.hpp"
@@ -32,6 +33,8 @@
 #include "hub_state.hpp"
 #include "providers.hpp"
 #include "tunables.hpp"
+
+using wb::agent::say;
 
 namespace {
 
@@ -47,14 +50,6 @@ struct Hub {
 	std::string provider;  /* the compositor's tools' manifest, from Hello */
 };
 
-void say(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
-void say(const char *fmt, ...) {
-	va_list ap;
-	va_start(ap, fmt);
-	wb::GCharPtr text(g_strdup_vprintf(fmt, ap));
-	va_end(ap);
-	g_printerr("waybox-agent-hub: %s\n", text.get());
-}
 
 /* An fd the compositor handed over, named in the environment (which
  * children don't inherit). */
@@ -77,16 +72,16 @@ int inherited_fd(const char *var) {
  * and isn't (not a folder, someone else's). */
 bool private_dir(const std::string &path) {
 	if (mkdir(path.c_str(), 0700) != 0 && errno != EEXIST) {
-		say("%s: %s", path.c_str(), g_strerror(errno));
+		say("{}: {}", path.c_str(), g_strerror(errno));
 		return false;
 	}
 	struct stat st;
 	if (lstat(path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != getuid()) {
-		say("%s: not a folder of this user's", path.c_str());
+		say("{}: not a folder of this user's", path.c_str());
 		return false;
 	}
 	if ((st.st_mode & 077) != 0 && chmod(path.c_str(), 0700) != 0) {
-		say("%s: %s", path.c_str(), g_strerror(errno));
+		say("{}: {}", path.c_str(), g_strerror(errno));
 		return false;
 	}
 	return true;
@@ -112,7 +107,7 @@ bool get_bool(Hub &hub, const char *name, bool &out) {
 			"org.freedesktop.DBus.Properties", "Get", g_variant_new("(ss)", kIface, name),
 			G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, wb::out_ptr(err)));
 	if (!r) {
-		say("the compositor's %s: %s", name, err->message);
+		say("the compositor's {}: {}", name, err->message);
 		return false;
 	}
 	GVariant *raw = nullptr;
@@ -156,7 +151,7 @@ void on_changed(GDBusConnection *, const char *, const char *, const char *, con
 			}
 			else
 				continue;
-			say("changed %s=%s", name, b ? "true" : "false");
+			say("changed {}={}", name, b ? "true" : "false");
 		}
 	}
 }
@@ -167,14 +162,14 @@ bool start(Hub &hub, int fd) {
 	wb::GObjectPtr<GSocket> sock(g_socket_new_from_fd(fd, wb::out_ptr(err)));
 	if (!sock) {
 		close(fd);
-		say("the compositor's socket: %s", err->message);
+		say("the compositor's socket: {}", err->message);
 		return false;
 	}
 	wb::GObjectPtr<GSocketConnection> stream(g_socket_connection_factory_create_connection(sock.get()));
 	hub.compositor.reset(g_dbus_connection_new_sync(G_IO_STREAM(stream.get()), nullptr,
 			G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT, nullptr, nullptr, wb::out_ptr(err)));
 	if (!hub.compositor) {
-		say("the compositor's connection: %s", err->message);
+		say("the compositor's connection: {}", err->message);
 		return false;
 	}
 	g_dbus_connection_set_exit_on_close(hub.compositor.get(), FALSE);
@@ -195,7 +190,7 @@ bool start(Hub &hub, int fd) {
 			g_variant_new("(ua{sv})", kVersion, &mine), G_VARIANT_TYPE("(ua{sv})"),
 			G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, wb::out_ptr(err)));
 	if (!r) {
-		say("Hello: %s", err->message);
+		say("Hello: {}", err->message);
 		return false;
 	}
 	guint32 version = 0;
@@ -207,12 +202,12 @@ bool start(Hub &hub, int fd) {
 	const char *provider = nullptr;
 	if (g_variant_lookup(info.get(), "provider", "&s", &provider) && provider != nullptr)
 		hub.provider = provider;
-	say("connected to %s (compositor interface %u)", name, version);
+	say("connected to {} (compositor interface {})", name, version);
 
 	if (!get_bool(hub, "Locked", hub.locked) || !get_bool(hub, "Away", hub.away) ||
 			!get_bool(hub, "AssistantsStopped", hub.stopped))
 		return false;
-	say("state locked=%s away=%s stopped=%s", hub.locked ? "true" : "false",
+	say("state locked={} away={} stopped={}", hub.locked ? "true" : "false",
 			hub.away ? "true" : "false", hub.stopped ? "true" : "false");
 	return true;
 }
@@ -231,7 +226,7 @@ wb::agent::Tunables read_tunables() {
 		std::vector<std::string> mine;
 		wb::agent::apply_tunables(t, std::string_view(text.get(), len), system, mine);
 		for (const std::string &n : mine)
-			say("%s: %s", path.c_str(), n.c_str());
+			say("{}: {}", path.c_str(), n.c_str());
 	};
 	std::vector<std::string> system;
 	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
@@ -262,7 +257,7 @@ int main() {
 	 * then the hub's start. */
 	wb::agent::Audit audit(std::string(g_get_user_state_dir()) + "/agents/tools", tunables);
 	if (!audit.ok())
-		say("the audit can't be written: %s", audit.error().c_str());
+		say("the audit can't be written: {}", audit.error().c_str());
 	size_t recovered = audit.recover();
 	audit.write(wb::json::Object{{"event", "hub"}, {"what", "started"},
 			{"version", WB_HUB_VERSION}, {"recovered", static_cast<double>(recovered)}}, true);

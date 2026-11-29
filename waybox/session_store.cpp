@@ -1,5 +1,6 @@
 #include "waybox/session_store.hpp"
 
+#include <format>
 #include <algorithm>
 #include <vector>
 #include <limits>
@@ -146,7 +147,7 @@ bool SessionStore::set_window(const std::string &session, const std::string &nam
 	if (name.size() > kMaxNameBytes || session.size() > kMaxNameBytes)
 		return false;
 	SavedSession &s = sessions[session];
-	if (!s.windows.count(name) && s.windows.size() >= kMaxWindows)
+	if (!s.windows.contains(name) && s.windows.size() >= kMaxWindows)
 		return false;
 	s.windows[name] = w;
 	return true;
@@ -179,10 +180,10 @@ std::string new_session_id() {
 		for (unsigned char &b : bytes)
 			b = static_cast<unsigned char>(rd());
 	}
-	char hex[33];
-	for (size_t i = 0; i < sizeof bytes; ++i)
-		snprintf(hex + 2 * i, 3, "%02x", bytes[i]);
-	return std::string(hex, 32);
+	std::string hex;
+	for (auto b : bytes)
+		hex += std::format("{:02x}", static_cast<unsigned>(static_cast<unsigned char>(b)));
+	return hex;
 }
 
 bool valid_utf8(std::string_view s) {

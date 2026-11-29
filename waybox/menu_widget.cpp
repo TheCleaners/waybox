@@ -434,7 +434,7 @@ const Menu *MenuWidget::find_menu(std::string_view id) const {
 }
 
 void MenuWidget::start_pipe(const Menu &menu) {
-	if (pipe_jobs_.count(menu.id) || pipe_results_.count(menu.id))
+	if (pipe_jobs_.contains(menu.id) || pipe_results_.contains(menu.id))
 		return;
 	int fds[2];
 	if (pipe2(fds, O_CLOEXEC) != 0) {

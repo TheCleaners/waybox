@@ -1,5 +1,6 @@
 #include "waybox/color_text.hpp"
 
+#include <format>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -44,11 +45,10 @@ std::optional<FieldTint> field_tint(std::string_view value, const Color &base) {
 }
 
 std::string field_tint_css(const std::string &css_class, const FieldTint &t) {
-	char buf[256];
 	const Color &b = t.background;
-	int n = std::snprintf(buf, sizeof buf, "entry.%s { background-color: rgba(%d, %d, %d, %.3f);",
-			css_class.c_str(), b.r, b.g, b.b, b.a / 255.0);
-	std::string css(buf, static_cast<size_t>(std::max(0, n)));
+	/* (std::format: a point in the alpha, whatever the locale) */
+	std::string css = std::format("entry.{} {{ background-color: rgba({}, {}, {}, {:.3f});",
+			css_class, static_cast<int>(b.r), static_cast<int>(b.g), static_cast<int>(b.b), b.a / 255.0);
 	if (t.text)
 		css += t.text->r == 0 ? " color: #000000;" : " color: #ffffff;";
 	css += " }\n";

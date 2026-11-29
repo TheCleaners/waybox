@@ -466,7 +466,7 @@ void put_startup(xmlNode *root, const std::vector<StartupSetting> &now,
 		std::vector<std::string> drop;
 		for (xmlAttr *a = node->properties; a != nullptr; a = a->next) {
 			std::string key = reinterpret_cast<const char *>(a->name);
-			if (p.attrs.count(key) == 0)
+			if (!p.attrs.contains(key))
 				drop.push_back(key);
 		}
 		for (const std::string &key : drop)
@@ -558,11 +558,11 @@ void put_output(xmlNode *root, const OutputSetting &out, const OutputSetting *ba
 	for (const auto &[key, value] : out.attrs) {
 		if (is_match_key(key))
 			continue;
-		if (before.count(key) == 0 || before.at(key) != value)
+		if (!before.contains(key) || before.at(key) != value)
 			xmlSetProp(node, xc(key.c_str()), xc(value.c_str()));
 	}
 	for (const auto &[key, value] : before)
-		if (out.attrs.count(key) == 0 && !is_match_key(key))
+		if (!out.attrs.contains(key) && !is_match_key(key))
 			xmlUnsetProp(node, xc(key.c_str()));
 }
 
@@ -751,7 +751,7 @@ void apply_fields(xmlNode *root, const WayboxSettings &s, const WayboxSettings *
 				put_text(root, {a, b, key.c_str()}, value);
 		}
 		for (const auto &[key, value] : was)
-			if (now.count(key) == 0)
+			if (!now.contains(key))
 				put_text(root, {a, b, key.c_str()}, std::nullopt);
 		/* Drop the block once it is empty. */
 		xmlNode *block = find_path(root, {a, b});

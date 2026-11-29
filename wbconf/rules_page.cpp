@@ -1165,7 +1165,7 @@ void rule_test_step(Ui *ui, const std::string &step) {
 					gtk_drop_down_set_selected(GTK_DROP_DOWN(e->monitor), static_cast<guint>(i));
 		} else if (f == "layer") {
 			pick(e->layer, {"", "above", "normal", "below"}, val);
-		} else if (e->tri.count(f)) {
+		} else if (e->tri.contains(f)) {
 			pick(e->tri[f], {"", "yes", "no"}, val);
 		}
 	}

@@ -558,7 +558,7 @@ int wb_on(lua_State *L) {
 	static const std::unordered_set<std::string> known = {"window.new", "window.close",
 		"window.focus", "window.title", "desktop.switch", "output.added", "output.removed",
 		"bell"};
-	if (known.count(name) == 0)
+	if (!known.contains(name))
 		return luaL_error(L, "unknown event: %s", name);
 	lua_pushvalue(L, 2);
 	g->handlers[name].push_back(luaL_ref(L, LUA_REGISTRYINDEX));
@@ -1176,7 +1176,7 @@ std::vector<std::string> script_paths(struct wb_server *server) {
 		out.push_back(init);
 	if (server->config != nullptr)
 		for (std::string p : server->config->scripts) {
-			if (p.rfind("~/", 0) == 0 && home)
+			if (p.starts_with("~/") && home)
 				p = std::string(home) + p.substr(1);
 			else if (!p.empty() && p[0] != '/')
 				p = config + "/waybox/" + p;
@@ -1295,7 +1295,7 @@ int dispatch(void *) {
 		std::vector<int> refs = h->second;  /* a handler may add or drop handlers */
 		for (int ref : refs) {
 			call(ref, [&e](lua_State *L) {
-				if (e.name.rfind("window.", 0) == 0 || e.name == "bell") {
+				if (e.name.starts_with("window.") || e.name == "bell") {
 					/* A bell from no window: nil, and a table of "". */
 					struct wb_toplevel *t = e.window_id.empty() ? nullptr
 							: window_by_id(e.window_id);
@@ -1337,7 +1337,7 @@ int dispatch(void *) {
 }
 
 void enqueue(Event e) {
-	if (g == nullptr || g->handlers.count(e.name) == 0 || g->handlers[e.name].empty())
+	if (g == nullptr || !g->handlers.contains(e.name) || g->handlers[e.name].empty())
 		return;
 	g->queue.push_back(std::move(e));
 	if (g->idle == nullptr)
@@ -1509,7 +1509,7 @@ std::optional<bool> bool_field(lua_State *L, int t, const char *k) {
 }  // namespace
 
 bool script_bell(struct wb_server *, struct wb_toplevel *t, ScriptBell *out) {
-	if (g == nullptr || g->policies.count("bell") == 0)
+	if (g == nullptr || !g->policies.contains("bell"))
 		return false;
 	bool got = false;
 	call_policy(g->policies["bell"], [t](lua_State *L) {
@@ -1556,7 +1556,7 @@ bool script_bell(struct wb_server *, struct wb_toplevel *t, ScriptBell *out) {
 }
 
 bool script_rules(struct wb_server *, const ScriptWindow &w, wb::AppRule *out) {
-	if (g == nullptr || g->policies.count("rules") == 0)
+	if (g == nullptr || !g->policies.contains("rules"))
 		return false;
 	bool got = false;
 	call_policy(g->policies["rules"], [&w](lua_State *L) {
@@ -1590,7 +1590,7 @@ bool script_rules(struct wb_server *, const ScriptWindow &w, wb::AppRule *out) {
 
 std::optional<wb::Rect> script_place(struct wb_server *, const ScriptWindow &w,
 		const wb::Rect &area, const wb::Rect &proposed) {
-	if (g == nullptr || g->policies.count("place") == 0)
+	if (g == nullptr || !g->policies.contains("place"))
 		return std::nullopt;
 	std::optional<wb::Rect> placed;
 	call_policy(g->policies["place"], [&](lua_State *L) {
@@ -1619,7 +1619,7 @@ namespace {
  * dialog), and its usable area. The script returns {[w.id] = {x=, y=,
  * width=, height=}}; windows it leaves out stay where they are. */
 void run_layout(struct wb_server *server) {
-	if (g == nullptr || g->policies.count("layout") == 0)
+	if (g == nullptr || !g->policies.contains("layout"))
 		return;
 	struct wb_output *o;
 	wl_list_for_each(o, &server->outputs, link) {
@@ -1691,7 +1691,7 @@ void run_layout(struct wb_server *server) {
 }  // namespace
 
 void script_request_layout(struct wb_server *server) {
-	if (g == nullptr || g->policies.count("layout") == 0 || g->layout_idle != nullptr)
+	if (g == nullptr || !g->policies.contains("layout") || g->layout_idle != nullptr)
 		return;
 	g->layout_idle = wl_event_loop_add_idle(server->wl_event_loop, [](void *data) {
 		g->layout_idle = nullptr;

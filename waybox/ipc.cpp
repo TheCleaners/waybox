@@ -7,6 +7,7 @@
 #include "waybox/stall.hpp"
 #include "waybox/wlroots.hpp"
 
+#include <format>
 #include <unordered_set>
 #include <algorithm>
 #include <cerrno>
@@ -270,9 +271,9 @@ struct wb_toplevel *find_window(struct wb_server *server, const std::string &sel
 		if (!t->mapped)
 			continue;
 		const char *app = view_app_id(t), *title = view_title(t);
-		if (sel.rfind("app_id:", 0) == 0 && app && sel.substr(7) == app)
+		if (sel.starts_with("app_id:") && app && sel.substr(7) == app)
 			return t;
-		if (sel.rfind("title:", 0) == 0 && title && sel.substr(6) == title)
+		if (sel.starts_with("title:") && title && sel.substr(6) == title)
 			return t;
 		if (t->foreign_toplevel_handle != nullptr &&
 				sel == t->foreign_toplevel_handle->identifier)
@@ -289,7 +290,7 @@ Value handle(Client *c, const Value &req) {
 	 * Queries and subscriptions stay, for bars and other session services. */
 	static const std::unordered_set<std::string> kNotWhileLocked = {
 			"action", "bell", "restart_program", "preview_menu", "pick_color", "pick_window"};
-	if (session_locked(server) && kNotWhileLocked.count(cmd))
+	if (session_locked(server) && kNotWhileLocked.contains(cmd))
 		return error("the screen is locked");
 	/* Only with WAYBOX_TEST_GPU_RESET=1: as if the GPU was reset. */
 	if (cmd == "test_renderer_lost") {
@@ -414,9 +415,9 @@ Value handle(Client *c, const Value &req) {
 				return;
 			c->picking = false;
 			if (ok) {
-				char hex[8];
-				snprintf(hex, sizeof hex, "#%02x%02x%02x", col.r, col.g, col.b);
-				reply(c, Object{{"ok", true}, {"color", std::string(hex)}}, c->pick_id);
+				std::string hex = std::format("#{:02x}{:02x}{:02x}", static_cast<unsigned>(col.r),
+						static_cast<unsigned>(col.g), static_cast<unsigned>(col.b));
+				reply(c, Object{{"ok", true}, {"color", hex}}, c->pick_id);
 			} else {
 				reply(c, error(why), c->pick_id);
 			}
@@ -567,7 +568,7 @@ Value handle(Client *c, const Value &req) {
 					"\"config\", \"bell\"]");
 		/* All checked first: one unknown, and none is subscribed to. */
 		for (const Value &e : *ev->array())
-			if (e.string() == nullptr || known.count(*e.string()) == 0)
+			if (e.string() == nullptr || !known.contains(*e.string()))
 				return error("unknown event: " + wb::json::dump(e));
 		for (const Value &e : *ev->array())
 			c->events.insert(*e.string());
@@ -820,7 +821,7 @@ void send_event(struct wb_server *server, const std::string &type, Object body) 
 	std::string line = wb::json::dump(Value(body)) + "\n";
 	std::vector<Client *> gone;
 	for (auto &c : st->clients) {
-		if (c->closing || c->events.count(type) == 0)
+		if (c->closing || !c->events.contains(type))
 			continue;
 		enqueue(c.get(), line);
 		if (!flush(c.get()))

@@ -89,7 +89,7 @@ void refresh_problems(Ui *ui) {
 		for (auto &[heading, rows] : ui->categories[i].sections) {
 			bool any = false;
 			for (GtkWidget *w : rows)
-				any = any || with_problem.count(w) > 0;
+				any = any || with_problem.contains(w);
 			if (heading != nullptr)
 				section_has[heading] = section_has[heading] || any;
 			category_has[i] = category_has[i] || any;

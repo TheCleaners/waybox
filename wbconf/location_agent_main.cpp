@@ -195,7 +195,7 @@ std::optional<loc::Answer> kept(const Request &r, std::string *how) {
 		*how = "Remembered for every app, this session";
 		return a;
 	}
-	*how = g.session.count(r.app) != 0 ? "Remembered for this session" : "Remembered always";
+	*how = g.session.contains(r.app) ? "Remembered for this session" : "Remembered always";
 	return loc::kept_answer(r.app, r.level, g.session, store_lookup());
 }
 
@@ -542,7 +542,7 @@ void show_card(const Request &r) {
 		}
 		if (spec == "wait")
 			return;
-		bool yes = spec.rfind("allow", 0) == 0;
+		bool yes = spec.starts_with("allow");
 		guint hold = spec.find("always") != std::string::npos ? 2
 				: spec.find("session") != std::string::npos ? 1 : 0;
 		gtk_drop_down_set_selected(g.hold, hold);

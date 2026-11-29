@@ -2,7 +2,9 @@
  * JSON for the IPC socket (see json.hpp).
  */
 #include "waybox/json.hpp"
+#include "waybox/numbers.hpp"
 
+#include <format>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -13,28 +15,6 @@ namespace wb::json {
 
 namespace {
 
-/* Numbers read and written as JSON has them ('.' for the decimals),
- * whatever the program's locale (Waybox and wbconf set LC_ALL from the
- * environment, where a German one would make strtod stop at "1.5"'s
- * point and printf write "1,5"): the "C" numeric locale for this thread
- * while one is converted. */
-class CNumbers {
-public:
-	CNumbers() {
-		static locale_t c = newlocale(LC_NUMERIC_MASK, "C", static_cast<locale_t>(0));
-		if (c != static_cast<locale_t>(0))
-			old_ = uselocale(c);
-	}
-	~CNumbers() {
-		if (old_ != static_cast<locale_t>(0))
-			uselocale(old_);
-	}
-	CNumbers(const CNumbers &) = delete;
-	CNumbers &operator=(const CNumbers &) = delete;
-
-private:
-	locale_t old_ = static_cast<locale_t>(0);
-};
 
 /* JSON's number grammar: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
  * ("01", ".5", "1.", "-", "1e" aren't numbers; strtod takes them). */
@@ -110,10 +90,7 @@ std::string Value::str(const std::string &key, const std::string &fallback) cons
 	if (const std::string *s = m->string())
 		return *s;
 	if (const double *d = m->number()) {
-		CNumbers c_numbers;
-		char buf[32];
-		snprintf(buf, sizeof(buf), "%.15g", *d);
-		return buf;
+		return std::format("{:.15g}", *d);  /* (std::format: never the locale's comma) */
 	}
 	if (const bool *b = m->boolean())
 		return *b ? "true" : "false";
@@ -304,12 +281,10 @@ struct Parser {
 		std::string num(s.substr(start, i - start));
 		if (!json_number(num))
 			return std::nullopt;
-		CNumbers c_numbers;
-		char *end = nullptr;
-		double d = strtod(num.c_str(), &end);
-		if (end == nullptr || *end != '\0' || !std::isfinite(d))
+		std::optional<double> d = wb::parse_number<double>(num);  /* (a point, whatever the locale) */
+		if (!d)
 			return std::nullopt;
-		return Value(d);
+		return Value(*d);
 	}
 };
 
@@ -337,9 +312,7 @@ void dump_string(std::string &out, const std::string &raw) {
 		case '\t': out += "\\t"; break;
 		default:
 			if (c < 0x20) {
-				char buf[8];
-				snprintf(buf, sizeof(buf), "\\u%04x", c);
-				out += buf;
+				out += std::format("\\u{:04x}", static_cast<unsigned>(c));
 			} else {
 				out += static_cast<char>(c);
 			}
@@ -359,18 +332,16 @@ void dump_to(std::string &out, const Value &v) {
 			out += "null";
 			return;
 		}
-		CNumbers c_numbers;
-		char buf[32];
 		if (*d == std::floor(*d) && std::fabs(*d) < 1e15) {
-			snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(*d));
+			out += std::format("{}", static_cast<long long>(*d));
 		} else {
 			/* As short as reads back the same (0.1, not 0.1000000000000000055);
-			 * 17 digits when 15 don't. */
-			snprintf(buf, sizeof(buf), "%.15g", *d);
-			if (strtod(buf, nullptr) != *d)
-				snprintf(buf, sizeof(buf), "%.17g", *d);
+			 * 17 digits when 15 don't. (std::format: never the locale's comma.) */
+			std::string text = std::format("{:.15g}", *d);
+			if (wb::parse_number<double>(text) != *d)
+				text = std::format("{:.17g}", *d);
+			out += text;
 		}
-		out += buf;
 	} else if (const std::string *s = v.string()) {
 		dump_string(out, *s);
 	} else if (const Array *a = v.array()) {

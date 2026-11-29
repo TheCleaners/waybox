@@ -1634,7 +1634,7 @@ static void xdg_toplevel_destroy(struct wb_toplevel *toplevel, void *data) {
 bool wb_test_fail_once(const char *what) {
 	static std::set<std::string> failed;
 	const char *spec = getenv("WAYBOX_TEST_FAIL");
-	if (spec == nullptr || failed.count(what))
+	if (spec == nullptr || failed.contains(what))
 		return false;
 	std::string all = std::string(",") + spec + ",";
 	if (all.find(std::string(",") + what + ",") == std::string::npos)

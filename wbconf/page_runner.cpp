@@ -100,7 +100,7 @@ void emit_error(const std::string &raw) {
 	int line = 0;
 	std::string msg = raw;
 	std::string prefix = R.script_name + ":";
-	if (raw.rfind(prefix, 0) == 0) {
+	if (raw.starts_with(prefix)) {
 		size_t colon = raw.find(':', prefix.size());
 		std::string num = raw.substr(prefix.size(), colon == std::string::npos ? 0
 				: colon - prefix.size());

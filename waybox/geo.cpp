@@ -1,6 +1,7 @@
 #include "waybox/numbers.hpp"
 #include "waybox/geo.hpp"
 
+#include <format>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -259,10 +260,8 @@ std::optional<double> parse_degrees(std::string_view text, double min, double ma
 std::string format_degrees(double v) {
 	/* Two decimals, always a dot (not the locale's separator). */
 	long hundredths = std::lround(v * 100);
-	char buf[32];
-	snprintf(buf, sizeof buf, "%s%ld.%02ld", hundredths < 0 ? "-" : "",
-			std::labs(hundredths) / 100, std::labs(hundredths) % 100);
-	return buf;
+	return std::format("{}{}.{:02}", hundredths < 0 ? "-" : "", std::labs(hundredths) / 100,
+			std::labs(hundredths) % 100);
 }
 
 }  // namespace wb::geo

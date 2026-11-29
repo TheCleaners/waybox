@@ -295,7 +295,7 @@ bool apply_update(Page &p, const std::string &key, const json::Value &fields) {
 std::string expand_home(const std::string &path, const std::string &home) {
 	if (path == "~")
 		return home;
-	if (path.rfind("~/", 0) == 0 && !home.empty())
+	if (path.starts_with("~/") && !home.empty())
 		return home + path.substr(1);
 	return path;
 }

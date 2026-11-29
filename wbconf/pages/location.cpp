@@ -235,7 +235,7 @@ GtkWidget *build_location_page(Ui *, Ui::ProgramRow *) {
 std::string location_page_test(const std::string &step) {
 	if (current == nullptr)
 		return "none";
-	if (step.rfind("forget:", 0) == 0)
+	if (step.starts_with("forget:"))
 		forget(current, step.substr(7));
 	else if (step == "forget-all")
 		forget_all(current);

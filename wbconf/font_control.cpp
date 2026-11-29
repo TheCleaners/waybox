@@ -225,7 +225,7 @@ void fill(GtkDropDown *drop, std::vector<int> &values, const std::vector<font::N
 	values.assign(1, 0);
 	gtk_string_list_append(model, _("The font's own"));
 	for (const font::Named &n : names) {
-		bool there = all || offered.count(n.value);
+		bool there = all || offered.contains(n.value);
 		if (!there && n.value != current)
 			continue;
 		std::string label = _(n.label);

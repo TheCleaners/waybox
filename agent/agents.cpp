@@ -1,6 +1,7 @@
 /*
  * The hub's agent socket (agents.hpp).
  */
+#include "say.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "agents.hpp"
 
@@ -42,14 +43,6 @@ namespace {
 
 constexpr gsize kReadChunk = 64 * 1024;
 
-void say(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
-void say(const char *fmt, ...) {
-	va_list ap;
-	va_start(ap, fmt);
-	wb::GCharPtr text(g_strdup_vprintf(fmt, ap));
-	va_end(ap);
-	g_printerr("waybox-agent-hub: %s\n", text.get());
-}
 
 class HubTools;
 
@@ -112,7 +105,7 @@ void close_conn(unsigned id, const char *why) {
 	Conn *c = find(id);
 	if (c == nullptr)
 		return;
-	say("%s: left (%s)", c->who.c_str(), why);
+	say("{}: left ({})", c->who.c_str(), why);
 	if (g_audit != nullptr && c->handshaken)
 		g_audit->write(json::Object{{"event", "disconnect"},
 				{"agent", json::Object{{"conn", static_cast<double>(id)}}}, {"why", why}});
@@ -220,7 +213,7 @@ public:
 			purpose = p->second.string()->substr(0, 800);
 		std::string call = calls_begin(who, *tool, args, std::move(sink), level(*tool), purpose);
 		/* (it may have ended already: refused) */
-		if (calls_.count(key))
+		if (calls_.contains(key))
 			calls_[key] = call;
 	}
 	void cancel(const json::Value &id) override {
@@ -390,11 +383,11 @@ bool identify(Conn *c) {
 	uid_t uid = 0;
 	pid_t pid = 0;
 	if (!peer_of(fd, uid, pid)) {
-		say("%s: no credentials (%s): refused", c->who.c_str(), g_strerror(errno));
+		say("{}: no credentials ({}): refused", c->who.c_str(), g_strerror(errno));
 		return false;
 	}
 	if (uid != getuid()) {
-		say("%s: another user's: refused", c->who.c_str());
+		say("{}: another user's: refused", c->who.c_str());
 		return false;
 	}
 	std::string desc = "pid ?";
@@ -404,7 +397,7 @@ bool identify(Conn *c) {
 		if (!agent.empty())
 			desc += ", agent " + agent;
 	}
-	say("%s: connected (%s)", c->who.c_str(), desc.c_str());
+	say("{}: connected ({})", c->who.c_str(), desc.c_str());
 	c->peer = desc;
 	return true;
 }
@@ -424,7 +417,7 @@ void on_line(Conn *c, std::string_view line) {
 			c->binding = bound->id;
 		send(c, handshake_answer(hs, profile, "waybox-agent-hub " + g_agents->hub_version));
 		if (!hs.ok) {
-			say("%s: handshake refused: %s", c->who.c_str(), hs.error.c_str());
+			say("{}: handshake refused: {}", c->who.c_str(), hs.error.c_str());
 			c->done_reading = true;  /* closed once the answer is out */
 			return;
 		}
@@ -447,7 +440,7 @@ void on_line(Conn *c, std::string_view line) {
 			g_audit->write(json::Object{{"event", "connect"}, {"agent", std::move(agent)},
 					{"peer", c->peer}});
 		}
-		say("%s: profile %s%s", c->who.c_str(), profile.c_str(),
+		say("{}: profile {}{}", c->who.c_str(), profile.c_str(),
 				bound ? (" (bound: " + bound->id + ")").c_str()
 				: hs.token ? " (a token no binding has: the default)" : "");
 		return;
@@ -456,12 +449,12 @@ void on_line(Conn *c, std::string_view line) {
 	for (std::string &out : c->endpoint->receive(line))
 		send(c, std::move(out));
 	if (era == McpServer::Era::Unknown && c->endpoint->era() != era)
-		say("%s: speaks MCP %s%s", c->who.c_str(),
+		say("{}: speaks MCP {}{}", c->who.c_str(),
 				c->endpoint->era() == McpServer::Era::Stateless ? "2026-07-28" : "with initialize",
 				c->endpoint->claimed_name().empty() ? ""
 						: (" as \"" + display_name(c->endpoint->claimed_name()) + "\"").c_str());
 	for (const std::string &n : c->endpoint->take_notes())
-		say("%s: %s", c->who.c_str(), n.c_str());
+		say("{}: {}", c->who.c_str(), n.c_str());
 }
 
 void on_read(GObject *src, GAsyncResult *res, gpointer data) {
@@ -543,7 +536,7 @@ gboolean on_incoming(GSocketService *, GSocketConnection *sc, GObject *, gpointe
 	if (g_agents == nullptr)
 		return FALSE;
 	if (g_agents->conns.size() >= g_agents->t.max_agents) {
-		say("an agent refused: %zu connected already (MaxAgents)", g_agents->conns.size());
+		say("an agent refused: {} connected already (MaxAgents)", g_agents->conns.size());
 		return TRUE;  /* (closed: not kept) */
 	}
 	auto c = std::make_unique<Conn>();
@@ -581,7 +574,7 @@ bool agents_listen(const std::string &path, const std::string &hub_version,
 	wb::GErrorPtr err;
 	if (!g_socket_listener_add_address(G_SOCKET_LISTENER(a->service.get()), addr.get(),
 			G_SOCKET_TYPE_STREAM, G_SOCKET_PROTOCOL_DEFAULT, nullptr, nullptr, wb::out_ptr(err))) {
-		say("%s: %s", path.c_str(), err->message);
+		say("{}: {}", path.c_str(), err->message);
 		return false;
 	}
 	g_signal_connect(a->service.get(), "incoming", G_CALLBACK(on_incoming), nullptr);
@@ -589,7 +582,7 @@ bool agents_listen(const std::string &path, const std::string &hub_version,
 	providers_on_change([] { agents_tools_changed(); });
 	g_socket_service_start(a->service.get());
 	g_agents = std::move(a);
-	say("listening for agents at %s", path.c_str());
+	say("listening for agents at {}", path.c_str());
 	return true;
 }
 

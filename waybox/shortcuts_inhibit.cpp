@@ -50,7 +50,7 @@ void shortcuts_inhibit_update(struct wb_server *server) {
 		if (g->surface != focused)
 			server->shortcuts_inhibit_state->escaped.erase(g);
 		else if (allowed(server) && !session_locked(server) &&
-				server->shortcuts_inhibit_state->escaped.count(g) == 0)
+				!server->shortcuts_inhibit_state->escaped.contains(g))
 			grab = true;
 	}
 	if (grab != server->shortcuts_inhibit_state->grab_active) {
@@ -63,7 +63,7 @@ void shortcuts_inhibit_update(struct wb_server *server) {
 			server->shortcuts_inhibit_state->escaped.erase(in);
 		bool want = allowed(server) && in->surface == focused &&
 				!session_locked(server) &&
-				server->shortcuts_inhibit_state->escaped.count(in) == 0;
+				!server->shortcuts_inhibit_state->escaped.contains(in);
 		if (want == in->active)
 			continue;
 		if (want)
@@ -93,7 +93,7 @@ bool shortcuts_inhibit_toggle(struct wb_server *server) {
 	for (XGrab *g : server->shortcuts_inhibit_state->grabs) {
 		if (g->surface != focused)
 			continue;
-		if (escaped.count(g))
+		if (escaped.contains(g))
 			escaped.erase(g);
 		else
 			escaped.insert(g);
@@ -104,7 +104,7 @@ bool shortcuts_inhibit_toggle(struct wb_server *server) {
 	wl_list_for_each(in, &server->shortcuts_inhibit->inhibitors, link) {
 		if (in->surface != focused)
 			continue;
-		if (escaped.count(in))
+		if (escaped.contains(in))
 			escaped.erase(in);
 		else
 			escaped.insert(in);

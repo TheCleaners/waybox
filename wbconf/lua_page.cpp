@@ -1172,15 +1172,15 @@ void lua_page_test(Ui *ui, const std::string &id, const std::string &what,
 				continue;
 			/* A list: "@add:NAME", "@up:N", "@down:N", "@remove:N", as its
 			 * buttons do (and so through its on_change). */
-			if (it->second.field->list != nullptr && value.rfind('@', 0) == 0) {
+			if (it->second.field->list != nullptr && value.starts_with('@')) {
 				list_control_test(it->second.field->list.get(), value.substr(1));
 				continue;
 			}
-			if (it->second.field->font != nullptr && value.rfind('@', 0) == 0) {
+			if (it->second.field->font != nullptr && value.starts_with('@')) {
 				font_control_test(it->second.field->font.get(), value.substr(1));
 				continue;
 			}
-			if (it->second.field->sections != nullptr && value.rfind('@', 0) == 0) {
+			if (it->second.field->sections != nullptr && value.starts_with('@')) {
 				sections_control_test(it->second.field->sections.get(), value.substr(1));
 				continue;
 			}

@@ -269,8 +269,8 @@ void dispatch(Call &c) {
 				if (it == g->calls.end())
 					return;
 				Call &c = *it->second;
-				bool lost = body.count("lost") != 0;
-				if (body.count("not_sent")) {
+				bool lost = body.contains("lost");
+				if (body.contains("not_sent")) {
 					/* Never sent (its provider isn't there or ready): refused. */
 					if (c.state != State::Ended) {
 						if (c.sink.fail)

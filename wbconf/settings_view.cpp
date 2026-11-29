@@ -629,11 +629,11 @@ GtkWidget *control_for(Ui *ui, Ui::SettingRow *r) {
 			return build_menu_block(ui);
 		if (d.widget == "mousebindings")
 			return build_mousebindings_block(ui);
-		if (d.widget.rfind("program:", 0) == 0)
+		if (d.widget.starts_with("program:"))
 			return build_program_block(ui, d.widget.substr(8));
 		if (d.widget == "programs-other")
 			return build_other_programs_block(ui);
-		if (d.widget.rfind("binding:", 0) == 0)
+		if (d.widget.starts_with("binding:"))
 			return build_binding_block(ui, d.widget.substr(8));
 		if (d.widget == "inputmethod")
 			return build_input_method_block(ui);
@@ -1036,13 +1036,13 @@ void on_search(GtkSearchEntry *entry, gpointer data) {
 			return now.theme_name.has_value();
 		if (widget == "monitors")
 			return !now.outputs.empty() || now.hdr_outputs.has_value();
-		if (widget.rfind("program:", 0) == 0) {
+		if (widget.starts_with("program:")) {
 			for (auto &p : ui->programs)
 				if (p->in != nullptr && p->in->id == widget.substr(8))
 					return p->listed || gtk_switch_get_active(p->on);
 			return false;
 		}
-		if (widget.rfind("binding:", 0) == 0)
+		if (widget.starts_with("binding:"))
 			return binding_set(ui, widget.substr(8));
 		if (widget == "inputmethod")
 			return now.input_method.has_value();
@@ -1320,15 +1320,15 @@ gboolean toc_step(gpointer data) {
 		fprintf(stderr, "%s\n", out.c_str());
 	} else if (step == "expand-all" || step == "collapse-all") {
 		set_all_open(ui, step == "expand-all");
-	} else if (step.rfind("click:", 0) == 0) {
+	} else if (step.starts_with("click:")) {
 		for (const Ui::TocEntry &e : ui->toc_entries)
 			if (toc_text(e.row) == step.substr(6)) {
 				g_signal_emit_by_name(ui->toc, "row-activated", e.row);
 				break;
 			}
-	} else if (step.rfind("search:", 0) == 0) {
+	} else if (step.starts_with("search:")) {
 		gtk_editable_set_text(GTK_EDITABLE(ui->search), step.substr(7).c_str());
-	} else if (step.rfind("scroll:", 0) == 0) {
+	} else if (step.starts_with("scroll:")) {
 		/* To that fraction of the way down. */
 		GtkAdjustment *adj = gtk_scrolled_window_get_vadjustment(ui->scroller);
 		double f = g_ascii_strtod(step.c_str() + 7, nullptr);
@@ -1374,29 +1374,29 @@ gboolean toc_step(gpointer data) {
 			if (e.problem_icon != nullptr && gtk_widget_get_visible(e.problem_icon))
 				toc += (toc.empty() ? "" : ",") + toc_text(e.row);
 		fprintf(stderr, "problems-dump:%d%s|toc:%s\n", n, out.c_str(), toc.c_str());
-	} else if (step.rfind("fix:", 0) == 0) {
+	} else if (step.starts_with("fix:")) {
 		/* Click the Nth problem's fix. */
 		int want = atoi(step.c_str() + 4), n = 0;
 		for (auto &r : ui->rows)
 			if (r->problem && n++ == want && r->problem_fix != nullptr)
 				g_signal_emit_by_name(r->problem_fix, "clicked");
-	} else if (step.rfind("luapage:", 0) == 0) {
+	} else if (step.starts_with("luapage:")) {
 		/* "luapage-dump:ID|KEY=VALUE[!PROBLEM][(hidden)]...|error:..." */
 		std::string id = step.substr(8);
 		fprintf(stderr, "luapage-dump:%s%s\n", id.c_str(), lua_page_dump(ui, id).c_str());
 	} else if (step == "menu") {
 		menu_dump(ui);
-	} else if (step.rfind("menu-", 0) == 0) {
+	} else if (step.starts_with("menu-")) {
 		menu_test_step(ui, step);
 	} else if (step == "rules") {
 		rule_dump(ui);
-	} else if (step.rfind("rule-", 0) == 0) {
+	} else if (step.starts_with("rule-")) {
 		rule_test_step(ui, step);
 	} else if (step == "shortcuts") {
 		shortcut_dump(ui);
-	} else if (step.rfind("shortcut-", 0) == 0) {
+	} else if (step.starts_with("shortcut-")) {
 		shortcut_test_step(ui, step);
-	} else if (step.rfind("geo:", 0) == 0) {
+	} else if (step.starts_with("geo:")) {
 		/* "geo:ID=find:CITY" / "geo:ID=click:FX,FY" / "geo:ID=show": then
 		 * "geo|ID|LAT-FIELD|LON-FIELD|CAPTION". */
 		std::string rest = step.substr(4);
@@ -1405,11 +1405,11 @@ gboolean toc_step(gpointer data) {
 		for (auto &p : ui->programs) {
 			if (p->in == nullptr || p->in->id != id || p->geo == nullptr)
 				continue;
-			if (what.rfind("find:", 0) == 0)
+			if (what.starts_with("find:"))
 				geo_picker_find(p->geo, what.substr(5));
 			else if (what == "zone")
 				geo_picker_use_zone(p->geo);
-			else if (what.rfind("zoom:", 0) == 0) {
+			else if (what.starts_with("zoom:")) {
 				/* "zoom:STEPS" (the buttons: around the middle) or
 				 * "zoom:STEPS@FX,FY" (the wheel: around the pointer). */
 				std::string z = what.substr(5);
@@ -1420,20 +1420,20 @@ gboolean toc_step(gpointer data) {
 					fy = g_ascii_strtod(z.substr(c + 1).c_str(), nullptr);
 				}
 				geo_picker_zoom(p->geo, g_ascii_strtod(z.substr(0, at).c_str(), nullptr), fx, fy);
-			} else if (what.rfind("pan:", 0) == 0) {
+			} else if (what.starts_with("pan:")) {
 				std::string xy = what.substr(4);
 				size_t c = xy.find(',');
 				geo_picker_pan(p->geo, g_ascii_strtod(xy.substr(0, c).c_str(), nullptr),
 						g_ascii_strtod(xy.substr(c + 1).c_str(), nullptr));
 			} else if (what == "locate")
 				fprintf(stderr, "geo-locate:%s\n", geo_picker_locate(p->geo) ? "asked" : "no portal");
-			else if (what.rfind("type:", 0) == 0) {
+			else if (what.starts_with("type:")) {
 				/* Typed in the latitude field, as a person would. */
 				auto it = p->options.find(p->in->location[0]);
 				if (it != p->options.end() && it->second->entry != nullptr)
 					gtk_editable_set_text(GTK_EDITABLE(it->second->entry), what.substr(5).c_str());
 			}
-			else if (what.rfind("click:", 0) == 0) {
+			else if (what.starts_with("click:")) {
 				std::string xy = what.substr(6);
 				size_t c = xy.find(',');
 				geo_picker_click(p->geo, g_ascii_strtod(xy.substr(0, c).c_str(), nullptr),
@@ -1450,13 +1450,13 @@ gboolean toc_step(gpointer data) {
 					text(l[1]).c_str(), geo_picker_caption(p->geo).c_str(),
 					geo_picker_view(p->geo).c_str());
 		}
-	} else if (step.rfind("location:", 0) == 0) {
+	} else if (step.starts_with("location:")) {
 		/* "location:dump" -> "location-dump:|APP=WHAT|...|note=TEXT";
 		 * "location:forget:APP", "location:forget-all". */
 		std::string out = location_page_test(step.substr(9));
 		if (step == "location:dump" || out == "none")
 			fprintf(stderr, "location-dump:%s\n", out.c_str());
-	} else if (step.rfind("progstatus:", 0) == 0) {
+	} else if (step.starts_with("progstatus:")) {
 		/* "progstatus:ID" -> "progstatus:ID|on|STATUS[|warning]" */
 		for (auto &p : ui->programs)
 			if (p->in != nullptr && p->in->id == step.substr(11) && p->status != nullptr)
@@ -1465,20 +1465,20 @@ gboolean toc_step(gpointer data) {
 						gtk_label_get_text(p->status),
 						gtk_widget_has_css_class(GTK_WIDGET(p->status), "warning")
 								? "|warning" : "");
-	} else if (step.rfind("wallgrid:", 0) == 0) {
+	} else if (step.starts_with("wallgrid:")) {
 		/* "wallgrid:ID" -> "wallgrid:ID|a.png,b.png" */
 		for (auto &p : ui->programs)
 			if (p->in != nullptr && p->page != nullptr && p->in->page == "wallpaper" &&
 					p->in->id == step.substr(9))
 				fprintf(stderr, "wallgrid:%s|%s\n", p->in->id.c_str(),
 						wallpaper_test_grid(p->page.get()).c_str());
-	} else if (step.rfind("pagefold:", 0) == 0) {
+	} else if (step.starts_with("pagefold:")) {
 		/* "pagefold:ID" -> "pagefold:ID|open|folded|hidden" */
 		std::string id = step.substr(9);
 		fprintf(stderr, "pagefold:%s|%s\n", id.c_str(), lua_page_fold(ui, id).c_str());
 	} else if (step == "pages-open" || step == "pages-folded") {
 		set_lua_pages_open(ui, step == "pages-open");
-	} else if (step.rfind("luaset:", 0) == 0) {
+	} else if (step.starts_with("luaset:")) {
 		/* "luaset:ID.KEY=VALUE" (or ID.click=KEY), timed as the steps are. */
 		std::string rest = step.substr(7);
 		size_t dot = rest.find('.'), eq = rest.find('=');
@@ -1487,7 +1487,7 @@ gboolean toc_step(gpointer data) {
 					rest.substr(eq + 1));
 	} else if (step == "save") {
 		on_save(nullptr, ui);
-	} else if (step.rfind("set:", 0) == 0) {
+	} else if (step.starts_with("set:")) {
 		/* "set:ID=VALUE": as WBCONF_TEST_SET, timed as the steps are. */
 		apply_test_values(ui, step.c_str() + 4);
 	} else if (step == "status") {
@@ -1504,7 +1504,7 @@ gboolean toc_step(gpointer data) {
 				gtk_widget_get_width(ui->changes_popover),
 				gtk_widget_get_height(ui->changes_popover),
 				win ? gtk_widget_get_width(win) : 0, win ? gtk_widget_get_height(win) : 0);
-	} else if (step.rfind("goto-change:", 0) == 0) {
+	} else if (step.starts_with("goto-change:")) {
 		/* Click the popover's Nth line; then "goto:OFFSET" (the target's
 		 * distance from the top of the view: small when scrolled to). */
 		size_t n = static_cast<size_t>(atoi(step.c_str() + 12));
@@ -1579,26 +1579,26 @@ void apply_test_values(Ui *ui, const char *spec) {
 		/* "inputmethod=ID": choose that input method ("" none). */
 		if (eq != std::string::npos && item.substr(0, eq) == "inputmethod")
 			choose_input_method(ui, item.substr(eq + 1));
-		if (eq != std::string::npos && item.rfind("gtk.", 0) == 0)
+		if (eq != std::string::npos && item.starts_with("gtk."))
 			gtk_test_value(ui, item.substr(0, eq), item.substr(eq + 1));
 		/* "script.LINE=on|off", "xdg.FILE=on|off": startup sources. */
-		if (eq != std::string::npos && (item.rfind("script.", 0) == 0 ||
-				item.rfind("xdg.", 0) == 0))
+		if (eq != std::string::npos && (item.starts_with("script.") ||
+				item.starts_with("xdg.")))
 			source_test_value(ui, item.substr(0, eq), item.substr(eq + 1));
 		/* "binding.ID=on|off": a key-bound program's "Bind to a key". */
-		if (eq != std::string::npos && item.rfind("binding.", 0) == 0)
+		if (eq != std::string::npos && item.starts_with("binding."))
 			for (auto &b : ui->bindings)
 				if (b->in != nullptr && b->in->id == item.substr(8, eq - 8))
 					gtk_switch_set_active(b->on, item.substr(eq + 1) == "on");
 		/* "program.ID=on|off": a known program's "start with the session". */
-		if (eq != std::string::npos && item.rfind("program.", 0) == 0)
+		if (eq != std::string::npos && item.starts_with("program."))
 			for (auto &p : ui->programs)
 				if (p->in != nullptr && p->in->id == item.substr(8, eq - 8))
 					gtk_switch_set_active(p->on, item.substr(eq + 1) == "on");
 		/* "option.ID.OPTION=VALUE": set a known program's option through its
 		 * widget, as the user would; a colour's "rgb(...)" through the
 		 * colour button. */
-		if (eq != std::string::npos && item.rfind("option.", 0) == 0) {
+		if (eq != std::string::npos && item.starts_with("option.")) {
 			std::string key = item.substr(7, eq - 7);
 			size_t dot = key.rfind('.');
 			std::string v = item.substr(eq + 1);
@@ -1611,7 +1611,7 @@ void apply_test_values(Ui *ui, const char *spec) {
 					continue;
 				OptionField &f = *it->second;
 				GdkRGBA rgba;
-				if (f.color != nullptr && v.rfind("rgb", 0) == 0 &&
+				if (f.color != nullptr && v.starts_with("rgb") &&
 						gdk_rgba_parse(&rgba, v.c_str())) {
 					gtk_color_dialog_button_set_rgba(f.color, &rgba);
 				} else {
@@ -1623,21 +1623,21 @@ void apply_test_values(Ui *ui, const char *spec) {
 		}
 				/* "wallpaper.ID=PATH" (or random=on|off, every=N, mode=M): use that
 		 * program's wallpaper page, as a click would. */
-		if (eq != std::string::npos && item.rfind("wallpaper.", 0) == 0) {
+		if (eq != std::string::npos && item.starts_with("wallpaper.")) {
 			for (auto &p : ui->programs) {
 				if (p->in == nullptr || p->page == nullptr || p->in->page != "wallpaper")
 					continue;
 				std::string prefix = "wallpaper." + p->in->id;
-				if (item.rfind(prefix + "=", 0) == 0)
+				if (item.starts_with(prefix + "="))
 					wallpaper_test_choose(p->page.get(), item.substr(eq + 1));
-				else if (item.rfind(prefix + ".", 0) == 0)  /* .random=on, .every=N */
+				else if (item.starts_with(prefix + "."))  /* .random=on, .every=N */
 					wallpaper_test_choose(p->page.get(), item.substr(prefix.size() + 1));
 			}
 		}
 		/* "monitor-make.NAME=TEXT" (-model, -desc): as if the monitor said so. */
 		for (const char *what : {"make", "model", "serial", "desc"}) {
 			std::string prefix = std::string("monitor-") + what + ".";
-			if (eq != std::string::npos && item.rfind(prefix, 0) == 0)
+			if (eq != std::string::npos && item.starts_with(prefix))
 				arranger_test_describe(ui, what, item.substr(prefix.size(), eq - prefix.size()),
 						item.substr(eq + 1));
 		}
@@ -1651,7 +1651,7 @@ void apply_test_values(Ui *ui, const char *spec) {
 		/* "colorburst.ID=N": that color setting's button changed N times
 		 * in a row, as a drag in the color editor does; how long it took,
 		 * and the field's tint after (stderr). */
-		if (eq != std::string::npos && item.rfind("colorburst.", 0) == 0)
+		if (eq != std::string::npos && item.starts_with("colorburst."))
 			for (auto &r : ui->rows)
 				if (r->def->id == item.substr(11, eq - 11) && r->color != nullptr) {
 					int n = std::atoi(item.c_str() + eq + 1);
@@ -1675,7 +1675,7 @@ void apply_test_values(Ui *ui, const char *spec) {
 					}, cc);
 				}
 		/* "colorpick.ID=1": that color setting's eyedropper. */
-		if (eq != std::string::npos && item.rfind("colorpick.", 0) == 0)
+		if (eq != std::string::npos && item.starts_with("colorpick."))
 			for (auto &r : ui->rows)
 				if (r->def->id == item.substr(10, eq - 10) && r->color != nullptr)
 					g_signal_emit_by_name(r->color->pick, "clicked");
@@ -1683,7 +1683,7 @@ void apply_test_values(Ui *ui, const char *spec) {
 		if (eq != std::string::npos && item.substr(0, eq) == "save")
 			on_save(nullptr, ui);
 		/* "monitor.NAME.KEY=VALUE": a monitor card's control. */
-		if (eq != std::string::npos && item.rfind("monitor.", 0) == 0) {
+		if (eq != std::string::npos && item.starts_with("monitor.")) {
 			std::string path = item.substr(8, eq - 8);
 			size_t dot = path.rfind('.');
 			if (dot != std::string::npos)
@@ -1692,7 +1692,7 @@ void apply_test_values(Ui *ui, const char *spec) {
 		}
 		/* "luapage.ID.KEY=VALUE" sets a Lua page's control; "luapage.ID.click=KEY"
 		 * clicks its button. */
-		if (eq != std::string::npos && item.rfind("luapage.", 0) == 0) {
+		if (eq != std::string::npos && item.starts_with("luapage.")) {
 			std::string path = item.substr(8, eq - 8);
 			size_t dot = path.find('.');
 			if (dot != std::string::npos)
@@ -1712,17 +1712,17 @@ void apply_test_values(Ui *ui, const char *spec) {
 				ui->arranger.identify != nullptr)
 			g_signal_emit_by_name(ui->arranger.identify, "clicked");
 		/* "arrange.NAME=X,Y": drop that monitor at X,Y in the arranger. */
-		if (eq != std::string::npos && item.rfind("arrange.", 0) == 0)
+		if (eq != std::string::npos && item.starts_with("arrange."))
 			if (auto p = wb::parse_position(item.substr(eq + 1)))
 				arranger_test_drop(ui, item.substr(8, eq - 8), p->first, p->second);
 		/* "configure.ID=1": click that program's Configure… button. */
-		if (eq != std::string::npos && item.rfind("configure.", 0) == 0)
+		if (eq != std::string::npos && item.starts_with("configure."))
 			for (auto &p : ui->programs)
 				if (p->in != nullptr && p->in->id == item.substr(10, eq - 10) &&
 						p->configure != nullptr)
 					g_signal_emit_by_name(p->configure, "clicked");
 				/* "bind.ID=KEY": turn on that program's key binding. */
-		if (eq != std::string::npos && item.rfind("bind.", 0) == 0)
+		if (eq != std::string::npos && item.starts_with("bind."))
 			for (auto &b : ui->bindings)
 				if (b->in->id == item.substr(5, eq - 5)) {
 					gtk_switch_set_active(b->on, TRUE);
