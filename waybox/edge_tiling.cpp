@@ -77,29 +77,4 @@ Rect tile_rect(TileZone zone, const Rect &a) {
 	return a;
 }
 
-std::optional<TileZone> tile_zone_from_name(std::string_view n) {
-	if (n == "left") return TileZone::Left;
-	if (n == "right") return TileZone::Right;
-	if (n == "up") return TileZone::Top;
-	if (n == "up-left") return TileZone::TopLeft;
-	if (n == "up-right") return TileZone::TopRight;
-	if (n == "down-left") return TileZone::BottomLeft;
-	if (n == "down-right") return TileZone::BottomRight;
-	return std::nullopt;
-}
-
-std::string_view tile_zone_name(TileZone zone) {
-	switch (zone) {
-	case TileZone::Left:        return "left";
-	case TileZone::Right:       return "right";
-	case TileZone::Top:         return "top";
-	case TileZone::TopLeft:     return "top-left";
-	case TileZone::TopRight:    return "top-right";
-	case TileZone::BottomLeft:  return "bottom-left";
-	case TileZone::BottomRight: return "bottom-right";
-	case TileZone::None:        break;
-	}
-	return "none";
-}
-
 }  // namespace wb

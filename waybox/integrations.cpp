@@ -41,19 +41,6 @@ int category_rank(const std::string &c) {
 
 }  // namespace
 
-OptionType option_type_from_name(std::string_view n) {
-	if (n == "file") return OptionType::File;
-	if (n == "folder") return OptionType::Folder;
-	if (n == "image") return OptionType::Image;
-	if (n == "image-folder") return OptionType::ImageFolder;
-	if (n == "image-or-folder") return OptionType::ImageOrFolder;
-	if (n == "color" || n == "colour") return OptionType::Color;
-	if (n == "choice") return OptionType::Choice;
-	if (n == "number") return OptionType::Number;
-	if (n == "switch") return OptionType::Switch;
-	return OptionType::Text;
-}
-
 namespace {
 
 /* A whole decimal number ("12", "-0.5"), else nullopt (no hex, nan or

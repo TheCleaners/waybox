@@ -1,6 +1,7 @@
 #ifndef WB_THEME_HPP
 #define WB_THEME_HPP
 
+#include "waybox/enum_names.hpp"
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -154,7 +155,16 @@ struct Theme {
 std::optional<Color> parse_color(std::string_view spec);
 
 /* Parse a themerc justify value ("left"/"center"/"centre"/"right"). */
-std::optional<Justify> justify_from_name(std::string_view name);
+template <>
+struct EnumNames<Justify> {
+	static constexpr std::pair<Justify, std::string_view> table[] = {
+		{Justify::Left, "left"},
+		{Justify::Center, "center"},
+		{Justify::Center, "centre"},
+		{Justify::Right, "right"},
+	};
+};
+inline std::optional<Justify> justify_from_name(std::string_view name) { return enum_from_name<Justify>(name); }
 
 /* The configurable text "places" for fonts (rc.xml <theme><font place="...">),
  * mapping Openbox's place names to the Theme's font fields. */
@@ -168,7 +178,20 @@ enum class FontPlace {
 
 /* Map an Openbox font place name to a FontPlace (case-insensitive). Recognises
  * the Openbox names plus the OSD aliases; returns nullopt if unknown. */
-std::optional<FontPlace> font_place_from_name(std::string_view name);
+template <>
+struct EnumNames<FontPlace> {
+	static constexpr std::pair<FontPlace, std::string_view> table[] = {
+		{FontPlace::ActiveWindow, "ActiveWindow"},
+		{FontPlace::InactiveWindow, "InactiveWindow"},
+		{FontPlace::MenuHeader, "MenuHeader"},
+		{FontPlace::MenuItem, "MenuItem"},
+		{FontPlace::OnScreenDisplay, "OnScreenDisplay"},
+		{FontPlace::OnScreenDisplay, "ActiveOnScreenDisplay"},
+		{FontPlace::OnScreenDisplay, "InactiveOnScreenDisplay"},
+	};
+	static constexpr bool ignore_case = true;
+};
+inline std::optional<FontPlace> font_place_from_name(std::string_view name) { return enum_from_name<FontPlace>(name); }
 
 /* A Theme with the built-in defaults (a neutral fallback). */
 Theme default_theme();

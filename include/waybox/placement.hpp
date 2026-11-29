@@ -5,6 +5,7 @@
 #include <span>
 #include <string_view>
 
+#include "waybox/enum_names.hpp"
 #include "waybox/geometry.hpp"
 
 namespace wb {
@@ -21,7 +22,16 @@ enum class PlacementPolicy {
 	UnderMouse,  /* centred on the pointer, clamped into the area */
 };
 
-std::optional<PlacementPolicy> placement_policy_from_name(std::string_view name);
+template <>
+struct EnumNames<PlacementPolicy> {
+	static constexpr std::pair<PlacementPolicy, std::string_view> table[] = {
+		{PlacementPolicy::Smart, "Smart"},
+		{PlacementPolicy::Center, "Center"},
+		{PlacementPolicy::Center, "Centre"},
+		{PlacementPolicy::UnderMouse, "UnderMouse"},
+	};
+};
+inline std::optional<PlacementPolicy> placement_policy_from_name(std::string_view name) { return enum_from_name<PlacementPolicy>(name); }
 
 /*
  * Choose a top-left position for a width x height window inside `area` that

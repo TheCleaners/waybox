@@ -37,6 +37,7 @@
  * in [Integration], 1 if left out. A file of a newer major version is
  * skipped (not misread); a newer minor one is read, its new keys ignored.
  */
+#include "waybox/enum_names.hpp"
 #include <map>
 #include <optional>
 #include <string>
@@ -74,7 +75,24 @@ struct IntegrationOption {
 };
 
 /* Type= names ("image-folder"); Text for an unknown name. */
-OptionType option_type_from_name(std::string_view name);
+template <>
+struct EnumNames<OptionType> {
+	static constexpr std::pair<OptionType, std::string_view> table[] = {
+		{OptionType::Text, "text"},
+		{OptionType::File, "file"},
+		{OptionType::Folder, "folder"},
+		{OptionType::Image, "image"},
+		{OptionType::ImageFolder, "image-folder"},
+		{OptionType::ImageOrFolder, "image-or-folder"},
+		{OptionType::Color, "color"},
+		{OptionType::Color, "colour"},
+		{OptionType::Choice, "choice"},
+		{OptionType::Number, "number"},
+		{OptionType::Switch, "switch"},
+	};
+};
+/* (anything else, or nothing: text) */
+inline OptionType option_type_from_name(std::string_view name) { return enum_from_name<OptionType>(name).value_or(OptionType::Text); }
 
 /* Whether `value` suits the option: a number in range, one of the
  * choices, "on" for a switch. Empty (not given) always does; the other

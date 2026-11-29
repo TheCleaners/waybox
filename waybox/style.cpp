@@ -175,16 +175,6 @@ SwitcherStyle osd_style(const Theme &theme, const OsdConfig &c) {
 	return s;
 }
 
-std::optional<OsdPosition> osd_position_from_name(std::string_view name) {
-	if (name == "center" || name == "centre")
-		return OsdPosition::Center;
-	if (name == "top")
-		return OsdPosition::Top;
-	if (name == "bottom")
-		return OsdPosition::Bottom;
-	return std::nullopt;
-}
-
 OsdConfig parse_osd_config(std::string_view position, std::string_view opacity,
 		std::string_view corner_radius, std::string_view bg, std::string_view text,
 		std::string_view border, std::vector<std::string> *problems) {
@@ -256,24 +246,6 @@ MenuMetrics menu_metrics(const MenuStyle &style) {
 	m.min_width = style.min_width;
 	m.submenu_arrow_width = style.submenu_arrow_width;
 	return m;
-}
-
-std::optional<SubmenuOpen> submenu_open_from_name(std::string_view name) {
-	if (name == "hover")
-		return SubmenuOpen::Hover;
-	if (name == "click")
-		return SubmenuOpen::Click;
-	return std::nullopt;
-}
-
-std::optional<SwitcherOrder> switcher_order_from_name(std::string_view name) {
-	if (name == "mru")
-		return SwitcherOrder::MRU;
-	if (name == "stacking")
-		return SwitcherOrder::Stacking;
-	if (name == "spatial")
-		return SwitcherOrder::Spatial;
-	return std::nullopt;
 }
 
 }  // namespace wb

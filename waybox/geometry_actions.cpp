@@ -74,30 +74,6 @@ int bottom(const Rect &r) { return r.y + r.height; }
 
 }  // namespace
 
-std::optional<EdgeDir> edge_dir_from_name(std::string_view n) {
-	if (n == "north" || n == "up")
-		return EdgeDir::North;
-	if (n == "south" || n == "down")
-		return EdgeDir::South;
-	if (n == "east" || n == "right")
-		return EdgeDir::East;
-	if (n == "west" || n == "left")
-		return EdgeDir::West;
-	return std::nullopt;
-}
-
-std::optional<Dir8> dir8_from_name(std::string_view n) {
-	static const std::pair<const char *, Dir8> names[] = {
-		{"north", Dir8::North}, {"up", Dir8::North}, {"northeast", Dir8::NorthEast},
-		{"east", Dir8::East}, {"right", Dir8::East}, {"southeast", Dir8::SouthEast},
-		{"south", Dir8::South}, {"down", Dir8::South}, {"southwest", Dir8::SouthWest},
-		{"west", Dir8::West}, {"left", Dir8::West}, {"northwest", Dir8::NorthWest}};
-	for (const auto &[name, d] : names)
-		if (n == name)
-			return d;
-	return std::nullopt;
-}
-
 std::optional<size_t> directional_target(const Rect &from, const std::vector<Rect> &cands,
 		Dir8 dir) {
 	/* Unit vector of the direction (diagonals: both axes). */

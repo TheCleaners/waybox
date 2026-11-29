@@ -5,6 +5,7 @@
 #include <span>
 #include <string_view>
 
+#include "waybox/enum_names.hpp"
 #include "waybox/geometry.hpp"
 
 namespace wb {
@@ -31,10 +32,31 @@ Rect tile_rect(TileZone zone, const Rect &area);
 
 /* SnapToEdge's <direction>: left, right, up, up-left, up-right, down-left,
  * down-right. ("down", which restores, is handled by the caller.) */
-std::optional<TileZone> tile_zone_from_name(std::string_view name);
+template <>
+struct EnumNames<TileZone> {
+	static constexpr std::pair<TileZone, std::string_view> table[] = {
+		{TileZone::Left, "left"},
+		{TileZone::Right, "right"},
+		{TileZone::Top, "top"},
+		{TileZone::Top, "up"},
+		{TileZone::TopLeft, "top-left"},
+		{TileZone::TopLeft, "up-left"},
+		{TileZone::TopRight, "top-right"},
+		{TileZone::TopRight, "up-right"},
+		{TileZone::BottomLeft, "bottom-left"},
+		{TileZone::BottomLeft, "down-left"},
+		{TileZone::BottomRight, "bottom-right"},
+		{TileZone::BottomRight, "down-right"},
+	};
+};
+inline std::optional<TileZone> tile_zone_from_name(std::string_view name) { return enum_from_name<TileZone>(name); }
 
 /* A short name for logs: "left", "top-right", ... */
-std::string_view tile_zone_name(TileZone zone);
+/* (None, which nothing reads: "none") */
+inline std::string_view tile_zone_name(TileZone zone) {
+	std::string_view n = enum_name(zone);
+	return n.empty() ? "none" : n;
+}
 
 }  // namespace wb
 

@@ -60,44 +60,6 @@ std::optional<uint32_t> button_from_token(std::string_view token) {
 
 }  // namespace
 
-std::optional<MouseContext> mouse_context_from_name(std::string_view name) {
-	if (name == "Root")
-		return MouseContext::Root;
-	if (name == "Client")
-		return MouseContext::Client;
-	if (name == "Titlebar")
-		return MouseContext::Titlebar;
-	if (name == "Icon")
-		return MouseContext::Icon;
-	if (name == "Frame")
-		return MouseContext::Frame;
-	if (name == "Desktop")
-		return MouseContext::Desktop;
-	if (name == "Top")
-		return MouseContext::Top;
-	if (name == "Bottom")
-		return MouseContext::Bottom;
-	if (name == "Left")
-		return MouseContext::Left;
-	if (name == "Right")
-		return MouseContext::Right;
-	return std::nullopt;
-}
-
-std::optional<MouseEvent> mouse_event_from_name(std::string_view name) {
-	if (name == "Press")
-		return MouseEvent::Press;
-	if (name == "Release")
-		return MouseEvent::Release;
-	if (name == "Click")
-		return MouseEvent::Click;
-	if (name == "DoubleClick")
-		return MouseEvent::DoubleClick;
-	if (name == "Drag")
-		return MouseEvent::Drag;
-	return std::nullopt;
-}
-
 std::optional<MouseButtonSpec> parse_mouse_button(std::string_view spec) {
 	uint32_t modifiers = 0;
 	std::optional<uint32_t> button;

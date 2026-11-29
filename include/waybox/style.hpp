@@ -6,6 +6,7 @@
 #include <vector>
 #include <string_view>
 
+#include "waybox/enum_names.hpp"
 #include "waybox/menu.hpp"    // MenuMetrics
 #include "waybox/theme.hpp"   // Theme (raw themerc model)
 #include "waybox/widget.hpp"  // Surface, ControlStyle, TextStyle, ...
@@ -104,7 +105,16 @@ struct OsdConfig {
 OsdConfig parse_osd_config(std::string_view position, std::string_view opacity,
 		std::string_view corner_radius, std::string_view bg, std::string_view text,
 		std::string_view border, std::vector<std::string> *problems = nullptr);
-std::optional<OsdPosition> osd_position_from_name(std::string_view name);
+template <>
+struct EnumNames<OsdPosition> {
+	static constexpr std::pair<OsdPosition, std::string_view> table[] = {
+		{OsdPosition::Center, "center"},
+		{OsdPosition::Center, "centre"},
+		{OsdPosition::Top, "top"},
+		{OsdPosition::Bottom, "bottom"},
+	};
+};
+inline std::optional<OsdPosition> osd_position_from_name(std::string_view name) { return enum_from_name<OsdPosition>(name); }
 
 /* Its top on a monitor box (y, height) for a display `h` tall: centered,
  * or a tenth of the way in from the top or bottom edge (never off it). */
@@ -140,8 +150,23 @@ MenuMetrics menu_metrics(const MenuStyle &style);
 
 /* ---- String -> enum parsers for rc.xml/themerc extension values ----- */
 
-std::optional<SubmenuOpen> submenu_open_from_name(std::string_view name);
-std::optional<SwitcherOrder> switcher_order_from_name(std::string_view name);
+template <>
+struct EnumNames<SubmenuOpen> {
+	static constexpr std::pair<SubmenuOpen, std::string_view> table[] = {
+		{SubmenuOpen::Hover, "hover"},
+		{SubmenuOpen::Click, "click"},
+	};
+};
+inline std::optional<SubmenuOpen> submenu_open_from_name(std::string_view name) { return enum_from_name<SubmenuOpen>(name); }
+template <>
+struct EnumNames<SwitcherOrder> {
+	static constexpr std::pair<SwitcherOrder, std::string_view> table[] = {
+		{SwitcherOrder::MRU, "mru"},
+		{SwitcherOrder::Stacking, "stacking"},
+		{SwitcherOrder::Spatial, "spatial"},
+	};
+};
+inline std::optional<SwitcherOrder> switcher_order_from_name(std::string_view name) { return enum_from_name<SwitcherOrder>(name); }
 
 }  // namespace wb
 
