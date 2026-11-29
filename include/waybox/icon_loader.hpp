@@ -6,8 +6,10 @@
 #include <vector>
 #include <map>
 
+#include "waybox/cairo_surface.hpp"
 #include "waybox/async.hpp"
 #include <string>
+#include <unordered_map>
 #include <string_view>
 
 #include <cairo.h>
@@ -24,25 +26,25 @@ namespace wb {
  * (gtk-4.0/gtk-3.0 settings.ini), else empty (hicolor). */
 std::string detect_icon_theme();
 
-/* Icon `name` from `theme` (then hicolor and pixmaps) at about `size` px, as
- * a new surface the caller owns; nullptr when there is none. PNG, and SVG
+/* Icon `name` from `theme` (then hicolor and pixmaps) at about `size` px;
+ * empty when there is none. PNG, and SVG
  * when built with librsvg. An absolute path is loaded as is. */
-cairo_surface_t *load_themed_icon(const std::string &name, const std::string &theme,
+CairoSurface load_themed_icon(const std::string &name, const std::string &theme,
 		int size);
 /* Where icon themes are looked for ($XDG_DATA_HOME/icons, ~/.icons, each
  * $XDG_DATA_DIRS/icons, pixmaps), read from the environment: on the main
  * thread only (Waybox sets environment variables there). */
 std::vector<std::string> icon_search_dirs();
 /* As above with the folders given: safe on any thread. */
-cairo_surface_t *load_themed_icon(const std::string &name, const std::string &theme,
+CairoSurface load_themed_icon(const std::string &name, const std::string &theme,
 		int size, const std::vector<std::string> &dirs);
 
 /* Icons loaded once and kept, for whatever draws them again (each menu
  * opening): by name, theme and size; a missing icon is remembered too, so
- * it's never looked for again. get() returns a new reference the caller
- * releases (cairo_surface_destroy), or nullptr; clear() (a reconfigure:
- * maybe another theme) drops the cache's own, so a surface still in use
- * stays valid until its user lets go. */
+ * it's never looked for again. get() returns a reference of the caller's
+ * own (empty for a missing icon); clear() (a reconfigure: maybe another
+ * theme) drops the cache's, so a surface still in use stays valid until
+ * its user lets go. */
 class IconCache {
 public:
 	IconCache() = default;
@@ -50,7 +52,7 @@ public:
 	IconCache(const IconCache &) = delete;
 	IconCache &operator=(const IconCache &) = delete;
 
-	cairo_surface_t *get(const std::string &name, const std::string &theme, int size);
+	CairoSurface get(const std::string &name, const std::string &theme, int size);
 	void clear();
 	size_t size() const { return icons_.size(); }
 	/* Loads `names` not cached yet in the background: a task each, loading
@@ -66,7 +68,7 @@ private:
 			std::shared_ptr<const std::vector<std::string>> dirs, Scheduler &pool,
 			Scheduler &main, std::shared_ptr<size_t> left, size_t total,
 			std::function<void(size_t)> done);
-	std::map<std::string, cairo_surface_t *> icons_;
+	std::unordered_map<std::string, CairoSurface> icons_;
 	/* The preloads under way: replaced by clear(), which drops them. */
 	std::unique_ptr<TaskScope> scope_ = std::make_unique<TaskScope>();
 };

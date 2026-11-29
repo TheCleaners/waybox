@@ -31,19 +31,15 @@ void SwitcherWidget::remove_entry(int i) {
 		return;
 	std::vector<Entry> rest = std::move(entries_);
 	entries_.clear();
-	if (rest[i].icon != nullptr)
-		cairo_surface_destroy(rest[i].icon);
 	rest.erase(rest.begin() + i);
 	int sel = selected_ > i ? selected_ - 1 : selected_;
 	if (rest.empty()) {
 		canvas_.reset();
 		return;
 	}
-	open(rest, std::min(sel, static_cast<int>(rest.size()) - 1));
-	/* open() took its own reference to each icon: the ones `rest` held go. */
-	for (Entry &e : rest)
-		if (e.icon != nullptr)
-			cairo_surface_destroy(e.icon);
+	/* (the row first: the arguments' order isn't fixed, and `rest` moves) */
+	int row = std::min(sel, static_cast<int>(rest.size()) - 1);
+	open(std::move(rest), row);
 }
 
 void SwitcherWidget::raise() {
@@ -51,9 +47,6 @@ void SwitcherWidget::raise() {
 }
 
 SwitcherWidget::~SwitcherWidget() {
-	for (Entry &e : entries_)
-		if (e.icon != nullptr)
-			cairo_surface_destroy(e.icon);
 	canvas_.reset();
 	if (tree_ != nullptr)
 		wlr_scene_node_destroy(&tree_->node);
@@ -89,9 +82,6 @@ int SwitcherWidget::icon_size() const {
 
 void SwitcherWidget::open(std::vector<Entry> entries, int selected) {
 	entries_ = std::move(entries);
-	for (Entry &e : entries_)
-		if (e.icon != nullptr)
-			cairo_surface_reference(e.icon);
 	if (entries_.empty())
 		return;
 	selected_ = std::clamp(selected, 0, static_cast<int>(entries_.size()) - 1);
@@ -209,10 +199,7 @@ void SwitcherWidget::set_note(int i, const std::string &note) {
 	std::vector<Entry> rest = std::move(entries_);
 	entries_.clear();
 	rest[i].note = note;
-	open(rest, selected_);
-	for (Entry &e : rest)
-		if (e.icon != nullptr)
-			cairo_surface_destroy(e.icon);
+	open(std::move(rest), selected_);
 }
 
 void SwitcherWidget::select(int i) {
@@ -245,8 +232,8 @@ void SwitcherWidget::render() {
 		if (active)
 			paint_fill(cr, bd.width, ry, rect_.width - 2 * bd.width, row_h,
 					st.fill);
-		if (isz > 0 && entries_[i].icon != nullptr) {
-			cairo_surface_t *icon = entries_[i].icon;
+		if (isz > 0 && entries_[i].icon) {
+			cairo_surface_t *icon = entries_[i].icon.get();
 			int iw = cairo_image_surface_get_width(icon);
 			int ih = cairo_image_surface_get_height(icon);
 			if (iw > 0 && ih > 0) {

@@ -7,6 +7,7 @@
 
 #include <cairo.h>
 
+#include "waybox/cairo_surface.hpp"
 #include "waybox/wlroots.hpp"
 
 #include "waybox/scene_buffer.h"
@@ -42,7 +43,7 @@ public:
 	/* One row: a window's title and its icon (or null). */
 	struct Entry {
 		std::string label;
-		cairo_surface_t *icon = nullptr;
+		CairoSurface icon;  /* (a copy is another reference) */
 		std::string note;  /* after the title, dimmed ("not responding") */
 	};
 
