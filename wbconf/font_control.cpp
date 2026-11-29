@@ -674,7 +674,7 @@ bool font_control_test(FontControl *c, const std::string &action) {
 		gtk_spin_button_update(c->size);
 	} else if (what == "weight" || what == "width") {
 		const auto &values = what == "weight" ? c->weight_values : c->width_values;
-		int v = atoi(arg.c_str());
+		int v = wb::parse_number<int>(arg).value_or(0);
 		guint pick = 0;
 		for (size_t i = 0; i < values.size(); ++i)
 			if (values[i] == v)

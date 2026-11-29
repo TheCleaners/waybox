@@ -10,6 +10,7 @@
  * rule as saved and as it is now; Save & Apply writes what changed, then
  * puts them in order. What Waybox doesn't read is kept as written.
  */
+#include "waybox/numbers.hpp"
 #include "wbconf_ui.hpp"
 
 #include <algorithm>
@@ -152,7 +153,7 @@ bool incomplete(const RuleEdit *e) {
 int desktop_count(Ui *ui) {
 	for (auto &r : ui->rows)
 		if (r->def->id == "desktops.number") {
-			int n = atoi(r->value.value_or(r->def->def).c_str());
+			int n = wb::parse_number<int>(r->value.value_or(r->def->def)).value_or(0);
 			return n >= 1 ? n : 4;
 		}
 	return 4;
@@ -289,7 +290,7 @@ std::optional<int> int_of(GtkWidget *entry, bool may_be_negative) {
 	size_t i = may_be_negative && s[0] == '-' ? 1 : 0;
 	if (i >= s.size() || s.find_first_not_of("0123456789", i) != std::string::npos)
 		return std::nullopt;
-	return atoi(s.c_str());
+	return wb::parse_number<int>(s);  /* (nothing if out of an int's range) */
 }
 
 std::optional<bool> tri_of(GtkWidget *dd) {
@@ -334,7 +335,7 @@ void read_fields(RuleEdit *e) {
 	else if (dv == "all")
 		r.desktop = wb::AppRule::kAllDesktops;
 	else
-		r.desktop = atoi(dv.c_str()) - 1;
+		r.desktop = wb::parse_number<int>(dv).value_or(0) - 1;
 	r.width = int_of(e->width, false);
 	r.height = int_of(e->height, false);
 	if (r.width && *r.width < 1)
@@ -348,7 +349,7 @@ void read_fields(RuleEdit *e) {
 			n.reset();
 			spec.clear();
 			if (!t.empty() && t.find_first_not_of("0123456789") == std::string::npos)
-				n = atoi(t.c_str());
+				n = wb::parse_number<int>(t);
 			else if (wb::position_spec_ok(t))
 				spec = t;
 		};
@@ -925,7 +926,7 @@ bool order_changed(Ui *ui) {
 }
 
 RuleEdit *nth(Ui *ui, const std::string &n) {
-	size_t i = static_cast<size_t>(atoi(n.c_str()));
+	size_t i = wb::parse_number<size_t>(n).value_or(0);
 	return i >= 1 && i <= ui->rule_edits.size() ? ui->rule_edits[i - 1].get() : nullptr;
 }
 

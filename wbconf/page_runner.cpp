@@ -26,6 +26,7 @@
 
 #include <lua.hpp>
 
+#include "waybox/numbers.hpp"
 #include "waybox/json.hpp"
 #include "waybox/ini_doc.hpp"
 #include "waybox/jsonc_doc.hpp"
@@ -104,7 +105,7 @@ void emit_error(const std::string &raw) {
 		std::string num = raw.substr(prefix.size(), colon == std::string::npos ? 0
 				: colon - prefix.size());
 		if (!num.empty() && std::all_of(num.begin(), num.end(), ::isdigit)) {
-			line = std::atoi(num.c_str());
+			line = wb::parse_number<int>(num).value_or(0);
 			msg = raw.substr(colon + 1);
 			while (!msg.empty() && msg[0] == ' ')
 				msg.erase(0, 1);

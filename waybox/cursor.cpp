@@ -2,6 +2,7 @@
 #include <cmath>
 #include <optional>
 
+#include "waybox/numbers.hpp"
 #include "waybox/switcher_widget.hpp"
 #include "waybox/about_card.hpp"
 #include "waybox/agent_compositor.hpp"
@@ -1264,9 +1265,8 @@ std::unique_ptr<wb_cursor> wb_cursor_create(struct wb_server *server) {
 		cursor->start_theme_set = true;
 	}
 	if (const char *sz = getenv("XCURSOR_SIZE"); sz != nullptr && *sz) {
-		unsigned long v = strtoul(sz, nullptr, 10);
-		if (v >= 8 && v <= 512) {
-			cursor->start_size = static_cast<unsigned>(v);
+		if (auto v = wb::parse_number<unsigned>(sz); v && *v >= 8 && *v <= 512) {
+			cursor->start_size = *v;
 			cursor->start_size_set = true;
 		}
 	}

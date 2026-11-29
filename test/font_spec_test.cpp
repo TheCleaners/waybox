@@ -70,6 +70,11 @@ WB_TEST(font_pango_words) {
 	WB_CHECK(wb::font::weight_named("bold") == 700 && wb::font::weight_named("normal") == 400 &&
 			wb::font::weight_named("Semi-Bold") == 600 && wb::font::weight_named("650") == 650 &&
 			wb::font::weight_named("fat") == 0 && wb::font::weight_named("") == 0);
+	/* weights from 1 to 1000, widths from 25 to 400: past them, none */
+	WB_CHECK(wb::font::weight_named("5000") == 0 && wb::font::weight_named("0") == 0 &&
+			wb::font::weight_named("1000") == 1000);
+	WB_CHECK(wb::font::width_named("10") == 0 && wb::font::width_named("500") == 0 &&
+			wb::font::width_named("125") == 125);
 	WB_CHECK(wb::font::width_named("condensed") == 75 &&
 			wb::font::width_named("Semi-Expanded") == 113 && wb::font::width_named("90") == 90 &&
 			wb::font::width_named("wide") == 0);

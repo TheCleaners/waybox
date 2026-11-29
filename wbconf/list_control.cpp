@@ -3,6 +3,7 @@
  * Move Up, Move Down and Remove; Add… opens a popover to type a name or
  * pick one of the suggestions not in the list yet.
  */
+#include "waybox/numbers.hpp"
 #include "wbconf_ui.hpp"
 
 namespace wbconf {
@@ -234,7 +235,10 @@ bool list_control_test(ListControl *c, const std::string &action) {
 		add_name(c, arg);
 		return true;
 	}
-	size_t i = static_cast<size_t>(atoi(arg.c_str()));
+	auto index = wb::parse_number<size_t>(arg);
+	if (!index)
+		return false;  /* (not an index: nothing to move or remove) */
+	size_t i = *index;
 	bool done = what == "up" ? wb::names::move(c->items, i, -1)
 			: what == "down" ? wb::names::move(c->items, i, 1)
 			: what == "remove" ? wb::names::remove(c->items, i) : false;

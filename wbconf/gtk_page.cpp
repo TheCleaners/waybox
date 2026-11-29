@@ -10,6 +10,7 @@
  * so and can fill the gap with a stand-in falling back to a complete
  * theme (#192).
  */
+#include "waybox/numbers.hpp"
 #include "wbconf_ui.hpp"
 
 namespace wbconf {
@@ -150,7 +151,7 @@ Ui::GtkLook read_look() {
 	l.theme = ini_get(ini, "gtk-theme-name");
 	l.cursor = ini_get(ini, "gtk-cursor-theme-name");
 	std::string size = ini_get(ini, "gtk-cursor-theme-size");
-	l.size = size.empty() ? 24 : atoi(size.c_str());
+	l.size = wb::parse_number<int>(size).value_or(24);
 	std::string dark = ini_get(ini, "gtk-application-prefer-dark-theme");
 	l.scheme = dark == "true" || dark == "1" ? "prefer-dark" : "default";
 	return l;
@@ -373,8 +374,9 @@ GtkWidget *build_gtk_block(Ui *ui) {
 	 * X11): rc.xml's <cursor> wins where it's set, and saving writes both. */
 	if (ui->gtk.rc_cursor_theme && !ui->gtk.rc_cursor_theme->empty())
 		ui->gtk.saved.cursor = *ui->gtk.rc_cursor_theme;
-	if (ui->gtk.rc_cursor_size && atoi(ui->gtk.rc_cursor_size->c_str()) >= 8)
-		ui->gtk.saved.size = atoi(ui->gtk.rc_cursor_size->c_str());
+	if (auto n = ui->gtk.rc_cursor_size ? wb::parse_number<int>(*ui->gtk.rc_cursor_size) : std::nullopt;
+			n && *n >= 8)
+		ui->gtk.saved.size = *n;
 	grid_label(grid, row, _("Pointer"));
 	ui->gtk.cursor = names_dropdown(cursor_names, ui->gtk.cursor_values, ui->gtk.saved.cursor);
 	gtk_widget_set_tooltip_text(GTK_WIDGET(ui->gtk.cursor), _("For every program: Waybox's "
@@ -488,7 +490,7 @@ void gtk_test_value(Ui *ui, const std::string &key, const std::string &value) {
 	else if (key == "gtk.fill")
 		fill_gaps(ui);
 	else if (key == "gtk.size")
-		gtk_spin_button_set_value(ui->gtk.size, atoi(value.c_str()));
+		gtk_spin_button_set_value(ui->gtk.size, wb::parse_number<int>(value).value_or(0));
 }
 
 }  // namespace wbconf

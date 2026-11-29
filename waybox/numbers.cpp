@@ -19,20 +19,6 @@ namespace wb {
 
 namespace detail {
 
-std::string_view number_text(std::string_view s) {
-	constexpr std::string_view space = " \t\r\n\f\v";
-	size_t first = s.find_first_not_of(space);
-	if (first == std::string_view::npos)
-		return {};
-	s = s.substr(first, s.find_last_not_of(space) - first + 1);
-	if (s.starts_with('+')) {
-		s.remove_prefix(1);
-		if (s.starts_with('-') || s.starts_with('+'))
-			return {};  /* ("+-1": not a number) */
-	}
-	return s;
-}
-
 std::optional<double> parse_double(std::string_view s) {
 	double d = 0;
 #ifdef __cpp_lib_to_chars

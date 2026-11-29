@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "agent_hub_xml.h"
+#include "waybox/numbers.hpp"
 #include "agents.hpp"
 #include "audit.hpp"
 #include "bindings.hpp"
@@ -242,7 +243,7 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 				return;
 			}
 			State::Asked asked{profile, label.substr(0, 64),
-					conn.empty() ? std::string() : agents_shown(static_cast<unsigned>(std::strtoul(conn.c_str(), nullptr, 10))), false};
+					conn.empty() ? std::string() : agents_shown(wb::parse_number<unsigned>(conn).value_or(0)), false};
 			json::Array lines{std::string("Profile: ") + profile,
 					std::string("Label: ") + (asked.label.empty() ? "(none)" : asked.label)};
 			if (!asked.shown.empty())

@@ -3,6 +3,7 @@
  * render-ready widget styles, plus the string->enum parsers the config layer
  * uses for waybox extension keys. Pure (no Cairo/wlroots), unit-tested.
  */
+#include "waybox/numbers.hpp"
 #include "waybox/style.hpp"
 
 #include <algorithm>
@@ -202,14 +203,12 @@ OsdConfig parse_osd_config(std::string_view position, std::string_view opacity,
 			-> std::optional<int> {
 		if (v.empty())
 			return std::nullopt;
-		std::string s(v);
-		char *end = nullptr;
-		long n = strtol(s.c_str(), &end, 10);
-		if (end == s.c_str() || *end != '\0' || n < lo || n > hi) {
+		auto n = wb::parse_number<int>(v);
+		if (!n || *n < lo || *n > hi) {
 			problem(key, v);
 			return std::nullopt;
 		}
-		return static_cast<int>(n);
+		return n;
 	};
 	c.opacity = number("opacity", opacity, 10, 100);
 	c.corner_radius = number("cornerRadius", corner_radius, 0, 64);

@@ -1,3 +1,4 @@
+#include "waybox/numbers.hpp"
 #include "waybox/about_card.hpp"
 
 #include <algorithm>
@@ -127,8 +128,12 @@ void draw_logo(cairo_t *cr, double angle) {
 /* New Year's Eve or Day, here (WAYBOX_TEST_DATE=MM-DD for a test). */
 bool new_year() {
 	int month = 0, day = 0;
-	if (const char *t = getenv("WAYBOX_TEST_DATE"); t != nullptr && *t)
-		sscanf(t, "%d-%d", &month, &day);
+	if (const char *t = getenv("WAYBOX_TEST_DATE"); t != nullptr && *t) {
+		std::string_view mmdd(t);
+		size_t dash = mmdd.find('-');
+		month = wb::parse_number<int>(mmdd.substr(0, dash)).value_or(0);
+		day = dash == std::string_view::npos ? 0 : wb::parse_number<int>(mmdd.substr(dash + 1)).value_or(0);
+	}
 	else {
 		time_t now = time(nullptr);
 		struct tm tm {};

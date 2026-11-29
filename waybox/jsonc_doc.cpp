@@ -240,11 +240,8 @@ Value to_value(const Node &n) {
 	case Type::Null: break;
 	case Type::Bool: v.boolean = n.scalar == "true"; break;
 	case Type::Integer: {
-		errno = 0;
-		char *end = nullptr;
-		long long i = std::strtoll(n.scalar.c_str(), &end, 10);
-		if (errno == 0 && end && *end == '\0') {
-			v.integer = i;
+		if (auto i = wb::parse_number<long long>(n.scalar)) {
+			v.integer = *i;
 		} else {
 			v.type = Type::Number;
 			v.number = wb::parse_number<double>(n.scalar).value_or(0);

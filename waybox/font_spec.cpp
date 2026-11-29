@@ -151,9 +151,8 @@ int weight_named(std::string_view name) {
 	for (const auto &[k, v] : names)
 		if (n == k)
 			return v;
-	char *end = nullptr;
-	long v = std::strtol(n.c_str(), &end, 10);
-	return end && *end == '\0' && v >= 1 && v <= 1000 ? static_cast<int>(v) : 0;
+	auto v = wb::parse_number<int>(n);
+	return v && *v >= 1 && *v <= 1000 ? *v : 0;
 }
 
 int width_named(std::string_view name) {
@@ -163,9 +162,8 @@ int width_named(std::string_view name) {
 	for (const Named &w : widths())
 		if (n == w.fc)
 			return w.value;
-	char *end = nullptr;
-	long v = std::strtol(n.c_str(), &end, 10);
-	return end && *end == '\0' && v >= 25 && v <= 400 ? static_cast<int>(v) : 0;
+	auto v = wb::parse_number<int>(n);
+	return v && *v >= 25 && *v <= 400 ? *v : 0;
 }
 
 Styled from_pango(std::string_view text) {

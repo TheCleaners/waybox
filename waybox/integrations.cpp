@@ -119,7 +119,7 @@ std::optional<std::pair<int, int>> format_version(std::string_view v) {
 	};
 	if (!digits(hi) || !digits(lo))
 		return std::nullopt;
-	return std::make_pair(std::atoi(hi.c_str()), std::atoi(lo.c_str()));
+	return std::make_pair(wb::parse_number<int>(hi).value_or(0), wb::parse_number<int>(lo).value_or(0));
 }
 
 }  // namespace

@@ -411,8 +411,8 @@ static void parse_menu_behavior(struct wb_config *config,
 				if (auto m = wb::submenu_open_from_name(v))
 					config->menu_behavior.submenu_open = *m;
 			if (const char *v = (const char *) get_attribute(node, "hoverDelay"))
-				if (v[0] != '\0')
-					config->menu_behavior.submenu_delay_ms = atoi(v);
+				if (auto n = wb::parse_number<int>(v); n && *n >= 0)
+					config->menu_behavior.submenu_delay_ms = *n;
 			if (auto w = parse_bool((const char *) get_attribute(node, "wrap")))
 				config->menu_behavior.wrap = *w;
 			if (auto si = parse_bool((const char *) get_attribute(node, "icons")))
@@ -575,9 +575,8 @@ static void parse_edge_tiling(struct wb_config *config, xmlXPathContextPtr ctxt)
 		if (node != nullptr) {
 			if (auto v = parse_bool((const char *) get_attribute(node, "enabled")))
 				config->edge_tiling.enabled = *v;
-			const char *range = (const char *) get_attribute(node, "range");
-			if (range[0] != '\0' && atoi(range) >= 0)
-				config->edge_tiling.range = atoi(range);
+			if (auto r = wb::parse_number<int>((const char *) get_attribute(node, "range")); r && *r >= 0)
+				config->edge_tiling.range = *r;
 		}
 	}
 	xmlXPathFreeObject(object);
@@ -718,12 +717,11 @@ static void parse_cursor(struct wb_config *config, xmlXPathContextPtr ctxt) {
 			config->cursor_theme = theme;
 		std::string size = (const char *) get_attribute(n, "size");
 		if (!size.empty()) {
-			char *end = nullptr;
-			long v = strtol(size.c_str(), &end, 10);
-			if (end != size.c_str() + size.size() || v < 8 || v > 512)
+			auto v = wb::parse_number<int>(size);
+			if (!v || *v < 8 || *v > 512)
 				wlr_log(WLR_ERROR, "Ignoring the cursor size \"%s\" (8 to 512)", size.c_str());
 			else
-				config->cursor_size = static_cast<int>(v);
+				config->cursor_size = *v;
 		}
 	}
 	xmlXPathFreeObject(object);
@@ -774,9 +772,8 @@ static void parse_scripts(struct wb_config *config, xmlXPathContextPtr ctxt) {
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *n = object->nodesetval->nodeTab[0];
-		int budget = atoi((const char *) get_attribute(n, "budget"));
-		if (budget > 0)
-			config->script_budget_ms = std::min(budget, 1000);
+		if (auto budget = wb::parse_number<int>((const char *) get_attribute(n, "budget")); budget && *budget > 0)
+			config->script_budget_ms = std::min(*budget, 1000);
 		for (xmlNode *c = n->children; c != nullptr; c = c->next) {
 			if (c->type != XML_ELEMENT_NODE || strcmp((const char *) c->name, "script") != 0)
 				continue;
@@ -819,10 +816,8 @@ static void parse_idle(struct wb_config *config, xmlXPathContextPtr ctxt) {
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		const char *v = (const char *) get_attribute(object->nodesetval->nodeTab[0],
 				"screenOff");
-		char *end = nullptr;
-		long s = strtol(v, &end, 10);
-		if (v[0] != '\0' && *end == '\0' && s >= 0 && s <= 24 * 3600)
-			config->idle_screen_off_s = static_cast<int>(s);
+		if (auto secs = wb::parse_number<int>(v); secs && *secs >= 0 && *secs <= 24 * 3600)
+			config->idle_screen_off_s = *secs;
 		else if (v[0] != '\0')
 			wlr_log(WLR_ERROR, "%s screenOff=\"%s\"", _("Ignoring the idle setting"), v);
 	}
@@ -840,15 +835,16 @@ static void parse_titlebar(struct wb_config *config, xmlXPathContextPtr ctxt) {
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *node = object->nodesetval->nodeTab[0];
 		if (node != NULL) {
-			if (const char *v = (const char *) get_attribute(node, "paddingY"))
-				if (v[0] != '\0')
-					config->titlebar.pad_y = atoi(v);
-			if (const char *v = (const char *) get_attribute(node, "buttonSize"))
-				if (v[0] != '\0')
-					config->titlebar.button_size = atoi(v);
-			if (const char *v = (const char *) get_attribute(node, "resizeGrab"))
-				if (v[0] != '\0')
-					config->titlebar.resize_grab = atoi(v);
+			/* (each a whole number; anything else keeps its default) */
+			auto whole = [&](const char *name) {
+				return wb::parse_number<int>((const char *) get_attribute(node, name));
+			};
+			if (auto v = whole("paddingY"))
+				config->titlebar.pad_y = *v;
+			if (auto v = whole("buttonSize"))
+				config->titlebar.button_size = *v;
+			if (auto v = whole("resizeGrab"))
+				config->titlebar.resize_grab = *v;
 		}
 	}
 	xmlXPathFreeObject(object);
@@ -898,9 +894,8 @@ static void parse_fonts(struct wb_config *config, xmlXPathContextPtr ctxt) {
 					target->family = v;
 				} else if (xmlStrcmp(c->name, (const xmlChar *) "size") == 0 &&
 						v[0] != '\0') {
-					int s = atoi(v);
-					if (s > 0)
-						target->size_pt = s;
+					if (auto pt = wb::parse_number<int>(v); pt && *pt > 0)
+						target->size_pt = *pt;
 				} else if (xmlStrcmp(c->name, (const xmlChar *) "weight") == 0) {
 					/* Openbox's bold or normal; Waybox also takes the
 					 * other weights' names (semibold, light) or a number. */

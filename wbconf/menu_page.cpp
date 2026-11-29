@@ -12,6 +12,7 @@
  * file (comments and what the editor doesn't model untouched); Undo takes
  * the last one back, and Save & Apply writes the copy.
  */
+#include "waybox/numbers.hpp"
 #include "wbconf_ui.hpp"
 
 #include <algorithm>
@@ -97,7 +98,10 @@ Path parse_path(const std::string &s) {
 	size_t at = 0;
 	while (at < s.size()) {
 		size_t dot = s.find('.', at);
-		out.push_back(static_cast<size_t>(atoi(s.substr(at, dot - at).c_str())) - 1);
+		/* (a step that isn't 1 or more: an index nothing has, so the path
+		 * leads nowhere) */
+		auto n = wb::parse_number<size_t>(std::string_view(s).substr(at, dot - at));
+		out.push_back(n && *n >= 1 ? *n - 1 : std::numeric_limits<size_t>::max());
 		if (dot == std::string::npos)
 			break;
 		at = dot + 1;
