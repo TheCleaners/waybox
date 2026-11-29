@@ -81,6 +81,10 @@ struct Known {
 	std::deque<std::chrono::steady_clock::time_point> restarts;
 	guint restart = 0;
 	bool tools_changed = false;  /* (its approval withdrawn for it: the card says so) */
+	/* Its pinned languages (the user's now, for one not yet approved), and
+	 * those it has translations in that the user reads now but that
+	 * weren't pinned: shown untranslated, until reviewed. */
+	std::vector<std::string> languages, new_languages;
 };
 
 /* A program on the registration socket, before its handshake. */
@@ -112,6 +116,7 @@ struct State {
 	std::unordered_map<unsigned, std::unique_ptr<Registering>> registering;
 	std::map<std::string, wb::GObjectPtr<GSocketConnection>> held;
 	unsigned next_registering = 1;
+	std::vector<std::string> languages;  /* the user's, most preferred first (no "C") */
 };
 State g;
 
@@ -657,6 +662,10 @@ void providers_start_external(const std::string &state_dir, const std::string &h
 	g.t = t;
 	g.state_dir = state_dir;
 	g.approvals.load(state_dir + "/providers.ini");
+	std::vector<std::string> names;
+	for (const char *const *l = g_get_language_names(); *l != nullptr; ++l)
+		names.emplace_back(*l);
+	g.languages = user_languages(names);
 	g.started = true;
 	providers_rescan();
 }
@@ -699,7 +708,16 @@ void providers_rescan() {
 			continue;
 		}
 		Known k;
+		/* (what's pinned: the untranslated text and the pinned languages'
+		 * translations; for one not yet approved, the user's now) */
+		k.languages = g.approvals.languages(m.id).value_or(g.languages);
+		f.digest = approval_digest(f.text, k.languages);
 		k.state = g.approvals.state(m.id, f.digest);
+		if (k.state == Approvals::State::Approved)
+			for (const std::string &l : translated_languages(f.text))
+				if (std::ranges::find(g.languages, l) != g.languages.end() &&
+						std::ranges::find(k.languages, l) == k.languages.end())
+					k.new_languages.push_back(l);
 		std::string id = m.id;
 		k.file = std::move(f);
 		if (auto old = g.known.find(id); old != g.known.end() && old->second.file.digest == k.file.digest) {
@@ -734,25 +752,50 @@ std::optional<ProviderReview> providers_review(const std::string &id) {
 	auto k = g.known.find(id);
 	if (k == g.known.end())
 		return std::nullopt;
-	const Manifest &m = k->second.file.manifest;
+	const Known &known = k->second;
+	const Manifest &m = known.file.manifest;
+	auto p = running(id);
+	bool listed = p && p->client && p->client->state() == McpClient::State::Ready;
+	/* A language the user took up since: its translations shown, each
+	 * beside the text assistants read, to be pinned with the rest. */
+	bool languages_review = known.state == Approvals::State::Approved && !known.new_languages.empty() &&
+			!g.approvals.definitions(id).empty();
 	ProviderReview r;
 	r.name = m.name;
-	r.digest = k->second.file.digest;
-	if (k->second.tools_changed)
+	r.languages = known.languages;
+	if (languages_review)
+		r.languages.insert(r.languages.end(), known.new_languages.begin(), known.new_languages.end());
+	r.digest = languages_review ? approval_digest(known.file.text, r.languages) : known.file.digest;
+	/* (the user's order, of the ones shown) */
+	std::vector<std::string> shown;
+	for (const std::string &l : g.languages)
+		if (std::ranges::find(r.languages, l) != r.languages.end())
+			shown.push_back(l);
+	auto text = [&](const Localized &l, const std::string &plain) {
+		std::string t = l.for_(shown);
+		return t.empty() ? plain : t;
+	};
+	auto beside = [&](const Localized &l) {
+		if (std::string t = l.for_(shown), u = l.untranslated(); t != u && !u.empty())
+			r.lines.push_back("  (assistants read: " + u + ")");
+	};
+	if (known.tools_changed)
 		r.lines.push_back("Its tools changed since you approved it (their arguments or texts).");
-	r.lines.push_back("Provider: " + m.name + " (" + m.id + ")");
+	r.lines.push_back("Provider: " + text(m.names, m.name) + " (" + m.id + ")");
 	r.lines.push_back("Program: " + m.exec);
-	if (!m.description.empty())
-		r.lines.push_back("It says: " + m.description);
+	if (!m.description.empty()) {
+		r.lines.push_back("It says: " + text(m.descriptions, m.description));
+		beside(m.descriptions);
+	}
 	/* Its tools as the program lists them, every argument with its texts,
 	 * when it's running (approved to run, or registered); else the
 	 * manifest's, its arguments shown next once it has run. */
-	auto p = running(id);
-	bool listed = p && p->client && p->client->state() == McpClient::State::Ready;
 	for (const auto &[name, tool] : m.tools) {
 		r.lines.push_back("Tool " + name + " (" + tool.sensitivity +
-				(tool.reach == "outside" ? ", reaches outside" : "") + "): " + tool.description);
-		if (!listed)
+				(tool.reach == "outside" ? ", reaches outside" : "") + "): " +
+				text(tool.descriptions, tool.description));
+		beside(tool.descriptions);
+		if (!listed || languages_review)
 			continue;
 		for (const json::Value &def : p->client->tools())
 			if (def.str("name") == name) {
@@ -761,9 +804,15 @@ std::optional<ProviderReview> providers_review(const std::string &id) {
 					r.lines.push_back(std::move(l));
 			}
 	}
-	if (listed) {
+	if (languages_review) {
+		std::string langs;
+		for (const std::string &l : known.new_languages)
+			langs += (langs.empty() ? "" : ", ") + l;
+		r.lines.insert(r.lines.begin(), "Its translations in " + langs +
+				", each beside the text assistants read: approve to show them.");
+	} else if (listed) {
 		r.definitions = definitions_digest(*p);
-		r.lines.insert(r.lines.begin(), k->second.state == Approvals::State::Approved
+		r.lines.insert(r.lines.begin(), known.state == Approvals::State::Approved
 				? "Its tools, as assistants will read them: approve to offer them."
 				: "Approve to run it and offer its tools, as assistants will read them.");
 	} else {
@@ -774,14 +823,32 @@ std::optional<ProviderReview> providers_review(const std::string &id) {
 }
 
 bool providers_approve(const std::string &id, const std::string &digest,
-		const std::string &definitions) {
+		const std::string &definitions, const std::vector<std::string> &languages) {
 	providers_rescan();
 	auto k = g.known.find(id);
-	if (k == g.known.end() || k->second.file.digest != digest)
-		return false;  /* (changed since it was shown: shown again) */
+	/* (changed since it was shown: shown again) */
+	if (k == g.known.end() || approval_digest(k->second.file.text, languages) != digest)
+		return false;
 	bool first = k->second.state != Approvals::State::Approved;
+	if (!first && languages != k->second.languages) {
+		/* Translations in another language reviewed: pinned with the rest. */
+		g.approvals.reapprove(id, digest);
+		g.approvals.set_languages(id, languages);
+		g.approvals.save();
+		k->second.file.digest = digest;
+		k->second.languages = languages;
+		k->second.new_languages.clear();
+		if (auto p = running(id))
+			p->digest = digest;
+		say("{}: its translations reviewed", id);
+		changed();
+		return true;
+	}
+	if (k->second.file.digest != digest)
+		return false;
 	if (first) {
 		g.approvals.approve(id, digest);
+		g.approvals.set_languages(id, languages);
 		k->second.state = Approvals::State::Approved;
 		k->second.restarts.clear();
 		k->second.tools_changed = false;
@@ -806,6 +873,17 @@ bool providers_approve(const std::string &id, const std::string &digest,
 		start_activated(id);
 	changed();
 	return first || pinned;
+}
+
+std::vector<std::string> providers_shown_languages(const std::string &id) {
+	auto k = g.known.find(id);
+	if (k == g.known.end())
+		return g.languages;  /* (the compositor's or the hub's own) */
+	std::vector<std::string> out;
+	for (const std::string &l : g.languages)
+		if (std::ranges::find(k->second.languages, l) != k->second.languages.end())
+			out.push_back(l);
+	return out;
 }
 
 void providers_on_review(std::function<void(const std::string &id)> f) {
@@ -865,7 +943,7 @@ json::Array providers_state() {
 	json::Array out;
 	static const char *order[] = {"read", "content", "ui", "act", "destroy", "capture", "input", "exec"};
 	auto entry = [&](const std::string &id, const std::string &name, const char *state, bool connected,
-			const auto &tools) {
+			const auto &tools, const std::vector<std::string> &new_languages = {}) {
 		size_t n = 0, highest = 0;
 		for (const auto &s : tools) {
 			++n;
@@ -873,9 +951,18 @@ json::Array providers_state() {
 				if (s == order[i])
 					highest = std::max(highest, i);
 		}
-		out.push_back(json::Object{{"id", id}, {"name", name}, {"state", state},
+		json::Object o{{"id", id}, {"name", name}, {"state", state},
 				{"connected", connected}, {"tools", static_cast<double>(n)},
-				{"highest", n > 0 ? order[highest] : ""}});
+				{"highest", n > 0 ? order[highest] : ""}};
+		/* (languages the user reads now that its translations weren't
+		 * reviewed in: shown untranslated, until they are) */
+		if (!new_languages.empty()) {
+			json::Array langs;
+			for (const std::string &l : new_languages)
+				langs.push_back(l);
+			o["new_languages"] = std::move(langs);
+		}
+		out.push_back(std::move(o));
 	};
 	/* (the compositor's own: approved by being the compositor's) */
 	for (const auto &[id, p] : g.running)
@@ -892,7 +979,7 @@ json::Array providers_state() {
 		/* (approved to run, its tools not yet reviewed: "review") */
 		bool review = k.state == Approvals::State::Approved && g.approvals.definitions(id).empty();
 		entry(id, k.file.manifest.name, review ? "review" : Approvals::name(k.state),
-				running(id) != nullptr, s);
+				running(id) != nullptr, s, k.new_languages);
 	}
 	/* (the hub's own: approved by being the hub's) */
 	if (!desktop_tools().empty())

@@ -10,6 +10,7 @@
  * reading and writing those files; unit-tested.
  */
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,6 +31,17 @@ std::vector<ManifestFile> discover_manifests(const std::string &data_home,
 		const std::vector<std::string> &data_dirs);
 
 std::string manifest_digest(const std::string &text);
+/* What an approval pins of a manifest (doc/agent-tools.md, "What's
+ * pinned"): its text but each translated line (Key[xx]=) in a language
+ * not in `languages`, as one digest. A translation in a language the user
+ * doesn't read changes nothing of it. */
+std::string approval_digest(const std::string &text, const std::vector<std::string> &languages);
+/* The languages a manifest has translations in (the xx of Key[xx]=). */
+std::vector<std::string> translated_languages(const std::string &text);
+/* The user's languages, most preferred first, from the locale's
+ * ("de_DE.UTF-8", "de_DE", "de": as g_get_language_names gives them),
+ * without "C" or "POSIX". */
+std::vector<std::string> user_languages(const std::vector<std::string> &language_names);
 
 /* What the user said of each provider. A changed manifest (another digest)
  * is pending again, whatever was said of the old one. */
@@ -51,12 +63,20 @@ public:
 	/* A registering provider's token (its hash), minted at its approval. */
 	std::string token_hash(const std::string &id) const;
 	void set_token_hash(const std::string &id, const std::string &hash);
+	/* The languages whose translations its approval pinned (the user's
+	 * then, and any reviewed since); none if nothing's said of it. */
+	std::optional<std::vector<std::string>> languages(const std::string &id) const;
+	void set_languages(const std::string &id, const std::vector<std::string> &languages);
+	/* Approved again for another digest (more languages reviewed): its
+	 * definitions and token kept. */
+	void reapprove(const std::string &id, const std::string &digest);
 	static const char *name(State s);
 
 private:
 	struct Said {
 		bool approved = false;
 		std::string digest, definitions, token;
+		std::vector<std::string> languages;
 	};
 	std::string path_;
 	std::map<std::string, Said> by_id_;

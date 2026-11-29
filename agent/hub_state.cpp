@@ -57,6 +57,7 @@ struct State {
 	/* Providers being approved: the id and the manifest's digest shown. */
 	struct ProviderAsked {
 		std::string id, digest, definitions;
+		std::vector<std::string> languages;
 	};
 	std::unordered_map<uint32_t, ProviderAsked> provider_asked;
 	std::unordered_set<std::string> provider_up;  /* ids with a card up */
@@ -79,7 +80,7 @@ bool confirm_provider(const std::string &id) {
 		lines.push_back(l);
 	json::Object change{{"kind", "provider"}, {"lines", lines}, {"digest", review->digest},
 			{"input_pause_ms", 500.0}};
-	State::ProviderAsked asked{id, review->digest, review->definitions};
+	State::ProviderAsked asked{id, review->digest, review->definitions, review->languages};
 	compositor_confirm(change, [asked](uint32_t qid) {
 		if (!g)
 			return;
@@ -435,7 +436,7 @@ void hub_state_confirmed(uint32_t id, bool yes) {
 		State::ProviderAsked a = p->second;
 		g->provider_asked.erase(p);
 		g->provider_up.erase(a.id);
-		bool approved = yes && providers_approve(a.id, a.digest, a.definitions);
+		bool approved = yes && providers_approve(a.id, a.digest, a.definitions, a.languages);
 		/* (its tools changed while shown: shown again, as they are now) */
 		if (yes && !approved && !a.definitions.empty())
 			confirm_provider(a.id);

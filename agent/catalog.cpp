@@ -38,6 +38,33 @@ bool yes(const std::string &v, bool fallback) {
 
 }  // namespace
 
+std::string Localized::for_(const std::vector<std::string> &languages) const {
+	for (const std::string &l : languages)
+		if (auto it = by_language.find(l); it != by_language.end() && !l.empty())
+			return it->second;
+	return untranslated();
+}
+
+std::string Localized::untranslated() const {
+	auto it = by_language.find("");
+	return it != by_language.end() ? it->second : "";
+}
+
+namespace {
+
+/* Key= and Key[xx]= of a section, into `out`. */
+void read_localized(const ini::Document &doc, const std::string &section, std::string_view key,
+		Localized &out) {
+	for (const auto &[k, v] : doc.entries(section)) {
+		if (k == key)
+			out.by_language[""] = v;
+		else if (k.size() > key.size() + 2 && k.starts_with(key) && k[key.size()] == '[' && k.ends_with("]"))
+			out.by_language[k.substr(key.size() + 1, k.size() - key.size() - 2)] = v;
+	}
+}
+
+}  // namespace
+
 std::string ManifestTool::title_for(const std::vector<std::string> &languages) const {
 	for (const std::string &l : languages)
 		if (auto it = titles.find(l); it != titles.end() && !l.empty())
@@ -54,6 +81,8 @@ Manifest read_manifest(std::string_view ini_text) {
 	m.mode = doc.get("Provider", "Mode").value_or("activated");
 	m.exec = doc.get("Provider", "Exec").value_or("");
 	m.description = doc.get("Provider", "Description").value_or("");
+	read_localized(doc, "Provider", "Name", m.names);
+	read_localized(doc, "Provider", "Description", m.descriptions);
 	std::string version = doc.get("Provider", "Version").value_or("1");
 	if (m.id.empty()) {
 		m.error = "no [Provider] Id";
@@ -75,6 +104,7 @@ Manifest read_manifest(std::string_view ini_text) {
 		ManifestTool t;
 		t.sensitivity = doc.get(section, "Sensitivity").value_or("");
 		t.description = doc.get(section, "Description").value_or("");
+		read_localized(doc, section, "Description", t.descriptions);
 		for (const auto &[k, v] : doc.entries(section)) {
 			if (k == "Title")
 				t.titles[""] = v;

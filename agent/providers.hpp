@@ -46,12 +46,17 @@ struct ProviderReview {
 	std::vector<std::string> lines;
 	std::string digest, name;
 	std::string definitions;  /* its tools as listed now (their digest), when it's running */
+	std::vector<std::string> languages;  /* whose translations it shows: pinned by a yes */
 };
 std::optional<ProviderReview> providers_review(const std::string &id);
 /* The user's answer, for the manifest they were shown (its digest): a
  * manifest changed meanwhile isn't approved. */
 bool providers_approve(const std::string &id, const std::string &digest,
-		const std::string &definitions);
+		const std::string &definitions, const std::vector<std::string> &languages);
+/* The languages a provider's texts are shown in to the user (its pinned
+ * ones, in the user's order; the compositor's and the hub's own: all of
+ * the user's). */
+std::vector<std::string> providers_shown_languages(const std::string &id);
 /* Told when an approved provider's tools wait for the user's review (the
  * hub shows them: their arguments, as assistants will read them). */
 void providers_on_review(std::function<void(const std::string &id)> f);

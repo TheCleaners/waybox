@@ -97,8 +97,8 @@ class Harness:
                         XDG_CONFIG_DIRS=os.path.join(work, "etc"),
                         XDG_DATA_HOME=os.path.join(work, "data"),
                         XDG_DATA_DIRS=os.path.join(work, "data-dirs"),
-                        XDG_STATE_HOME=self.state_dir, LC_ALL="C", LANGUAGE="",
-                        **(env_extra or {}))
+                        XDG_STATE_HOME=self.state_dir, LC_ALL="C", LANGUAGE="")
+        self.env.update(env_extra or {})  # (a test's own, LANGUAGE's included)
         for k in ("AGENT_COMPOSITOR_FD", "AGENT_COMPOSITOR_TOOLS_FD", "AGENT_TOOLS_SOCKET"):
             self.env.pop(k, None)
         with open(xml_path) as f:
