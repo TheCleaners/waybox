@@ -101,6 +101,12 @@ numbers_test = executable(
   )
 test('numbers', numbers_test, suite: 'unit')
 
+gobject_for_tests = dependency('gobject-2.0', required: false)
+if gobject_for_tests.found()
+  test('glib_ptr', executable('glib_ptr_test', ['glib_ptr_test.cpp', 'wb_test_main.cpp'],
+      include_directories: [inc_dir], dependencies: [gobject_for_tests]), suite: 'unit')
+endif
+
 theme_test = executable(
   'theme_test',
   ['theme_test.cpp', 'wb_test_main.cpp', theme_src],

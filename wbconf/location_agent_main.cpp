@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "geo_map.hpp"
+#include "waybox/glib_ptr.hpp"
 #include "waybox/location_agent.hpp"
 
 namespace loc = wb::location;
@@ -93,65 +94,58 @@ Agent g;
 
 /* ---- The permission store (xdg-desktop-portal's) ---- */
 
-GDBusConnection *session_bus() {
-	return g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+wb::GObjectPtr<GDBusConnection> session_bus() {
+	return wb::GObjectPtr<GDBusConnection>(g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr));
 }
 
 /* Its "location" table: app -> {accuracy name, last used}. Empty if it
  * isn't there (no portal installed: nothing kept always). */
 std::map<std::string, std::vector<std::string>> store_lookup() {
 	std::map<std::string, std::vector<std::string>> out;
-	GDBusConnection *bus = session_bus();
-	if (bus == nullptr)
+	auto bus = session_bus();
+	if (!bus)
 		return out;
-	GVariant *r = g_dbus_connection_call_sync(bus, "org.freedesktop.impl.portal.PermissionStore",
+	wb::GVariantPtr r(g_dbus_connection_call_sync(bus.get(), "org.freedesktop.impl.portal.PermissionStore",
 			"/org/freedesktop/impl/portal/PermissionStore",
 			"org.freedesktop.impl.portal.PermissionStore", "Lookup",
 			g_variant_new("(ss)", "location", "location"), G_VARIANT_TYPE("(a{sas}v)"),
-			G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, nullptr);
-	if (r != nullptr) {
-		GVariant *perms = g_variant_get_child_value(r, 0);
-		GVariantIter it;
-		g_variant_iter_init(&it, perms);
-		const char *app = nullptr;
-		GVariant *strv = nullptr;
-		while (g_variant_iter_next(&it, "{&s@as}", &app, &strv)) {
-			gsize n = 0;
-			const char **v = g_variant_get_strv(strv, &n);
-			out[app] = std::vector<std::string>(v, v + n);
-			g_free(v);
-			g_variant_unref(strv);
-		}
-		g_variant_unref(perms);
-		g_variant_unref(r);
+			G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, nullptr));
+	if (!r)
+		return out;
+	wb::GVariantPtr perms(g_variant_get_child_value(r.get(), 0));
+	GVariantIter it;
+	g_variant_iter_init(&it, perms.get());
+	const char *app = nullptr;
+	GVariant *strv = nullptr;
+	while (g_variant_iter_next(&it, "{&s@as}", &app, &strv)) {
+		wb::GVariantPtr held(strv);
+		gsize n = 0;
+		/* (the array is ours, its strings the variant's) */
+		wb::GPtr<const char *> v(g_variant_get_strv(strv, &n));
+		out[app] = std::vector<std::string>(v.get(), v.get() + n);
 	}
-	g_object_unref(bus);
 	return out;
 }
 
 void store_set(const std::string &app, const loc::Answer &a) {
-	GDBusConnection *bus = session_bus();
-	if (bus == nullptr)
+	auto bus = session_bus();
+	if (!bus)
 		return;
 	std::vector<std::string> entry = loc::store_entry(a, static_cast<int64_t>(time(nullptr)));
 	std::vector<const char *> v;
 	for (const std::string &s : entry)
 		v.push_back(s.c_str());
-	GError *err = nullptr;
-	GVariant *r = g_dbus_connection_call_sync(bus, "org.freedesktop.impl.portal.PermissionStore",
+	v.push_back(nullptr);  /* (^as reads a NULL-ended array) */
+	wb::GErrorPtr err;
+	wb::GVariantPtr r(g_dbus_connection_call_sync(bus.get(), "org.freedesktop.impl.portal.PermissionStore",
 			"/org/freedesktop/impl/portal/PermissionStore",
 			"org.freedesktop.impl.portal.PermissionStore", "SetPermission",
 			g_variant_new("(sbss^as)", "location", TRUE, "location", app.c_str(),
 					const_cast<char **>(v.data())),
-			nullptr, G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, &err);
-	if (r == nullptr) {
+			nullptr, G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, wb::out_ptr(err)));
+	if (!r)
 		g_printerr("waybox-location-agent: can't keep the answer for %s: %s\n", app.c_str(),
 				err->message);
-		g_error_free(err);
-	} else {
-		g_variant_unref(r);
-	}
-	g_object_unref(bus);
 }
 
 /* ---- Answering ---- */
@@ -213,8 +207,8 @@ constexpr const char *kNotifyPath = "/org/freedesktop/Notifications";
 /* Posted; its id, 0 if no daemon took it. */
 guint32 notify(const std::string &summary, const std::string &body, const char *icon,
 		const std::vector<std::string> &actions, bool waits) {
-	GDBusConnection *bus = session_bus();
-	if (bus == nullptr)
+	auto bus = session_bus();
+	if (!bus)
 		return 0;
 	GVariantBuilder acts;
 	g_variant_builder_init(&acts, G_VARIANT_TYPE("as"));
@@ -225,38 +219,34 @@ guint32 notify(const std::string &summary, const std::string &body, const char *
 	g_variant_builder_add(&hints, "{sv}", "desktop-entry", g_variant_new_string(kAppId));
 	if (waits)  /* a question waits for its answer: critical, kept until answered */
 		g_variant_builder_add(&hints, "{sv}", "urgency", g_variant_new_byte(2));
-	GVariant *r = g_dbus_connection_call_sync(bus, kNotify, kNotifyPath, kNotify, "Notify",
+	wb::GVariantPtr r(g_dbus_connection_call_sync(bus.get(), kNotify, kNotifyPath, kNotify, "Notify",
 			g_variant_new("(susssasa{sv}i)", "Location", 0u, icon, summary.c_str(), body.c_str(),
 					&acts, &hints, waits ? 0 : -1),
-			G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, nullptr);
-	g_object_unref(bus);
-	if (r == nullptr)
+			G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, nullptr));
+	if (!r)
 		return 0;
 	guint32 id = 0;
-	g_variant_get(r, "(u)", &id);
-	g_variant_unref(r);
+	g_variant_get(r.get(), "(u)", &id);
 	return id;
 }
 
 /* Whether the daemon shows actions (buttons, or a menu of them). */
 bool notifications_have_actions() {
-	GDBusConnection *bus = session_bus();
-	if (bus == nullptr)
+	auto bus = session_bus();
+	if (!bus)
 		return false;
-	GVariant *r = g_dbus_connection_call_sync(bus, kNotify, kNotifyPath, kNotify,
+	wb::GVariantPtr r(g_dbus_connection_call_sync(bus.get(), kNotify, kNotifyPath, kNotify,
 			"GetCapabilities", nullptr, G_VARIANT_TYPE("(as)"), G_DBUS_CALL_FLAGS_NONE, 3000,
-			nullptr, nullptr);
-	g_object_unref(bus);
-	if (r == nullptr)
+			nullptr, nullptr));
+	if (!r)
 		return false;
 	bool yes = false;
-	GVariantIter *it = nullptr;
+	GVariantIter *iter = nullptr;
 	const char *cap = nullptr;
-	g_variant_get(r, "(as)", &it);
-	while (g_variant_iter_next(it, "&s", &cap))
+	g_variant_get(r.get(), "(as)", &iter);
+	wb::GVariantIterPtr it(iter);
+	while (g_variant_iter_next(it.get(), "&s", &cap))
 		yes = yes || g_strcmp0(cap, "actions") == 0;
-	g_variant_iter_free(it);
-	g_variant_unref(r);
 	return yes;
 }
 
@@ -264,7 +254,7 @@ bool notifications_have_actions() {
 
 struct AppLook {
 	std::string name;
-	GIcon *icon = nullptr;  /* owned */
+	wb::GObjectPtr<GIcon> icon;
 	bool known = false;
 };
 
@@ -272,18 +262,16 @@ AppLook app_look(const std::string &id) {
 	AppLook look;
 	look.name = id;
 	for (const std::string &file : {id + ".desktop", id}) {
-		GDesktopAppInfo *info = g_desktop_app_info_new(file.c_str());
-		if (info == nullptr)
+		wb::GObjectPtr<GDesktopAppInfo> info(g_desktop_app_info_new(file.c_str()));
+		if (!info)
 			continue;
-		look.name = g_app_info_get_display_name(G_APP_INFO(info));
-		if (GIcon *icon = g_app_info_get_icon(G_APP_INFO(info)))
-			look.icon = G_ICON(g_object_ref(icon));
+		look.name = g_app_info_get_display_name(G_APP_INFO(info.get()));
+		look.icon.reset(wb::ref(g_app_info_get_icon(G_APP_INFO(info.get()))));  /* (transfer none) */
 		look.known = true;
-		g_object_unref(info);
 		break;
 	}
-	if (look.icon == nullptr)
-		look.icon = g_themed_icon_new("find-location");
+	if (!look.icon)
+		look.icon.reset(g_themed_icon_new("find-location"));
 	return look;
 }
 
@@ -378,9 +366,8 @@ bool saying_gone(GtkWidget *w) {
 bool ask_by_notification(const Request &r) {
 	AppLook look = app_look(r.app);
 	std::string icon = "find-location";
-	if (G_IS_THEMED_ICON(look.icon))
-		icon = g_themed_icon_get_names(G_THEMED_ICON(look.icon))[0];
-	g_object_unref(look.icon);
+	if (G_IS_THEMED_ICON(look.icon.get()))
+		icon = g_themed_icon_get_names(G_THEMED_ICON(look.icon.get()))[0];
 	std::string summary = look.name + " wants to know where you are";
 	std::string body = "If you allow it, it learns where you are " + loc::nearness(r.level) +
 			". Your answer holds this time only.";
@@ -447,14 +434,13 @@ void show_card(const Request &r) {
 	gtk_widget_set_size_request(card, 420, -1);
 
 	GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
-	GtkWidget *icon = gtk_image_new_from_gicon(look.icon);
+	GtkWidget *icon = gtk_image_new_from_gicon(look.icon.get());
 	gtk_image_set_pixel_size(GTK_IMAGE(icon), 48);
 	gtk_widget_set_valign(icon, GTK_ALIGN_START);
 	gtk_box_append(GTK_BOX(head), icon);
 	GtkWidget *text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-	char *esc = g_markup_escape_text(look.name.c_str(), -1);
-	std::string title = std::string("<b>") + esc + "</b> wants to know where you are";
-	g_free(esc);
+	wb::GCharPtr esc(g_markup_escape_text(look.name.c_str(), -1));
+	std::string title = std::string("<b>") + esc.get() + "</b> wants to know where you are";
 	GtkWidget *t = gtk_label_new(nullptr);
 	gtk_label_set_markup(GTK_LABEL(t), title.c_str());
 	gtk_label_set_wrap(GTK_LABEL(t), TRUE);
@@ -544,17 +530,15 @@ void show_card(const Request &r) {
 				GSIZE_TO_POINTER(g_get_monotonic_time()), nullptr);
 	}
 	gtk_window_present(g.card);
-	g_object_unref(look.icon);
 
 	g_printerr("card: %s wants to know where you are|%s|%s\n", look.name.c_str(), near.c_str(),
 			look.known ? "" : r.app.c_str());
 	if (const char *test = getenv("WAYBOX_LOCATION_TEST_ANSWER")) {
 		std::string spec = test;
 		if (!spec.empty() && spec[0] == '@') {  /* read from a file, each card */
-			gchar *text = nullptr;
-			g_file_get_contents(spec.c_str() + 1, &text, nullptr, nullptr);
-			spec = text != nullptr ? g_strstrip(text) : "";
-			g_free(text);
+			wb::GCharPtr text;
+			g_file_get_contents(spec.c_str() + 1, wb::out_ptr(text), nullptr, nullptr);
+			spec = text ? g_strstrip(text.get()) : "";
 		}
 		if (spec == "wait")
 			return;
@@ -589,7 +573,6 @@ void show_next() {
 			if (g.note_kept) {
 				AppLook look = app_look(done.app);
 				std::string name = look.name;
-				g_object_unref(look.icon);
 				std::string summary = std::string(a->allow ? "Allowed " : "Denied ") + name +
 						"'s location";
 				notify(summary, how, "find-location", {}, false);
@@ -634,15 +617,12 @@ void geoclue_gone() {
 	if (!g.queue.empty()) {
 		AppLook look = app_look(g.queue.front().app);
 		name = look.name;
-		g_object_unref(look.icon);
 	}
 	if (g.notification != 0) {
-		if (GDBusConnection *bus = session_bus()) {
-			g_dbus_connection_call(bus, kNotify, kNotifyPath, kNotify, "CloseNotification",
+		if (auto bus = session_bus())
+			g_dbus_connection_call(bus.get(), kNotify, kNotifyPath, kNotify, "CloseNotification",
 					g_variant_new("(u)", g.notification), nullptr, G_DBUS_CALL_FLAGS_NONE, -1,
 					nullptr, nullptr, nullptr);
-			g_object_unref(bus);
-		}
 		g.notification = 0;
 	}
 	for (Request &r : g.queue)
@@ -677,22 +657,20 @@ void geoclue_gone() {
  * demo agent's, which every distribution's list has. */
 bool add_agent() {
 	for (const char *id : {kAppId, kFallbackId}) {
-		GError *err = nullptr;
-		GVariant *r = g_dbus_connection_call_sync(g.system, "org.freedesktop.GeoClue2",
+		wb::GErrorPtr err;
+		wb::GVariantPtr r(g_dbus_connection_call_sync(g.system, "org.freedesktop.GeoClue2",
 				"/org/freedesktop/GeoClue2/Manager", "org.freedesktop.GeoClue2.Manager",
 				"AddAgent", g_variant_new("(s)", id), nullptr, G_DBUS_CALL_FLAGS_NONE, 10000,
-				nullptr, &err);
-		if (r != nullptr) {
-			g_variant_unref(r);
+				nullptr, wb::out_ptr(err)));
+		if (r) {
 			g.registered_as = id;
 			g_printerr("waybox-location-agent: registered as %s%s\n", id,
 					id == kFallbackId ? " (GeoClue doesn't list our own ID)" : "");
 			return true;
 		}
-		bool missing = g_error_matches(err, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN) ||
-				g_error_matches(err, G_DBUS_ERROR, G_DBUS_ERROR_NAME_HAS_NO_OWNER);
+		bool missing = g_error_matches(err.get(), G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN) ||
+				g_error_matches(err.get(), G_DBUS_ERROR, G_DBUS_ERROR_NAME_HAS_NO_OWNER);
 		g_printerr("waybox-location-agent: AddAgent(%s): %s\n", id, err->message);
-		g_error_free(err);
 		if (missing)
 			return false;  /* no GeoClue (yet): watched for */
 	}
@@ -703,19 +681,18 @@ void activate(GtkApplication *app, gpointer) {
 	if (g.system != nullptr)
 		return;  /* (started again: one agent) */
 	g_application_hold(G_APPLICATION(app));
-	GtkCssProvider *css = gtk_css_provider_new();
+	wb::GObjectPtr<GtkCssProvider> css(gtk_css_provider_new());  /* (the display keeps its own) */
 #if GTK_CHECK_VERSION(4, 12, 0)
-	gtk_css_provider_load_from_string(css, kCss);
+	gtk_css_provider_load_from_string(css.get(), kCss);
 #else
-	gtk_css_provider_load_from_data(css, kCss, -1);
+	gtk_css_provider_load_from_data(css.get(), kCss, -1);
 #endif
-	gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css),
+	gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css.get()),
 			GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-	GError *err = nullptr;
-	g.system = g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, &err);
+	wb::GErrorPtr err;
+	g.system = g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, wb::out_ptr(err));
 	if (g.system == nullptr) {
 		g_printerr("waybox-location-agent: no system bus: %s\n", err->message);
-		g_error_free(err);
 		g_application_release(G_APPLICATION(app));
 		return;
 	}
@@ -726,11 +703,9 @@ void activate(GtkApplication *app, gpointer) {
 	g_dbus_node_info_unref(node);
 	/* Registered when GeoClue is there (started, where it's activatable),
 	 * and again whenever it restarts. */
-	if (GDBusConnection *bus = session_bus()) {
-		g_dbus_connection_signal_subscribe(bus, nullptr, kNotify, nullptr, kNotifyPath, nullptr,
+	if (auto bus = session_bus())
+		g_dbus_connection_signal_subscribe(bus.get(), nullptr, kNotify, nullptr, kNotifyPath, nullptr,
 				G_DBUS_SIGNAL_FLAGS_NONE, on_notification_signal, nullptr, nullptr);
-		g_object_unref(bus);
-	}
 	g.watch = g_bus_watch_name_on_connection(g.system, "org.freedesktop.GeoClue2",
 			G_BUS_NAME_WATCHER_FLAGS_AUTO_START,
 			[](GDBusConnection *, const char *, const char *, gpointer) { add_agent(); },
@@ -741,7 +716,7 @@ void activate(GtkApplication *app, gpointer) {
 }  // namespace
 
 int main(int argc, char **argv) {
-	gchar *policy = nullptr;
+	gchar *policy = nullptr;  /* (GOption's: adopted below) */
 	gboolean note_kept = FALSE, ask_notify = FALSE;
 	GOptionEntry entries[] = {
 		{"policy", 0, 0, G_OPTION_ARG_STRING, &policy,
@@ -752,20 +727,20 @@ int main(int argc, char **argv) {
 				"Ask through notifications where they show actions (this time only)", nullptr},
 		{},
 	};
-	GOptionContext *ctx = g_option_context_new(nullptr);
-	g_option_context_set_summary(ctx, "Asks before an app learns where you are (GeoClue's agent).");
-	g_option_context_add_main_entries(ctx, entries, nullptr);
-	GError *err = nullptr;
-	if (!g_option_context_parse(ctx, &argc, &argv, &err)) {
+	std::unique_ptr<GOptionContext, decltype([](GOptionContext *c) { g_option_context_free(c); })> ctx(
+			g_option_context_new(nullptr));
+	g_option_context_set_summary(ctx.get(), "Asks before an app learns where you are (GeoClue's agent).");
+	g_option_context_add_main_entries(ctx.get(), entries, nullptr);
+	wb::GErrorPtr err;
+	bool parsed = g_option_context_parse(ctx.get(), &argc, &argv, wb::out_ptr(err));
+	wb::GCharPtr policy_text(policy);
+	if (!parsed) {
 		g_printerr("waybox-location-agent: %s\n", err->message);
-		g_error_free(err);
-		g_option_context_free(ctx);
 		return 2;
 	}
-	g_option_context_free(ctx);
-	if (policy != nullptr) {
-		std::string pol = policy;
-		g_free(policy);
+	ctx.reset();
+	if (policy_text) {
+		std::string pol = policy_text.get();
 		if (pol == "allow")
 			g.policy = Policy::Allow;
 		else if (pol == "deny")
