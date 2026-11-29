@@ -49,7 +49,9 @@
       Known providers:
         id (s)         manifest Id, e.g. "org.waybar.Waybar"
         name (s)       its Name
-        state (s)      "approved", "pending" (new or changed: offered to no agent), "refused"
+        state (s)      "approved", "review" (approved to run, its tools not yet shown to
+                       the user: offered to no agent), "pending" (new or changed:
+                       offered to no agent), "refused"
         connected (b)  reachable now
         tools (u)      number of tools
         highest (s)    its most sensitive tool's sensitivity

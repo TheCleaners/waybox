@@ -45,11 +45,16 @@ void providers_rescan();
 struct ProviderReview {
 	std::vector<std::string> lines;
 	std::string digest, name;
+	std::string definitions;  /* its tools as listed now (their digest), when it's running */
 };
 std::optional<ProviderReview> providers_review(const std::string &id);
 /* The user's answer, for the manifest they were shown (its digest): a
  * manifest changed meanwhile isn't approved. */
-bool providers_approve(const std::string &id, const std::string &digest);
+bool providers_approve(const std::string &id, const std::string &digest,
+		const std::string &definitions);
+/* Told when an approved provider's tools wait for the user's review (the
+ * hub shows them: their arguments, as assistants will read them). */
+void providers_on_review(std::function<void(const std::string &id)> f);
 /* Refused (D-Bus may do this, never approve): offered to no agent. */
 bool providers_refuse(const std::string &id);
 

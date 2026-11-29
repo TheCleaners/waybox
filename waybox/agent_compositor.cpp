@@ -332,10 +332,11 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 			g_dbus_method_invocation_return_value(invocation, g_variant_new("(u)", 0u));
 			return;
 		}
-		if (kind == nullptr || (g_strcmp0(kind, "level") != 0 && g_strcmp0(kind, "binding") != 0)) {
+		if (kind == nullptr || (g_strcmp0(kind, "level") != 0 && g_strcmp0(kind, "binding") != 0 &&
+				g_strcmp0(kind, "provider") != 0)) {
 			g_dbus_method_invocation_return_dbus_error(invocation,
 					"org.freedesktop.DBus.Error.NotSupported",
-					"this version of the compositor confirms only kinds \"level\", \"binding\" and \"resume\"");
+					"this version of the compositor confirms only kinds \"level\", \"binding\", \"provider\" and \"resume\"");
 			return;
 		}
 		wb::AskQuestion question;

@@ -139,6 +139,60 @@ void Approvals::set_token_hash(const std::string &id, const std::string &hash) {
 		it->second.token = hash;
 }
 
+namespace {
+
+void argument_lines_of(const json::Value &schema, const std::string &indent,
+		std::vector<std::string> &out, size_t &more, size_t max, int depth) {
+	const json::Value *props = schema.get("properties");
+	if (props == nullptr || props->object() == nullptr || depth > 6)
+		return;
+	std::vector<std::string> required;
+	if (const json::Value *r = schema.get("required"); r && r->array())
+		for (const json::Value &v : *r->array())
+			if (v.string())
+				required.push_back(*v.string());
+	for (const auto &[name, p] : *props->object()) {
+		if (out.size() >= max) {
+			++more;
+			continue;
+		}
+		std::string type = p.str("type");
+		if (const json::Value *t = p.get("type"); t && t->array()) {
+			type.clear();
+			for (const json::Value &e : *t->array())
+				if (e.string())
+					type += (type.empty() ? "" : " or ") + *e.string();
+		}
+		std::string line = indent + name + " (" + (type.empty() ? "any" : type) +
+				(std::ranges::find(required, name) != required.end() ? ", required" : "") + ")";
+		if (std::string d = p.str("description"); !d.empty())
+			line += ": " + d;
+		if (const json::Value *e = p.get("enum"); e && e->array()) {
+			std::string values;
+			for (const json::Value &v : *e->array())
+				values += (values.empty() ? "" : ", ") + (v.string() ? *v.string() : json::dump(v));
+			line += " (one of: " + values + ")";
+		}
+		out.push_back(std::move(line));
+		argument_lines_of(p, indent + "  ", out, more, max, depth + 1);
+		if (const json::Value *items = p.get("items"))
+			argument_lines_of(*items, indent + "  ", out, more, max, depth + 1);
+	}
+}
+
+}  // namespace
+
+std::vector<std::string> argument_lines(const json::Value &input_schema, size_t max) {
+	std::vector<std::string> out;
+	size_t more = 0;
+	argument_lines_of(input_schema, "  ", out, more, max, 0);
+	if (more > 0)
+		out.push_back("  \u2026 " + std::to_string(more) + " more");
+	if (out.empty())
+		out.push_back("  (no arguments)");
+	return out;
+}
+
 bool interpreter_program(std::string_view path) {
 	std::string_view base = path.substr(path.rfind('/') + 1);
 	/* (the name, its version digits and dots aside: python3.14, perl5) */

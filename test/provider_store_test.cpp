@@ -105,3 +105,19 @@ WB_TEST(provider_registration_identity) {
 	WB_CHECK(wb::agent::interpreter_program("/usr/bin/perl5.40") && wb::agent::interpreter_program("node") &&
 			!wb::agent::interpreter_program("/usr/bin/waybar") && !wb::agent::interpreter_program("/usr/bin/shiny"));
 }
+
+WB_TEST(provider_argument_lines) {
+	auto schema = *wb::json::parse(R"({"type":"object","required":["text"],"properties":{
+		"text":{"type":"string","description":"what to say"},
+		"mode":{"enum":["loud","soft"]},
+		"opts":{"type":"object","properties":{"repeat":{"type":["integer","null"]}}}}})");
+	auto lines = wb::agent::argument_lines(schema);
+	WB_CHECK((lines == std::vector<std::string>{
+			"  mode (any) (one of: loud, soft)",
+			"  opts (object)",
+			"    repeat (integer or null)",
+			"  text (string, required): what to say"}));
+	WB_CHECK(wb::agent::argument_lines(*wb::json::parse("{}")) == std::vector<std::string>{"  (no arguments)"});
+	auto few = wb::agent::argument_lines(schema, 2);
+	WB_CHECK(few.size() == 3 && few.back() == "  \u2026 2 more");
+}

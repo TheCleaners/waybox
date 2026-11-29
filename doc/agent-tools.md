@@ -286,12 +286,17 @@ Description=Play or pause the current media player
 - **A declaration, checked at runtime.** It is the provider's promise, and
   the hub holds it to that: a tool not in the manifest, or one whose MCP
   annotations contradict the manifest, is refused and logged.
-- **The whole model-facing definition is pinned,** not only the
-  description. The user approves the manifest before the provider ever
-  runs; the first tool list it gives once approved is pinned with that
-  approval: each tool's definition (its input and output schemas with
-  every text in them: titles, descriptions, examples, enum values,
-  property names), as a digest. Agents get that definition (with the
+- **The whole model-facing definition is seen, then pinned,** not only
+  the description. Each tool's definition (its input and output schemas
+  with every text in them: titles, descriptions, examples, enum values,
+  property names) comes from the running provider, so an activated one
+  is approved in two steps: its manifest, before it ever runs (it may
+  run; nothing offered: `review` in `Providers`), then its tools as it
+  lists them, every argument with its texts as the model will read them
+  (they may be offered). A registering one runs anyway: its one
+  confirmation shows both. The user's yes pins exactly the definitions
+  shown, as a digest; ones that changed while the card was up aren't
+  pinned, and are shown again. Agents get that definition (with the
   manifest's description); a provider whose later list differs has its
   approval withdrawn: stopped, pending, its next confirmation saying its
   tools changed. Arguments are checked against the tool's input schema
@@ -2306,16 +2311,20 @@ log; "state" means the hub's D-Bus state (`PropertiesChanged`).
    it's offered to no agent. A notice says a program wants to offer tools,
    with "Review".
 3. "Review", or Approve in the settings: `Propose` (kind `provider`).
-4. The hub fetches each tool's definition from the provider (its schemas)
-   and works out its names; the compositor shows `Confirm`: the
-   provider's full id, its executable, each tool with its description (the
-   user's language), sensitivity, reach and arguments, with a digest of
-   all of it.
-5. Yes: the hub pins exactly what was shown (`Pin=`: the manifest and the
-   tools' definitions) and the names (`Names=`), marks it approved, and
-   offers its tools; agents get MCP's `tools/list_changed`. If the
-   manifest or a definition changed while the question was up, it stays
-   pending for a new one. No: it stays pending, until it changes or the
+4. The compositor shows `Confirm`: the provider's full id, its
+   executable, each tool with its description (the user's language),
+   sensitivity and reach, with a digest of the manifest; and, when the
+   provider is running (a registering one that registered), each tool's
+   arguments as the model will read them, with a digest of those
+   definitions.
+5. Yes: the hub pins the manifest shown and marks it approved to run. An
+   activated provider not yet running is started (`review`, offered to no
+   agent), and once it lists its tools the hub asks again, step 4 with
+   its arguments shown. A yes to a card that showed them pins those
+   definitions (`Definitions=`), and its tools are offered; agents get
+   MCP's `tools/list_changed`. If the manifest or a definition changed
+   while the question was up, nothing of it is pinned: shown again. No:
+   it stays as it was (pending, or `review`), until it changes or the
    user asks again.
 
 ### Binding an agent to a profile

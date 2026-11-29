@@ -11,6 +11,7 @@
 #include <array>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <deque>
 #include <memory>
 #include <string>
@@ -54,11 +55,41 @@ struct State {
 	};
 	std::unordered_map<uint32_t, Asked> binding_asked;
 	/* Providers being approved: the id and the manifest's digest shown. */
-	std::unordered_map<uint32_t, std::pair<std::string, std::string>> provider_asked;
+	struct ProviderAsked {
+		std::string id, digest, definitions;
+	};
+	std::unordered_map<uint32_t, ProviderAsked> provider_asked;
+	std::unordered_set<std::string> provider_up;  /* ids with a card up */
 	~State();
 };
 
 std::unique_ptr<State> g;
+
+/* The compositor's confirmation for a provider: its manifest as it is now
+ * and, when it's running, its tools' arguments as assistants will read
+ * them (approved only for what was shown). One card up at a time each. */
+bool confirm_provider(const std::string &id) {
+	auto review = providers_review(id);
+	if (!review)
+		return false;
+	if (!g->provider_up.insert(id).second)
+		return true;  /* (its card is up already) */
+	json::Array lines;
+	for (const std::string &l : review->lines)
+		lines.push_back(l);
+	json::Object change{{"kind", "provider"}, {"lines", lines}, {"digest", review->digest},
+			{"input_pause_ms", 500.0}};
+	State::ProviderAsked asked{id, review->digest, review->definitions};
+	compositor_confirm(change, [asked](uint32_t qid) {
+		if (!g)
+			return;
+		if (qid == 0)
+			g->provider_up.erase(asked.id);
+		else
+			g->provider_asked[qid] = asked;
+	});
+	return true;
+}
 
 /* An integration as the confirmation shows it: its description's name
  * (the agent's own words: shown, not trusted) and its app id; the app id
@@ -284,25 +315,12 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 			});
 			shown = true;
 		} else if (kind == "provider") {
-			/* The manifest as it is now, every tool shown; approved only for
-			 * that manifest (changed meanwhile: not approved). */
 			std::string id = str(params_change, "id");
-			auto review = providers_review(id);
-			if (!review) {
+			if (!confirm_provider(id)) {
 				g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.InvalidArgs",
 						("no provider " + id + " (no usable manifest of that Id)").c_str());
 				return;
 			}
-			json::Array lines;
-			for (const std::string &l : review->lines)
-				lines.push_back(l);
-			json::Object change{{"kind", "provider"}, {"lines", lines}, {"digest", review->digest},
-					{"input_pause_ms", 500.0}};
-			std::pair<std::string, std::string> asked{id, review->digest};
-			compositor_confirm(change, [asked](uint32_t qid) {
-				if (g && qid != 0)
-					g->provider_asked[qid] = asked;
-			});
 			shown = true;
 		} else if (kind == "level") {
 			shown = settings_propose();
@@ -414,13 +432,21 @@ void hub_state_confirmed(uint32_t id, bool yes) {
 	if (!g)
 		return;
 	if (auto p = g->provider_asked.find(id); p != g->provider_asked.end()) {
-		auto [provider, digest] = p->second;
+		State::ProviderAsked a = p->second;
 		g->provider_asked.erase(p);
-		bool approved = yes && providers_approve(provider, digest);
+		g->provider_up.erase(a.id);
+		bool approved = yes && providers_approve(a.id, a.digest, a.definitions);
+		/* (its tools changed while shown: shown again, as they are now) */
+		if (yes && !approved && !a.definitions.empty())
+			confirm_provider(a.id);
+		json::Object line{{"event", "provider"},
+				{"what", approved ? (a.definitions.empty() ? "approved-to-run" : "approved")
+						: yes ? "changed-meanwhile" : "not-approved"},
+				{"provider", a.id}, {"digest", a.digest}};
+		if (!a.definitions.empty())
+			line["definitions"] = a.definitions;
 		if (g->audit != nullptr)
-			g->audit->write(json::Object{{"event", "provider"},
-					{"what", approved ? "approved" : yes ? "changed-meanwhile" : "not-approved"},
-					{"provider", provider}, {"digest", digest}}, true);
+			g->audit->write(std::move(line), true);
 		hub_state_changed();
 		return;
 	}
@@ -451,6 +477,11 @@ void hub_state_confirmed(uint32_t id, bool yes) {
 		g->audit->write(std::move(line), true);
 	}
 	hub_state_changed();
+}
+
+void hub_state_review_provider(const std::string &id) {
+	if (g)
+		confirm_provider(id);
 }
 
 void hub_state_changed() {
