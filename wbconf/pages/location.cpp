@@ -9,6 +9,7 @@
  */
 #include "../wbconf_ui.hpp"
 
+#include <chrono>
 #include <gio/gdesktopappinfo.h>
 
 #include <ctime>
@@ -82,7 +83,8 @@ std::string when(const std::string &seconds) {
 	gint64 t = g_ascii_strtoll(seconds.c_str(), nullptr, 10);
 	if (t <= 0)
 		return "";
-	gint64 days = (static_cast<gint64>(time(nullptr)) - t) / 86400;
+	namespace ch = std::chrono;
+	const auto days = ch::floor<ch::days>(ch::system_clock::now() - ch::sys_seconds{ch::seconds{t}}).count();
 	if (days <= 0)
 		return _("today");
 	if (days == 1)

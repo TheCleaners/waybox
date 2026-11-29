@@ -47,7 +47,9 @@ def main():
         f.write(RC)
     runtime = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
-    env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
+    # (New Year's Eve, whatever today is: the card's confetti, said in its
+    # log line)
+    env = dict(os.environ, WAYBOX_TEST_DATE="12-31", WLR_BACKENDS="headless", WLR_RENDERER="pixman",
                XDG_RUNTIME_DIR=runtime, XDG_CONFIG_HOME=cfg, WB_RC_XML="", WB_MENU_XML="",
                ASAN_OPTIONS=("detect_leaks=1:" if sys.platform.startswith("linux") else "")
                + "exitcode=99")
@@ -106,6 +108,8 @@ def main():
         time.sleep(0.4)
         if count("wb-about open") != 1:
             failures.append("ShowAbout didn't open the card")
+        elif " confetti" not in next(l for l in logtext().splitlines() if "wb-about open" in l):
+            failures.append("on New Year's Eve the card had no confetti")
         # 2. A key closes it, and its binding doesn't run.
         subprocess.run(["wtype", "-M", "logo", "-k", "F2", "-m", "logo"], env=cenv,
                        capture_output=True, timeout=10)

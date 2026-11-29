@@ -4,6 +4,8 @@
  */
 #include "geo_map.hpp"
 
+#include <stdexcept>
+#include <chrono>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -26,10 +28,20 @@ std::string slurp(const std::string &path) {
 	return s.str();
 }
 
-/* The time zone set: $TZ, else what /etc/localtime points to. */
+/* The time zone set: $TZ, else the system's: the library's time zone
+ * database where it has one (FreeBSD's libc++ 19 hasn't), else what
+ * /etc/localtime points to. */
 std::string local_zone() {
 	if (const char *tz = getenv("TZ"); tz != nullptr && *tz)
 		return tz[0] == ':' ? tz + 1 : tz;
+#if defined(__cpp_lib_chrono) && __cpp_lib_chrono >= 201907L
+	try {
+		if (const std::chrono::time_zone *zone = std::chrono::current_zone())
+			return std::string(zone->name());
+	} catch (const std::runtime_error &) {
+		/* (no tzdata installed: read the link) */
+	}
+#endif
 	char buf[512];
 	ssize_t n = readlink("/etc/localtime", buf, sizeof buf - 1);
 	if (n <= 0)

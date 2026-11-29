@@ -4,6 +4,7 @@
 #include "waybox/unique_fd.hpp"
 #include "audit.hpp"
 
+#include <chrono>
 #include <format>
 #include <errno.h>
 #include <fcntl.h>
@@ -96,13 +97,9 @@ void Audit::rotate() {
 }
 
 std::string Audit::now_iso() {
-	struct timespec ts;
-	clock_gettime(CLOCK_REALTIME, &ts);
-	struct tm tm;
-	gmtime_r(&ts.tv_sec, &tm);
-	return std::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z", tm.tm_year + 1900,
-			tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
-			static_cast<int>(ts.tv_nsec / 1000000) % 1000);
+	/* UTC, to the millisecond: 2026-11-29T04:13:37.486Z */
+	using namespace std::chrono;
+	return std::format("{:%FT%T}Z", floor<milliseconds>(system_clock::now()));
 }
 
 bool Audit::write(json::Object line, bool important) {
