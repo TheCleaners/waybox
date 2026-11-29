@@ -154,7 +154,8 @@ def main():
                                 "wallpaper.fakerand.every=15",
                 WBCONF_TEST_TOC=";".join(["wallgrid:fakebg"] + ["x"] * 6 +
                                          ["wallgrid:fakebg"]),
-                XDG_DATA_DIRS=os.path.join(workdir, "share"),
+                XDG_DATA_DIRS=os.path.join(workdir, "share") + ":" +
+                wbtest.image_data_dir(workdir),
                 PATH=bindir + ":" + os.environ.get("PATH", ""))
     failures = []
     app = None
@@ -193,8 +194,12 @@ def main():
         time.sleep(2.5)
         grids = [l.split("|", 1)[1] for l in open(err_path).read().splitlines()
                  if l.startswith("wallgrid:fakebg|")]
-        if grids != ["a.png,b.png", "b.png,c.png"]:
+        # (a* once its thumbnail is drawn: the first report may come before
+        # that, the second long after)
+        if [g.replace("*", "") for g in grids] != ["a.png,b.png", "b.png,c.png"]:
             failures.append(f"the grid as the folder changed: {grids}")
+        elif grids[1] != "b.png*,c.png*":
+            failures.append(f"the thumbnails weren't drawn: {grids[1]}")
     except (RuntimeError, OSError) as e:
         failures.append(str(e))
     finally:
@@ -212,6 +217,10 @@ def main():
         for f in failures:
             print(f"FAIL: {f}", file=sys.stderr)
         print(open(rc_path).read(), file=sys.stderr)
+        try:
+            print("wbconf's output:\n" + open(err_path).read()[-3000:], file=sys.stderr)
+        except (OSError, NameError):
+            pass
         return 1
     shutil.rmtree(workdir, ignore_errors=True)
     print("integration wbconf wallpaper: OK")

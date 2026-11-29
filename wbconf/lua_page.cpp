@@ -9,6 +9,7 @@
  * Apply: then its writes are made (only files in Files=, each backed up as
  * FILE.bak) and its programs run (only Runs=), checked again here.
  */
+#include "waybox/glib_ptr.hpp"
 #include "wbconf_ui.hpp"
 
 #include <sstream>
@@ -66,13 +67,11 @@ std::string approvals_path() {
 }
 
 std::string read_text(const std::string &path) {
-	gchar *text = nullptr;
+	wb::GCharPtr text;
 	gsize len = 0;
-	if (!g_file_get_contents(path.c_str(), &text, &len, nullptr))
+	if (!g_file_get_contents(path.c_str(), wb::out_ptr(text), &len, nullptr))
 		return "";
-	std::string s(text, len);
-	g_free(text);
-	return s;
+	return std::string(text.get(), len);
 }
 
 /* What an approval is for: the integration file and its script together
@@ -84,11 +83,9 @@ std::string page_hash(const std::string &manifest, const std::string &script,
 	both += script;
 	both.push_back('\0');
 	both += targets;
-	gchar *h = g_compute_checksum_for_data(G_CHECKSUM_SHA256,
-			reinterpret_cast<const guchar *>(both.data()), both.size());
-	std::string out = h != nullptr ? h : "";
-	g_free(h);
-	return out;
+	wb::GCharPtr h(g_compute_checksum_for_data(G_CHECKSUM_SHA256,
+			reinterpret_cast<const guchar *>(both.data()), both.size()));
+	return h ? std::string(h.get()) : std::string();
 }
 
 /* A line of the "what it may do" list: an icon, then text with the
@@ -110,10 +107,7 @@ GtkWidget *permission_line(const char *icon, const std::string &markup) {
 }
 
 std::string mono(const std::string &s) {
-	gchar *e = g_markup_escape_text(s.c_str(), -1);
-	std::string out = std::string("<tt>") + e + "</tt>";
-	g_free(e);
-	return out;
+	return "<tt>" + wb::markup_escape(s) + "</tt>";
 }
 
 /* The script, with line numbers, as errors give them. */
@@ -411,12 +405,10 @@ struct LuaPage {
 		for (const std::string &a : argv)
 			args.push_back(const_cast<char *>(a.c_str()));
 		args.push_back(nullptr);
-		GError *err = nullptr;
+		wb::GErrorPtr err;
 		if (!g_spawn_async(nullptr, args.data(), nullptr, G_SPAWN_SEARCH_PATH, nullptr,
-				nullptr, nullptr, &err)) {
+				nullptr, nullptr, wb::out_ptr(err)))
 			fail(std::string(_("Can't run ")) + argv[0] + ": " + err->message);
-			g_error_free(err);
-		}
 	}
 
 	/* wb.reload(): as the integration's Reload= says. A signal goes to
@@ -429,12 +421,10 @@ struct LuaPage {
 			for (const std::string &a : r.argv)
 				args.push_back(const_cast<char *>(a.c_str()));
 			args.push_back(nullptr);
-			GError *err = nullptr;
+			wb::GErrorPtr err;
 			if (!g_spawn_async(nullptr, args.data(), nullptr, G_SPAWN_SEARCH_PATH, nullptr,
-					nullptr, nullptr, &err)) {
+					nullptr, nullptr, wb::out_ptr(err)))
 				fail(std::string(_("Can't run ")) + r.argv[0] + ": " + err->message);
-				g_error_free(err);
-			}
 			reloaded = "command";
 		} else if (r.kind == K::Signal) {
 			int sig = r.signal == "USR1" ? SIGUSR1 : r.signal == "USR2" ? SIGUSR2 : SIGHUP;
@@ -742,13 +732,11 @@ struct LuaPage {
 				path = rt->second;
 			}
 			/* A backup of what was there, then the new text. */
-			gchar *old = nullptr;
+			wb::GCharPtr old;
 			gsize len = 0;
-			if (g_file_get_contents(path.c_str(), &old, &len, nullptr)) {
-				g_file_set_contents((path + ".bak").c_str(), old, static_cast<gssize>(len),
+			if (g_file_get_contents(path.c_str(), wb::out_ptr(old), &len, nullptr))
+				g_file_set_contents((path + ".bak").c_str(), old.get(), static_cast<gssize>(len),
 						nullptr);
-				g_free(old);
-			}
 			std::string dir = path.substr(0, path.rfind('/'));
 			g_mkdir_with_parents(dir.c_str(), 0755);
 			if (!write_file_atomic(path, w->str("text"), err))
@@ -848,7 +836,7 @@ GtkWidget *approval_card(LuaPage *p, Asking why) {
 	gtk_box_append(GTK_BOX(card), head);
 
 	std::string where = wb::tilde(in.dir, home);
-	gchar *intro = g_markup_printf_escaped(why == Asking::Changed
+	std::string intro = wb::markup_printf(why == Asking::Changed
 			? _("%s's page in %s isn't the one you allowed. Before it runs, it may:")
 			: why == Asking::Writable
 			? _("%s's page is in %s, which you (or a program you run) can change, so Waybox "
@@ -856,8 +844,7 @@ GtkWidget *approval_card(LuaPage *p, Asking why) {
 			: _("%s's page comes from %s, not with Waybox. Before it runs, it may:"),
 			in.name.c_str(), where.c_str());
 	GtkWidget *body = gtk_label_new(nullptr);
-	gtk_label_set_markup(GTK_LABEL(body), intro);
-	g_free(intro);
+	gtk_label_set_markup(GTK_LABEL(body), intro.c_str());
 	gtk_label_set_xalign(GTK_LABEL(body), 0);
 	gtk_label_set_wrap(GTK_LABEL(body), TRUE);
 	gtk_box_append(GTK_BOX(card), body);
@@ -869,16 +856,10 @@ GtkWidget *approval_card(LuaPage *p, Asking why) {
 		if (a.reach == wb::Reach::Own)
 			return std::string();
 		if (a.reach == wb::Reach::Other) {
-			gchar *e = g_markup_printf_escaped(file ? _(": not %s's own file")
+			return wb::markup_printf(file ? _(": not %s's own file")
 					: _(": another program, with your account's access"), in.name.c_str());
-			std::string s = e;
-			g_free(e);
-			return s;
 		}
-		gchar *e = g_markup_escape_text(a.why.c_str(), -1);
-		std::string s = std::string(": <b>") + _("full access") + "</b>, " + e;
-		g_free(e);
-		return s;
+		return std::string(": <b>") + _("full access") + "</b>, " + wb::markup_escape(a.why);
 	};
 	auto line_icon = [](const wb::PageAccess &a, const char *own) {
 		return a.reach == wb::Reach::Own ? own : "dialog-warning-symbolic";
@@ -891,10 +872,9 @@ GtkWidget *approval_card(LuaPage *p, Asking why) {
 	/* "Read and change the file its command names (-c, Config file)". */
 	for (const wb::IntegrationOption &o : in.options)
 		if (o.type == wb::OptionType::File || o.type == wb::OptionType::Folder) {
-			gchar *t = g_markup_printf_escaped(_("Read and change the file you give it with %s "
-					"(%s), if you give one"), o.flag.c_str(), o.label.c_str());
-			gtk_box_append(GTK_BOX(list), permission_line("document-edit-symbolic", t));
-			g_free(t);
+			gtk_box_append(GTK_BOX(list), permission_line("document-edit-symbolic",
+					wb::markup_printf(_("Read and change the file you give it with %s "
+					"(%s), if you give one"), o.flag.c_str(), o.label.c_str())));
 		}
 	for (size_t i = 0; i < in.runs.size(); ++i)
 		gtk_box_append(GTK_BOX(list), permission_line(line_icon(runs[i], "system-run-symbolic"),
@@ -909,15 +889,12 @@ GtkWidget *approval_card(LuaPage *p, Asking why) {
 				line_icon(*reload_run, "view-refresh-symbolic"),
 				std::string(_("Reload it with")) + " " + mono(cmd) + note(*reload_run, false)));
 	} else if (in.reload.kind == RK::Signal) {
-		gchar *t = g_markup_printf_escaped(_("Reload it: send %s to %s"),
-				in.reload.signal.c_str(), in.binary.c_str());
-		gtk_box_append(GTK_BOX(list), permission_line("view-refresh-symbolic", t));
-		g_free(t);
+		gtk_box_append(GTK_BOX(list), permission_line("view-refresh-symbolic",
+				wb::markup_printf(_("Reload it: send %s to %s"), in.reload.signal.c_str(),
+						in.binary.c_str())));
 	} else if (in.reload.kind == RK::Restart) {
-		gchar *t = g_markup_printf_escaped(_("Reload it: Waybox restarts %s"),
-				in.binary.c_str());
-		gtk_box_append(GTK_BOX(list), permission_line("view-refresh-symbolic", t));
-		g_free(t);
+		gtk_box_append(GTK_BOX(list), permission_line("view-refresh-symbolic",
+				wb::markup_printf(_("Reload it: Waybox restarts %s"), in.binary.c_str())));
 	}
 	if (in.files.empty() && in.runs.empty() && !reload_run && in.reload.kind != RK::Signal &&
 			in.reload.kind != RK::Restart)
@@ -925,10 +902,9 @@ GtkWidget *approval_card(LuaPage *p, Asking why) {
 				_("Nothing outside the page itself")));
 	gtk_box_append(GTK_BOX(card), list);
 	/* What allowing it is about, and what it isn't. */
-	gchar *scope = g_strdup_printf(_("This is only about the page: %s starts (or not) as "
+	std::string scope = wb::printf_string(_("This is only about the page: %s starts (or not) as "
 			"set here either way, allowed or not."), in.name.c_str());
-	GtkWidget *scope_label = gtk_label_new(scope);
-	g_free(scope);
+	GtkWidget *scope_label = gtk_label_new(scope.c_str());
 	gtk_label_set_xalign(GTK_LABEL(scope_label), 0);
 	gtk_label_set_wrap(GTK_LABEL(scope_label), TRUE);
 	gtk_widget_add_css_class(scope_label, "dim-label");
@@ -1117,33 +1093,29 @@ std::string lua_page_fold(Ui *ui, const std::string &id) {
 
 /* wbconf's view settings: one KEY=VALUE a line. */
 std::string view_get(const std::string &key) {
-	gchar *text = nullptr;
+	wb::GCharPtr text;
 	std::string out;
-	if (g_file_get_contents(view_path().c_str(), &text, nullptr, nullptr)) {
-		std::istringstream in(text);
+	if (g_file_get_contents(view_path().c_str(), wb::out_ptr(text), nullptr, nullptr)) {
+		std::istringstream in(text.get());
 		for (std::string line; std::getline(in, line);)
-			if (line.rfind(key + "=", 0) == 0)
+			if (line.starts_with(key + "="))
 				out = line.substr(key.size() + 1);
-		g_free(text);
 	}
 	return out;
 }
 
 void view_set(const std::string &key, const std::string &value) {
 	std::string path = view_path();
-	gchar *text = nullptr;
+	wb::GCharPtr text;
 	std::string out;
-	if (g_file_get_contents(path.c_str(), &text, nullptr, nullptr)) {
-		std::istringstream in(text);
+	if (g_file_get_contents(path.c_str(), wb::out_ptr(text), nullptr, nullptr)) {
+		std::istringstream in(text.get());
 		for (std::string line; std::getline(in, line);)
-			if (!line.empty() && line.rfind(key + "=", 0) != 0)
+			if (!line.empty() && !line.starts_with(key + "="))
 				out += line + "\n";
-		g_free(text);
 	}
 	out += key + "=" + value + "\n";
-	gchar *dir = g_path_get_dirname(path.c_str());
-	g_mkdir_with_parents(dir, 0700);
-	g_free(dir);
+	g_mkdir_with_parents(wb::GCharPtr(g_path_get_dirname(path.c_str())).get(), 0700);
 	g_file_set_contents(path.c_str(), out.c_str(), -1, nullptr);
 }
 

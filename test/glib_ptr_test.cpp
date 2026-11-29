@@ -70,3 +70,10 @@ WB_TEST(glib_ptr_printf_string) {
 	wb::GCharPtr text(g_strdup("kept"));
 	WB_CHECK(std::string(text.get()) == "kept");
 }
+
+WB_TEST(glib_ptr_markup) {
+	/* the arguments escaped, the format not */
+	WB_CHECK(wb::markup_printf("<b>%s</b> & %d", "a<b>&c", 2) == "<b>a&lt;b&gt;&amp;c</b> & 2");
+	WB_CHECK(wb::markup_escape("Tom & \"Jerry\" <3") == "Tom &amp; &quot;Jerry&quot; &lt;3");
+	WB_CHECK(wb::markup_escape("") == "");
+}

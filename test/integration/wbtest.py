@@ -4,6 +4,10 @@ reap_on_exit(proc): the Waybox (or other program) a test started goes when
 the test does, however it ends: normally, on an exception the test doesn't
 catch, or when meson stops it (SIGTERM on a timeout). Otherwise it would
 keep running, orphaned, after a failed or timed-out test.
+
+image_data_dir(workdir): data folders with only what gdk-pixbuf needs to
+read images (glycin's loaders, the MIME database), for a test that sets
+XDG_DATA_DIRS to its own folders: append them, or every image is unreadable.
 """
 import atexit
 import os
@@ -45,3 +49,24 @@ def reap_on_exit(proc):
             signal.signal(signal.SIGTERM, _on_sigterm)
     _procs.append(proc)
     return proc
+
+
+def image_data_dir(workdir):
+    """Folders for XDG_DATA_DIRS (colon-separated) with only the system's
+    glycin-loaders and mime, each system data folder's own, in its order:
+    gdk-pixbuf 2.44 reads images through glycin, which finds its loaders
+    and the MIME database there, merged across the folders (one alone,
+    flatpak's exported mime for one, has only a few types)."""
+    system = (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+    out = []
+    for n, d in enumerate(dict.fromkeys(x for x in system + ["/usr/share"] if x)):
+        found = [name for name in ("glycin-loaders", "mime") if os.path.isdir(os.path.join(d, name))]
+        if not found:
+            continue
+        mine = os.path.join(workdir, f"image-data-{n}")
+        os.makedirs(mine, exist_ok=True)
+        for name in found:
+            if not os.path.lexists(os.path.join(mine, name)):
+                os.symlink(os.path.join(d, name), os.path.join(mine, name))
+        out.append(mine)
+    return ":".join(out)

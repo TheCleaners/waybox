@@ -89,4 +89,19 @@ G_GNUC_PRINTF(1, 2) inline std::string printf_string(const char *format, ...) {
 	return text ? std::string(text.get()) : std::string();
 }
 
+/* The same for Pango markup: the arguments escaped (g_markup_printf_escaped),
+ * the format not. */
+G_GNUC_PRINTF(1, 2) inline std::string markup_printf(const char *format, ...) {
+	va_list args;
+	va_start(args, format);
+	GCharPtr text(g_markup_vprintf_escaped(format, args));
+	va_end(args);
+	return text ? std::string(text.get()) : std::string();
+}
+
+/* Text made safe to put in markup ("<" as "&lt;"). */
+inline std::string markup_escape(const std::string &text) {
+	return GCharPtr(g_markup_escape_text(text.c_str(), static_cast<gssize>(text.size()))).get();
+}
+
 }  // namespace wb
