@@ -93,7 +93,8 @@ def main():
         _, err = shim_fake.communicate()
     if got:
         failures.append(f"the shim sent a program that isn't the hub {got!r}")
-    if shim_fake.returncode == 0 or "isn't the desktop's agent hub" not in err:
+    if shim_fake.returncode == 0 or "isn't the desktop's agent hub" not in err or \
+            "this waybox-mcp accepts" not in err or "waybox-agent-hub" not in err:
         failures.append(f"a program that isn't the hub, not refused: {shim_fake.returncode} {err!r}")
     r = subprocess.run([shim], env=env, input="", capture_output=True, text=True, timeout=10)
     if r.returncode == 0 or "agent tools may be off" not in r.stderr:

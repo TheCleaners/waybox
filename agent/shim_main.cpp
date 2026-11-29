@@ -37,6 +37,7 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "waybox/unique_fd.hpp"
 #include "peer.hpp"
@@ -114,13 +115,22 @@ bool write_all(int fd, const char *p, size_t n) {
 	return true;
 }
 
-/* The hub's program, as it may be: the one installed, or the one beside
- * this shim (a build tree's). Each as the system names it. */
+/* The hub's programs this shim accepts: the one its build installs, and
+ * the one beside it (a build tree's). */
+std::vector<std::filesystem::path> hub_programs() {
+	namespace fs = std::filesystem;
+	std::vector<fs::path> out = {fs::path(WB_AGENT_HUB)};
+	fs::path beside = fs::path(wb::agent::executable_of(getpid())).parent_path() / "waybox-agent-hub";
+	if (beside.is_absolute() && beside != out.front())
+		out.push_back(std::move(beside));
+	return out;
+}
+
+/* Whether `program` is one of them, each as the system names it. */
 bool is_the_hub(const std::string &program) {
 	namespace fs = std::filesystem;
 	std::error_code ec;
-	for (fs::path p : {fs::path(WB_AGENT_HUB),
-			fs::path(wb::agent::executable_of(getpid())).parent_path() / "waybox-agent-hub"}) {
+	for (const fs::path &p : hub_programs()) {
 		if (p.is_relative())
 			continue;
 		if (fs::path real = fs::canonical(p, ec); !ec && real == program)
@@ -151,8 +161,15 @@ std::string check_hub(int fd) {
 			return {};
 		return "its program can't be known";
 	}
-	if (!is_the_hub(program))
-		return "its program is " + program + ", not the desktop's hub";
+	if (!is_the_hub(program)) {
+		/* (most often a shim from another build than the running desktop's:
+		 * the assistant's setting names the wrong waybox-mcp) */
+		std::string accepted;
+		for (const auto &p : hub_programs())
+			accepted += (accepted.empty() ? "" : " or ") + p.string();
+		return "its program is " + program + "; this waybox-mcp accepts " + accepted +
+				": use the waybox-mcp installed with the desktop you run";
+	}
 	return {};
 }
 
