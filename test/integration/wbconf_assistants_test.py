@@ -147,6 +147,7 @@ def main():
                  "assistants:revoke=laptop", "x",
                  "assistants:unshare=w-9", "x",
                  "assistants:provider_review=org.example.New", "x",
+                 "assistants:provider_open=org.example.New", "x",
                  "assistants:provider_refuse=org.example.Old", "x",
                  "assistants:dump"]
         wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
@@ -202,6 +203,10 @@ def main():
                 failures.append(f"provider {pid}'s row: {got!r}")
         if "2 tools, up to act" not in rows.get("org.example.New", ""):
             failures.append(f"a provider's tools: {rows.get('org.example.New')}")
+        if field(dumps[-1], "provider_tools") != "org.example.New:play/read,wipe/act":
+            failures.append(f"a provider unfolded, its tools: {field(dumps[-1], 'provider_tools')}")
+        if field(dumps[0], "provider_tools") != "":
+            failures.append(f"tools before any row unfolded: {field(dumps[0], 'provider_tools')}")
         late = dict(r.split(":", 1) for r in (field(dumps[-1], "providers") or "").split(";") if r)
         if not late.get("org.example.Old", "").startswith("Refused"):
             failures.append(f"Refuse: {late.get('org.example.Old')}")
