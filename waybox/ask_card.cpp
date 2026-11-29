@@ -300,6 +300,14 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 	put_at(tx, tw, "Approve a tool provider?", normal.fg, title);
 	put_at(tx, tw, "Approve only a program you installed and trust: it runs as you.", dimmed(normal.fg, 0.8), small);
 	y = std::max(y, top + kIcon) + kGap + 4;
+	/* Why it asks again, first: what changed since the user's yes. */
+	if (pf.tools_changed) {
+		FontSpec warn = font;
+		warn.weight = 700;
+		put_at(kPad, w, "\u26a0 Its tools changed since you approved it (their arguments or texts): "
+				"look again before approving.", Color{0xE0, 0x9A, 0x2B, 0xFF}, warn);
+		y += kGap;
+	}
 
 	/* Its facts: labels, then values. */
 	int lw = std::max({measure_text("Provider", small).width, measure_text("Program", small).width,
@@ -329,6 +337,8 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 	if (!pf.description.empty()) {
 		label("Says");
 		put_at(vx, vw, esc(pf.description, 400), normal.fg, font);
+		if (!pf.description_plain.empty())
+			put_at(vx, vw, "Assistants read: " + esc(pf.description_plain, 400), dimmed(normal.fg, 0.65), small);
 	}
 	y += kGap;
 
@@ -465,7 +475,8 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 	}
 	y = list_y + list_h + kGap;
 	if (cr == nullptr)
-		wlr_log(WLR_INFO, "wb-ask provider %u program %d %d tools from %zu shown %zu row %d %d", id(),
+		wlr_log(WLR_INFO, "wb-ask provider %u%s%s program %d %d tools from %zu shown %zu row %d %d", id(),
+				pf.tools_changed ? " changed" : "", pf.description_plain.empty() ? "" : " plain",
 				program_hit_.x + program_hit_.width / 2, program_hit_.y + program_hit_.height / 2, first,
 				tools_shown_, tool_hits_.empty() ? 0 : tool_hits_[0].second.x + tool_hits_[0].second.width / 2,
 				tool_hits_.empty() ? 0 : tool_hits_[0].second.y + tool_hits_[0].second.height / 2);

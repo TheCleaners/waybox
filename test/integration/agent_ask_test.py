@@ -349,9 +349,12 @@ def main():
                   "description": f"Tool {i}", "arguments": []} for i in range(14)]
         pq = confirm(kind="provider", lines=["Provider: Echo (org.example.Echo)"], id="org.example.Echo",
                      name="Echo", exec="/usr/bin/python3 /opt/echo/echo_provider.py", description="Echoes",
-                     note="Approve to run it.", arguments_known=True, tools=tools)
+                     note="Approve to run it.", arguments_known=True, tools=tools, tools_changed=True,
+                     description_plain="Echoes text back")
         if pq is None or not wait_for(lambda: f"wb-ask open {pq} confirm provider" in text()):
             failures.append(f"a provider's card, as fields, wasn't shown: {pq}")
+        elif not wait_for(lambda: re.search(rf"wb-ask provider {pq} changed plain program", text())):
+            failures.append("the card doesn't show that its tools changed, or what assistants read")
         else:
             time.sleep(0.6)
             key("Down")
@@ -360,10 +363,10 @@ def main():
                 failures.append("Down and Space didn't unfold the second tool")
             for _ in range(13):
                 key("Down")
-            if not wait_for(lambda: re.search(rf"wb-ask provider {pq} program \d+ \d+ tools from [1-9]", text())):
+            if not wait_for(lambda: re.search(rf"wb-ask provider {pq}(?: [a-z]+)* program \d+ \d+ tools from [1-9]", text())):
                 failures.append("the list didn't scroll to the selected tool")
             m = re.findall(rf"wb-ask rect {pq} (-?\d+) (-?\d+) \d+ \d+", text())
-            prog = re.findall(rf"wb-ask provider {pq} program (\d+) (\d+)", text())
+            prog = re.findall(rf"wb-ask provider {pq}(?: [a-z]+)* program (\d+) (\d+)", text())
             if m and prog and wins:
                 g = wins[-1].get_geometry()
                 xtest.fake_input(d, X.MotionNotify, x=g.x + int(m[-1][0]) + int(prog[-1][0]),
@@ -376,7 +379,7 @@ def main():
                 if not wait_for(lambda: f"wb-ask program {pq} open" in text()):
                     failures.append("a click on the program row didn't unfold it")
                 # (the list's first row shown, clicked: unfolded, not an answer)
-                row = re.findall(rf"wb-ask provider {pq} program \d+ \d+ tools from (\d+) shown \d+ row (\d+) (\d+)",
+                row = re.findall(rf"wb-ask provider {pq}(?: [a-z]+)* program \d+ \d+ tools from (\d+) shown \d+ row (\d+) (\d+)",
                                  text())
                 if row:
                     first, rx, ry = map(int, row[-1])

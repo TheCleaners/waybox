@@ -268,6 +268,8 @@ def main():
         lines = [c for c in h.confirms if c.get("kind") == "provider"][n].get("lines", [])
         if not any("changed since you approved" in l for l in lines):
             failures.append(f"the card didn't say its tools changed: {lines}")
+        if [c for c in h.confirms if c.get("kind") == "provider"][n].get("tools_changed") is not True:
+            failures.append("the card's fields don't say its tools changed")
         if not wait(lambda: echo_state().get("state") == "approved" and echo_state().get("connected")) or \
                 not wait(lambda: "echo__echo" in fresh_tools(a)):
             failures.append(f"approved again: not offered: {echo_state()}")

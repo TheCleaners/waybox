@@ -886,6 +886,8 @@ std::optional<ProviderReview> providers_review(const std::string &id) {
 			}
 	}
 	r.details = providers_details(id, &shown).value_or(json::Object{});
+	if (known.tools_changed)
+		r.details["tools_changed"] = true;  /* (its approval withdrawn for it: the card says so) */
 	if (languages_review) {
 		std::string langs;
 		for (const std::string &l : known.new_languages)
