@@ -1,6 +1,7 @@
 /*
  * Agents bound to profiles (bindings.hpp).
  */
+#include "waybox/glib_ptr.hpp"
 #include "bindings.hpp"
 
 #include <glib.h>
@@ -39,9 +40,7 @@ struct Store {
 std::unique_ptr<Store> g;
 
 std::string sha256_hex(std::string_view s) {
-	std::unique_ptr<gchar, decltype(&g_free)> h(
-			g_compute_checksum_for_string(G_CHECKSUM_SHA256, s.data(), static_cast<gssize>(s.size())),
-			g_free);
+	wb::GCharPtr h(g_compute_checksum_for_string(G_CHECKSUM_SHA256, s.data(), static_cast<gssize>(s.size())));
 	return h.get();
 }
 
@@ -56,8 +55,7 @@ bool same(std::string_view a, std::string_view b) {
 
 /* base64url, unpadded (RFC 4648 §5). */
 std::string base64url(std::span<const std::byte> data) {
-	std::unique_ptr<gchar, decltype(&g_free)> b64(
-			g_base64_encode(reinterpret_cast<const guchar *>(data.data()), data.size()), g_free);
+	wb::GCharPtr b64(g_base64_encode(reinterpret_cast<const guchar *>(data.data()), data.size()));
 	std::string s = b64.get();
 	std::ranges::replace(s, '+', '-');
 	std::ranges::replace(s, '/', '_');
@@ -107,7 +105,7 @@ void save() {
 		doc.set(sec, "Remote", b->remote ? "true" : "false");
 		doc.set(sec, "Created", std::to_string(b->created));
 	}
-	std::unique_ptr<gchar, decltype(&g_free)> dir(g_path_get_dirname(g->path.c_str()), g_free);
+	wb::GCharPtr dir(g_path_get_dirname(g->path.c_str()));
 	g_mkdir_with_parents(dir.get(), 0700);
 	std::string text = doc.text();
 	g_file_set_contents_full(g->path.c_str(), text.c_str(), static_cast<gssize>(text.size()),

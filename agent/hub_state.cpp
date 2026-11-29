@@ -1,6 +1,7 @@
 /*
  * The hub's state for surfaces (hub_state.hpp).
  */
+#include "waybox/glib_ptr.hpp"
 #include "hub_state.hpp"
 
 #include <gio/gio.h>
@@ -32,11 +33,6 @@ constexpr const char *kName = "org.waybox.AgentHub1";
 constexpr const char *kPath = "/org/waybox/AgentHub1";
 constexpr const char *kIface = "org.waybox.AgentHub1";
 
-/* GVariants held: each unreferenced as it goes. */
-struct VariantUnref {
-	void operator()(GVariant *v) const { g_variant_unref(v); }
-};
-using VariantPtr = std::unique_ptr<GVariant, VariantUnref>;
 constexpr size_t kProposeRate = 3;  /* a minute (the ProposeRate tunable's suggestion) */
 
 struct State {
@@ -45,7 +41,7 @@ struct State {
 	guint owner = 0, registration = 0, idle = 0;
 	GDBusConnection *conn = nullptr;
 	GDBusNodeInfo *node = nullptr;
-	std::unordered_map<std::string, VariantPtr> last;  /* each property as last sent */
+	std::unordered_map<std::string, wb::GVariantPtr> last;  /* each property as last sent */
 	std::deque<json::Object> recent;          /* CallEnded's, newest last */
 	std::deque<gint64> proposed;              /* Propose calls shown (ProposeRate) */
 	/* Bindings asked to be confirmed: the compositor's id → what was shown. */
@@ -132,7 +128,7 @@ gboolean send_changes(gpointer) {
 	g_variant_builder_init(&changed, G_VARIANT_TYPE("a{sv}"));
 	bool any = false;
 	for (std::string_view name : kChanging) {
-		VariantPtr v(g_variant_ref_sink(property(name)));
+		wb::GVariantPtr v(g_variant_ref_sink(property(name)));
 		std::string key(name);
 		if (auto it = g->last.find(key); it != g->last.end() && g_variant_equal(it->second.get(), v.get()))
 			continue;
@@ -219,7 +215,7 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 		g_variant_get(params, "(@a{sv})", &params_change);
 		std::string kind = str(params_change, "kind");
 		/* (dropped when this call returns) */
-		std::unique_ptr<GVariant, decltype(&g_variant_unref)> keep(params_change, g_variant_unref);
+		wb::GVariantPtr keep(params_change);
 		/* ProposeRate: what's past it is refused (each would show the user
 		 * a question). */
 		gint64 now = g_get_monotonic_time();

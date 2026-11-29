@@ -1,3 +1,4 @@
+#include "waybox/glib_ptr.hpp"
 #include "geo_picker.hpp"
 #include "wbconf_ui.hpp"
 
@@ -34,10 +35,7 @@ bool installed(const std::string &binary) {
 	/* A full path (helpers in /usr/libexec aren't on PATH). */
 	if (binary.find('/') != std::string::npos)
 		return access(binary.c_str(), X_OK) == 0;
-	char *path = g_find_program_in_path(binary.c_str());
-	bool found = path != nullptr;
-	g_free(path);
-	return found;
+	return wb::GCharPtr(g_find_program_in_path(binary.c_str())) != nullptr;
 }
 
 /* The user's autostart script, if any. */
@@ -64,9 +62,8 @@ std::string provides_phrase(const std::string &what) {
 	auto it = phrases.find(what);
 	if (it != phrases.end())
 		return _(it->second);
-	char *t = g_strdup_printf(_("provide %s"), what.c_str());
+	std::string t = wb::printf_string(_("provide %s"), what.c_str());
 	std::string s = t;
-	g_free(t);
 	return s;
 }
 
@@ -133,10 +130,9 @@ const wb::AutostartEntry *xdg_starter(Ui *ui, const std::string &binary) {
 
 /* "the system's autostart (nm-applet.desktop)", "your autostart folder (…)" */
 std::string xdg_where(const wb::AutostartEntry &e) {
-	char *t = g_strdup_printf(e.user ? _("your autostart folder (%s)")
+	std::string t = wb::printf_string(e.user ? _("your autostart folder (%s)")
 			: _("the system's autostart (%s)"), e.file.c_str());
 	std::string s = t;
-	g_free(t);
 	return s;
 }
 
@@ -150,8 +146,8 @@ void program_status(Ui *ui, Ui::ProgramRow *row) {
 	wb::ProgramStatus st = wb::program_status(row->in == nullptr || installed(binary),
 			is_running(ui, binary), scripted, gtk_switch_get_active(row->on));
 	std::string text;
-	auto add = [&text](const char *part) {
-		text += std::string(text.empty() ? "" : " · ") + part;
+	auto add = [&text](std::string_view part) {
+		text += std::string(text.empty() ? "" : " · ") + std::string(part);
 	};
 	if (st.not_installed)
 		add(_("Not installed"));
@@ -160,9 +156,8 @@ void program_status(Ui *ui, Ui::ProgramRow *row) {
 	if (!st.not_installed) {
 		auto v = ui->versions.find(binary);
 		if (v != ui->versions.end() && !v->second.empty()) {
-			char *text_v = g_strdup_printf(_("version %s"), v->second.c_str());
+			std::string text_v = wb::printf_string(_("version %s"), v->second.c_str());
 			add(text_v);
-			g_free(text_v);
 		}
 	}
 	if (st.twice)
@@ -174,10 +169,9 @@ void program_status(Ui *ui, Ui::ProgramRow *row) {
 	if (row->in != nullptr)
 		if (const wb::AutostartEntry *xe = xdg_starter(ui, binary)) {
 			bool on = gtk_switch_get_active(row->on);
-			char *t = g_strdup_printf(on ? _("also started by %s: it would run twice")
+			std::string t = wb::printf_string(on ? _("also started by %s: it would run twice")
 					: _("started by %s"), xdg_where(*xe).c_str());
 			add(t);
-			g_free(t);
 			if (on)
 				xdg_twice = true;
 		}
@@ -186,12 +180,11 @@ void program_status(Ui *ui, Ui::ProgramRow *row) {
 	if (gtk_switch_get_active(row->on))
 		for (const auto &[o, what] : competitors(ui, row)) {
 			bool chosen = kept_both(row->in->id, o->in->id);
-			char *t = chosen
-				? g_strdup_printf(_("runs alongside %s, as you chose"), o->in->name.c_str())
-				: g_strdup_printf(_("competes with %s: both %s"), o->in->name.c_str(),
+			std::string t = chosen
+				? wb::printf_string(_("runs alongside %s, as you chose"), o->in->name.c_str())
+				: wb::printf_string(_("competes with %s: both %s"), o->in->name.c_str(),
 						provides_phrase(what).c_str());
 			add(t);
-			g_free(t);
 			competing = competing || !chosen;
 		}
 	bool warn = st.twice || competing || xdg_twice;
@@ -208,27 +201,24 @@ void program_status(Ui *ui, Ui::ProgramRow *row) {
 struct VersionJob {
 	Ui *ui;
 	std::string binary;
-	GSubprocess *proc;
+	wb::GObjectPtr<GSubprocess> proc;
 	guint timeout = 0;
 };
 
 void version_done(GObject *source, GAsyncResult *result, gpointer data) {
-	auto *job = static_cast<VersionJob *>(data);
-	char *out = nullptr;
-	g_subprocess_communicate_utf8_finish(G_SUBPROCESS(source), result, &out, nullptr, nullptr);
+	std::unique_ptr<VersionJob> job(static_cast<VersionJob *>(data));  /* (adopted: freed here) */
+	wb::GCharPtr out;
+	g_subprocess_communicate_utf8_finish(G_SUBPROCESS(source), result, wb::out_ptr(out), nullptr, nullptr);
 	if (job->timeout != 0)
 		g_source_remove(job->timeout);
 	Ui *ui = job->ui;
-	ui->versions[job->binary] = out != nullptr ? wb::version_from_output(out) : "";
+	ui->versions[job->binary] = out ? wb::version_from_output(out.get()) : "";
 	g_log("wbconf", G_LOG_LEVEL_DEBUG, "version of %s: \"%s\"", job->binary.c_str(),
 			ui->versions[job->binary].c_str());
-	g_free(out);
 	if (ui->window != nullptr)
 		for (auto &row : ui->programs)
 			if (row->in != nullptr && row->in->binary == job->binary && row->status != nullptr)
 				program_status(ui, row.get());
-	g_object_unref(job->proc);
-	delete job;
 }
 
 /* Ask each installed program with a Version= command for its version, in
@@ -240,28 +230,29 @@ void fetch_versions(Ui *ui) {
 		if (in.version_command.empty() || ui->versions.count(in.binary) || !installed(in.binary))
 			continue;
 		ui->versions[in.binary] = "";
-		gchar **argv = nullptr;
-		if (!g_shell_parse_argv(in.version_command.c_str(), nullptr, &argv, nullptr))
+		wb::GStrvPtr argv;
+		if (!g_shell_parse_argv(in.version_command.c_str(), nullptr, wb::out_ptr(argv), nullptr))
 			continue;
-		GSubprocessLauncher *l = g_subprocess_launcher_new(static_cast<GSubprocessFlags>(
+		wb::GObjectPtr<GSubprocessLauncher> l(g_subprocess_launcher_new(static_cast<GSubprocessFlags>(
 				G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE |
-				G_SUBPROCESS_FLAGS_STDERR_MERGE));
+				G_SUBPROCESS_FLAGS_STDERR_MERGE)));
 		for (const char *var : {"WAYLAND_DISPLAY", "DISPLAY", "WAYLAND_SOCKET"})
-			g_subprocess_launcher_unsetenv(l, var);
-		g_subprocess_launcher_setenv(l, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
-		GSubprocess *proc = g_subprocess_launcher_spawnv(l, argv, nullptr);
-		g_object_unref(l);
-		g_strfreev(argv);
-		if (proc == nullptr)
+			g_subprocess_launcher_unsetenv(l.get(), var);
+		g_subprocess_launcher_setenv(l.get(), "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
+		wb::GObjectPtr<GSubprocess> proc(g_subprocess_launcher_spawnv(l.get(), argv.get(), nullptr));
+		if (!proc)
 			continue;
-		auto *job = new VersionJob{ui, in.binary, proc};
+		GSubprocess *running = proc.get();
+		/* (freed by version_done, which always runs: the timeout only
+		 * makes it come sooner) */
+		auto job = std::make_unique<VersionJob>(VersionJob{ui, in.binary, std::move(proc)});
 		job->timeout = g_timeout_add_seconds(3, [](gpointer data) -> gboolean {
 			auto *job = static_cast<VersionJob *>(data);
 			job->timeout = 0;
-			g_subprocess_force_exit(job->proc);
+			g_subprocess_force_exit(job->proc.get());
 			return G_SOURCE_REMOVE;
-		}, job);
-		g_subprocess_communicate_utf8_async(proc, nullptr, nullptr, version_done, job);
+		}, job.get());
+		g_subprocess_communicate_utf8_async(running, nullptr, nullptr, version_done, job.release());
 	}
 }
 
@@ -381,23 +372,20 @@ void ask_move(Ui *ui, Ui::ProgramRow *row, const wb::ScriptStarters &starters) {
 		gtk_box_append(GTK_BOX(box), l);
 		return l;
 	};
-	char *head = g_strdup_printf(_("%s is also started by your autostart script"),
+	std::string head = wb::printf_string(_("%s is also started by your autostart script"),
 			binary.c_str());
 	label(head, "title-4");
-	g_free(head);
 	label(_("Letting Waybox start it switches off the script's lines below when you "
 			"save; Waybox then starts it with the session and restarts it if it "
 			"crashes. The lines stay in the script, commented out."));
 	for (const wb::ScriptEntry &e : starters.lines) {
-		char *where = g_strdup_printf(_("Line %d:"), e.line + 1);
+		std::string where = wb::printf_string(_("Line %d:"), e.line + 1);
 		label(std::string(where) + " " + e.command, "monospace");
-		g_free(where);
 		if (e.function) {
-			char *note = g_strdup_printf(_("This runs %s, a function of the script that "
+			std::string note = wb::printf_string(_("This runs %s, a function of the script that "
 					"starts it: switching the line off stops everything %s does."),
 					e.program.c_str(), e.program.c_str());
 			label(note, "dim-label");
-			g_free(note);
 		}
 	}
 	if (starters.elsewhere)
@@ -411,11 +399,10 @@ void ask_move(Ui *ui, Ui::ProgramRow *row, const wb::ScriptStarters &starters) {
 	gtk_widget_add_css_class(GTK_WIDGET(d->command), "monospace");
 	gtk_box_append(GTK_BOX(box), GTK_WIDGET(d->command));
 	if (!starters.functions.empty()) {
-		char *note = g_strdup_printf(_("%s may do more than this command does (pick a "
+		std::string note = wb::printf_string(_("%s may do more than this command does (pick a "
 				"random image, or change it now and then, for example): check the "
 				"command before letting Waybox start it."), starters.functions[0].c_str());
 		label(note, "warning");
-		g_free(note);
 		/* Others of its kind might do what the function did. */
 		if (row->in != nullptr) {
 			std::string others;
@@ -423,10 +410,9 @@ void ask_move(Ui *ui, Ui::ProgramRow *row, const wb::ScriptStarters &starters) {
 				if (in.category == row->in->category && in.id != row->in->id)
 					others += (others.empty() ? "" : ", ") + in.name;
 			if (!others.empty()) {
-				char *alt = g_strdup_printf(_("Other programs of this kind, in Integrations: "
+				std::string alt = wb::printf_string(_("Other programs of this kind, in Integrations: "
 						"%s."), others.c_str());
 				label(alt, "dim-label");
-				g_free(alt);
 			}
 		}
 	}
@@ -434,12 +420,12 @@ void ask_move(Ui *ui, Ui::ProgramRow *row, const wb::ScriptStarters &starters) {
 		std::string pids;
 		for (const ProcessInfo &p : running)
 			pids += (pids.empty() ? "" : ", ") + std::to_string(p.pid);
-		char *text = starters.functions.empty()
-			? g_strdup_printf(ngettext(
+		std::string text = starters.functions.empty()
+			? wb::printf_string(ngettext(
 				"Also stop the running %s (process %s) when saving",
 				"Also stop the running %s (processes %s) when saving",
 				running.size()), binary.c_str(), pids.c_str())
-			: g_strdup_printf(ngettext(
+			: wb::printf_string(ngettext(
 				"Also stop the running %s (process %s), and the script's %s if it's "
 				"still running, when saving",
 				"Also stop the running %s (processes %s), and the script's %s if it's "
@@ -447,12 +433,11 @@ void ask_move(Ui *ui, Ui::ProgramRow *row, const wb::ScriptStarters &starters) {
 				running.size()), binary.c_str(), pids.c_str(),
 				starters.functions[0].c_str());
 		d->stop = GTK_CHECK_BUTTON(gtk_check_button_new());
-		GtkWidget *stop_label = gtk_label_new(text);
+		GtkWidget *stop_label = gtk_label_new(text.c_str());
 		gtk_label_set_wrap(GTK_LABEL(stop_label), TRUE);
 		gtk_label_set_max_width_chars(GTK_LABEL(stop_label), 56);
 		gtk_label_set_xalign(GTK_LABEL(stop_label), 0);
 		gtk_check_button_set_child(d->stop, stop_label);
-		g_free(text);
 		gtk_check_button_set_active(d->stop, TRUE);
 		gtk_widget_set_tooltip_text(GTK_WIDGET(d->stop), _("Otherwise the copy the script "
 				"started keeps running until you log out, next to Waybox's."));
@@ -556,19 +541,17 @@ void ask_competitors(Ui *ui, Ui::ProgramRow *row) {
 		answer_competitors(ui, row, rows, std::string(t) == "off");
 		return;
 	}
-	char *msg = g_strdup_printf(_("Turn off %s?"), names.c_str());
-	char *detail = g_strdup_printf(_("%s and %s both %s: running together, they get in "
+	std::string msg = wb::printf_string(_("Turn off %s?"), names.c_str());
+	std::string detail = wb::printf_string(_("%s and %s both %s: running together, they get in "
 			"each other's way."), row->in->name.c_str(), names.c_str(),
 			provides_phrase(others[0].second).c_str());
-	GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", msg);
-	gtk_alert_dialog_set_detail(dialog, detail);
-	g_free(msg);
-	g_free(detail);
+	wb::GObjectPtr<GtkAlertDialog> dialog(gtk_alert_dialog_new("%s", msg.c_str()));
+	gtk_alert_dialog_set_detail(dialog.get(), detail.c_str());
 	std::string off = std::string(_("Turn Off")) + " " + names;
 	const char *buttons[] = {_("Keep Both"), off.c_str(), nullptr};
-	gtk_alert_dialog_set_buttons(dialog, buttons);
-	gtk_alert_dialog_set_cancel_button(dialog, 0);
-	gtk_alert_dialog_set_default_button(dialog, 1);
+	gtk_alert_dialog_set_buttons(dialog.get(), buttons);
+	gtk_alert_dialog_set_cancel_button(dialog.get(), 0);
+	gtk_alert_dialog_set_default_button(dialog.get(), 1);
 	struct Ask {
 		Ui *ui;
 		Ui::ProgramRow *row;
@@ -577,14 +560,13 @@ void ask_competitors(Ui *ui, Ui::ProgramRow *row) {
 	auto *ask = new Ask{ui, row, {}};
 	for (const auto &[o, what] : others)
 		ask->rows.push_back(o);
-	gtk_alert_dialog_choose(dialog, GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(row->on))),
+	gtk_alert_dialog_choose(dialog.get(), GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(row->on))),
 			nullptr, [](GObject *src, GAsyncResult *res, gpointer data) {
 		auto *ask = static_cast<Ask *>(data);
 		int b = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(src), res, nullptr);
 		answer_competitors(ask->ui, ask->row, ask->rows, b == 1);
 		delete ask;
 	}, ask);
-	g_object_unref(dialog);
 }
 
 /* The answer: the entry switched off (written on save, a Hidden copy in
@@ -615,34 +597,31 @@ void ask_xdg_move(Ui *ui, Ui::ProgramRow *row, const wb::AutostartEntry &e) {
 		answer_xdg_move(ui, row, e.file, std::string(t) == "take");
 		return;
 	}
-	char *msg = g_strdup_printf(_("Let Waybox start %s?"), name.c_str());
-	char *detail = g_strdup_printf(_("It's already started at login by %s: with both, it "
+	std::string msg = wb::printf_string(_("Let Waybox start %s?"), name.c_str());
+	std::string detail = wb::printf_string(_("It's already started at login by %s: with both, it "
 			"would run twice. Waybox can start it instead: that entry is turned off (%s), and "
 			"the running copy stopped when you save."), xdg_where(e).c_str(),
 			e.user ? _("in your autostart folder")
 			       : _("a hidden copy in ~/.config/autostart; the system's file is left alone"));
-	GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", msg);
-	gtk_alert_dialog_set_detail(dialog, detail);
-	g_free(msg);
-	g_free(detail);
+	wb::GObjectPtr<GtkAlertDialog> dialog(gtk_alert_dialog_new("%s", msg.c_str()));
+	gtk_alert_dialog_set_detail(dialog.get(), detail.c_str());
 	const char *buttons[] = {_("Cancel"), _("Let Waybox Start It"), nullptr};
-	gtk_alert_dialog_set_buttons(dialog, buttons);
-	gtk_alert_dialog_set_cancel_button(dialog, 0);
-	gtk_alert_dialog_set_default_button(dialog, 1);
+	gtk_alert_dialog_set_buttons(dialog.get(), buttons);
+	gtk_alert_dialog_set_cancel_button(dialog.get(), 0);
+	gtk_alert_dialog_set_default_button(dialog.get(), 1);
 	struct Ask {
 		Ui *ui;
 		Ui::ProgramRow *row;
 		std::string file;
 	};
 	auto *ask = new Ask{ui, row, e.file};
-	gtk_alert_dialog_choose(dialog, GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(row->on))),
+	gtk_alert_dialog_choose(dialog.get(), GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(row->on))),
 			nullptr, [](GObject *src, GAsyncResult *res, gpointer data) {
 		auto *ask = static_cast<Ask *>(data);
 		int b = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(src), res, nullptr);
 		answer_xdg_move(ask->ui, ask->row, ask->file, b == 1);
 		delete ask;
 	}, ask);
-	g_object_unref(dialog);
 }
 
 void on_program_toggled(GObject *, GParamSpec *, gpointer data) {
@@ -722,9 +701,8 @@ void open_configure(const wb::Integration *in) {
 
 GtkWidget *configure_button(const wb::Integration *in) {
 	GtkWidget *b = gtk_button_new_with_label(_("Configure…"));
-	char *tip = g_strdup_printf(_("Open %s"), in->configure.c_str());
-	gtk_widget_set_tooltip_text(b, tip);
-	g_free(tip);
+	std::string tip = wb::printf_string(_("Open %s"), in->configure.c_str());
+	gtk_widget_set_tooltip_text(b, tip.c_str());
 	gtk_widget_set_halign(b, GTK_ALIGN_START);
 	g_object_set_data(G_OBJECT(b), "wb-integration", const_cast<wb::Integration *>(in));
 	g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer) {
@@ -806,10 +784,9 @@ Ui::ProgramRow *add_program_row(Ui *ui, GtkWidget *parent, const wb::Integration
 		gtk_box_append(GTK_BOX(head), on);
 	} else if (in != nullptr) {
 		GtkWidget *title = gtk_label_new(nullptr);
-		char *markup = g_markup_printf_escaped("<b>%s</b>  <small>%s</small>",
-				in->name.c_str(), in->comment.c_str());
-		gtk_label_set_markup(GTK_LABEL(title), markup);
-		g_free(markup);
+		wb::GCharPtr markup(g_markup_printf_escaped("<b>%s</b>  <small>%s</small>",
+				in->name.c_str(), in->comment.c_str()));
+		gtk_label_set_markup(GTK_LABEL(title), markup.get());
 		gtk_label_set_wrap(GTK_LABEL(title), TRUE);
 		gtk_label_set_xalign(GTK_LABEL(title), 0);
 		gtk_widget_set_hexpand(title, TRUE);
@@ -1325,9 +1302,8 @@ void update_im_configure(Ui *ui) {
 	if (show) {
 		g_object_set_data(G_OBJECT(ui->im.configure), "wb-integration",
 				const_cast<wb::Integration *>(in));
-		char *tip = g_strdup_printf(_("Open %s"), in->configure.c_str());
-		gtk_widget_set_tooltip_text(ui->im.configure, tip);
-		g_free(tip);
+		std::string tip = wb::printf_string(_("Open %s"), in->configure.c_str());
+		gtk_widget_set_tooltip_text(ui->im.configure, tip.c_str());
 	}
 	gtk_widget_set_visible(ui->im.configure, show);
 }
@@ -1433,9 +1409,7 @@ std::optional<wb::InputMethodSetting> collect_input_method(Ui *ui) {
 	GtkTextBuffer *b = gtk_text_view_get_buffer(ui->im.env);
 	GtkTextIter s, e;
 	gtk_text_buffer_get_bounds(b, &s, &e);
-	char *text = gtk_text_buffer_get_text(b, &s, &e, FALSE);
-	std::istringstream lines(text);
-	g_free(text);
+	std::istringstream lines(wb::GCharPtr(gtk_text_buffer_get_text(b, &s, &e, FALSE)).get());
 	std::string line;
 	while (std::getline(lines, line)) {
 		size_t eq = line.find('=');
