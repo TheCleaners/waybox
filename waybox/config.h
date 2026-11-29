@@ -15,37 +15,42 @@
 #include "waybox/startup.hpp"
 #include "waybox/placement.hpp"
 #include "waybox/style.hpp"
+#include <optional>
+#include <string>
+
 #include "waybox/theme.hpp"
 #include "waybox/server.h"
 
 struct wb_config {
 	struct wb_server *server;
+	/* rc.xml's text values: unset (nothing in rc.xml) or the text, empty
+	 * included. */
 	struct {
-		char *layout;
-		char *model;
-		char *options;
-		char *rules;
-		char *variant;
+		std::optional<std::string> layout;
+		std::optional<std::string> model;
+		std::optional<std::string> options;
+		std::optional<std::string> rules;
+		std::optional<std::string> variant;
 
 		bool use_config;
 	} keyboard_layout;
 	struct libinput_config_t {
-		char *accel_profile;
-		char *accel_speed;
-		char *calibration_matrix;
-		char *click_method;
-		char *dwt;
-		char *dwtp;
-		char *left_handed;
-		char *middle_emulation;
-		char *natural_scroll;
-		char *scroll_button;
-		char *scroll_button_lock;
-		char *scroll_method;
-		char *tap;
-		char *tap_button_map;
-		char *tap_drag;
-		char *tap_drag_lock;
+		std::optional<std::string> accel_profile;
+		std::optional<std::string> accel_speed;
+		std::optional<std::string> calibration_matrix;
+		std::optional<std::string> click_method;
+		std::optional<std::string> dwt;
+		std::optional<std::string> dwtp;
+		std::optional<std::string> left_handed;
+		std::optional<std::string> middle_emulation;
+		std::optional<std::string> natural_scroll;
+		std::optional<std::string> scroll_button;
+		std::optional<std::string> scroll_button_lock;
+		std::optional<std::string> scroll_method;
+		std::optional<std::string> tap;
+		std::optional<std::string> tap_button_map;
+		std::optional<std::string> tap_drag;
+		std::optional<std::string> tap_drag_lock;
 
 		bool use_config;
 	} libinput_config;
