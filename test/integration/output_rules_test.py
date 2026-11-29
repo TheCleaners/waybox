@@ -3,7 +3,7 @@
 
 Three headless outputs:
   HEADLESS-1  mode 1600x900, scale 2, at 0,0, rotated 90
-  HEADLESS-2  at 900,0 (to the right of HEADLESS-1's rotated 450x800)
+  HEADLESS-2  at 900,0 (to the right of HEADLESS-1's rotated 450x800), scale 1.25
   HEADLESS-3  disabled
 
 1. At startup each output has what its rule says; a bad value is logged
@@ -15,6 +15,9 @@ Three headless outputs:
 
 Skips (exit 77) without wlr-randr (with --json) or grim, or a headless
 display.
+
+Waybox runs in a comma-decimal locale where the build made one
+(WB_COMMA_LOCPATH): the scale "1.25" still reads as 1.25.
 
 Usage: output_rules_test.py <waybox-binary>
 """
@@ -63,7 +66,7 @@ def main():
     os.makedirs(os.path.join(cfg, "waybox"))
     rc = os.path.join(cfg, "waybox", "rc.xml")
     with open(rc, "w") as f:
-        f.write(RC.format(scale1=2, scale2=1))
+        f.write(RC.format(scale1=2, scale2=1.25))
     runtime = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
@@ -72,6 +75,9 @@ def main():
                ASAN_OPTIONS=("detect_leaks=1:" if sys.platform.startswith("linux") else "") + "exitcode=99")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
+    # (Waybox itself in a comma-decimal locale, where the build made one)
+    if os.environ.get("WB_COMMA_LOCPATH"):
+        env.update(LOCPATH=os.environ["WB_COMMA_LOCPATH"], LC_ALL="de_DE.UTF-8")
 
     log_path = os.path.join(workdir, "waybox.log")
     log = open(log_path, "w")
@@ -95,7 +101,8 @@ def main():
         proc.kill()
         sys.exit(SKIP)
 
-    cenv = dict(env, WAYLAND_DISPLAY=sock)
+    # (the test's own clients in the C locale: wlr-randr prints JSON)
+    cenv = dict(env, WAYLAND_DISPLAY=sock, LC_ALL="C")
     failures = []
 
     def expect(cond, what):
@@ -124,6 +131,9 @@ def main():
         expect(h1["transform"] == "90", f"HEADLESS-1 transform {h1['transform']}")
         expect(h1["position"] == {"x": 0, "y": 0}, f"HEADLESS-1 at {h1['position']}")
         expect(h2["position"] == {"x": 900, "y": 0}, f"HEADLESS-2 at {h2['position']}")
+        # (read with a point, even in a locale that writes "1,25")
+        expect(h2["scale"] == 1.25, f"HEADLESS-2 scale {h2['scale']} (locale {env.get('LC_ALL')})")
+        expect('Ignoring the output setting scale' not in logtext(), "a scale of 1.25 was refused")
         expect(not h3["enabled"], "HEADLESS-3 should start disabled")
         expect('Ignoring the output setting mode="garbage"' in logtext(),
                "the bad mode wasn't logged")

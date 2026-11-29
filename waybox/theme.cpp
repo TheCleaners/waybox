@@ -5,6 +5,7 @@
  */
 #include <cerrno>
 #include <climits>
+#include "waybox/numbers.hpp"
 #include "waybox/theme.hpp"
 
 #include <algorithm>
@@ -212,29 +213,11 @@ void apply_texture_type(std::string_view value, Texture &out) {
 }
 
 std::optional<int> parse_int(std::string_view value) {
-	value = trim(value);
-	if (value.empty())
-		return std::nullopt;
-	std::string s(value);  /* keep the buffer alive for end-pointer below */
-	char *end = nullptr;
-	errno = 0;
-	long v = std::strtol(s.c_str(), &end, 10);
-	if (end == nullptr || *end != '\0' || errno == ERANGE ||
-			v < INT_MIN || v > INT_MAX)
-		return std::nullopt;
-	return static_cast<int>(v);
+	return wb::parse_number<int>(value);
 }
 
 std::optional<double> parse_double(std::string_view value) {
-	value = trim(value);
-	if (value.empty())
-		return std::nullopt;
-	std::string s(value);
-	char *end = nullptr;
-	double v = std::strtod(s.c_str(), &end);
-	if (end == nullptr || *end != '\0')
-		return std::nullopt;
-	return v;
+	return wb::parse_number<double>(value);
 }
 
 /* Pointer to the Color a color-valued key targets, or nullptr. Centralising

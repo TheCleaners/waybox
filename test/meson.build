@@ -73,6 +73,34 @@ icon_test = executable(
   )
 test('icon', icon_test, suite: 'unit')
 
+# A comma-decimal locale, made in the build folder (no root needed), so
+# the number tests also run where numbers are written "1,5": WB_TEST_LOCALE
+# picks it (wb_test_main), LOCPATH points glibc at it. Where localedef or
+# its sources are missing, those runs skip.
+localedef = find_program('localedef', required: false)
+comma_env = {}
+comma_depends = []
+if localedef.found() and import('fs').exists('/usr/share/i18n/locales/de_DE')
+  comma_locale = custom_target('comma-locale',
+    output: 'comma-locale.stamp',
+    command: ['sh', '-c', 'mkdir -p "$1/locale" && ' + localedef.full_path() +
+        ' -i de_DE -f UTF-8 "$1/locale/de_DE.UTF-8" 2>/dev/null; touch "$2"', 'sh',
+        meson.current_build_dir(), '@OUTPUT@'],
+    build_by_default: true)
+  comma_env = {'WB_TEST_LOCALE': 'de_DE.UTF-8',
+               'LOCPATH': meson.current_build_dir() / 'locale'}
+  comma_depends = [comma_locale]
+else
+  comma_env = {'WB_TEST_LOCALE': 'de_DE.UTF-8'}  # (installed, as on FreeBSD; else skipped)
+endif
+
+numbers_test = executable(
+  'numbers_test',
+  ['numbers_test.cpp', 'wb_test_main.cpp', files(meson.project_source_root() / 'waybox' / 'numbers.cpp')],
+  include_directories: [inc_dir],
+  )
+test('numbers', numbers_test, suite: 'unit')
+
 theme_test = executable(
   'theme_test',
   ['theme_test.cpp', 'wb_test_main.cpp', theme_src],
@@ -683,6 +711,11 @@ integration_env = {
   # on one rather than letting it scroll by.
   'G_DEBUG': 'fatal-criticals',
 }
+# (a comma-decimal locale for Waybox in the tests that ask for it, where the
+# build made one: output_rules)
+if comma_env.has_key('LOCPATH')
+  integration_env += {'WB_COMMA_LOCPATH': comma_env['LOCPATH']}
+endif
 if python.found() and not get_option('tests_only')
   # A minimal ext-session-lock-v1 client for the session-lock test.
   session_lock_xml = wl_protocol_dir / 'staging/ext-session-lock/ext-session-lock-v1.xml'
@@ -1271,6 +1304,7 @@ if python.found() and not get_option('tests_only')
       args: [files('integration' / t[1]), waybox_exe] + t[2],
       timeout: t[3],
       env: integration_env,
+      depends: comma_depends,
       is_parallel: not run_alone.contains(t[0]),
       suite: i < compositor_count ? 'compositor' : 'wbconf',
       )
@@ -1304,3 +1338,10 @@ if not get_option('tests_only') and is_variable('gtk4') and gtk4.found()
     )
   test('procs', procs_test, suite: 'unit')
 endif
+
+# The number-heavy tests again, in a comma-decimal locale (see comma_env).
+foreach t : [['numbers', numbers_test], ['theme', theme_test], ['geo', geo_test],
+    ['output_rules', output_rules_test], ['jsonc_doc', jsonc_doc_test],
+    ['toml_doc', toml_doc_test], ['font_spec', font_spec_test], ['json', json_test]]
+  test(t[0] + '_comma_locale', t[1], env: comma_env, depends: comma_depends, suite: 'unit')
+endforeach

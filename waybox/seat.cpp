@@ -1,3 +1,5 @@
+#include <array>
+#include <ranges>
 #include <libevdev/libevdev.h>
 #include <unistd.h>
 
@@ -9,6 +11,7 @@
 
 #include "script.h"
 #include "about.h"
+#include "waybox/numbers.hpp"
 #include "waybox/cycle_outline.hpp"
 #include "waybox/about_card.hpp"
 #include "waybox/agent_compositor.hpp"
@@ -1562,24 +1565,31 @@ static void apply_pointer_config(struct wb_server *server, struct wlr_input_devi
 				: LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE;
 		libinput_device_config_accel_set_profile(d, profile);
 		const char *speed = get(&L::accel_speed);
-		libinput_device_config_accel_set_speed(d, speed != nullptr ? strtod(speed, nullptr)
-				: libinput_device_config_accel_get_default_speed(d));
+		std::optional<double> s = speed != nullptr ? wb::parse_number<double>(speed) : std::nullopt;
+		libinput_device_config_accel_set_speed(d, s.value_or(libinput_device_config_accel_get_default_speed(d)));
 	}
 	if (libinput_device_config_calibration_has_matrix(d)) {
 		float matrix[6] = {};
 		libinput_device_config_calibration_get_default_matrix(d, matrix);
 		if (const char *v = get(&L::calibration_matrix)) {
-			/* Six space-separated floats, parsed from a copy (strtok_r is
-			 * destructive); anything else keeps the default. */
-			float parsed[6] = {};
-			unsigned short i = 0;
-			std::string copy = v;
-			char *saveptr = NULL;
-			for (char *t = strtok_r(copy.data(), " ", &saveptr); t != NULL && i < 6;
-					t = strtok_r(NULL, " ", &saveptr))
-				parsed[i++] = strtof(t, NULL);
-			if (i == 6)
-				std::copy(parsed, parsed + 6, matrix);
+			/* Exactly six space-separated numbers; anything else keeps the
+			 * default. */
+			std::array<float, 6> parsed{};
+			size_t i = 0;
+			bool ok = true;
+			for (auto word : std::string_view(v) | std::views::split(' ')) {
+				std::string_view w(word.begin(), word.end());
+				if (w.empty())
+					continue;
+				auto f = wb::parse_number<float>(w);
+				if (!f || i >= parsed.size()) {
+					ok = false;
+					break;
+				}
+				parsed[i++] = *f;
+			}
+			if (ok && i == parsed.size())
+				std::ranges::copy(parsed, matrix);
 		}
 		libinput_device_config_calibration_set_matrix(d, matrix);
 	}

@@ -1,3 +1,4 @@
+#include "waybox/numbers.hpp"
 #include "waybox/font_spec.hpp"
 
 #include <cctype>
@@ -44,10 +45,9 @@ int fc_numeric_weight(double fc) {
 	return 1000;
 }
 
+/* (a point, whatever the locale: these go to Pango, GTK and fontconfig) */
 std::string number(double v) {
-	char buf[32];
-	std::snprintf(buf, sizeof buf, "%g", v);
-	return buf;
+	return wb::format_number(v);
 }
 
 }  // namespace
@@ -184,10 +184,8 @@ Styled from_pango(std::string_view text) {
 	Styled s;
 	/* The size: a number last ("3270 Nerd Font 11": only the last one). */
 	if (!words.empty()) {
-		char *end = nullptr;
-		double v = std::strtod(words.back().c_str(), &end);
-		if (end && *end == '\0' && v > 0) {
-			s.size = v;
+		if (auto v = wb::parse_number<double>(words.back()); v && *v > 0) {
+			s.size = *v;
 			words.pop_back();
 		}
 	}
@@ -246,9 +244,9 @@ Spec from_fontconfig(std::string_view text) {
 		size_t eq = p.find('=');
 		std::string key(trim(p.substr(0, eq)));
 		std::string value(eq == std::string_view::npos ? "" : trim(p.substr(eq + 1)));
-		char *end = nullptr;
-		double num = std::strtod(value.c_str(), &end);
-		bool numeric = !value.empty() && end && *end == '\0';
+		std::optional<double> parsed = wb::parse_number<double>(value);
+		double num = parsed.value_or(0);
+		bool numeric = parsed.has_value();
 		bool taken = false;
 		if (key == "size" && numeric) {
 			s.size = num;

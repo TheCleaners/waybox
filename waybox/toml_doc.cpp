@@ -1,3 +1,4 @@
+#include "waybox/numbers.hpp"
 #include "waybox/toml_doc.hpp"
 
 #include <cerrno>
@@ -288,11 +289,11 @@ struct Reader {
 			v.integer = i;
 			return true;
 		}
-		double d = std::strtod(digits.c_str(), &end);
-		if (!end || *end)
+		auto d = wb::parse_number<double>(digits);
+		if (!d)
 			return fail("a number that isn't one: " + raw);
 		v.type = Type::Number;
-		v.number = d;
+		v.number = *d;
 		is_float = true;
 		return true;
 	}
@@ -550,13 +551,7 @@ std::string number_text(double d) {
 		return "nan";
 	if (std::isinf(d))
 		return d < 0 ? "-inf" : "inf";
-	char buf[40];
-	for (int prec = 15; prec <= 17; ++prec) {
-		std::snprintf(buf, sizeof buf, "%.*g", prec, d);
-		if (std::strtod(buf, nullptr) == d)
-			break;
-	}
-	std::string s = buf;
+	std::string s = wb::format_number(d);  /* (shortest round trip, any locale) */
 	if (s.find_first_of(".eE") == std::string::npos)
 		s += ".0";
 	return s;

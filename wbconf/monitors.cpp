@@ -1,14 +1,15 @@
+#include <format>
+
 #include "wbconf_ui.hpp"
 
 #include "waybox/monitor_layout.hpp"
 
 namespace wbconf {
 
-/* "60" for 60.000, "59.997" otherwise. */
+/* "60" for 60.000, "59.997" otherwise; a point whatever the locale (it
+ * goes into rc.xml's output rules). */
 std::string format_hz(double hz) {
-	char buf[32];
-	snprintf(buf, sizeof(buf), "%.3f", hz);
-	std::string s = buf;
+	std::string s = std::format("{:.3f}", hz);
 	while (!s.empty() && s.back() == '0')
 		s.pop_back();
 	if (!s.empty() && s.back() == '.')
@@ -704,3 +705,4 @@ bool output_manager_test_stop(Ui *ui) {
 }
 
 }  // namespace wbconf
+

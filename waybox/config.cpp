@@ -14,6 +14,7 @@
 #include <libxml/xpath.h>
 #include <libxml/xpathInternals.h>
 
+#include "waybox/numbers.hpp"
 #include "waybox/geometry.hpp"
 #include "waybox/app_rule_xml.hpp"
 #include "waybox/font_spec.hpp"
@@ -540,10 +541,9 @@ static void parse_outputs(struct wb_config *config, xmlXPathContextPtr ctxt) {
 				!wb::parse_mode(v, rule.width, rule.height, rule.refresh))
 			bad("mode", v);
 		if (std::string v = attr("scale"); !v.empty()) {
-			char *end = nullptr;
-			double s = strtod(v.c_str(), &end);
-			if (end != v.c_str() + v.size() || !(s >= 0.25 && s <= 10)) bad("scale", v);
-			else rule.scale = s;
+			auto s = wb::parse_number<double>(v);
+			if (!s || !(*s >= 0.25 && *s <= 10)) bad("scale", v);
+			else rule.scale = *s;
 		}
 		if (std::string v = attr("position"); !v.empty()) {
 			int x, y;

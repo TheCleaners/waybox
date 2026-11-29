@@ -1,6 +1,7 @@
 /*
  * Integrations (see integrations.hpp).
  */
+#include "waybox/numbers.hpp"
 #include "waybox/integrations.hpp"
 
 #include <algorithm>
@@ -54,18 +55,10 @@ OptionType option_type_from_name(std::string_view n) {
 
 namespace {
 
-/* A whole decimal number ("12", "-0.5"), else nullopt. */
+/* A whole decimal number ("12", "-0.5"), else nullopt (no hex, nan or
+ * inf; at most 64 characters). */
 std::optional<double> parse_number(std::string_view s) {
-	if (s.empty() || s.size() > 64)
-		return std::nullopt;
-	std::string str(s);
-	char *end = nullptr;
-	errno = 0;
-	double d = strtod(str.c_str(), &end);
-	if (end != str.c_str() + str.size() || errno != 0 || d != d ||
-			str.find_first_of("xXnNiI") != std::string::npos)  /* hex, nan, inf */
-		return std::nullopt;
-	return d;
+	return s.size() > 64 ? std::nullopt : wb::parse_number<double>(s);
 }
 
 }  // namespace
