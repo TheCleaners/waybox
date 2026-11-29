@@ -138,6 +138,8 @@ def main():
                  "assistants:add=org.example.Boxed,boxed,safe,shelloff", "x",
                  "assistants:add=,elsewhere,full", "x",
                  "assistants:dump",
+                 "assistants:bind=7,phone,trusted", "x",
+                 "assistants:stop",
                  "assistants:revoke=laptop", "x",
                  "assistants:dump"]
         wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
@@ -193,6 +195,13 @@ def main():
         if "waybox-mcp" not in (field(dumps[3], "status") or "") or \
                 "elsewhere.token" not in (field(dumps[3], "status") or ""):
             failures.append(f"another assistant: {dumps[3]}")
+        # A connected one bound from its row; Stop all.
+        all_calls = [json.loads(l) for l in open(calls)]
+        if {"kind": "binding", "profile": "trusted", "label": "phone", "connection": "7"} not in \
+                [c["Propose"] for c in all_calls if "Propose" in c]:
+            failures.append(f"binding the connected one: {all_calls}")
+        if {"Stop": True} not in all_calls:
+            failures.append(f"Stop all: {all_calls}")
         # Revoked: Revoke called, McpRemove= run, the list follows.
         revoked = [c["Revoke"] for c in (json.loads(l) for l in open(calls)) if "Revoke" in c]
         if revoked != ["b-1"] or "fakeagent|mcp|remove|desktop|" not in \
