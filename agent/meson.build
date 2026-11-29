@@ -20,6 +20,18 @@ agent_hub_exe = executable(
   install_dir: get_option('prefix') / get_option('libexecdir'),
 )
 
+# waybox-media-tools: every media player's tools through MPRIS, an
+# activated provider (data/agents/tools/org.waybox.Media.ini); GIO only.
+media_tools_exe = executable(
+  'waybox-media-tools',
+  ['media_main.cpp', 'media_tools.cpp', 'provider_stdio.cpp', 'mcp_agent.cpp', json_src],
+  include_directories: [inc_dir],
+  dependencies: [dependency('gio-unix-2.0')],
+  cpp_args: ['-DWB_MEDIA_TOOLS_VERSION="' + meson.project_version() + '"'],
+  install: true,
+  install_dir: get_option('prefix') / get_option('libexecdir'),
+)
+
 # waybox-mcp: the shim an agent starts as its MCP server (stdio), passing
 # MCP to the hub. Plain C++: every assistant starts one.
 agent_shim_exe = executable(

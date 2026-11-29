@@ -1,0 +1,40 @@
+[Provider]
+Version=1
+Id=org.waybox.Media
+Name=Media players
+Icon=multimedia-player
+# Every media player's tools at once, through the interface they all
+# implement (MPRIS): no player needs a provider of its own. Started by the
+# hub once the user approves it.
+Mode=activated
+Exec=@LIBEXECDIR@/waybox-media-tools
+Description=Lists the media players, says what plays, and plays, pauses or skips
+
+[Tool players]
+Title=List media players
+Sensitivity=read
+Description=The media players running, and whether each plays
+
+[Tool now_playing]
+Title=What's playing
+# (what the user listens to or watches: theirs, as a window's content is)
+Sensitivity=content
+Description=What a media player plays: title, artists, album, length and position
+
+[Tool play_pause]
+Title=Play or pause
+Sensitivity=act
+Untrusted=no
+Description=Plays a media player, or pauses it if it plays
+
+[Tool next]
+Title=Next track
+Sensitivity=act
+Untrusted=no
+Description=Skips a media player to its next track
+
+[Tool previous]
+Title=Previous track
+Sensitivity=act
+Untrusted=no
+Description=Takes a media player back to its previous track
