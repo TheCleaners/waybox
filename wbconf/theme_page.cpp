@@ -50,9 +50,9 @@ TitlebarLook titlebar_look(Ui *ui) {
 	std::string order = setting_value(ui, "theme.titleLayout");
 	look.layout = wb::parse_title_layout(order.empty() ? "NLIMC" : order);
 	if (auto v = setting_if_set(ui, "waybox.titlebar.paddingY"))
-		look.pad_y = wb::parse_number<int>(*v).value_or(look.pad_y);
+		look.pad_y = wb::leading_number<int>(*v).value_or(look.pad_y);  /* (as Waybox reads it) */
 	if (auto v = setting_if_set(ui, "waybox.titlebar.buttonSize"))
-		look.button_size = wb::parse_number<int>(*v).value_or(look.button_size);
+		look.button_size = wb::leading_number<int>(*v).value_or(look.button_size);
 	return look;
 }
 
