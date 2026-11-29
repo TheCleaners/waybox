@@ -6,9 +6,12 @@
 
 namespace {
 
-/* An object's reference count (GObject's own field: for tests only). */
-unsigned refs(GObject *o) {
-	return g_atomic_int_get(&o->ref_count);
+/* A new object, and a weak pointer that's nulled when it goes. */
+GObject *watched(GObject **seen) {
+	auto *o = static_cast<GObject *>(g_object_new(G_TYPE_OBJECT, nullptr));
+	*seen = o;
+	g_object_add_weak_pointer(o, reinterpret_cast<gpointer *>(seen));
+	return o;
 }
 
 /* A GError, as a failing call stores one. */
@@ -24,21 +27,21 @@ WB_TEST(glib_ptr_frees_what_it_holds) {
 	 * sees it go. */
 	GObject *seen = nullptr;
 	{
-		wb::GObjectPtr<GObject> o(static_cast<GObject *>(g_object_new(G_TYPE_OBJECT, nullptr)));
-		seen = o.get();
-		g_object_add_weak_pointer(seen, reinterpret_cast<gpointer *>(&seen));
-		WB_CHECK(refs(o.get()) == 1);
+		wb::GObjectPtr<GObject> o(watched(&seen));
+		WB_CHECK(seen != nullptr);
 	}
 	WB_CHECK(seen == nullptr);
 
-	/* ref(): a borrowed object kept with a reference of its own. */
-	GObject *borrowed = static_cast<GObject *>(g_object_new(G_TYPE_OBJECT, nullptr));
+	/* ref(): a borrowed object kept with a reference of its own: it
+	 * outlives the borrowed one, and goes with the handle. */
+	GObject *kept_seen = nullptr;
+	GObject *borrowed = watched(&kept_seen);
 	{
 		wb::GObjectPtr<GObject> kept(wb::ref(borrowed));
-		WB_CHECK(refs(borrowed) == 2);
+		g_object_unref(borrowed);  /* the lender's reference */
+		WB_CHECK(kept_seen != nullptr);
 	}
-	WB_CHECK(refs(borrowed) == 1);
-	g_object_unref(borrowed);
+	WB_CHECK(kept_seen == nullptr);
 	WB_CHECK(wb::ref(static_cast<GObject *>(nullptr)) == nullptr);
 
 	/* A floating variant, sunk, then held. */
