@@ -3,6 +3,7 @@
  */
 #include "waybox/wlroots.hpp"
 
+#include <unordered_set>
 #include <set>
 
 #include "config.h"
@@ -31,8 +32,8 @@ struct XGrab {
 struct wb_shortcuts_inhibit_state {
 	/* Inhibitors (and Xwayland grabs) whose shortcuts were taken back with
 	 * Super+Escape, until their surface loses the keyboard. */
-	std::set<const void *> escaped;
-	std::set<XGrab *> grabs;
+	std::unordered_set<const void *> escaped;
+	std::unordered_set<XGrab *> grabs;
 	bool grab_active = false;  /* for the log */
 };
 
@@ -204,7 +205,7 @@ void finish_shortcuts_inhibit(struct wb_server *server) {
 	/* Grabs still held go with their clients; nothing may point here.
 	 * (No state at all if Waybox failed to start before it was made.) */
 	if (server->shortcuts_inhibit_state != nullptr) {
-		for (XGrab *g : std::set<XGrab *>(server->shortcuts_inhibit_state->grabs)) {
+		for (XGrab *g : std::unordered_set<XGrab *>(server->shortcuts_inhibit_state->grabs)) {
 			g->surface_destroy.disconnect();
 			g->surface = nullptr;
 		}

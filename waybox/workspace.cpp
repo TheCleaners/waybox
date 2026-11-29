@@ -12,6 +12,7 @@
 #include "waybox/session_lock.h"
 #include "waybox/workspace.h"
 
+#include <unordered_map>
 #include <algorithm>
 #include <map>
 #include <memory>
@@ -79,7 +80,7 @@ struct wb_workspace_state {
 	struct wb_server *server = nullptr;
 	struct wl_global *global = nullptr;
 	std::vector<WsClient *> clients;
-	std::map<struct wlr_output *, std::unique_ptr<OutputWatch>> watches;
+	std::unordered_map<struct wlr_output *, std::unique_ptr<OutputWatch>> watches;
 	wb::Listener new_output;
 	struct wl_event_source *idle = nullptr;
 };

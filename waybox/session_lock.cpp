@@ -4,6 +4,8 @@
 #include "waybox/session_lock.h"
 #include "waybox/agent_compositor.hpp"
 
+#include <unordered_map>
+#include <unordered_set>
 #include <algorithm>
 #include <memory>
 #include <set>
@@ -64,8 +66,8 @@ struct wb_session_lock_state {
 	 * not just its commit (ext-session-lock-v1: a lock, then a suspend
 	 * right away, mustn't race the first locked frame). `shown_locked`:
 	 * those that have, so one isn't waited for twice. */
-	std::map<struct wlr_output *, std::optional<uint32_t>> awaiting_frame;
-	std::set<struct wlr_output *> shown_locked;
+	std::unordered_map<struct wlr_output *, std::optional<uint32_t>> awaiting_frame;
+	std::unordered_set<struct wlr_output *> shown_locked;
 
 	std::vector<std::unique_ptr<LockSurface>> surfaces;
 

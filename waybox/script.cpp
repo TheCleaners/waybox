@@ -23,6 +23,8 @@
 
 #ifdef HAVE_LUA
 
+#include <unordered_map>
+#include <unordered_set>
 #include <algorithm>
 #include <csignal>
 #include <cstring>
@@ -117,7 +119,7 @@ struct Drain {
 	wb::UniqueFd fd;
 	struct wl_event_source *source = nullptr;
 };
-std::list<Drain> drains;
+std::vector<Drain> drains;
 
 int drain_readable(int fd, uint32_t mask, void *) {
 	char buf[8192];
@@ -157,25 +159,25 @@ struct Binding {
 struct State {
 	struct wb_server *server = nullptr;
 	lua_State *L = nullptr;
-	std::map<std::string, std::vector<int>> handlers;
+	std::unordered_map<std::string, std::vector<int>> handlers;
 	std::vector<Binding> bindings;
-	std::list<std::unique_ptr<Timer>> timers;
-	std::list<std::unique_ptr<Spawn>> spawns;
+	std::vector<std::unique_ptr<Timer>> timers;
+	std::vector<std::unique_ptr<Spawn>> spawns;
 	int next_timer = 1;
-	std::map<int, int> strikes;
+	std::unordered_map<int, int> strikes;
 	std::deque<Event> queue;
 	struct wl_event_source *idle = nullptr;
 	struct wl_event_source *reload_idle = nullptr;
 	int depth = 0;
 	bool reload_pending = false;
 	bool in_policy = false;            /* deciding: no actions */
-	std::map<std::string, int> policies;
+	std::unordered_map<std::string, int> policies;
 	struct wl_event_source *layout_idle = nullptr;
 	double deadline = 0;
 	int budget_ms = 10;
-	std::map<std::string, int> menu_providers;  /* menu id -> function */
-	std::map<std::string, std::string> menu_labels;  /* menu id -> label */
-	std::map<int, int> menu_callbacks;          /* entry id -> function */
+	std::unordered_map<std::string, int> menu_providers;  /* menu id -> function */
+	std::unordered_map<std::string, std::string> menu_labels;  /* menu id -> label */
+	std::unordered_map<int, int> menu_callbacks;          /* entry id -> function */
 };
 
 /* Menu entry ids go on across reloads, so an entry from before one finds
@@ -439,7 +441,7 @@ int window_index(lua_State *L) {
 		lua_pushcfunction(L, window_set_geometry);
 		return 1;
 	}
-	static const std::map<std::string, const char *> shortcuts = {
+	static const std::unordered_map<std::string, const char *> shortcuts = {
 		{"close", "Close"}, {"raise", "Raise"}, {"lower", "Lower"},
 		{"minimize", "Iconify"}, {"toggle_maximize", "ToggleMaximize"},
 		{"toggle_fullscreen", "Fullscreen"}, {"toggle_decorations", "ToggleDecorations"},
@@ -553,7 +555,7 @@ int window_tostring(lua_State *L) {
 int wb_on(lua_State *L) {
 	const char *name = luaL_checkstring(L, 1);
 	luaL_checktype(L, 2, LUA_TFUNCTION);
-	static const std::set<std::string> known = {"window.new", "window.close",
+	static const std::unordered_set<std::string> known = {"window.new", "window.close",
 		"window.focus", "window.title", "desktop.switch", "output.added", "output.removed",
 		"bell"};
 	if (known.count(name) == 0)
@@ -741,7 +743,7 @@ void spawn_drop(Spawn *s) {
 	if (s->ref != LUA_NOREF && g != nullptr && g->L != nullptr)
 		luaL_unref(g->L, LUA_REGISTRYINDEX, s->ref);
 	if (g != nullptr)
-		g->spawns.remove_if([s](const auto &p) { return p.get() == s; });
+		std::erase_if(g->spawns, [s](const auto &p) { return p.get() == s; });
 }
 
 /* Ended and its output read (or the grace time over): the callback. */
@@ -1405,7 +1407,7 @@ void script_window_event(struct wb_toplevel *t, const char *change) {
 		return;
 	if (strcmp(change, "new") == 0 || strcmp(change, "close") == 0)
 		script_request_layout(t->server);
-	static const std::map<std::string, std::string> names = {
+	static const std::unordered_map<std::string, std::string> names = {
 		{"new", "window.new"}, {"close", "window.close"}, {"focus", "window.focus"},
 		{"title", "window.title"},
 	};
