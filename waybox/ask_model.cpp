@@ -4,6 +4,7 @@
 #include "waybox/ask_model.hpp"
 
 #include <algorithm>
+#include <string_view>
 #include <cctype>
 #include <cstdio>
 
@@ -33,6 +34,33 @@ size_t char_len(const std::string &s, size_t i, uint32_t &cp) {
 }
 
 }  // namespace
+
+std::string ProviderFacts::highest() const {
+	static constexpr std::string_view kOrder[] = {"read", "content", "ui", "act", "destroy", "capture",
+			"input", "exec"};
+	size_t at = 0;
+	bool any = false;
+	for (const ProviderTool &t : tools)
+		for (size_t i = 0; i < std::size(kOrder); ++i)
+			if (t.sensitivity == kOrder[i]) {
+				at = std::max(at, i);
+				any = true;
+			}
+	return any ? std::string(kOrder[at]) : std::string();
+}
+
+void AskModel::toggle_tool(size_t i) {
+	if (i >= q_.provider_card.tools.size())
+		return;
+	tool_open_.resize(q_.provider_card.tools.size());
+	tool_open_[i] = !tool_open_[i];
+	tool_sel_ = i;
+}
+
+void AskModel::set_tool_scroll(size_t first) {
+	size_t n = q_.provider_card.tools.size();
+	tool_scroll_ = n == 0 ? 0 : std::min(first, n - 1);
+}
 
 AskModel::AskModel(AskQuestion q, double now_ms, double input_pause_ms)
 	: q_(std::move(q)), expanded_(q_.expanded), pause_ms_(input_pause_ms),
@@ -75,6 +103,22 @@ AskModel::Answer AskModel::choose(Button b) {
 }
 
 AskModel::Answer AskModel::key(const std::string &name, double now_ms) {
+	/* A provider's card: Up and Down move along its tools, Space unfolds
+	 * one; never an answer, so not held back by the pause. */
+	if (size_t n = q_.provider_card.tools.size(); q_.provider_card.given && n > 0) {
+		if (name == "Down") {
+			tool_sel_ = std::min(tool_sel_ + 1, n - 1);
+			return {};
+		}
+		if (name == "Up") {
+			tool_sel_ = tool_sel_ > 0 ? tool_sel_ - 1 : 0;
+			return {};
+		}
+		if (name == "space") {
+			toggle_tool(tool_sel_);
+			return {};
+		}
+	}
 	if (!accepting(now_ms))
 		return {};
 	size_t n = buttons_.size();

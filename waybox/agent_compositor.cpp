@@ -150,6 +150,55 @@ void refresh_indicator(AgentCompositor *ac) {
 GVariant *bool_prop(bool v) { return g_variant_new_boolean(v); }
 
 /* A dictionary's string list ("as") by its key: empty if it has none. */
+std::vector<std::string> strings(GVariant *dict, const char *key);
+
+std::string text_of(GVariant *dict, const char *key) {
+	const char *s = nullptr;
+	return g_variant_lookup(dict, key, "&s", &s) && s != nullptr ? s : "";
+}
+
+/* A provider's fields (Confirm, kind provider), as the card lays them out:
+ * at most 200 tools, 64 arguments each (the rest left to "lines"). Without
+ * its tools, none: the card shows "lines" as before. */
+wb::ProviderFacts provider_facts(GVariant *c) {
+	wb::ProviderFacts f;
+	wb::GVariantPtr tools{g_variant_lookup_value(c, "tools", G_VARIANT_TYPE("aa{sv}"))};
+	if (!tools)
+		return f;
+	f.given = true;
+	f.id = text_of(c, "id");
+	f.name = text_of(c, "name");
+	f.exec = text_of(c, "exec");
+	f.icon = text_of(c, "icon");
+	f.description = text_of(c, "description");
+	f.note = text_of(c, "note");
+	gboolean known = FALSE;
+	g_variant_lookup(c, "arguments_known", "b", &known);
+	f.arguments_known = known;
+	for (size_t i = 0; i < g_variant_n_children(tools.get()) && f.tools.size() < 200; ++i) {
+		wb::GVariantPtr t{g_variant_get_child_value(tools.get(), i)};
+		wb::ProviderTool tool{text_of(t.get(), "name"), text_of(t.get(), "title"), text_of(t.get(), "sensitivity"),
+				text_of(t.get(), "reach"), text_of(t.get(), "description"), text_of(t.get(), "description_plain"), {}};
+		wb::GVariantPtr args{g_variant_lookup_value(t.get(), "arguments", G_VARIANT_TYPE("aa{sv}"))};
+		for (size_t j = 0; args && j < g_variant_n_children(args.get()) && tool.args.size() < 64; ++j) {
+			wb::GVariantPtr a{g_variant_get_child_value(args.get(), j)};
+			wb::ProviderArg arg{text_of(a.get(), "name"), text_of(a.get(), "type"),
+					text_of(a.get(), "description"), {}, 0, false};
+			for (std::string &v : strings(a.get(), "values"))
+				arg.values += (arg.values.empty() ? "" : ", ") + v;
+			guint32 depth = 0;
+			g_variant_lookup(a.get(), "depth", "u", &depth);
+			arg.depth = static_cast<int>(std::min<guint32>(depth, 6));
+			gboolean required = FALSE;
+			g_variant_lookup(a.get(), "required", "b", &required);
+			arg.required = required;
+			tool.args.push_back(std::move(arg));
+		}
+		f.tools.push_back(std::move(tool));
+	}
+	return f;
+}
+
 std::vector<std::string> strings(GVariant *dict, const char *key) {
 	std::vector<std::string> out;
 	GVariantIter *raw = nullptr;
@@ -350,6 +399,8 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 			question.arguments += (question.arguments.empty() ? "" : "\n") + line;
 			question.summary.push_back(std::move(line));
 		}
+		if (question.kind == "provider")
+			question.provider_card = provider_facts(c);
 		guint32 pause = 500;
 		g_variant_lookup(c, "input_pause_ms", "u", &pause);
 		double pause_ms = std::clamp<double>(pause, 100, 5000);

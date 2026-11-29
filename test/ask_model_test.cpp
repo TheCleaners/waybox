@@ -168,3 +168,40 @@ WB_TEST(ask_agent_text_escaped) {
 	x.expanded = true;
 	WB_CHECK(AskModel(x, 0, 0).expanded());
 }
+
+WB_TEST(ask_model_provider_rows) {
+	wb::AskQuestion q;
+	q.confirm = true;
+	q.kind = "provider";
+	q.provider_card.given = true;
+	q.provider_card.tools = {{"a", "", "read", "local", "", "", {}}, {"b", "", "act", "local", "", "", {}},
+			{"c", "", "content", "local", "", "", {}}};
+	WB_CHECK(q.provider_card.highest() == "act");
+	wb::AskModel m(q, 0, 500);
+	/* Up and Down move along the tools, held at the ends; never an answer,
+	 * not even in the pause. */
+	WB_CHECK(!m.key("Down", 10).given && m.tool_selected() == 1);
+	m.key("Down", 10);
+	m.key("Down", 10);
+	WB_CHECK(m.tool_selected() == 2);
+	m.key("Up", 10);
+	WB_CHECK(m.tool_selected() == 1);
+	/* Space unfolds the selected one, and folds it again. */
+	WB_CHECK(!m.key("space", 10).given && m.tool_open(1) && !m.tool_open(0));
+	m.key("space", 10);
+	WB_CHECK(!m.tool_open(1));
+	/* A click's toggle selects it too; a row past the end does nothing. */
+	m.toggle_tool(2);
+	WB_CHECK(m.tool_open(2) && m.tool_selected() == 2);
+	m.toggle_tool(9);
+	WB_CHECK(m.tool_selected() == 2);
+	WB_CHECK(!m.program_open());
+	m.toggle_program();
+	WB_CHECK(m.program_open());
+	m.set_tool_scroll(7);
+	WB_CHECK(m.tool_scroll() == 2);
+	/* Return still answers (after the pause): its focused answer, Not Now. */
+	WB_CHECK(m.key("Return", 600).given);
+	wb::ProviderFacts none;
+	WB_CHECK(none.highest().empty());
+}
