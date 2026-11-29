@@ -2,7 +2,8 @@
 """A stand-in for waybox-agent-hub's state on the session bus
 (org.waybox.AgentHub1), for wbconf's Assistants page.
 
-Agents: one connected, "phone" (client "Some Agent", safe). Bindings: none
+Agents: two connected, "phone" (client "Some Agent", safe) and
+"claude-code" (its own name the same, connected at a set time). Bindings: none
 at first. Propose (kind binding) is taken as the user confirming it: a
 moment later a binding shows with a token file under TOKENS. Revoke takes
 a binding away. Each call is written to LOG, one JSON line each.
@@ -28,7 +29,10 @@ XML = """<node><interface name="org.waybox.AgentHub1">
 </interface></node>"""
 
 log_path, tokens = sys.argv[1], sys.argv[2]
-agents = [{"id": "7", "label": "phone", "client": "Some Agent", "profile": "safe"}]
+agents = [{"id": "7", "label": "phone", "client": "Some Agent", "profile": "safe"},
+          # (its label and its own name the same; when it connected)
+          {"id": "8", "label": "claude-code", "client": "claude-code", "profile": "safe",
+           "since": 1795500000}]
 bindings = []
 conn = None
 next_id = [1]
@@ -40,8 +44,8 @@ def log(entry):
 
 
 def as_variant(records):
-    return GLib.Variant("aa{sv}", [{k: GLib.Variant("s", v) for k, v in r.items()}
-                                   for r in records])
+    return GLib.Variant("aa{sv}", [{k: GLib.Variant("x" if isinstance(v, int) else "s", v)
+                                    for k, v in r.items()} for r in records])
 
 
 def changed(name, records):

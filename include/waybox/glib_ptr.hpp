@@ -45,6 +45,7 @@ using GVariantPtr = std::unique_ptr<GVariant, glib_detail::Deleter<g_variant_unr
 using GVariantIterPtr = std::unique_ptr<GVariantIter, glib_detail::Deleter<g_variant_iter_free>>;
 using GBytesPtr = std::unique_ptr<GBytes, glib_detail::Deleter<g_bytes_unref>>;
 using GKeyFilePtr = std::unique_ptr<GKeyFile, glib_detail::Deleter<g_key_file_unref>>;
+using GDateTimePtr = std::unique_ptr<GDateTime, glib_detail::Deleter<g_date_time_unref>>;
 
 /* One reference to a GObject (a GFile, GDBusConnection, GSubprocess...). */
 template <class T>

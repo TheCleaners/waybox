@@ -38,6 +38,7 @@ extern char **environ;
 #include "waybox/threads.hpp"
 #include "waybox/agent_capture.hpp"
 #include "waybox/agent_indicator.hpp"
+#include "waybox/cycle_outline.hpp"
 #include "waybox/private_windows.hpp"
 #include "waybox/xdg_shell.h"
 
@@ -109,6 +110,8 @@ struct AgentCompositor {
 	std::string captured_by;
 	std::chrono::steady_clock::time_point captured_until{};
 	wb::TaskScope capture_shown;
+	/* Around the window captured, while the hold lasts and it's shown. */
+	std::unique_ptr<wb::CycleOutline> capture_outline;
 	/* SetOffers' "asks": (id, label), in order. */
 	std::vector<std::pair<std::string, std::string>> asks;
 };
@@ -190,9 +193,26 @@ void capture_on_main(wb::GObjectPtr<GDBusMethodInvocation> inv, const std::strin
 	ac->captured_by = wb::AskModel::escaped(who, 32);
 	ac->captured_until = std::chrono::steady_clock::now() + kCaptureShown;
 	refresh_indicator(ac);
+	/* Which window: outlined by the compositor (no app can fake that, as
+	 * it could a name), when it's on screen; a minimized one or one on
+	 * another desktop has the indicator alone. */
+	/* (a minimized window's node is off too) */
+	bool shown = t->scene_tree != nullptr && t->scene_tree->node.enabled &&
+			toplevel_on_current_desktop(t);
+	if (shown) {
+		if (!ac->capture_outline)
+			ac->capture_outline = std::make_unique<wb::CycleOutline>(ac->server);
+		ac->capture_outline->show(t);
+		wlr_log(WLR_INFO, "wb-capture-outline %s", window.c_str());
+	} else {
+		ac->capture_outline.reset();
+	}
 	ac->capture_shown.spawn([](AgentCompositor *ac) -> wb::Task<void> {
 		co_await wb::sleep_for(*ac->server->main_sched, kCaptureShown);
-		refresh_indicator(ac);  /* (only while `ac` lives: its scope's task) */
+		/* (only while `ac` lives: its scope's task) */
+		if (std::chrono::steady_clock::now() >= ac->captured_until)
+			ac->capture_outline.reset();
+		refresh_indicator(ac);
 	}(ac));
 	wlr_log(WLR_INFO, "wb-capture %s %dx%d %zu bytes", window.c_str(), image->width, image->height,
 			image->bytes);

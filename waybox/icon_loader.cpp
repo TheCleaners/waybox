@@ -232,12 +232,11 @@ std::optional<std::string> desktop_file_by_wm_class(std::string_view app_id) {
 				auto text = read_regular_file(e.path().string(), 256 * 1024);
 				if (!text)
 					continue;
-				GKeyFile *kf = g_key_file_new();
-				if (g_key_file_load_from_data(kf, text->data(), text->size(), G_KEY_FILE_NONE, nullptr))
-					if (wb::GCharPtr c{g_key_file_get_string(kf, G_KEY_FILE_DESKTOP_GROUP,
+				wb::GKeyFilePtr kf(g_key_file_new());
+				if (g_key_file_load_from_data(kf.get(), text->data(), text->size(), G_KEY_FILE_NONE, nullptr))
+					if (wb::GCharPtr c{g_key_file_get_string(kf.get(), G_KEY_FILE_DESKTOP_GROUP,
 							"StartupWMClass", nullptr)})
 						index->try_emplace(lowered(c.get()), e.path().string());
-				g_key_file_free(kf);
 			}
 		}
 	}

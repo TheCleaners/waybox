@@ -6,6 +6,8 @@
 
 #include <glib.h>
 
+#include "waybox/glib_ptr.hpp"
+
 #include <algorithm>
 
 namespace wb {
@@ -22,12 +24,9 @@ std::optional<bool> rules_say_private(const std::vector<AppRule> &rules, std::st
 
 bool desktop_file_says_private(std::string_view text) {
 	/* (desktop files as GLib reads them: a malformed one says nothing) */
-	GKeyFile *kf = g_key_file_new();
-	gboolean yes = FALSE;
-	if (g_key_file_load_from_data(kf, text.data(), text.size(), G_KEY_FILE_NONE, nullptr))
-		yes = g_key_file_get_boolean(kf, G_KEY_FILE_DESKTOP_GROUP, "X-AgentTools-Sensitive", nullptr);
-	g_key_file_free(kf);
-	return yes;
+	wb::GKeyFilePtr kf(g_key_file_new());
+	return g_key_file_load_from_data(kf.get(), text.data(), text.size(), G_KEY_FILE_NONE, nullptr) &&
+			g_key_file_get_boolean(kf.get(), G_KEY_FILE_DESKTOP_GROUP, "X-AgentTools-Sensitive", nullptr);
 }
 
 }  // namespace wb
