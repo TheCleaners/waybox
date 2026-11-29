@@ -4,6 +4,7 @@
 #include "say.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "agents.hpp"
+#include "ask_hub.hpp"
 #include "peer.hpp"
 
 #include <gio/gio.h>
@@ -130,13 +131,14 @@ void flush_endpoint(Conn *c) {
  * through the providers. */
 class HubTools : public ToolSource {
 public:
-	explicit HubTools(Conn *c) : conn_id_(c->id), profile_(c->profile), bound_(!c->binding.empty()) {}
+	explicit HubTools(Conn *c)
+		: conn_id_(c->id), profile_(c->profile), binding_(c->binding), bound_(!c->binding.empty()) {}
 	json::Array list_tools() override {
 		json::Array out;
 		for (const OfferedTool &t : offered_tools()) {
-			Level l = level(t);
-			if (l == Level::Off)
+			if (!allowed(t))
 				continue;
+			Level l = level(t);
 			json::Object def = t.definition;
 			/* Tools the hub asks about are marked, so a frontend may skip
 			 * its own question for them (the compositor asks anyway). */
@@ -165,6 +167,7 @@ public:
 		if (c != nullptr) {
 			who.label = c->label;
 			who.binding_label = c->binding_label;
+			who.binding_id = c->binding;
 			if (c->endpoint)
 				who.claim = c->endpoint->claimed_name();
 		}
@@ -227,14 +230,18 @@ public:
 	std::unordered_map<std::string, std::string> calls_;  /* the agent's call id → the hub's */
 
 private:
-	/* Until consent exists, "ask" acts as "off". */
 	/* Offered at allow and at ask (asked when called); off isn't offered:
-	 * the model never sees what it's denied. */
-	bool allowed(const OfferedTool &t) const { return level(t) != Level::Off; }
+	 * the model never sees what it's denied. While a window grant lasts
+	 * (the user asked about a window), the tools that read one window are
+	 * offered whatever their level (calls on other windows refused). */
+	bool allowed(const OfferedTool &t) const {
+		return level(t) != Level::Off ||
+				(window_grant_tool(t) && calls_has_window_grant(conn_id_, binding_));
+	}
 	/* (a bound connection: its profile in place of the preset) */
 	Level level(const OfferedTool &t) const { return g_levels.level_for(t, bound_ ? profile_ : ""); }
 	unsigned conn_id_;
-	std::string profile_;
+	std::string profile_, binding_;
 	bool bound_ = false;
 };
 
@@ -381,6 +388,17 @@ void on_line(Conn *c, std::string_view line) {
 		say("{}: profile {}{}", c->who, profile,
 				bound ? (" (bound: " + bound->id + ")").c_str()
 				: hs.token ? " (a token no binding has: the default)" : "");
+		/* An assistant started for a question: its ticket, once, for the
+		 * binding it was made for; the window grant is this connection's. */
+		if (!hs.ask.empty()) {
+			if (auto p = bound ? ask_hub_redeem(hs.ask, bound->id) : std::nullopt) {
+				calls_grant_window(p->window, p->ask, c->id, {}, {});
+				say("{}: started to ask about a window ({}): window {}", c->who, p->ask, p->window);
+			} else {
+				say("{}: an ask ticket that isn't good (used, late, another binding's, or no "
+						"binding): ignored", c->who);
+			}
+		}
 		return;
 	}
 	auto era = c->endpoint->era();

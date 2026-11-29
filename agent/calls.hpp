@@ -32,6 +32,7 @@
  *   too (per target for destroy; exec offers once only).
  * - Every call ends with a line in the audit.
  */
+#include <chrono>
 #include <functional>
 #include <string>
 
@@ -50,6 +51,7 @@ struct Caller {
 	/* Its binding's label, as the user confirmed it ("": not bound): what
 	 * the compositor's indicator names it by (label is the shim's). */
 	std::string binding_label;
+	std::string binding_id;  /* its binding ("": not bound) */
 };
 
 /* Where a call's end goes: the agent's endpoint (each checks the
@@ -99,6 +101,21 @@ void calls_set_locked(bool locked);
 
 /* The text an agent gets for an outcome unknown. */
 std::string outcome_unknown_text(const std::string &why);
+
+/* A window grant (doc/agent-tools.md, "Asking about a window"): content
+ * and capture for one window, whatever the profile has them at, made by
+ * the user's click in the window menu. Held by one connection (an
+ * assistant started with a ticket: while it lasts) or by a binding's
+ * connections (a shared one: for `for_` ). Its id, for Revoke. */
+std::string calls_grant_window(const std::string &window, const std::string &ask, unsigned conn,
+		const std::string &binding_id, std::chrono::milliseconds for_);
+/* Whether a connection has one now (its tools that read one window are
+ * offered meanwhile). */
+bool calls_has_window_grant(unsigned conn, const std::string &binding_id);
+/* A tool a window grant can cover: content or capture, naming a window. */
+bool window_grant_tool(const OfferedTool &t);
+/* Told whenever window grants come or go (agents' tool lists change). */
+void calls_on_window_grants(std::function<void()> f);
 
 }  // namespace wb::agent
 

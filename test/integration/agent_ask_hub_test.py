@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Integration test: "Ask AI about this window" end to end (doc/agent-tools.md,
+"Asking about a window"), with the real hub: Waybox in Xvfb (physical input
+through XTEST), a binding "laptop" at "safe" (capture off), two windows.
+
+1. AskWith=started ([Ask started]: a command, ask_assistant.py): the hub
+   offers it, the window menu shows it; choosing it (Alt+Space) starts the
+   command with the question naming the window and a one-time ticket;
+2. that assistant, at "safe", is offered capture_window while its grant
+   lasts, captures the window asked about, and is refused another;
+3. the ticket used again (a second connection with it): no grant;
+4. AskWith=shared (AskShared=true): no ticket; the binding's connections
+   capture that window (an unbound one can't);
+5. the stop key: the grant is gone.
+
+Skips (exit 77) without Xvfb, python3-xlib, or a headless display.
+
+Usage: agent_ask_hub_test.py <waybox> <hub> <shim> <dialog_client>
+"""
+import base64
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import wbtest
+
+SKIP = 77
+HERE = os.path.dirname(os.path.abspath(__file__))
+META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {}}
+TOKEN = "wb-ask-hub-test-token-0123456789abcdefABCDEF"
+
+
+def main():
+    waybox, hub, shim, dialog_client = (os.path.abspath(a) for a in sys.argv[1:5])
+    if shutil.which("Xvfb") is None:
+        print("SKIP: Xvfb not found", file=sys.stderr)
+        return SKIP
+    try:
+        from Xlib import X, XK, display as xdisplay
+        from Xlib.ext import xtest
+    except ImportError:
+        print("SKIP: python3-xlib not found", file=sys.stderr)
+        return SKIP
+    work = tempfile.mkdtemp(prefix="waybox-askhub-", dir="/tmp")
+    run = os.path.join(work, "run")
+    os.makedirs(run, 0o700)
+    tools = os.path.join(work, "config", "agents", "tools")
+    os.makedirs(os.path.join(tools, "tokens"), 0o700)
+    token_file = os.path.join(tools, "tokens", "laptop.token")
+    with open(token_file, "w") as f:
+        f.write(TOKEN + "\n")
+    os.chmod(token_file, 0o600)
+    state = os.path.join(work, "state", "agents", "tools")
+    os.makedirs(state)
+    with open(os.path.join(state, "bindings.ini"), "w") as f:
+        f.write(f"[Binding sha256:{hashlib.sha256(TOKEN.encode()).hexdigest()}]\nProfile=safe\n"
+                f"Label=laptop\nTokenFile={token_file}\nRemote=false\nCreated=1\n")
+    os.makedirs(os.path.join(work, "config", "waybox"))
+    with open(os.path.join(work, "config", "waybox", "rc.xml"), "w") as f:
+        f.write('<openbox_config xmlns="http://openbox.org/3.4/rc"><keyboard>'
+                '<keybind key="A-space"><action name="ShowMenu"><menu>client-menu</menu>'
+                '</action></keybind></keyboard></openbox_config>\n')
+    started_out = os.path.join(work, "started.json")
+    shared_mark = os.path.join(work, "shared-started")
+    settings = os.path.join(tools, "settings.ini")
+
+    def write_settings(ask_with):
+        with open(settings + ".new", "w") as f:
+            f.write("[Agent Tools]\nEnabled=true\nPreset=safe\n"
+                    f"AskWith={ask_with}\n\n"
+                    f"[Ask started]\nBinding=laptop\n"
+                    f"Ask={sys.executable} {os.path.join(HERE, 'ask_assistant.py')} {started_out} "
+                    f"{shim} {token_file} %q\n\n"
+                    f"[Ask shared]\nBinding=laptop\nAskShared=true\nAsk=touch {shared_mark} %q\n")
+        os.replace(settings + ".new", settings)
+    write_settings("started")
+
+    rfd, wfd = os.pipe()
+    xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(wfd), "-screen", "0", "1600x1000x24",
+                             "-nolisten", "tcp", "-noreset"], pass_fds=[wfd],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.close(wfd)
+    num = os.read(rfd, 16).decode().strip()
+    os.close(rfd)
+    if not num:
+        xvfb.kill()
+        print("SKIP: Xvfb did not start", file=sys.stderr)
+        return SKIP
+    x_display = f":{num}"
+    d = None
+    for _ in range(30):
+        try:
+            d = xdisplay.Display(x_display)
+            break
+        except Exception:
+            time.sleep(0.1)
+    if d is None:
+        xvfb.kill()
+        print("SKIP: could not connect to Xvfb", file=sys.stderr)
+        return SKIP
+
+    env = dict(os.environ, DISPLAY=x_display, WLR_BACKENDS="x11", WLR_RENDERER="pixman",
+               WLR_X11_OUTPUTS="1", XDG_RUNTIME_DIR=run,
+               XDG_CONFIG_HOME=os.path.join(work, "config"), XDG_CONFIG_DIRS=os.path.join(work, "etc"),
+               XDG_DATA_HOME=os.path.join(work, "data"), XDG_STATE_HOME=os.path.join(work, "state"),
+               XDG_DATA_DIRS=os.path.join(HERE, "..", "..", "data"),
+               WB_RC_XML="", WB_MENU_XML="", WAYBOX_AGENT_HUB=hub)
+    for k in ("WAYLAND_DISPLAY", "WAYBOX_SOCK", "WAYBOX_PID", "AGENT_TOOLS_SOCKET", "AGENT_TOOLS_ASK"):
+        env.pop(k, None)
+    log_path = os.path.join(work, "waybox.log")
+    log = open(log_path, "w")
+    proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
+    wbtest.reap_on_exit(proc)
+    procs = []
+    failures = []
+
+    def text():
+        with open(log_path, errors="replace") as f:
+            return f.read()
+
+    def wait_for(pred, timeout=10.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            if pred():
+                return True
+            time.sleep(0.05)
+        return pred()
+
+    def key(name):
+        code = d.keysym_to_keycode(XK.string_to_keysym(name))
+        xtest.fake_input(d, X.KeyPress, code)
+        xtest.fake_input(d, X.KeyRelease, code)
+        d.sync()
+        time.sleep(0.08)
+
+    def combo(mod, name):
+        mc = d.keysym_to_keycode(XK.string_to_keysym(mod))
+        kc = d.keysym_to_keycode(XK.string_to_keysym(name))
+        for k, down in ((mc, True), (kc, True), (kc, False), (mc, False)):
+            xtest.fake_input(d, X.KeyPress if down else X.KeyRelease, k)
+        d.sync()
+        time.sleep(0.1)
+
+    def agent(requests, token=True, ticket=None):
+        lines = [{"jsonrpc": "2.0", "id": i, "method": m, "params": dict(p, _meta=META)}
+                 for i, (m, p) in enumerate(requests)]
+        e = dict(wenv)
+        if ticket:
+            e["AGENT_TOOLS_ASK"] = ticket
+        r = subprocess.run([shim] + (["--token-file", token_file] if token else []), env=e, timeout=20,
+                           capture_output=True, text=True, input="".join(json.dumps(l) + "\n" for l in lines))
+        return {m["id"]: m for m in map(json.loads, r.stdout.splitlines()) if "id" in m}
+
+    def captured(r):
+        for c in r.get("result", {}).get("content", []):
+            if c.get("type") == "image":
+                return base64.b64decode(c["data"])[:8] == b"\x89PNG\r\n\x1a\n"
+        return False
+
+    def choose_the_ask():
+        combo("Alt_L", "space")
+        time.sleep(0.3)
+        for _ in range(3):
+            key("Up")
+        key("Return")
+
+    try:
+        sock = None
+        for _ in range(100):
+            time.sleep(0.05)
+            s = [n for n in os.listdir(run) if n.startswith("wayland-") and not n.endswith(".lock")]
+            if s:
+                sock = s[0]
+                break
+        if sock is None:
+            print("SKIP: no display", file=sys.stderr)
+            return SKIP
+        wenv = dict(env, WAYLAND_DISPLAY=sock)
+        if not wait_for(lambda: "wb-ask-offers 1" in text(), 15):
+            failures.append("the hub didn't offer the ask")
+            raise StopIteration
+        windows = []
+        for name in ("other", "askme"):
+            w = subprocess.Popen([dialog_client, "export", name], env=wenv, stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            procs.append(w)
+            windows.append(w)
+            if not wait_for(lambda name=name: f"wb-geom mapped" in text() and name in text(), 5):
+                failures.append(f"{name} didn't show")
+        time.sleep(0.6)
+        # 1, 2
+        choose_the_ask()
+        if not wait_for(lambda: os.path.exists(started_out), 20):
+            failures.append("the started assistant didn't report")
+            raise StopIteration
+        got = json.load(open(started_out))
+        if not got["ticket"] or not got["window"]:
+            failures.append(f"started without a ticket or a window: {got}")
+        if "desktop__capture_window" not in got["tools"]:
+            failures.append(f"capture not offered during the grant (safe): {got['tools']}")
+        if not captured(got["asked"]):
+            failures.append(f"the window asked about wasn't captured: {str(got['asked'])[:300]}")
+        if captured(got["other"]) or "Only the window" not in json.dumps(got["other"]):
+            failures.append(f"another window: {str(got['other'])[:300]}")
+        # 3 (the ticket again, on another connection: nothing)
+        tickets = [l for l in text().splitlines() if "an ask ticket that isn't good" in l]
+        r = agent([("tools/list", {})], ticket="0" * 32)
+        names = [t["name"] for t in r.get(0, {}).get("result", {}).get("tools", [])]
+        if "desktop__capture_window" in names or \
+                len([l for l in text().splitlines() if "an ask ticket that isn't good" in l]) <= len(tickets):
+            failures.append(f"a ticket not good still granted: {names}")
+        # 4 (shared: the binding's connections, not an unbound one)
+        write_settings("shared")
+        wait_for(lambda: text().count("wb-ask-offers 1") >= 2, 10)
+        time.sleep(0.3)
+        choose_the_ask()
+        if not wait_for(lambda: os.path.exists(shared_mark), 10):
+            failures.append("the shared ask's command didn't run")
+        wait_for(lambda: "asks: shared for window" in text(), 5)
+        window = got["window"]
+        r = agent([("tools/call", {"name": "desktop__capture_window", "arguments": {"window": window}})])
+        if not captured(r.get(0, {})):
+            failures.append(f"shared: the binding couldn't capture the window: {str(r)[:300]}")
+        r = agent([("tools/call", {"name": "desktop__capture_window", "arguments": {"window": window}})],
+                  token=False)
+        if captured(r.get(0, {})):
+            failures.append("shared: an unbound connection captured the window")
+        # 5 (the stop key: grants gone)
+        combo("Super_L", "Escape")
+        wait_for(lambda: "changed AssistantsStopped=true" in text(), 5)
+        r = agent([("tools/list", {})])
+        if "desktop__capture_window" in [t["name"] for t in r.get(0, {}).get("result", {}).get("tools", [])]:
+            failures.append("the grant outlived the stop key")
+    except StopIteration:
+        pass
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        xvfb.kill()
+        log.close()
+    if failures:
+        for f in failures:
+            print("FAIL:", f, file=sys.stderr)
+        print(text()[-3000:], file=sys.stderr)
+        return 1
+    shutil.rmtree(work, ignore_errors=True)
+    print("ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

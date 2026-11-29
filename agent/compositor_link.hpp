@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "waybox/json.hpp"
 #include "waybox/unique_fd.hpp"
@@ -43,6 +45,13 @@ void compositor_stop_assistants();
 void compositor_confirm(const json::Object &change, std::function<void(uint32_t id)> asked);
 void compositor_on_confirmed(
 		std::function<void(uint32_t id, bool yes, const std::string &closed)> f);
+
+/* What the window menu offers for "Ask AI about this window" (SetOffers'
+ * "asks": id and label each, in order). */
+void compositor_set_offers(const std::vector<std::pair<std::string, std::string>> &asks);
+/* The user's click on one (AskAbout): the window, the ask, its app id. */
+void compositor_on_ask_about(
+		std::function<void(const std::string &window, const std::string &ask, const std::string &app_id)> f);
 
 /* A window drawn by the compositor (Capture): `done` with the memfd it
  * returned, or none and the compositor's reason. `who`: the caller's label

@@ -38,6 +38,9 @@ struct Tunables {
 	size_t max_shown_args = 64 * 1024;
 	size_t max_result = 1024 * 1024;                  /* a provider's answer to a call */
 	std::chrono::milliseconds timed_grant{900000};
+	/* Asking about a window (doc/agent-tools.md, "Asking about a window"). */
+	std::chrono::milliseconds ask_ticket{60000};      /* a started assistant's to connect with */
+	std::chrono::milliseconds ask_grant{900000};      /* a shared assistant's grant for the window */
 	/* The audit (a distribution's to set: what's evidence isn't the user's
 	 * to weaken unconfirmed, and the file is theirs either way). */
 	size_t audit_cut = 4096;

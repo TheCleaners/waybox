@@ -20,6 +20,7 @@
 #include "waybox/agent_clients.hpp"
 #include "waybox/numbers.hpp"
 #include "agents.hpp"
+#include "ask_hub.hpp"
 #include "audit.hpp"
 #include "bindings.hpp"
 #include "calls.hpp"
@@ -133,6 +134,7 @@ constexpr std::array<std::string_view, 8> kChanging{"Agents", "Providers", "Gran
 		"Pending", "Unconfirmed", "Bindings", "Watching"};
 
 gboolean send_changes(gpointer) {
+	ask_hub_refresh();  /* (bindings may have come or gone) */
 	g->idle = 0;
 	if (g->conn == nullptr)
 		return G_SOURCE_REMOVE;

@@ -566,6 +566,19 @@ agent_catalog_test = executable(
   )
 test('agent_catalog', agent_catalog_test, suite: 'unit')
 
+# "Ask AI about this window": settings, resolution, questions, tickets.
+# (needs GLib, through the agent integration reader: not in tests_only)
+if glib_for_tests.found()
+  asks_test = executable(
+    'asks_test',
+    ['asks_test.cpp', 'wb_test_main.cpp', ini_doc_src, agent_clients_src,
+     meson.project_source_root() / 'agent' / 'asks.cpp'],
+    include_directories: [inc_dir],
+    dependencies: [glib_for_tests],
+    )
+  test('asks', asks_test, suite: 'unit')
+endif
+
 # The hub's own tools: what's offered when, images as MCP content.
 # Needs GIO: not in tests_only (the sanitizer jobs have none).
 gio_for_tests = dependency('gio-unix-2.0', required: false)
@@ -1206,6 +1219,7 @@ if python.found() and not get_option('tests_only')
     ['sandbox', 'sandbox_test.py', [sandbox_client], 60],
     ['agent_compositor', 'agent_compositor_test.py', [lock_client], 60],
     ['agent_ask', 'agent_ask_test.py', [lock_client, dialog_client], 90],
+    ['agent_ask_hub', 'agent_ask_hub_test.py', [agent_hub_exe, agent_shim_exe, dialog_client], 120],
     ['agent_hub', 'agent_hub_test.py', [agent_hub_exe, lock_client], 90],
     ['agent_shim', 'agent_shim_test.py', [agent_hub_exe, agent_shim_exe], 90],
     ['agent_backpressure', 'agent_backpressure_test.py', [agent_hub_exe, agent_shim_exe], 120],

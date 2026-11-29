@@ -18,7 +18,8 @@ constexpr const char *kIface = "org.freedesktop.AgentCompositor1";
 constexpr int kCallTimeoutMs = 5000;
 
 wb::GObjectPtr<GDBusConnection> g_conn;
-guint g_sub = 0, g_sub_confirmed = 0;
+guint g_sub = 0, g_sub_confirmed = 0, g_sub_ask_about = 0;
+std::function<void(const std::string &, const std::string &, const std::string &)> g_ask_about;
 std::function<void(uint32_t, const std::string &, const AnswerDetails &)> g_answered;
 std::function<void(uint32_t, bool, const std::string &)> g_confirmed;
 
@@ -85,6 +86,18 @@ void on_confirmed(GDBusConnection *, const char *, const char *, const char *, c
 		g_confirmed(id, yes && why.empty(), why);
 }
 
+void on_ask_about(GDBusConnection *, const char *, const char *, const char *, const char *,
+		GVariant *params, gpointer) {
+	const char *window = nullptr, *ask = nullptr;
+	GVariant *raw = nullptr;
+	g_variant_get(params, "(&s&s@a{sv})", &window, &ask, &raw);
+	wb::GVariantPtr held(raw);
+	const char *app_id = nullptr;
+	g_variant_lookup(raw, "app_id", "&s", &app_id);
+	if (g_ask_about && window != nullptr && ask != nullptr)
+		g_ask_about(window, ask, app_id != nullptr ? app_id : "");
+}
+
 /* A method returning (u), its id to `asked` (0 when it failed). */
 void call_for_id(const char *method, const json::Object &arg, std::function<void(uint32_t)> asked) {
 	if (g_conn == nullptr) {
@@ -115,6 +128,8 @@ void compositor_link_init(GDBusConnection *conn) {
 			G_DBUS_SIGNAL_FLAGS_NONE, on_answered, nullptr, nullptr);
 	g_sub_confirmed = g_dbus_connection_signal_subscribe(g_conn.get(), nullptr, kIface, "Confirmed", kPath,
 			nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_confirmed, nullptr, nullptr);
+	g_sub_ask_about = g_dbus_connection_signal_subscribe(g_conn.get(), nullptr, kIface, "AskAbout",
+			kPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_ask_about, nullptr, nullptr);
 }
 
 void compositor_link_stop() {
@@ -122,8 +137,9 @@ void compositor_link_stop() {
 		return;
 	g_dbus_connection_signal_unsubscribe(g_conn.get(), g_sub);
 	g_dbus_connection_signal_unsubscribe(g_conn.get(), g_sub_confirmed);
+	g_dbus_connection_signal_unsubscribe(g_conn.get(), g_sub_ask_about);
 	g_conn.reset();
-	g_sub = g_sub_confirmed = 0;
+	g_sub = g_sub_confirmed = g_sub_ask_about = 0;
 }
 
 void compositor_ask(const json::Object &question, std::function<void(uint32_t id)> asked) {
@@ -184,6 +200,26 @@ void compositor_capture(const std::string &window, unsigned max_size, const std:
 				else
 					(*cb)(std::move(fd), {});
 			}, new Done(std::move(done)));
+}
+
+void compositor_set_offers(const std::vector<std::pair<std::string, std::string>> &asks) {
+	if (g_conn == nullptr)
+		return;
+	GVariantBuilder list;
+	g_variant_builder_init(&list, G_VARIANT_TYPE("a(ss)"));
+	for (const auto &[id, label] : asks)
+		g_variant_builder_add(&list, "(ss)", id.c_str(), label.c_str());
+	GVariantBuilder b;
+	g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
+	g_variant_builder_add(&b, "{sv}", "asks", g_variant_builder_end(&list));
+	g_dbus_connection_call(g_conn.get(), nullptr, kPath, kIface, "SetOffers",
+			g_variant_new("(a{sv})", &b), nullptr, G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs,
+			nullptr, nullptr, nullptr);
+}
+
+void compositor_on_ask_about(
+		std::function<void(const std::string &, const std::string &, const std::string &)> f) {
+	g_ask_about = std::move(f);
 }
 
 void compositor_on_answered(

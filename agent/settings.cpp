@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "agents.hpp"
+#include "ask_hub.hpp"
 #include "audit.hpp"
 #include "compositor_link.hpp"
 #include "hub_state.hpp"
@@ -140,17 +141,25 @@ void load() {
 	std::vector<std::string> system;
 	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
 		system.emplace_back(*d);
+	AskSettings asks;
 	for (auto it = system.rbegin(); it != system.rend(); ++it) {
 		bool found = false;
 		std::string text = read_file(*it + "/agents/tools/settings.ini", &found);
-		if (found)
+		if (found) {
 			next.apply(text, true, notes);
+			asks.apply(text, notes);
+		}
 	}
 	std::string on_disk = read_file(g->confirmed_path);
 	next.set_confirmed(on_disk, notes);
 	std::string before = g->levels.confirmed_text(), preset = g->levels.preset();
 	/* (a missing file sets nothing: everything back to the defaults) */
-	next.apply(read_file(g->user_path), false, notes);
+	std::string user_text = read_file(g->user_path);
+	next.apply(user_text, false, notes);
+	/* (the asks: menu entries and how each starts; offering one raises
+	 * nothing, the click is the consent) */
+	asks.apply(user_text, notes);
+	ask_hub_settings(std::move(asks));
 	for (const std::string &n : notes)
 		say("settings: {}", n.c_str());
 	g->levels = std::move(next);

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <ctime>
 
+#include "asks.hpp"
 #include "hub_state.hpp"
 #include "providers.hpp"
 
@@ -97,6 +98,14 @@ struct Calls {
 	bool away = false;
 	bool stopped = false;  /* the stop key: the compositor's AssistantsStopped */
 	unsigned next = 1;
+	/* Window grants: by the user's click on "Ask AI about this window". */
+	struct WindowGrant : WindowGrantScope {
+		std::string id, ask;
+		int64_t until_unix = 0;  /* 0: while the connection lasts */
+		guint timer = 0;
+	};
+	std::vector<WindowGrant> window_grants;
+	std::function<void()> on_window_grants;
 };
 
 Calls *g = nullptr;
@@ -426,6 +435,44 @@ bool once_only(const Call &c) {
 	return it != c.args.end() && it->second.boolean() != nullptr && *it->second.boolean();
 }
 
+/* The window a call names (its "window" argument), or "". */
+std::string window_of(const Call &c) {
+	auto it = c.args.find("window");
+	return it != c.args.end() && it->second.string() ? *it->second.string() : std::string();
+}
+
+/* A window grant covers it: content or capture, on that window, for this
+ * connection or its binding, still in time. */
+bool window_covered(const Call &c) {
+	if (!window_grant_tool(c.tool))
+		return false;
+	std::string w = window_of(c);
+	auto now = std::chrono::steady_clock::now();
+	return std::ranges::any_of(g->window_grants, [&](const Calls::WindowGrant &gr) {
+		return window_grant_covers(gr, w, c.who.conn, c.who.binding_id, now);
+	});
+}
+
+/* Window grants gone (expired, revoked, their connection left): agents
+ * told their tools changed. */
+void window_grants_changed() {
+	hub_state_changed();
+	if (g->on_window_grants)
+		g->on_window_grants();
+}
+
+void drop_window_grants(auto &&pred) {
+	size_t n = std::erase_if(g->window_grants, [&](Calls::WindowGrant &gr) {
+		if (!pred(gr))
+			return false;
+		if (gr.timer != 0)
+			g_source_remove(gr.timer);
+		return true;
+	});
+	if (n > 0)
+		window_grants_changed();
+}
+
 bool covered(const Call &c) {
 	if (once_only(c))
 		return false;
@@ -660,6 +707,10 @@ void calls_init(const Tunables &t, Audit *audit) {
 void calls_stop() {
 	Calls *c = g;
 	g = nullptr;
+	if (c != nullptr)
+		for (const auto &w : c->window_grants)
+			if (w.timer != 0)
+				g_source_remove(w.timer);
 	delete c;
 }
 
@@ -733,6 +784,23 @@ std::string calls_begin(const Caller &who, const OfferedTool &tool, const json::
 	Call &ref = *c;
 	g->calls[id] = std::move(c);
 	ref.flow = flow_reason(ref);
+	/* The user's click on that window: allowed unasked, whatever the
+	 * profile has it at (the flow guard still asks for what reaches out). */
+	if (window_covered(ref) && ref.flow.empty()) {
+		ref.why = "ask";
+		admit(ref);
+		return id;
+	}
+	/* Offered only for a window grant (the profile has it off): any other
+	 * window is refused, not asked about (a question would raise it). */
+	if (level == Level::Off) {
+		if (ref.sink.fail)
+			ref.sink.fail(-32603, "Only the window the user asked about can be read or captured "
+					"(the profile has this off otherwise); nothing was done.");
+		ref.sink = {};
+		end(ref, "refused", "not-the-window");
+		return id;
+	}
 	if (level == Level::Ask || !ref.flow.empty())
 		decide(ref);
 	else
@@ -817,6 +885,17 @@ json::Array calls_grants_state() {
 					{"profile", gr.profile}, {"provider", gr.provider}, {"tool", gr.tool},
 					{"sensitivity", gr.sensitivity}, {"until", static_cast<double>(gr.until_unix)}});
 		}
+	for (const auto &w : g->window_grants) {
+		if (now >= w.until)
+			continue;
+		json::Object o{{"id", w.id}, {"window", w.window}, {"ask", w.ask},
+				{"sensitivity", "content, capture"}, {"until", static_cast<double>(w.until_unix)}};
+		if (w.conn != 0)
+			o["agent"] = std::to_string(w.conn);
+		else
+			o["binding"] = w.binding;
+		out.push_back(std::move(o));
+	}
 	return out;
 }
 
@@ -841,6 +920,10 @@ json::Array calls_pending_state() {
 bool calls_revoke(const std::string &grant) {
 	if (g == nullptr)
 		return false;
+	if (std::ranges::any_of(g->window_grants, [&](const auto &w) { return w.id == grant; })) {
+		drop_window_grants([&](const Calls::WindowGrant &w) { return w.id == grant; });
+		return true;
+	}
 	for (auto &[conn, a] : g->asking) {
 		auto n = std::erase_if(a.grants, [&](const Grant &gr) { return gr.id == grant; });
 		if (n > 0)
@@ -857,6 +940,8 @@ size_t calls_revoke_all() {
 		n += a.grants.size();
 		a.grants.clear();
 	}
+	n += g->window_grants.size();
+	drop_window_grants([](const Calls::WindowGrant &) { return true; });
 	return n;
 }
 
@@ -912,6 +997,8 @@ void calls_set_stopped(bool stopped) {
 		a.up.clear();
 		a.behind.clear();
 	}
+	grants += g->window_grants.size();
+	drop_window_grants([](const Calls::WindowGrant &) { return true; });
 	hub_state_changed();
 	if (g->audit != nullptr)
 		g->audit->write(json::Object{{"event", "stop"}, {"what", "stopped"},
@@ -964,6 +1051,74 @@ void calls_agent_left(unsigned conn) {
 	g->recent.erase(conn);
 	g->asking.erase(conn);
 	g->flow.erase(conn);
+	drop_window_grants([&](const Calls::WindowGrant &gr) { return gr.conn == conn; });
+}
+
+bool window_grant_tool(const OfferedTool &t) {
+	const std::string &s = t.manifest.sensitivity;
+	if (s != "content" && s != "capture")
+		return false;
+	auto schema = t.definition.find("inputSchema");
+	const json::Value *props = schema != t.definition.end() ? schema->second.get("properties") : nullptr;
+	return props != nullptr && props->get("window") != nullptr;
+}
+
+std::string calls_grant_window(const std::string &window, const std::string &ask, unsigned conn,
+		const std::string &binding_id, std::chrono::milliseconds for_) {
+	if (g == nullptr || window.empty())
+		return {};
+	Calls::WindowGrant gr;
+	gr.id = "w-" + std::to_string(g->next++);
+	gr.window = window;
+	gr.ask = ask;
+	gr.conn = conn;
+	gr.binding = conn != 0 ? std::string() : binding_id;
+	if (conn != 0) {
+		gr.until = std::chrono::steady_clock::time_point::max();  /* (while it's connected) */
+	} else {
+		gr.until = std::chrono::steady_clock::now() + for_;
+		gr.until_unix = g_get_real_time() / 1000000 +
+				std::chrono::duration_cast<std::chrono::seconds>(for_).count();
+		/* At its end: gone, and agents told. */
+		gr.timer = g_timeout_add_full(G_PRIORITY_DEFAULT, static_cast<guint>(for_.count()),
+				[](gpointer d) -> gboolean {
+			std::string id = *static_cast<std::string *>(d);
+			if (g != nullptr)
+				for (auto &w : g->window_grants)
+					if (w.id == id)
+						w.timer = 0;  /* (this source is ending) */
+			if (g != nullptr)
+				drop_window_grants([&](const Calls::WindowGrant &w) { return w.id == id; });
+			return G_SOURCE_REMOVE;
+		}, new std::string(gr.id), [](gpointer d) { delete static_cast<std::string *>(d); });
+	}
+	std::string id = gr.id;
+	g->window_grants.push_back(std::move(gr));
+	if (g->audit != nullptr) {
+		json::Object line{{"event", "grant"}, {"by", "window-menu"}, {"grant", id}, {"window", window},
+				{"ask", ask}, {"sensitivity", json::Array{"content", "capture"}}};
+		if (conn != 0)
+			line["conn"] = static_cast<double>(conn);
+		else
+			line["binding"] = binding_id;
+		g->audit->write(std::move(line), true);
+	}
+	window_grants_changed();
+	return id;
+}
+
+bool calls_has_window_grant(unsigned conn, const std::string &binding_id) {
+	if (g == nullptr)
+		return false;
+	auto now = std::chrono::steady_clock::now();
+	return std::ranges::any_of(g->window_grants, [&](const Calls::WindowGrant &gr) {
+		return now < gr.until && (gr.conn == conn || (!gr.binding.empty() && gr.binding == binding_id));
+	});
+}
+
+void calls_on_window_grants(std::function<void()> f) {
+	if (g != nullptr)
+		g->on_window_grants = std::move(f);
 }
 
 json::Array calls_flow_seen(unsigned conn) {
