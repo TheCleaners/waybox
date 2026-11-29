@@ -9,7 +9,10 @@ settings set Preset=trusted: the default for agents without a binding.
    binding; an unknown profile: refused at once;
 2. confirmed: a token minted, in a file of its own (mode 0600, in a
    folder only the user's); Bindings lists it (its file, never the token);
-   the hub's state has only its hash;
+   the hub's state has only its hash; the agent integration it's for
+   ("integration": shown on the confirmation by its description's name,
+   kept, listed); a second binding of that label, or an integration that
+   isn't an app id: refused at once;
 3. an agent with the token: profile "full" (zap runs unasked); one
    without, or with a wrong token: the default ("trusted": zap asks);
 4. a connected agent bound ("connection"): its program shown;
@@ -59,6 +62,11 @@ def main():
     os.makedirs(sysdir)
     with open(os.path.join(sysdir, "settings.ini"), "w") as f:
         f.write("[Agent Tools]\nPreset=trusted\n[Tunables]\nInputPause=300 ms\nQuestionRate=30\n")
+    # (an agent integration file, for the name its binding's card shows)
+    clients = os.path.join(work, "data", "agents", "clients")
+    os.makedirs(clients)
+    with open(os.path.join(clients, "org.example.Assistant.ini"), "w") as f:
+        f.write("[Agent]\nVersion=1\nName=Example Assistant\nAsk=example %q\n")
     h = Harness(hub, work, xml, env_extra={"DBUS_SESSION_BUS_ADDRESS": address})
     failures = []
     conn = Gio.DBusConnection.new_for_address_sync(
@@ -111,11 +119,21 @@ def main():
             failures.append("an unknown profile wasn't refused")
         # 2
         h.confirm_answers = [True]
-        propose(kind="binding", profile="full", label="laptop")
+        propose(kind="binding", profile="full", label="laptop", integration="org.example.Assistant")
         if not wait(lambda: len(prop("Bindings")) == 1):
             failures.append("the binding wasn't made")
             return 1
         b = prop("Bindings")[0]
+        c = [c for c in h.confirms if c.get("kind") == "binding"][-1]
+        if "For: Example Assistant (org.example.Assistant)" not in c.get("lines", []):
+            failures.append(f"the binding's agent not shown: {c}")
+        if b.get("integration") != "org.example.Assistant":
+            failures.append(f"the binding's integration: {b}")
+        if "exists" not in propose(kind="binding", profile="safe", label="laptop"):
+            failures.append("a second binding of a label wasn't refused")
+        if "not an app id" not in propose(kind="binding", profile="safe", label="other",
+                                          integration="../not an id"):
+            failures.append("an integration that isn't an app id wasn't refused")
         path = b.get("token_file", "")
         st = os.stat(path) if os.path.exists(path) else None
         if st is None or stat.S_IMODE(st.st_mode) != 0o600 or \
@@ -125,6 +143,8 @@ def main():
         token = open(path).read().strip()
         with open(os.path.join(work, "state", "agents", "tools", "bindings.ini")) as f:
             state = f.read()
+        if "Integration=org.example.Assistant" not in state:
+            failures.append(f"the binding's integration not kept: {state}")
         if token in state or token in str(prop("Bindings")) or len(token) < 40:
             failures.append("the token is somewhere other than its file (or too short)")
         # 3

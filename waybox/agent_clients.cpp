@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <ranges>
 #include <sstream>
 #include <unordered_map>
@@ -70,6 +71,17 @@ std::optional<AgentClient> parse_agent_client(std::string_view app_id, std::stri
 	auto get = [&](std::string_view key) { return doc.get(section, key).value_or(""); };
 	c.name = get("Name");
 	c.icon = get("Icon");
+	if (desktop) {
+		/* Sandboxed is what the desktop file says (Flatpak exports its
+		 * X-Flatpak=, Snap its X-SnapInstanceName=). */
+		if (auto id = doc.get("Desktop Entry", "X-Flatpak"); id && !id->empty()) {
+			c.sandbox = AgentClient::Sandbox::Flatpak;
+			c.sandbox_id = *id;
+		} else if (auto snap = doc.get("Desktop Entry", "X-SnapInstanceName"); snap && !snap->empty()) {
+			c.sandbox = AgentClient::Sandbox::Snap;
+			c.sandbox_id = *snap;
+		}
+	}
 	if (desktop) {  /* (the entry's own, unless the group says otherwise) */
 		if (c.name.empty())
 			c.name = doc.get("Desktop Entry", "Name").value_or("");
@@ -79,6 +91,8 @@ std::optional<AgentClient> parse_agent_client(std::string_view app_id, std::stri
 	if (c.name.empty())
 		c.name = c.app_id;
 	c.binary = get("Binary");
+	if (desktop && c.binary.empty())  /* (a host app's: its entry's TryExec=) */
+		c.binary = doc.get("Desktop Entry", "TryExec").value_or("");
 	c.mcp_add = get("McpAdd");
 	c.mcp_remove = get("McpRemove");
 	c.mcp_config = get("McpConfig");
@@ -94,18 +108,27 @@ std::optional<AgentClient> parse_agent_client(std::string_view app_id, std::stri
 	for (const auto &[key, value] : doc.entries(section))
 		if (!kKeys.contains(key))
 			c.problems.push_back(key + "=: not a key of " + section + "; ignored");
-	if (desktop) {
-		/* A sandboxed app's commands may only run in its sandbox (flatpak
-		 * run --command=...), never on the host; and it connects through
-		 * the Agent portal, needing no server added. None are kept. */
+	if (c.sandboxed()) {
+		/* It connects through the Agent portal: no server to add. */
 		for (auto [key, field] : {std::pair{"McpAdd", &c.mcp_add}, {"McpRemove", &c.mcp_remove},
-				{"McpConfig", &c.mcp_config}, {"ShellOff", &c.shell_off}})
+				{"McpConfig", &c.mcp_config}})
 			if (!field->empty()) {
 				c.problems.push_back(std::string(key) +
-						"=: a sandboxed app's command isn't run outside its sandbox; ignored");
+						"=: a sandboxed app connects through the Agent portal; ignored");
 				field->clear();
 			}
 		c.mcp_key.clear();
+		/* A Snap's commands can't be run in its sandbox, and never on the
+		 * host: dropped (a URL Ask= is kept). */
+		if (c.sandbox == AgentClient::Sandbox::Snap) {
+			if (!c.shell_off.empty())
+				c.problems.push_back("ShellOff=: a Snap's command can't be run in its sandbox; ignored");
+			c.shell_off.clear();
+			if (!c.ask.empty() && !c.ask_is_url()) {
+				c.problems.push_back("Ask=: a Snap's command can't be run in its sandbox; ignored");
+				c.ask.clear();
+			}
+		}
 	}
 	if (!c.mcp_add.empty() && !c.mcp_config.empty())
 		c.problems.push_back("McpAdd= and McpConfig= both: the command is used");
@@ -199,6 +222,18 @@ std::optional<std::vector<std::string>> agent_command(std::string_view command,
 		}
 		out.push_back(std::move(filled));
 	}
+	return out;
+}
+
+std::optional<std::vector<std::string>> agent_command_for(const AgentClient &c,
+		std::string_view command, const std::vector<std::string> &shim, std::string_view question) {
+	auto words = agent_command(command, shim, question);
+	if (!words || words->empty() || c.sandbox == AgentClient::Sandbox::None)
+		return words;
+	if (c.sandbox != AgentClient::Sandbox::Flatpak)
+		return std::nullopt;
+	std::vector<std::string> out = {"flatpak", "run", "--command=" + words->front(), c.sandbox_id};
+	out.insert(out.end(), std::next(words->begin()), words->end());
 	return out;
 }
 

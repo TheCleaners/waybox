@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "agent_hub_xml.h"
+#include "waybox/agent_clients.hpp"
 #include "waybox/numbers.hpp"
 #include "agents.hpp"
 #include "audit.hpp"
@@ -47,7 +48,7 @@ struct State {
 	std::deque<gint64> proposed;              /* Propose calls shown (ProposeRate) */
 	/* Bindings asked to be confirmed: the compositor's id → what was shown. */
 	struct Asked {
-		std::string profile, label, shown;
+		std::string profile, label, shown, integration;
 		bool remote = false;
 	};
 	std::unordered_map<uint32_t, Asked> binding_asked;
@@ -55,6 +56,16 @@ struct State {
 };
 
 std::unique_ptr<State> g;
+
+/* An integration as the confirmation shows it: its description's name
+ * (the agent's own words: shown, not trusted) and its app id; the app id
+ * alone if nothing describes it. */
+std::string integration_shown(const std::string &app_id) {
+	for (const wb::AgentClient &c : wb::load_agent_clients())
+		if (c.app_id == app_id && c.name != app_id)
+			return c.name.substr(0, 64) + " (" + app_id + ")";
+	return app_id;
+}
 
 /* A record as a{sv}: strings s, booleans b, lists of strings as, numbers
  * x (a count, "tools", u). */
@@ -224,16 +235,25 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 			/* Ahead of time (a profile, a label), or for an agent connected
 			 * now ("connection": its id; its program shown, not trusted). */
 			std::string profile = str(params_change, "profile"), label = str(params_change, "label");
-			std::string conn = str(params_change, "connection");
-			if (!bindings_known_profile(profile)) {
+			std::string conn = str(params_change, "connection"), integration = str(params_change, "integration");
+			auto invalid = [&](const std::string &why) {
 				g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.InvalidArgs",
-						"a binding's profile: safe, trusted or full");
-				return;
-			}
-			State::Asked asked{profile, label.substr(0, 64),
-					conn.empty() ? std::string() : agents_shown(wb::parse_number<unsigned>(conn).value_or(0)), false};
+						why.c_str());
+			};
+			if (!bindings_known_profile(profile))
+				return invalid("a binding's profile: safe, trusted or full");
+			label = label.substr(0, 64);
+			if (bindings_label_taken(label))
+				return invalid("a binding labeled \"" + label + "\" exists: labels name bindings, one each");
+			if (!integration.empty() && !bindings_valid_integration(integration))
+				return invalid("integration: not an app id");
+			State::Asked asked{profile, label,
+					conn.empty() ? std::string() : agents_shown(wb::parse_number<unsigned>(conn).value_or(0)),
+					integration, false};
 			json::Array lines{std::string("Profile: ") + profile,
 					std::string("Label: ") + (asked.label.empty() ? "(none)" : asked.label)};
+			if (!integration.empty())
+				lines.push_back("For: " + integration_shown(integration));
 			if (!asked.shown.empty())
 				lines.push_back("Program: " + asked.shown);
 			std::string all;
@@ -369,15 +389,19 @@ void hub_state_confirmed(uint32_t id, bool yes) {
 	}
 	/* Exactly what was shown: that profile, that label. */
 	std::string error;
-	auto b = bindings_create(a.profile, a.label, a.shown, a.remote, &error);
+	auto b = bindings_create(a.profile, a.label, a.shown, a.integration, a.remote, &error);
 	if (!b) {
-		say("a binding couldn't be made: {}", error.c_str());
+		say("a binding couldn't be made: {}", error);
 		return;
 	}
-	say("bound {}: profile {}, token in {}", b->id.c_str(), b->profile.c_str(), b->token_file.c_str());
-	if (g->audit != nullptr)
-		g->audit->write(json::Object{{"event", "binding"}, {"what", "created"}, {"binding", b->id},
-				{"profile", b->profile}, {"label", b->label}}, true);
+	say("bound {}: profile {}, token in {}", b->id, b->profile, b->token_file);
+	if (g->audit != nullptr) {
+		json::Object line{{"event", "binding"}, {"what", "created"}, {"binding", b->id},
+				{"profile", b->profile}, {"label", b->label}};
+		if (!b->integration.empty())
+			line["integration"] = b->integration;
+		g->audit->write(std::move(line), true);
+	}
 	hub_state_changed();
 }
 

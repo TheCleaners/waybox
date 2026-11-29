@@ -12,7 +12,7 @@ agent_hub_exe = executable(
   'waybox-agent-hub',
   ['hub_main.cpp', 'agents.cpp', 'providers.cpp', 'calls.cpp', 'compositor_link.cpp', 'settings.cpp',
    'hub_state.cpp', 'bindings.cpp', 'peer.cpp', agent_hub_xml_h, agent_hub_src,
-   json_src, ini_doc_src],
+   json_src, ini_doc_src, agent_clients_src],
   include_directories: [inc_dir],
   dependencies: [dependency('gio-unix-2.0')],
   cpp_args: ['-DWB_HUB_VERSION="' + meson.project_version() + '"'],

@@ -25,10 +25,14 @@ namespace wb {
 
 struct AgentClient {
 	enum class Source { User, Package, DesktopFile, Fallback };
+	/* What its desktop file says it runs in (X-Flatpak=, X-SnapInstanceName=). */
+	enum class Sandbox { None, Flatpak, Snap };
 
 	std::string app_id;
 	Source source = Source::Package;
 	std::string path;  /* the file it was read from */
+	Sandbox sandbox = Sandbox::None;
+	std::string sandbox_id;  /* its Flatpak app id, or its Snap instance */
 	std::string name;
 	std::string icon;     /* an icon name, or an absolute path */
 	std::string binary;   /* to tell it's installed */
@@ -41,11 +45,12 @@ struct AgentClient {
 	bool ask_shared = false;
 	std::vector<std::string> problems;  /* what was ignored, and why */
 
-	/* A sandboxed app (its description from its desktop file): it connects
-	 * through the Agent portal, not the shim. Its McpAdd=, McpRemove=,
-	 * McpConfig= and ShellOff= are dropped when read: nothing of a sandboxed
-	 * app's is run on the host. */
-	bool sandboxed() const { return source == Source::DesktopFile; }
+	/* A sandboxed app (Flatpak, Snap: its desktop file says): it connects
+	 * through the Agent portal, not the shim, so its McpAdd=, McpRemove=
+	 * and McpConfig= are dropped when read; its ShellOff= and a command
+	 * Ask= run only in its sandbox (agent_command_for), a Snap's not at
+	 * all (dropped too). A host app's desktop file is read as an .ini. */
+	bool sandboxed() const { return sandbox != Sandbox::None; }
 	/* Ask= is a URL (a scheme, "://"), not a command. */
 	bool ask_is_url() const;
 };
@@ -68,6 +73,13 @@ std::vector<AgentClient> load_agent_clients();
  * (an unclosed quote). */
 std::optional<std::vector<std::string>> agent_command(std::string_view command,
 		const std::vector<std::string> &shim, std::string_view question = {});
+/* The same, run as the agent runs: a sandboxed app's in its sandbox
+ * (flatpak run --command=PROGRAM APPID ARGS...), never on the host;
+ * nothing for a Snap (no way to run a given command in it) or if it
+ * doesn't parse. */
+std::optional<std::vector<std::string>> agent_command_for(const AgentClient &c,
+		std::string_view command, const std::vector<std::string> &shim,
+		std::string_view question = {});
 /* Ask='s URL with %u: the question, percent-encoded. */
 std::string agent_ask_url(std::string_view url, std::string_view question);
 
