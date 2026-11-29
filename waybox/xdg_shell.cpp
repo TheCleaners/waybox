@@ -454,7 +454,7 @@ pid_t view_pid(struct wb_toplevel *t, uid_t *uid) {
 	*uid = static_cast<uid_t>(-1);
 #if WLR_HAS_XWAYLAND
 	if (t->kind == wb_view_kind::Xwayland)
-		return -1;  /* only the program's own say: not to be trusted */
+		return -1;  /* (its connection's process can be a proxy's: ssh -X) */
 #endif
 	struct wlr_surface *s = view_surface(t);
 	if (s == nullptr || s->resource == nullptr)

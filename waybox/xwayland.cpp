@@ -13,7 +13,9 @@
 
 #if WLR_HAS_XWAYLAND
 
+#include <csignal>
 #include <cstdlib>
+#include <unistd.h>
 
 #include "waybox/xwayland.h"
 #include "waybox/frame_view.hpp"
@@ -21,6 +23,7 @@
 #include "waybox/seat.h"
 #include "waybox/xdg_shell.h"
 #include "waybox/output.h"
+#include "waybox/proc_info.hpp"
 #include "config.h"
 #include "decoration.h"
 
@@ -447,6 +450,31 @@ bool x11_pinging(struct wb_toplevel *t) {
 	return t->xsurface != nullptr && t->xsurface->pinging;
 }
 
+bool x11_kill_client(struct wb_toplevel *t) {
+	xcb_connection_t *c = t->xsurface != nullptr && t->server->xwayland != nullptr
+			? wlr_xwayland_get_xwm_connection(t->server->xwayland) : nullptr;
+	if (c == nullptr)
+		return false;
+	/* Its process, as the X server knows it (XRes: the connection's
+	 * credentials), read before it's cut off. */
+	pid_t pid = t->xsurface->pid;
+	xcb_kill_client(c, t->xsurface->window_id);
+	xcb_flush(c);
+	/* A paused program (stopped, or held by a tracer) can't end on losing
+	 * its connection: it'd stay, its window gone, holding memory and
+	 * locks. The user's own, and paused: ended (a proxy, ssh -X's, isn't
+	 * paused while it serves). */
+	if (pid <= 1 || pid == getpid()) {
+		/* (the X server didn't say: FreeBSD's gives no process for a
+		 * connection) */
+		wlr_log(WLR_INFO, "%s", "wb-kill x11: its process isn't known");
+	} else if (wb::ProcInfo p = wb::proc_info(pid); p.found && p.uid == getuid() && p.state == "stopped") {
+		kill(pid, SIGKILL);
+		wlr_log(WLR_INFO, "wb-kill x11 %d KILL (paused)", static_cast<int>(pid));
+	}
+	return true;
+}
+
 void finish_xwayland(struct wb_server *server) {
 	if (server->xwayland == nullptr)
 		return;
@@ -465,5 +493,6 @@ void finish_xwayland(struct wb_server *) {}
 void xwayland_update_cursor(struct wb_server *) {}
 bool x11_ping(struct wb_toplevel *) { return false; }
 bool x11_pinging(struct wb_toplevel *) { return false; }
+bool x11_kill_client(struct wb_toplevel *) { return false; }
 
 #endif

@@ -20,6 +20,7 @@ WB_TEST(proc_info_of_this_process) {
 	std::this_thread::sleep_for(std::chrono::milliseconds(100));
 	wb::ProcInfo me = wb::proc_info(getpid());
 	WB_CHECK(me.found && me.pid == getpid() && !me.name.empty());
+	WB_CHECK(me.uid == getuid());  /* (whose it is) */
 	WB_CHECK(me.state == "running" || me.state == "sleeping");
 	WB_CHECK(me.threads >= 1 && me.cpu_seconds >= 0);
 	bool has = false;

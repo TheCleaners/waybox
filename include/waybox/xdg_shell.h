@@ -329,8 +329,9 @@ void toggle_show_desktop(struct wb_server *server, struct wb_output *only = null
 void add_desktop(struct wb_server *server, bool after_current);
 void remove_desktop(struct wb_server *server, bool current);
 /* The process behind a Wayland window (its connection's credentials, which
- * a program can't fake), or -1 (an X11 window's _NET_WM_PID is only its own
- * say); `uid` its owner's. */
+ * a program can't fake), or -1 for an X11 window (the X server knows its
+ * connection's process, but that can be a proxy's: ssh -X); `uid` its
+ * owner's. */
 pid_t view_pid(struct wb_toplevel *toplevel, uid_t *uid);
 /* Keyboard focus taken from the window, if it has it (Unfocus). */
 void unfocus_toplevel(struct wb_toplevel *toplevel);
