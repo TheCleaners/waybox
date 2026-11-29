@@ -97,6 +97,8 @@ struct AgentCompositor {
 	bool resume_asked = false;
 	std::unique_ptr<wb::AgentIndicator> indicator;
 	wb::TaskScope restarts;  /* a restart waiting its delay (dropped with this) */
+	/* SetOffers' "asks": (id, label), in order. */
+	std::vector<std::pair<std::string, std::string>> asks;
 };
 
 AgentCompositor *g_ac = nullptr;  /* one per compositor */
@@ -251,6 +253,31 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 					ask_enqueue(g_ac->server, question, pause_ms);
 			});
 		g_dbus_method_invocation_return_value(invocation, g_variant_new("(u)", id));
+		return;
+	}
+	if (g_strcmp0(method, "SetOffers") == 0) {
+		/* "asks": a(ss), id and label each (a label shown as text, never
+		 * markup; at most a few dozen, each label bounded) */
+		GVariant *raw = nullptr;
+		g_variant_get(params, "(@a{sv})", &raw);
+		wb::GVariantPtr offers(raw);
+		std::vector<std::pair<std::string, std::string>> asks;
+		GVariantIter *it_raw = nullptr;
+		if (g_variant_lookup(offers.get(), "asks", "a(ss)", &it_raw)) {
+			wb::GVariantIterPtr it(it_raw);
+			const char *id = nullptr, *label = nullptr;
+			while (asks.size() < 32 && g_variant_iter_next(it.get(), "(&s&s)", &id, &label))
+				if (*id != '\0' && *label != '\0')
+					asks.emplace_back(id, std::string(label).substr(0, 64));
+		}
+		if (auto qu = snap->queue.lock())
+			qu->post([asks = std::move(asks)]() mutable {
+				if (g_ac != nullptr) {
+					wlr_log(WLR_INFO, "wb-ask-offers %zu", asks.size());
+					g_ac->asks = std::move(asks);
+				}
+			});
+		g_dbus_method_invocation_return_value(invocation, nullptr);
 		return;
 	}
 	if (g_strcmp0(method, "StopAssistants") == 0) {
@@ -582,6 +609,7 @@ void end_conn(AgentCompositor *ac, bool wait) {
 	if (!ac->conn)
 		return;
 	std::shared_ptr<Conn> c = std::move(ac->conn);
+	ac->asks.clear();  /* (a hub gone offers nothing) */
 	if (!wait) {
 		ac->server->glib->post([c] { disconnect_hub(c); });
 		return;
@@ -801,6 +829,30 @@ bool agent_compositor_stop_key(struct wb_server *server, uint32_t modifiers, uin
 	}
 	ask_resume(ac, false);
 	return true;
+}
+
+std::vector<std::pair<std::string, std::string>> agent_compositor_asks(struct wb_server *) {
+	AgentCompositor *ac = g_ac;
+	if (ac == nullptr || !ac->conn)
+		return {};
+	{
+		std::lock_guard lock(ac->snap->mutex);
+		if (ac->snap->stopped)
+			return {};  /* (stopped: nothing asked until resumed) */
+	}
+	return ac->asks;
+}
+
+void agent_compositor_ask_about(struct wb_server *, struct wb_toplevel *t, const std::string &ask) {
+	AgentCompositor *ac = g_ac;
+	if (ac == nullptr || t == nullptr || t->foreign_toplevel_handle == nullptr ||
+			std::ranges::none_of(ac->asks, [&](const auto &a) { return a.first == ask; }))
+		return;  /* (only an ask offered, for a window with an id) */
+	const char *window = t->foreign_toplevel_handle->identifier;
+	wlr_log(WLR_INFO, "wb-ask-about %s %s", window, ask.c_str());
+	GVariantBuilder details;
+	g_variant_builder_init(&details, G_VARIANT_TYPE("a{sv}"));
+	emit_signal("AskAbout", g_variant_new("(ssa{sv})", window, ask.c_str(), &details));
 }
 
 void agent_compositor_propose_resume(struct wb_server *) {

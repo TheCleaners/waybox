@@ -96,6 +96,10 @@ enum class ActionType {
 	/* Not an rc.xml action: calls a function a script gave a menu entry
 	 * (script_callback; see wb.show_menu in waybox-lua(5)). */
 	ScriptCall,
+	/* Not an rc.xml action either (nothing names it): the window menu's
+	 * "Ask AI about this window", `to` the ask's id. Done only for
+	 * physical input (server->input_virtual false). */
+	AskAbout,
 };
 
 /* A parsed action ready to run. `command` is only meaningful for actions whose

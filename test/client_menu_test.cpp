@@ -95,3 +95,32 @@ WB_TEST(layer_submenu) {
 	WB_CHECK(bottom && bottom->actions.at(0).direction == "bottom");
 	WB_CHECK(find_label(*l, "Normal") != nullptr);
 }
+
+WB_TEST(client_menu_offers_the_asks) {
+	auto has_ask = [](const wb::Menu &m) {
+		for (const wb::MenuItem &i : m.items)
+			if (i.label == "Ask AI about this window")
+				return &i;
+		return static_cast<const wb::MenuItem *>(nullptr);
+	};
+	/* None offered: no entry. */
+	wb::ClientMenuState none;
+	wb::MenuFile f0 = wb::build_client_menu(none);
+	WB_CHECK(!has_ask(*f0.find(wb::kClientMenuId)));
+	/* One: the entry itself, its action the ask's. */
+	wb::ClientMenuState one;
+	one.asks = {{"laptop", "Laptop"}};
+	wb::MenuFile f1 = wb::build_client_menu(one);
+	const wb::MenuItem *e = has_ask(*f1.find(wb::kClientMenuId));
+	WB_CHECK(e && e->kind == wb::MenuItem::Kind::Entry && e->actions.size() == 1 &&
+			e->actions[0].type == wb::ActionType::AskAbout && e->actions[0].to == "laptop");
+	/* Several: a submenu of their labels, in order. */
+	wb::ClientMenuState two;
+	two.asks = {{"pi-local", "pi (local)"}, {"pi-opus", "pi (Opus)"}};
+	wb::MenuFile f2 = wb::build_client_menu(two);
+	const wb::MenuItem *s = has_ask(*f2.find(wb::kClientMenuId));
+	WB_CHECK(s && s->kind == wb::MenuItem::Kind::Submenu);
+	const wb::Menu *sub = f2.find(wb::kClientMenuAskId);
+	WB_CHECK(sub && sub->items.size() == 2 && sub->items[0].label == "pi (local)" &&
+			sub->items[1].actions[0].to == "pi-opus");
+}

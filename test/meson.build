@@ -1188,7 +1188,7 @@ if python.found() and not get_option('tests_only')
     ['robustness', 'robustness_test.py', [layer_client, nested_popup_client], 90],
     ['sandbox', 'sandbox_test.py', [sandbox_client], 60],
     ['agent_compositor', 'agent_compositor_test.py', [lock_client], 60],
-    ['agent_ask', 'agent_ask_test.py', [lock_client], 90],
+    ['agent_ask', 'agent_ask_test.py', [lock_client, dialog_client], 90],
     ['agent_hub', 'agent_hub_test.py', [agent_hub_exe, lock_client], 90],
     ['agent_shim', 'agent_shim_test.py', [agent_hub_exe, agent_shim_exe], 90],
     ['agent_backpressure', 'agent_backpressure_test.py', [agent_hub_exe, agent_shim_exe], 120],
