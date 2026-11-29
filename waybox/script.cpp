@@ -15,6 +15,7 @@
  * - a Reconfigure started from a script reloads scripts only once that
  *   script has returned.
  */
+#include "waybox/unique_fd.hpp"
 #include "script.h"
 
 #include "waybox/wlroots.hpp"
@@ -81,7 +82,7 @@ struct Timer {
  * and its end, then the script's callback. */
 struct Spawn {
 	pid_t pid = -1;
-	int fd = -1;
+	wb::UniqueFd fd;
 	struct wl_event_source *source = nullptr;  /* its output */
 	struct wl_event_source *grace = nullptr;   /* ended, output still open */
 	std::string out;
@@ -113,7 +114,7 @@ std::vector<Stopping> stopping;
  * dropped) till they close it, so one that prints isn't killed by a
  * broken pipe (a scratchpad's terminal logging to its stdout). */
 struct Drain {
-	int fd = -1;
+	wb::UniqueFd fd;
 	struct wl_event_source *source = nullptr;
 };
 std::list<Drain> drains;
@@ -133,10 +134,9 @@ int drain_readable(int fd, uint32_t mask, void *) {
 		break;  /* closed (or an error) */
 	}
 	for (auto it = drains.begin(); it != drains.end(); ++it) {
-		if (it->fd == fd) {
+		if (it->fd.get() == fd) {
 			wl_event_source_remove(it->source);
-			close(it->fd);
-			drains.erase(it);
+			drains.erase(it);  /* (its descriptor closed with it) */
 			break;
 		}
 	}
@@ -144,10 +144,8 @@ int drain_readable(int fd, uint32_t mask, void *) {
 }
 
 void close_drains() {
-	for (Drain &d : drains) {
+	for (Drain &d : drains)
 		wl_event_source_remove(d.source);
-		close(d.fd);
-	}
 	drains.clear();
 }
 
@@ -739,8 +737,7 @@ void spawn_drop(Spawn *s) {
 		wl_event_source_remove(s->source);
 	if (s->grace != nullptr)
 		wl_event_source_remove(s->grace);
-	if (s->fd >= 0)
-		close(s->fd);
+	s->fd.reset();
 	if (s->ref != LUA_NOREF && g != nullptr && g->L != nullptr)
 		luaL_unref(g->L, LUA_REGISTRYINDEX, s->ref);
 	if (g != nullptr)
@@ -790,8 +787,7 @@ int spawn_readable(int fd, uint32_t mask, void *data) {
 	}
 	wl_event_source_remove(s->source);
 	s->source = nullptr;
-	close(s->fd);
-	s->fd = -1;
+	s->fd.reset();
 	s->eof = true;
 	if (s->exited)
 		spawn_finish(s);
@@ -856,12 +852,12 @@ int wb_spawn(lua_State *L) {
 	unreaped.push_back(pid);
 	auto s = std::make_unique<Spawn>();
 	s->pid = pid;
-	s->fd = fds[0];
+	s->fd.reset(fds[0]);
 	if (lua_gettop(L) >= 2 && lua_isfunction(L, 2)) {
 		lua_pushvalue(L, 2);
 		s->ref = luaL_ref(L, LUA_REGISTRYINDEX);
 	}
-	s->source = wl_event_loop_add_fd(g->server->wl_event_loop, s->fd,
+	s->source = wl_event_loop_add_fd(g->server->wl_event_loop, s->fd.get(),
 			WL_EVENT_READABLE, spawn_readable, s.get());
 	g->spawns.push_back(std::move(s));
 	lua_pushinteger(L, pid);
@@ -1255,19 +1251,16 @@ void close_state() {
 	 * still counted against the limit until they exit; only Waybox
 	 * exiting stops them (finish_scripts). Their output still read. */
 	for (auto &sp : g->spawns) {
-		if (sp->fd < 0 || sp->source == nullptr)
+		if (!sp->fd || sp->source == nullptr)
 			continue;
 		wl_event_source_remove(sp->source);
 		sp->source = nullptr;
 		Drain d;
-		d.fd = sp->fd;
-		d.source = wl_event_loop_add_fd(g->server->wl_event_loop, d.fd, WL_EVENT_READABLE,
+		d.fd = std::move(sp->fd);
+		d.source = wl_event_loop_add_fd(g->server->wl_event_loop, d.fd.get(), WL_EVENT_READABLE,
 				drain_readable, nullptr);
-		sp->fd = -1;
 		if (d.source != nullptr)
-			drains.push_back(d);
-		else
-			close(d.fd);
+			drains.push_back(std::move(d));  /* (otherwise closed here, with d) */
 	}
 	while (!g->spawns.empty())
 		spawn_drop(g->spawns.front().get());

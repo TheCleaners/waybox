@@ -37,6 +37,7 @@
 #include <cstring>
 #include <string>
 
+#include "waybox/unique_fd.hpp"
 #include "shim_session.hpp"
 #include "waybox/json.hpp"
 
@@ -69,17 +70,17 @@ std::string socket_path() {
 
 /* The token, from a file only the user can read. */
 std::string read_token(const char *path) {
-	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-	if (fd < 0)
+	wb::UniqueFd fd(open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+	if (!fd)
 		fail(std::string(path) + ": " + strerror(errno));
 	struct stat st;
-	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
+	if (fstat(fd.get(), &st) != 0 || !S_ISREG(st.st_mode))
 		fail(std::string(path) + ": not a file");
 	if (st.st_uid != getuid() || (st.st_mode & 077) != 0)
 		fail(std::string(path) + ": others can read it (it should be only yours: chmod 600)");
 	std::string token;
 	char buf[512];
-	for (ssize_t n; (n = read(fd, buf, sizeof(buf))) != 0;) {
+	for (ssize_t n; (n = read(fd.get(), buf, sizeof(buf))) != 0;) {
 		if (n < 0) {
 			if (errno == EINTR)
 				continue;
@@ -89,7 +90,7 @@ std::string read_token(const char *path) {
 		if (token.size() > 4096)
 			fail(std::string(path) + ": too long for a token");
 	}
-	close(fd);
+	fd.reset();
 	while (!token.empty() && (token.back() == '\n' || token.back() == '\r' || token.back() == ' '))
 		token.pop_back();
 	if (token.empty())
@@ -120,36 +121,33 @@ int open_session(const std::string &path, const std::string &handshake, std::str
 	if (path.size() >= sizeof(addr.sun_path))
 		fail(path + ": too long a path");
 	memcpy(addr.sun_path, path.c_str(), path.size() + 1);
-	int sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-	if (sock < 0)
+	wb::UniqueFd sock(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));  /* (closed by each failure) */
+	if (!sock)
 		fail(std::string("socket: ") + strerror(errno));
-	if (connect(sock, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0) {
+	if (connect(sock.get(), reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0) {
 		why = "the desktop's agent hub isn't running (" + path + ": " + strerror(errno) +
 				"): agent tools may be off in the desktop's settings";
-		close(sock);
 		return -1;
 	}
-	if (!write_all(sock, handshake.data(), handshake.size())) {
+	if (!write_all(sock.get(), handshake.data(), handshake.size())) {
 		why = "the hub closed the connection";
-		close(sock);
 		return -1;
 	}
 	/* Its answer: one line (anything after it is MCP already). */
 	std::string got;
 	size_t nl;
 	while ((nl = got.find('\n')) == std::string::npos) {
-		struct pollfd p = {sock, POLLIN, 0};
+		struct pollfd p = {sock.get(), POLLIN, 0};
 		int r = poll(&p, 1, kAnswerWaitMs);
 		if (r < 0 && errno == EINTR)
 			continue;
 		char buf[4096];
-		ssize_t n = r > 0 ? read(sock, buf, sizeof(buf)) : 0;
+		ssize_t n = r > 0 ? read(sock.get(), buf, sizeof(buf)) : 0;
 		if (n < 0 && errno == EINTR)
 			continue;
 		if (r <= 0 || n <= 0 || got.size() > 65536) {
 			why = r <= 0 ? "the hub didn't answer the handshake"
 					: "the hub closed the connection during the handshake";
-			close(sock);
 			return -1;
 		}
 		got.append(buf, static_cast<size_t>(n));
@@ -163,7 +161,7 @@ int open_session(const std::string &path, const std::string &handshake, std::str
 		fprintf(stderr, "waybox-mcp: connected to %s, profile %s\n",
 				answer->str("hub", "the hub").c_str(), answer->str("profile", "?").c_str());
 	rest = got.substr(nl + 1);
-	return sock;
+	return sock.release();  /* (the caller's now) */
 }
 
 /* Whole lines out of `buf`, in turn. */

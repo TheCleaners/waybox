@@ -3,6 +3,7 @@
  * $XDG_RUNTIME_DIR, for scripts in any language (and waybox-msg). Off
  * unless <waybox><ipc enabled="yes"/>. See ipc.h for the requests.
  */
+#include "waybox/unique_fd.hpp"
 #include "waybox/stall.hpp"
 #include "waybox/wlroots.hpp"
 
@@ -58,7 +59,7 @@ const char *const kLater = "__later";
 struct Client {
 	struct wb_server *server = nullptr;
 	struct wb_ipc_state *st = nullptr;  /* outlives server->ipc while closing */
-	int fd = -1;
+	wb::UniqueFd fd;
 	struct wl_event_source *source = nullptr;
 	std::string in, out;
 	size_t out_off = 0;  /* sent of `out` so far */
@@ -79,7 +80,7 @@ struct Client {
 
 struct wb_ipc_state {
 	struct wl_event_loop *loop = nullptr;
-	int fd = -1;
+	wb::UniqueFd fd;
 	std::string path;
 	struct wl_event_source *source = nullptr;
 	std::vector<std::unique_ptr<Client>> clients;
@@ -125,8 +126,7 @@ void drop(struct wb_ipc_state *st, Client *c) {
 		wl_event_source_remove(c->source);
 		c->source = nullptr;
 	}
-	close(c->fd);
-	c->fd = -1;
+	c->fd.reset();
 	st->queued -= c->out.size() - c->out_off;  /* never sent now */
 	c->out.clear();
 	c->out_off = 0;
@@ -165,7 +165,7 @@ bool flush(Client *c) {
 		return true;
 	struct wb_ipc_state *st = c->st;
 	while (c->out_off < c->out.size()) {
-		ssize_t n = send(c->fd, c->out.data() + c->out_off, c->out.size() - c->out_off,
+		ssize_t n = send(c->fd.get(), c->out.data() + c->out_off, c->out.size() - c->out_off,
 				MSG_NOSIGNAL | MSG_DONTWAIT);
 		if (n < 0) {
 			if (errno == EINTR)
@@ -629,7 +629,7 @@ bool answer_lines(Client *c) {
 			for (int tries = 0; tries < 50 && !c->closing; ++tries) {
 				if (!flush(c) || c->out_off >= c->out.size())
 					break;  /* sent (or the client's gone) */
-				struct pollfd pfd = {c->fd, POLLOUT, 0};
+				struct pollfd pfd = {c->fd.get(), POLLOUT, 0};
 				poll(&pfd, 1, 20);
 			}
 			drop(c->st, c);
@@ -703,24 +703,22 @@ int on_client(int fd, uint32_t mask, void *data) {
 
 int on_listen(int fd, uint32_t, void *data) {
 	auto *server = static_cast<struct wb_server *>(data);
-	int cfd = accept4(fd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
-	if (cfd < 0)
-		return 0;
+	wb::UniqueFd cfd(accept4(fd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK));
+	if (!cfd)
+		return 0;  /* (each early return below closes it) */
 	/* Only the user who runs Waybox (the socket's mode says so too). */
 #ifdef SO_PEERCRED
 	struct ucred cred = {};
 	socklen_t len = sizeof(cred);
-	bool ours = getsockopt(cfd, SOL_SOCKET, SO_PEERCRED, &cred, &len) == 0 &&
+	bool ours = getsockopt(cfd.get(), SOL_SOCKET, SO_PEERCRED, &cred, &len) == 0 &&
 			cred.uid == getuid();
 #else
 	uid_t uid = 0;
 	gid_t gid = 0;
-	bool ours = getpeereid(cfd, &uid, &gid) == 0 && uid == getuid();
+	bool ours = getpeereid(cfd.get(), &uid, &gid) == 0 && uid == getuid();
 #endif
-	if (!ours) {
-		close(cfd);
+	if (!ours)
 		return 0;
-	}
 	struct wb_ipc_state *st = server->ipc;
 	/* Clients closed but not freed (no idle callback could be had): here,
 	 * outside any client's callback, they can be. */
@@ -730,20 +728,17 @@ int on_listen(int fd, uint32_t, void *data) {
 	/* Enough at once: this one is refused (accepted and closed, so the
 	 * listener isn't readable for it forever). */
 	if (st->clients.size() >= kMaxClients) {
-		close(cfd);
 		wlr_log(WLR_ERROR, "wb-ipc: %zu clients already; one more refused", kMaxClients);
 		return 0;
 	}
 	auto c = std::make_unique<Client>();
 	c->server = server;
 	c->st = st;
-	c->fd = cfd;
-	c->source = wl_event_loop_add_fd(server->wl_event_loop, cfd, WL_EVENT_READABLE,
+	c->fd = std::move(cfd);
+	c->source = wl_event_loop_add_fd(server->wl_event_loop, c->fd.get(), WL_EVENT_READABLE,
 			on_client, c.get());
-	if (c->source == nullptr) {
-		close(cfd);
-		return 0;
-	}
+	if (c->source == nullptr)
+		return 0;  /* (the client, and its socket, go here) */
 	st->clients.push_back(std::move(c));
 	return 0;
 }
@@ -764,9 +759,7 @@ void stop(struct wb_server *server, bool now) {
 	if (st->source != nullptr)
 		wl_event_source_remove(st->source);
 	st->source = nullptr;
-	if (st->fd >= 0)
-		close(st->fd);
-	st->fd = -1;
+	st->fd.reset();
 	if (!st->path.empty())
 		unlink(st->path.c_str());
 	unsetenv("WAYBOX_SOCK");
@@ -782,45 +775,39 @@ bool start(struct wb_server *server) {
 	const char *display = getenv("WAYLAND_DISPLAY");
 	if (runtime == nullptr || display == nullptr)
 		return false;
-	auto *st = new wb_ipc_state;
+	/* (freed by each early return; handed to the server at the end) */
+	auto st = std::make_unique<wb_ipc_state>();
 	st->loop = server->wl_event_loop;
 	st->path = std::string(runtime) + "/waybox-" + display + ".sock";
 	struct sockaddr_un addr = {};
 	addr.sun_family = AF_UNIX;
-	if (st->path.size() >= sizeof(addr.sun_path)) {
-		delete st;
+	if (st->path.size() >= sizeof(addr.sun_path))
 		return false;
-	}
 	memcpy(addr.sun_path, st->path.c_str(), st->path.size() + 1);
-	st->fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	st->fd.reset(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
 	unlink(st->path.c_str());  /* left by a Waybox that crashed */
 	mode_t old = umask(0177);
-	bool ok = st->fd >= 0 &&
-			bind(st->fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0 &&
-			listen(st->fd, 16) == 0;
+	bool ok = st->fd &&
+			bind(st->fd.get(), reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0 &&
+			listen(st->fd.get(), 16) == 0;
 	umask(old);
 	if (!ok) {
 		wlr_log(WLR_ERROR, "Couldn't open the scripting socket %s: %s", st->path.c_str(),
 				strerror(errno));
-		if (st->fd >= 0)
-			close(st->fd);
-		delete st;
 		return false;
 	}
 	chmod(st->path.c_str(), 0600);
-	st->source = wl_event_loop_add_fd(server->wl_event_loop, st->fd, WL_EVENT_READABLE,
+	st->source = wl_event_loop_add_fd(server->wl_event_loop, st->fd.get(), WL_EVENT_READABLE,
 			on_listen, server);
 	if (st->source == nullptr) {
 		/* Nothing would answer: no socket said to be there. */
 		wlr_log(WLR_ERROR, "Couldn't listen on the scripting socket %s", st->path.c_str());
-		close(st->fd);
 		unlink(st->path.c_str());
-		delete st;
 		return false;
 	}
-	server->ipc = st;
-	setenv("WAYBOX_SOCK", st->path.c_str(), true);
-	wlr_log(WLR_INFO, "wb-ipc listening %s", st->path.c_str());
+	server->ipc = st.release();  /* (ipc::stop frees it, once its clients are gone) */
+	setenv("WAYBOX_SOCK", server->ipc->path.c_str(), true);
+	wlr_log(WLR_INFO, "wb-ipc listening %s", server->ipc->path.c_str());
 	return true;
 }
 

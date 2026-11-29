@@ -12,6 +12,7 @@
  * unknown: what a crash between dispatch and answer leaves. POSIX file
  * calls only; unit-tested.
  */
+#include "waybox/unique_fd.hpp"
 #include <unordered_set>
 #include <string>
 #include <vector>
@@ -30,7 +31,7 @@ public:
 	Audit &operator=(const Audit &) = delete;
 
 	/* False (and why) if it can't be written: the hub then says so. */
-	bool ok() const { return fd_ >= 0; }
+	bool ok() const { return static_cast<bool>(fd_); }
 	const std::string &error() const { return error_; }
 
 	/* A line: "v" and "time" added. `important`: synced as written (as
@@ -54,7 +55,7 @@ public:
 private:
 	std::string dir_, path_, error_;
 	Tunables t_;
-	int fd_ = -1;
+	wb::UniqueFd fd_;
 	size_t size_ = 0;
 	void open_file();
 	void rotate();

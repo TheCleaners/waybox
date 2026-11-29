@@ -180,7 +180,7 @@ void bind_manager(struct wl_client *client, void *data, uint32_t version, uint32
 }  // namespace
 
 void init_shortcuts_inhibit(struct wb_server *server) {
-	server->shortcuts_inhibit_state = new wb_shortcuts_inhibit_state;
+	server->shortcuts_inhibit_state.reset(new wb_shortcuts_inhibit_state);
 	server->shortcuts_inhibit = wlr_keyboard_shortcuts_inhibit_v1_create(server->wl_display);
 	server->new_shortcuts_inhibitor.connect(&server->shortcuts_inhibit->events.new_inhibitor,
 			[server](void *data) {
@@ -212,6 +212,9 @@ void finish_shortcuts_inhibit(struct wb_server *server) {
 	}
 	server->new_shortcuts_inhibitor.disconnect();
 	server->keyboard_focus_change.disconnect();
-	delete server->shortcuts_inhibit_state;
-	server->shortcuts_inhibit_state = nullptr;
+	server->shortcuts_inhibit_state.reset();
+}
+
+void wb_shortcuts_inhibit_state_free::operator()(wb_shortcuts_inhibit_state *s) const {
+	delete s;
 }

@@ -339,8 +339,8 @@ static void new_input_method(wb_input_method_relay *relay, struct wlr_input_meth
 }
 
 void init_input_method(struct wb_server *server) {
-	auto *relay = new wb_input_method_relay{};
-	server->input_method_relay = relay;
+	server->input_method_relay.reset(new wb_input_method_relay{});
+	wb_input_method_relay *relay = server->input_method_relay.get();
 	relay->server = server;
 	relay->text_input_manager = wlr_text_input_manager_v3_create(server->wl_display);
 	relay->input_method_manager = wlr_input_method_manager_v2_create(server->wl_display);
@@ -372,8 +372,11 @@ void init_input_method(struct wb_server *server) {
 }
 
 void finish_input_method(struct wb_server *server) {
-	delete server->input_method_relay;
-	server->input_method_relay = nullptr;
+	server->input_method_relay.reset();
+}
+
+void wb_input_method_relay_free::operator()(wb_input_method_relay *r) const {
+	delete r;
 }
 
 /* The input method's own virtual keyboard: what it types (and the keys it
@@ -387,7 +390,7 @@ static bool from_input_method(wb_input_method_relay *relay, struct wlr_keyboard 
 
 bool input_method_key(struct wb_server *server, struct wlr_keyboard *keyboard,
 		const struct wlr_keyboard_key_event *event) {
-	wb_input_method_relay *relay = server->input_method_relay;
+	wb_input_method_relay *relay = server->input_method_relay.get();
 	if (relay == nullptr || relay->grab == nullptr || from_input_method(relay, keyboard))
 		return false;
 	wlr_input_method_keyboard_grab_v2_set_keyboard(relay->grab, keyboard);
@@ -397,7 +400,7 @@ bool input_method_key(struct wb_server *server, struct wlr_keyboard *keyboard,
 }
 
 bool input_method_modifiers(struct wb_server *server, struct wlr_keyboard *keyboard) {
-	wb_input_method_relay *relay = server->input_method_relay;
+	wb_input_method_relay *relay = server->input_method_relay.get();
 	if (relay == nullptr || relay->grab == nullptr || from_input_method(relay, keyboard))
 		return false;
 	wlr_input_method_keyboard_grab_v2_set_keyboard(relay->grab, keyboard);
