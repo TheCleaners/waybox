@@ -24,6 +24,7 @@
 #include "say.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "agents.hpp"
+#include "ask_hub.hpp"
 #include "audit.hpp"
 #include "calls.hpp"
 #include "compositor_link.hpp"
@@ -48,7 +49,7 @@ struct Hub {
 	wb::GObjectPtr<GDBusConnection> compositor;
 	bool locked = false, away = false, stopped = false;
 	std::string provider;  /* the compositor's tools' manifest, from Hello */
-	bool capture = false, indicator = false;  /* what it supports, from Hello */
+	bool capture = false, indicator = false, window_menu = false;  /* what it supports, from Hello */
 };
 
 
@@ -147,8 +148,10 @@ void on_changed(GDBusConnection *, const char *, const char *, const char *, con
 			else if (g_strcmp0(name, "AssistantsStopped") == 0) {
 				hub->stopped = b;
 				wb::agent::calls_set_stopped(b);
-				if (b)
+				if (b) {
 					wb::agent::settings_stopped();
+					wb::agent::ask_hub_stopped();
+				}
 			}
 			else
 				continue;
@@ -208,6 +211,8 @@ bool start(Hub &hub, int fd) {
 	hub.capture = g_variant_lookup(info.get(), "capture", "b", &yes) && yes;
 	yes = FALSE;
 	hub.indicator = g_variant_lookup(info.get(), "indicator", "b", &yes) && yes;
+	yes = FALSE;
+	hub.window_menu = g_variant_lookup(info.get(), "window_menu", "b", &yes) && yes;
 	say("connected to {} (compositor interface {})", name, version);
 
 	if (!get_bool(hub, "Locked", hub.locked) || !get_bool(hub, "Away", hub.away) ||
@@ -288,6 +293,12 @@ int main() {
 			wb::agent::settings_confirmed(id, yes, closed);
 			wb::agent::hub_state_confirmed(id, yes && closed.empty());
 		});
+		/* "Ask AI about this window": the asks offered (with the window
+		 * menu), the clicks started; window grants change agents' tools. */
+		wb::agent::ask_hub_start(tunables, &audit, hub.window_menu);
+		wb::agent::compositor_on_ask_about([](const std::string &window, const std::string &ask,
+				const std::string &app_id) { wb::agent::ask_hub_about(window, ask, app_id); });
+		wb::agent::calls_on_window_grants([] { wb::agent::agents_tools_changed(); });
 		wb::agent::settings_start(tunables, &audit, true);
 		/* The state for surfaces, on the session bus (if there's one). */
 		wb::agent::hub_state_start(&audit, 100);
@@ -302,6 +313,7 @@ int main() {
 	} else {
 		status = 1;
 	}
+	wb::agent::ask_hub_stop();
 	wb::agent::hub_state_stop();
 	wb::agent::settings_stop();
 	wb::agent::agents_stop();

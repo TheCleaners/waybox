@@ -1582,15 +1582,22 @@ compositor what to show (`SetOffers`, `asks`).
     ticket (128 random bits) in its environment (`AGENT_TOOLS_ASK`); its
     shim presents it in the handshake (`ask`). The ticket works once,
     within `AskTicket`. That connection gets the grant, while it lasts.
-  - **A shared one** (`AskShared=true`: one app serving every
-    conversation, its tools connection made already, its environment not
-    the hub's to set): the grant goes to that binding's connections, for
+  - **A shared one** (`AskShared=true`, and any `Ask=` that's a URL: one
+    app serving every conversation, its tools connection made already, its
+    environment not the hub's to set): the grant goes to that binding's connections, for
     `AskGrant` or until the window closes, whichever is first. The app's
     other conversations share it; the settings say so beside such an ask.
 - **What it grants:** `content` and `capture` for that window (its title,
-  its accessibility tree, a capture of it); nothing else is raised (Kill
-  and the rest follow the profile, at `ask` where they are). Recorded in
-  the audit as a grant made by the menu, with the ask's name.
+  its accessibility tree, a capture of it), allowed without a question
+  whatever the profile has them at, `off` included: the click is the
+  user's consent for that window, and a `safe` assistant asked about it
+  could otherwise see nothing of it. Its tools that read one window are
+  offered while the grant lasts (an agent is told its tool list changed);
+  a call on any other window is refused as the profile has it (one at
+  `off` isn't asked about: a question would raise it beyond the profile).
+  Nothing else is raised (Kill and the rest follow the profile, at `ask`
+  where they are). Recorded in the audit as a grant made by the menu,
+  with the ask's name.
 
 ### Sharing a window with a conversation
 
