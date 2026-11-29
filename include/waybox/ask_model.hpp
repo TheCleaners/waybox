@@ -25,6 +25,27 @@
 
 namespace wb {
 
+/* A provider being approved, as fields (the compositor interface's
+ * Confirm, kind provider): its texts are its own claims, escaped when
+ * drawn. */
+struct ProviderArg {
+	std::string name, type, description, values;  /* values: an enum's, ", " between */
+	int depth = 0;
+	bool required = false;
+};
+struct ProviderTool {
+	std::string name, title, sensitivity, reach, description, description_plain;
+	std::vector<ProviderArg> args;
+};
+struct ProviderFacts {
+	bool given = false;
+	std::string id, name, exec, icon, description, note;
+	bool arguments_known = false;
+	std::vector<ProviderTool> tools;
+	/* Its riskiest tool's sensitivity ("" without tools). */
+	std::string highest() const;
+};
+
 struct AskQuestion {
 	uint32_t id = 0;
 	std::string profile, label, agent_claim, provider, provider_id, tool, sensitivity;
@@ -45,6 +66,7 @@ struct AskQuestion {
 	/* The compositor's own (resume, after the stop key): answered to
 	 * itself, not the hub; id 0. */
 	bool local = false;
+	ProviderFacts provider_card;  /* (a provider's confirmation, as fields) */
 };
 
 class AskModel {
@@ -78,6 +100,19 @@ public:
 	/* The full arguments' view: lines scrolled past. */
 	size_t scroll() const { return scroll_; }
 
+	/* A provider's card: its tools as rows, one selected (Up and Down),
+	 * any unfolded to their arguments (Space, or a click); its program's
+	 * full command unfolded or not. None of it answers; it's never held
+	 * back by the pause. */
+	size_t tool_selected() const { return tool_sel_; }
+	bool tool_open(size_t i) const { return i < tool_open_.size() && tool_open_[i]; }
+	void toggle_tool(size_t i);
+	bool program_open() const { return program_open_; }
+	void toggle_program() { program_open_ = !program_open_; }
+	/* The first tool row shown (the card keeps the selected one in view). */
+	size_t tool_scroll() const { return tool_scroll_; }
+	void set_tool_scroll(size_t first);
+
 	/* Display text: escaped and bounded agent text; the labels. */
 	static std::string label_for(Button b, uint32_t timed_for, bool confirm = false,
 			const std::string &kind = {});
@@ -102,6 +137,9 @@ private:
 	size_t focus_ = 0;
 	bool expanded_ = false;
 	size_t scroll_ = 0;
+	size_t tool_sel_ = 0, tool_scroll_ = 0;
+	std::vector<bool> tool_open_;
+	bool program_open_ = false;
 	double pause_ms_, accept_from_;
 	Answer choose(Button b);
 };

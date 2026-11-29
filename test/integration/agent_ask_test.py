@@ -342,6 +342,58 @@ def main():
         if confirmed_of(pc)[0] != "no":
             failures.append(f"a provider's confirmation, Escape: {confirmed_of(pc)}")
         wait_for(lambda: f"wb-ask done {pc}" in text(), 5)
+        # (a provider's card, as fields: its tools as rows, a row unfolded by
+        # Down and Space, the program by a click; the list scrolled to the
+        # selection; none of it an answer)
+        tools = [{"name": f"t{i}", "sensitivity": "act" if i == 1 else "read", "reach": "local",
+                  "description": f"Tool {i}", "arguments": []} for i in range(14)]
+        pq = confirm(kind="provider", lines=["Provider: Echo (org.example.Echo)"], id="org.example.Echo",
+                     name="Echo", exec="/usr/bin/python3 /opt/echo/echo_provider.py", description="Echoes",
+                     note="Approve to run it.", arguments_known=True, tools=tools)
+        if pq is None or not wait_for(lambda: f"wb-ask open {pq} confirm provider" in text()):
+            failures.append(f"a provider's card, as fields, wasn't shown: {pq}")
+        else:
+            time.sleep(0.6)
+            key("Down")
+            key("space")
+            if not wait_for(lambda: f"wb-ask tool {pq} 1 open" in text()):
+                failures.append("Down and Space didn't unfold the second tool")
+            for _ in range(13):
+                key("Down")
+            if not wait_for(lambda: re.search(rf"wb-ask provider {pq} program \d+ \d+ tools from [1-9]", text())):
+                failures.append("the list didn't scroll to the selected tool")
+            m = re.findall(rf"wb-ask rect {pq} (-?\d+) (-?\d+) \d+ \d+", text())
+            prog = re.findall(rf"wb-ask provider {pq} program (\d+) (\d+)", text())
+            if m and prog and wins:
+                g = wins[-1].get_geometry()
+                xtest.fake_input(d, X.MotionNotify, x=g.x + int(m[-1][0]) + int(prog[-1][0]),
+                                 y=g.y + int(m[-1][1]) + int(prog[-1][1]))
+                d.sync()
+                time.sleep(0.05)
+                xtest.fake_input(d, X.ButtonPress, 1)
+                xtest.fake_input(d, X.ButtonRelease, 1)
+                d.sync()
+                if not wait_for(lambda: f"wb-ask program {pq} open" in text()):
+                    failures.append("a click on the program row didn't unfold it")
+                # (the list's first row shown, clicked: unfolded, not an answer)
+                row = re.findall(rf"wb-ask provider {pq} program \d+ \d+ tools from (\d+) shown \d+ row (\d+) (\d+)",
+                                 text())
+                if row:
+                    first, rx, ry = map(int, row[-1])
+                    xtest.fake_input(d, X.MotionNotify, x=g.x + int(m[-1][0]) + rx, y=g.y + int(m[-1][1]) + ry)
+                    d.sync()
+                    time.sleep(0.05)
+                    xtest.fake_input(d, X.ButtonPress, 1)
+                    xtest.fake_input(d, X.ButtonRelease, 1)
+                    d.sync()
+                    if not wait_for(lambda: f"wb-ask tool {pq} {first} open" in text()):
+                        failures.append(f"a click on a tool's row didn't unfold it ({first})")
+            if answer_of(pq, 0.2)[0] is not None or confirmed_of(pq, 0.2)[0] is not None:
+                failures.append("unfolding or scrolling answered the card")
+            key("Escape")
+            if confirmed_of(pq)[0] != "no":
+                failures.append(f"the provider's card, Escape: {confirmed_of(pq)}")
+            wait_for(lambda: f"wb-ask done {pq}" in text(), 5)
         # (the rest of the desktop meanwhile: a shortcut runs, and the
         # keyboard is the desktop's again; a click on the card gives it back;
         # a click elsewhere is the windows', the keyboard the desktop's)

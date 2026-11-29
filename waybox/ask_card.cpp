@@ -7,6 +7,7 @@
 
 #include <algorithm>
 
+#include "waybox/icon_loader.hpp"
 #include "waybox/render.hpp"
 #include "waybox/server.h"
 #include "waybox/session_lock.h"
@@ -118,13 +119,33 @@ void AskCard::layout() {
 	int content_w = std::min(std::max({kWidth, answers_w, well_w}),
 			std::max(kWidth, output_.width * 9 / 10 - 2 * kPad));
 
-	/* (wrapped as they're drawn: the top, and the well's rows) */
-	int y = paint_head(nullptr, content_w) + kGap;
-	size_t more = 0;
-	size_t arg_rows = std::max<size_t>(1, well_rows(content_w, &more).size());
-	well_y_ = y;
-	well_h_ = static_cast<int>(arg_rows) * (mono_h + 1) + 16 + line_h;  /* (a row for the link) */
-	y += well_h_ + kGap;
+	int y = 0;
+	bool provider = q.provider_card.given;
+	if (provider) {
+		/* A provider's card: measured with the selected tool in view (the
+		 * list scrolled to it, as few rows as it takes). */
+		y = paint_provider(nullptr, content_w);
+		size_t sel = model_.tool_selected();
+		for (size_t tries = 0; tries < q.provider_card.tools.size(); ++tries) {
+			size_t first = model_.tool_scroll();
+			if (sel < first)
+				model_.set_tool_scroll(sel);
+			else if (tools_shown_ > 0 && sel >= first + tools_shown_)
+				model_.set_tool_scroll(first + 1);
+			else
+				break;
+			y = paint_provider(nullptr, content_w);
+		}
+		well_y_ = well_h_ = 0;
+	} else {
+		/* (wrapped as they're drawn: the top, and the well's rows) */
+		y = paint_head(nullptr, content_w) + kGap;
+		size_t more = 0;
+		size_t arg_rows = std::max<size_t>(1, well_rows(content_w, &more).size());
+		well_y_ = y;
+		well_h_ = static_cast<int>(arg_rows) * (mono_h + 1) + 16 + line_h;  /* (a row for the link) */
+		y += well_h_ + kGap;
+	}
 	footer_y_ = y;
 	if (waiting_ > 0)
 		y += line_h + 2;
@@ -147,9 +168,11 @@ void AskCard::layout() {
 		buttons_[i] = {x, by, widths[i], bh};
 		x -= kButtonGap;
 	}
-	/* Show All: a link at the well's bottom-right. */
+	/* Show All: a link at the well's bottom-right (a provider's card has
+	 * none: its rows unfold instead). */
 	int lw = widths[0];
-	buttons_[0] = {kPad + content_w - lw - 6, well_y_ + well_h_ - line_h - 4, lw, line_h};
+	buttons_[0] = provider ? Rect{0, 0, 0, 0}
+			: Rect{kPad + content_w - lw - 6, well_y_ + well_h_ - line_h - 4, lw, line_h};
 
 	canvas_ = std::make_unique<SceneCanvas>(tree_, rect_.width, rect_.height, scale_);
 	canvas_->set_position(rect_.x, rect_.y);
@@ -159,6 +182,298 @@ void AskCard::layout() {
 /* The card's top, above the well: drawn when `cr` is given, else only
  * measured (layout() sizes the card by it); each text wrapped to `w` at
  * its words, never cut. The bottom's y. */
+namespace {
+
+/* `text` in `w`: as is if it fits, else its start and its end with "…"
+ * between (a command's interpreter and its script both kept). */
+std::string middle_cut(const std::string &text, const FontSpec &f, int w) {
+	if (measure_text(text, f).width <= w)
+		return text;
+	std::vector<size_t> starts;  /* (each character's first byte: UTF-8) */
+	for (size_t i = 0; i < text.size(); ++i)
+		if ((static_cast<unsigned char>(text[i]) & 0xC0) != 0x80)
+			starts.push_back(i);
+	size_t n = starts.size();
+	auto cut = [&](size_t keep) {
+		size_t head = keep * 2 / 5, tail = keep - head;
+		return text.substr(0, starts[head]) + "…" + text.substr(starts[n - tail]);
+	};
+	size_t lo = 0, hi = n - 1;  /* (characters kept: the most that fit) */
+	while (lo < hi) {
+		size_t mid = (lo + hi + 1) / 2;
+		if (measure_text(cut(mid), f).width <= w)
+			lo = mid;
+		else
+			hi = mid - 1;
+	}
+	return cut(lo);
+}
+
+bool inside(const Rect &r, double x, double y) {
+	return r.width > 0 && x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+}
+
+/* A sensitivity's color: the riskier, the louder. */
+Color badge_color(const std::string &s, const Color &fg) {
+	if (s == "act")
+		return Color{0xE0, 0x9A, 0x2B, 0xFF};
+	if (s == "destroy" || s == "capture" || s == "input" || s == "exec")
+		return Color{0xE5, 0x55, 0x55, 0xFF};
+	return dimmed(fg, 0.75);
+}
+
+}  // namespace
+
+int AskCard::paint_provider(cairo_t *cr, int w) {
+	const FontSpec &font = style_.item_text.font;
+	FontSpec mono = font;
+	mono.family = "monospace";
+	FontSpec title = font;
+	title.size_pt = font.size_pt * 13 / 10;
+	title.weight = 700;
+	FontSpec small = font;
+	small.size_pt = std::max(7, font.size_pt * 9 / 10);
+	FontSpec small_mono = small;
+	small_mono.family = "monospace";
+	FontSpec bold = font;
+	bold.weight = 700;
+	const StateStyle &normal = style_.item.for_state(WidgetState::Normal);
+	const ProviderFacts &pf = model_.question().provider_card;
+	auto esc = [](const std::string &t, size_t max) { return AskModel::escaped(t, max); };
+	int line_h = measure_text("Ag", font).height;
+	int small_h = measure_text("Ag", small).height;
+	int y = kPad;
+	/* Wrapped text at x, within width; drawn when there's a cr. */
+	auto put_at = [&](int x, int width, const std::string &text, const Color &color, const FontSpec &f) {
+		int h = measure_text("Ag", f).height;
+		for (const std::string &line : wrap_text(text, f, width)) {
+			if (cr != nullptr)
+				paint_text(cr, x, y, line, color, f, width);
+			y += h + 2;
+		}
+	};
+
+	/* Its icon (its own claim, beside its Id below), then what this is. */
+	constexpr int kIcon = 40;
+	if (!provider_icon_) {
+		std::string icon = pf.icon.empty() ? desktop_file_icon(pf.id) : pf.icon;
+		if (!icon.empty())
+			provider_icon_ = load_themed_icon(icon, detect_icon_theme(), static_cast<int>(kIcon * scale_));
+		if (!provider_icon_)
+			provider_icon_ = load_themed_icon("application-x-addon", detect_icon_theme(),
+					static_cast<int>(kIcon * scale_));
+	}
+	if (cr != nullptr && !provider_icon_) {
+		/* No icon found: its name's initial, in a rounded square. */
+		std::string who = pf.name.empty() ? pf.id : pf.name;
+		std::string initial = who.empty() ? "?" : who.substr(0, 1);
+		if (!initial.empty() && (static_cast<unsigned char>(initial[0]) & 0x80))
+			initial = "?";  /* (not ASCII: a placeholder, not half a character) */
+		Color c = dimmed(normal.fg, 0.18);
+		double r = 8, x0 = kPad, y0 = y, s = kIcon;
+		cairo_new_sub_path(cr);
+		cairo_arc(cr, x0 + s - r, y0 + r, r, -G_PI / 2, 0);
+		cairo_arc(cr, x0 + s - r, y0 + s - r, r, 0, G_PI / 2);
+		cairo_arc(cr, x0 + r, y0 + s - r, r, G_PI / 2, G_PI);
+		cairo_arc(cr, x0 + r, y0 + r, r, G_PI, 3 * G_PI / 2);
+		cairo_close_path(cr);
+		cairo_set_source_rgba(cr, c.r / 255.0, c.g / 255.0, c.b / 255.0, c.a / 255.0);
+		cairo_fill(cr);
+		TextExtents t = measure_text(initial, title);
+		paint_text(cr, x0 + (s - t.width) / 2.0, y0 + (s - t.height) / 2.0, initial, normal.fg, title);
+	}
+	if (cr != nullptr && provider_icon_) {
+		int iw = cairo_image_surface_get_width(provider_icon_.get());
+		int ih = cairo_image_surface_get_height(provider_icon_.get());
+		if (iw > 0 && ih > 0) {
+			double s = static_cast<double>(kIcon) / std::max(iw, ih);
+			cairo_save(cr);
+			cairo_translate(cr, kPad, y);
+			cairo_scale(cr, s, s);
+			cairo_set_source_surface(cr, provider_icon_.get(), 0, 0);
+			cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+			cairo_paint(cr);
+			cairo_restore(cr);
+		}
+	}
+	int top = y, tx = kPad + kIcon + 12, tw = w - kIcon - 12;
+	put_at(tx, tw, "Approve a tool provider?", normal.fg, title);
+	put_at(tx, tw, "Approve only a program you installed and trust: it runs as you.", dimmed(normal.fg, 0.8), small);
+	y = std::max(y, top + kIcon) + kGap + 4;
+
+	/* Its facts: labels, then values. */
+	int lw = std::max({measure_text("Provider", small).width, measure_text("Program", small).width,
+			measure_text("Says", small).width}) + 14;
+	int vx = kPad + lw, vw = w - lw;
+	auto label = [&](const char *text) {
+		if (cr != nullptr)
+			paint_text(cr, kPad, y + (line_h - small_h) / 2, text, dimmed(normal.fg, 0.6), small);
+	};
+	label("Provider");
+	put_at(vx, vw, esc(pf.name.empty() ? pf.id : pf.name, 120), normal.fg, bold);
+	if (cr != nullptr)
+		paint_text(cr, vx, y, middle_cut(esc(pf.id, 200), small_mono, vw), dimmed(normal.fg, 0.6), small_mono);
+	y += small_h + 6;
+	/* The program: one line, its middle cut; a click unfolds it whole. */
+	label("Program");
+	std::string arrow = model_.program_open() ? "▾ " : "▸ ";
+	int aw = measure_text(arrow, small).width;
+	program_hit_ = {kPad, y - 2, w, line_h + 4};
+	if (cr != nullptr) {
+		paint_text(cr, vx, y + (line_h - small_h) / 2, arrow, dimmed(normal.fg, 0.7), small);
+		paint_text(cr, vx + aw, y, middle_cut(esc(pf.exec, 4096), mono, vw - aw), normal.fg, mono);
+	}
+	y += line_h + 4;
+	if (model_.program_open())
+		put_at(vx + aw, vw - aw, esc(pf.exec, 4096), dimmed(normal.fg, 0.75), small_mono);
+	if (!pf.description.empty()) {
+		label("Says");
+		put_at(vx, vw, esc(pf.description, 400), normal.fg, font);
+	}
+	y += kGap;
+
+	/* Its tools: how many, the riskiest; then a row each, in a well. */
+	std::string count = std::to_string(pf.tools.size()) + (pf.tools.size() == 1 ? " tool" : " tools");
+	if (std::string h = pf.highest(); !h.empty())
+		count += " · up to " + h;
+	put_at(kPad, w, count, dimmed(normal.fg, 0.75), small);
+	int list_y = y + 2, list_max = std::max(4 * (line_h + 10), output_.height * 2 / 5);
+	y = list_y + 6;
+	tool_hits_.clear();
+	tools_shown_ = 0;
+	above_hit_ = below_hit_ = {0, 0, 0, 0};
+	size_t first = std::min(model_.tool_scroll(), pf.tools.empty() ? 0 : pf.tools.size() - 1);
+	/* Columns, over every tool (so scrolling doesn't move them): the name,
+	 * the badge. */
+	int name_col = 0, badge_col = 0;
+	for (const ProviderTool &t : pf.tools) {
+		name_col = std::max(name_col, measure_text(esc(t.name, 64), mono).width);
+		badge_col = std::max(badge_col, measure_text(t.sensitivity.empty() ? "?" : t.sensitivity, small).width + 12);
+	}
+	name_col = std::min(name_col, w / 3);
+	/* (and a column for "outside", if any tool reaches out) */
+	int outside_col = std::ranges::any_of(pf.tools, [](const ProviderTool &t) { return t.reach == "outside"; })
+			? measure_text("outside", small).width + 10 : 0;
+	if (cr != nullptr) {
+		/* (the well first, as layout() measured it; its rows clipped to it) */
+		paint_rect(cr, kPad, list_y, w, list_h_, dimmed(normal.fg, 0.06));
+		cairo_save(cr);
+		cairo_rectangle(cr, kPad, list_y, w, list_h_);
+		cairo_clip(cr);
+	}
+	int bottom = list_y + list_max;
+	for (size_t i = first; i < pf.tools.size(); ++i) {
+		const ProviderTool &t = pf.tools[i];
+		int row_y = y;
+		bool open = model_.tool_open(i);
+		/* (each row whole, but the first: a list never shows nothing) */
+		if (tools_shown_ > 0 && y + line_h + 8 > bottom)
+			break;
+		if (cr != nullptr && has_keys_ && i == model_.tool_selected())
+			paint_rect(cr, kPad + 2, row_y - 3, w - 4, line_h + 6, dimmed(normal.fg, 0.10));
+		int x = kPad + 10;
+		std::string row_arrow = open ? "▾" : "▸";
+		if (cr != nullptr)
+			paint_text(cr, x, y + (line_h - small_h) / 2, row_arrow, dimmed(normal.fg, 0.7), small);
+		x += aw + 2;
+		std::string name = esc(t.name, 64);
+		if (cr != nullptr)
+			paint_text(cr, x, y, name, normal.fg, mono, name_col);
+		x += name_col + 10;
+		/* The badge: its sensitivity, framed in its color. */
+		std::string sens = t.sensitivity.empty() ? "?" : t.sensitivity;
+		int bw = measure_text(sens, small).width + 12;
+		if (cr != nullptr) {
+			Color c = badge_color(t.sensitivity, normal.fg);
+			paint_rect(cr, x, y, bw, line_h, dimmed(c, 0.14));
+			cairo_rectangle(cr, x + 0.5, y + 0.5, bw - 1.0, line_h - 1.0);
+			cairo_set_source_rgba(cr, c.r / 255.0, c.g / 255.0, c.b / 255.0, c.a / 255.0 * 0.8);
+			cairo_set_line_width(cr, 1.0);
+			cairo_stroke(cr);
+			paint_text(cr, x + 6, y + (line_h - small_h) / 2, sens, c, small);
+		}
+		x += badge_col + 8;
+		/* Reaching outside the computer: said on its row too. */
+		if (t.reach == "outside" && cr != nullptr)
+			paint_text(cr, x, y + (line_h - small_h) / 2, "outside", dimmed(normal.fg, 0.65), small);
+		x += outside_col;
+		std::string lead = esc(t.title.empty() ? t.description : t.title, 200);
+		if (cr != nullptr && x < kPad + w - 10)
+			paint_text(cr, x, y, lead, open ? normal.fg : dimmed(normal.fg, 0.85), font, kPad + w - 10 - x);
+		y += line_h + 6;
+		tool_hits_.push_back({i, Rect{kPad, row_y - 3, w, line_h + 6}});
+		if (open) {
+			int ix = kPad + 10 + aw + 2, iw = w - (ix - kPad) - 10;
+			if (!t.title.empty() && !t.description.empty())
+				put_at(ix, iw, esc(t.description, 400), normal.fg, font);
+			if (!t.description_plain.empty())
+				put_at(ix, iw, "Assistants read: " + esc(t.description_plain, 400), dimmed(normal.fg, 0.65), small);
+			if (t.reach == "outside")
+				put_at(ix, iw, "Reaches outside this computer.", dimmed(normal.fg, 0.8), small);
+			if (!pf.arguments_known) {
+				put_at(ix, iw, "Its arguments are shown once it has run.", dimmed(normal.fg, 0.6), small);
+			} else if (t.args.empty()) {
+				put_at(ix, iw, "No arguments.", dimmed(normal.fg, 0.6), small);
+			} else {
+				for (const ProviderArg &a : t.args) {
+					int ax = ix + 16 * a.depth;
+					std::string head = esc(a.name, 64);
+					std::string kind = esc(a.type, 40) + (a.required ? ", required" : "");
+					int hw = measure_text(head, small_mono).width;
+					if (cr != nullptr) {
+						paint_text(cr, ax, y, head, normal.fg, small_mono);
+						paint_text(cr, ax + hw + 8, y, kind, dimmed(normal.fg, 0.6), small, iw - (ax - ix) - hw - 8);
+					}
+					y += small_h + 2;
+					std::string more = esc(a.description, 300);
+					if (!a.values.empty())
+						more += (more.empty() ? "" : " ") + std::string("(one of: ") + esc(a.values, 300) + ")";
+					if (!more.empty())
+						put_at(ax + 12, iw - (ax - ix) - 12, more, dimmed(normal.fg, 0.8), small);
+				}
+			}
+			y += 4;
+		}
+		++tools_shown_;
+	}
+	if (pf.tools.empty())
+		put_at(kPad + 10, w - 20, "No tools.", dimmed(normal.fg, 0.6), small);
+	int list_h = std::min(y - list_y + 2, list_max);
+	if (cr != nullptr)
+		cairo_restore(cr);
+	else
+		list_h_ = list_h;
+	/* More above or below: a click (or the selection) moves the list. */
+	size_t below = pf.tools.size() - first - tools_shown_;
+	if (first > 0 || below > 0) {
+		std::string up = first > 0 ? "▲ " + std::to_string(first) + " more" : "";
+		std::string down = below > 0 ? "▼ " + std::to_string(below) + " more" : "";
+		int ry = list_y + list_h + 2;
+		if (!up.empty()) {
+			int uw = measure_text(up, small).width;
+			above_hit_ = {kPad + w - uw - 8 - (down.empty() ? 0 : measure_text(down, small).width + 16), ry, uw + 8, small_h + 4};
+			if (cr != nullptr)
+				paint_text(cr, above_hit_.x + 4, ry, up, dimmed(normal.fg, 0.75), small);
+		}
+		if (!down.empty()) {
+			int dw = measure_text(down, small).width;
+			below_hit_ = {kPad + w - dw - 8, ry, dw + 8, small_h + 4};
+			if (cr != nullptr)
+				paint_text(cr, below_hit_.x + 4, ry, down, dimmed(normal.fg, 0.75), small);
+		}
+		list_h += small_h + 6;
+	}
+	y = list_y + list_h + kGap;
+	if (cr == nullptr)
+		wlr_log(WLR_INFO, "wb-ask provider %u program %d %d tools from %zu shown %zu row %d %d", id(),
+				program_hit_.x + program_hit_.width / 2, program_hit_.y + program_hit_.height / 2, first,
+				tools_shown_, tool_hits_.empty() ? 0 : tool_hits_[0].second.x + tool_hits_[0].second.width / 2,
+				tool_hits_.empty() ? 0 : tool_hits_[0].second.y + tool_hits_[0].second.height / 2);
+	if (!pf.note.empty())
+		put_at(kPad, w, esc(pf.note, 300), dimmed(normal.fg, 0.75), small);
+	return y;
+}
+
 std::vector<std::string> AskCard::well_rows(int w, size_t *more) const {
 	FontSpec mono = style_.item_text.font;
 	mono.family = "monospace";
@@ -314,23 +629,27 @@ void AskCard::render() {
 	int line_h = measure_text("Ag", font).height;
 	int mono_h = measure_text("Ag", mono).height;
 	int w = rect_.width - 2 * kPad;
-	paint_head(cr, w);  /* (where layout() measured it: the well below) */
+	if (q.provider_card.given) {
+		paint_provider(cr, w);
+	} else {
+		paint_head(cr, w);  /* (where layout() measured it: the well below) */
 
-	/* The arguments: monospace, in a well of their own, never silently cut. */
-	size_t more = 0;
-	std::vector<std::string> rows = well_rows(w, &more);
-	if (rows.empty())
-		rows.push_back("(no arguments)");
-	paint_rect(cr, kPad, well_y_, w, well_h_, dimmed(normal.fg, 0.08));
-	int ry = well_y_ + 8;
-	for (const std::string &r : rows) {
-		paint_text(cr, kPad + 10, ry, r, normal.fg, mono, w - 20);
-		ry += mono_h + 1;
+		/* The arguments: monospace, in a well of their own, never silently cut. */
+		size_t more = 0;
+		std::vector<std::string> rows = well_rows(w, &more);
+		if (rows.empty())
+			rows.push_back("(no arguments)");
+		paint_rect(cr, kPad, well_y_, w, well_h_, dimmed(normal.fg, 0.08));
+		int ry = well_y_ + 8;
+		for (const std::string &r : rows) {
+			paint_text(cr, kPad + 10, ry, r, normal.fg, mono, w - 20);
+			ry += mono_h + 1;
+		}
+		if (more > 0)
+			paint_text(cr, kPad + 10, well_y_ + well_h_ - line_h - 4,
+					"\xe2\x80\xa6 " + std::to_string(more) + " more line" + (more == 1 ? "" : "s"),
+					dimmed(normal.fg, 0.7), small);
 	}
-	if (more > 0)
-		paint_text(cr, kPad + 10, well_y_ + well_h_ - line_h - 4,
-				"\xe2\x80\xa6 " + std::to_string(more) + " more line" + (more == 1 ? "" : "s"),
-				dimmed(normal.fg, 0.7), small);
 	if (waiting_ > 0)
 		paint_text(cr, kPad, footer_y_, std::to_string(waiting_) + " more waiting",
 				dimmed(normal.fg, 0.6), small);
@@ -355,6 +674,8 @@ void AskCard::render() {
 		const Rect &r = buttons_[i];
 		bool focus = has_keys_ && i == model_.focus();  /* (not when the desktop has the keys) */
 		if (bs[i] == AskModel::Button::ShowAll) {
+			if (r.width == 0)
+				continue;  /* (none on this card) */
 			/* A link: underlined when focused or under the pointer. */
 			std::string label = model_.expanded() ? "Show less" : "Show all";
 			Color fg = dimmed(normal.fg, live ? 0.85 : 0.4);
@@ -447,7 +768,11 @@ AskModel::Answer AskCard::on_key(const std::string &name) {
 	bool was_expanded = model_.expanded();
 	AskModel::Answer a = model_.key(name, ask_now_ms());
 	if (!a.given) {
-		if (model_.expanded() != was_expanded)
+		/* (a provider's rows: the selection kept in view, a row unfolded) */
+		if (model_.question().provider_card.given && name == "space")
+			wlr_log(WLR_INFO, "wb-ask tool %u %zu %s", id(), model_.tool_selected(),
+					model_.tool_open(model_.tool_selected()) ? "open" : "closed");
+		if (model_.expanded() != was_expanded || model_.question().provider_card.given)
 			layout();
 		else
 			render();
@@ -464,6 +789,34 @@ void AskCard::on_motion(double x, double y) {
 }
 
 AskModel::Answer AskCard::on_press(double x, double y) {
+	/* A provider's card: its program and its tools unfold; its list
+	 * scrolls. None of it answers. */
+	if (model_.question().provider_card.given) {
+		double lx = x - rect_.x, ly = y - rect_.y;
+		if (inside(above_hit_, lx, ly)) {
+			model_.set_tool_scroll(model_.tool_scroll() > 0 ? model_.tool_scroll() - 1 : 0);
+			layout();
+			return {};
+		}
+		if (inside(below_hit_, lx, ly)) {
+			model_.set_tool_scroll(model_.tool_scroll() + 1);
+			layout();
+			return {};
+		}
+		if (inside(program_hit_, lx, ly)) {
+			model_.toggle_program();
+			wlr_log(WLR_INFO, "wb-ask program %u %s", id(), model_.program_open() ? "open" : "closed");
+			layout();
+			return {};
+		}
+		for (const auto &[i, r] : tool_hits_)
+			if (inside(r, lx, ly)) {
+				model_.toggle_tool(i);
+				wlr_log(WLR_INFO, "wb-ask tool %u %zu %s", id(), i, model_.tool_open(i) ? "open" : "closed");
+				layout();
+				return {};
+			}
+	}
 	int b = button_at(x, y);
 	if (b < 0)
 		return {};

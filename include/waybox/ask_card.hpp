@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "waybox/ask_model.hpp"
+#include "waybox/cairo_surface.hpp"
 #include "waybox/geometry.hpp"
 #include "waybox/scene_buffer.h"
 #include "waybox/style.hpp"
@@ -71,6 +72,15 @@ private:
 	void render();
 	int button_at(double x, double y) const;
 	int paint_head(cairo_t *cr, int w) const;
+	/* A provider's card (its fields given): icon and title, its facts, its
+	 * tools as rows (scrolled, unfolding), its note. Measured or drawn as
+	 * paint_head is; the click areas kept. The bottom's y. */
+	int paint_provider(cairo_t *cr, int w);
+	CairoSurface provider_icon_;
+	Rect program_hit_{0, 0, 0, 0}, above_hit_{0, 0, 0, 0}, below_hit_{0, 0, 0, 0};
+	std::vector<std::pair<size_t, Rect>> tool_hits_;  /* each shown row's header */
+	size_t tools_shown_ = 0;
+	int list_h_ = 0;  /* the tools' well's height, as measured */
 	std::vector<std::string> well_rows(int w, size_t *more) const;
 
 	struct wb_server *server_;

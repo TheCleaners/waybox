@@ -38,6 +38,10 @@ def variant(v):
         return GLib.Variant("b", v)
     if isinstance(v, int):
         return GLib.Variant("u", v)
+    if isinstance(v, dict):
+        return GLib.Variant("a{sv}", {k: variant(x) for k, x in v.items()})
+    if isinstance(v, list) and v and isinstance(v[0], dict):
+        return GLib.Variant("aa{sv}", [{k: variant(x) for k, x in d.items()} for d in v])
     if isinstance(v, list):
         return GLib.Variant("as", v)
     return GLib.Variant("s", str(v))
