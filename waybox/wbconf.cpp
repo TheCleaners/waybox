@@ -33,26 +33,8 @@ namespace wb {
 
 namespace {
 
-const xmlChar *xc(const char *s) {
-	return reinterpret_cast<const xmlChar *>(s);
-}
-
-/* Match an element child by (namespace-agnostic) name. */
-bool is_element(xmlNode *n, const char *name) {
-	return n != nullptr && n->type == XML_ELEMENT_NODE &&
-			xmlStrcmp(n->name, xc(name)) == 0;
-}
-
-/* The first element child of `parent` named `name`, or nullptr. */
-xmlNode *child_named(xmlNode *parent, const char *name) {
-	if (parent == nullptr)
-		return nullptr;
-	for (xmlNode *c = parent->children; c != nullptr; c = c->next) {
-		if (is_element(c, name))
-			return c;
-	}
-	return nullptr;
-}
+using xml::is_element;
+using xml::xc;
 
 /* Append a new element child `name` to `parent`, inheriting the document's
  * default namespace so it serialises like the hand-written nodes. A little
@@ -81,7 +63,7 @@ xmlNode *new_child(xmlNode *parent, const char *name) {
 
 /* Find or create the element child `name` under `parent`. */
 xmlNode *ensure_child(xmlNode *parent, const char *name) {
-	if (xmlNode *existing = child_named(parent, name))
+	if (xmlNode *existing = xml::child(parent, name))
 		return existing;
 	return new_child(parent, name);
 }
@@ -101,7 +83,7 @@ xmlNode *ensure_path(xmlNode *root, const std::vector<const char *> &path) {
 xmlNode *find_path(xmlNode *root, const std::vector<const char *> &path) {
 	xmlNode *node = root;
 	for (const char *name : path) {
-		node = child_named(node, name);
+		node = xml::child(node, name);
 		if (node == nullptr)
 			return nullptr;
 	}
@@ -115,35 +97,13 @@ std::string trimmed(const std::string &s) {
 	return s.substr(b, s.find_last_not_of(" \t\r\n") - b + 1);
 }
 
-std::optional<std::string> node_text(xmlNode *node) {
-	if (node == nullptr)
-		return std::nullopt;
-	xmlChar *content = xmlNodeGetContent(node);
-	if (content == nullptr)
-		return std::nullopt;
-	std::string value(reinterpret_cast<const char *>(content));
-	xmlFree(content);
-	return value;
-}
-
-std::optional<std::string> attr_value(xmlNode *node, const char *attr) {
-	if (node == nullptr)
-		return std::nullopt;
-	xmlChar *v = xmlGetProp(node, xc(attr));
-	if (v == nullptr)
-		return std::nullopt;
-	std::string value(reinterpret_cast<const char *>(v));
-	xmlFree(v);
-	return value;
-}
-
 bool is_match_key(const std::string &key) {
 	return key == "name" || key == "make" || key == "model" || key == "serial";
 }
 
 OutputMatch output_match_of(xmlNode *o) {
-	return {attr_value(o, "name").value_or(""), attr_value(o, "make").value_or(""),
-			attr_value(o, "model").value_or(""), attr_value(o, "serial").value_or("")};
+	return {xml::attr(o, "name").value_or(""), xml::attr(o, "make").value_or(""),
+			xml::attr(o, "model").value_or(""), xml::attr(o, "serial").value_or("")};
 }
 
 std::optional<int> to_int(const std::optional<std::string> &s) {
@@ -178,7 +138,7 @@ std::vector<std::string> place_aliases(const char *place) {
 
 /* The <theme><font place="P"> element, or nullptr. */
 xmlNode *find_font(xmlNode *root, const char *place) {
-	xmlNode *theme = child_named(root, "theme");
+	xmlNode *theme = xml::child(root, "theme");
 	if (theme == nullptr)
 		return nullptr;
 	std::vector<std::string> names = place_aliases(place);
@@ -186,7 +146,7 @@ xmlNode *find_font(xmlNode *root, const char *place) {
 		for (xmlNode *c = theme->children; c != nullptr; c = c->next) {
 			if (!is_element(c, "font"))
 				continue;
-			auto p = attr_value(c, "place");
+			auto p = xml::attr(c, "place");
 			if (!p)
 				continue;
 			std::transform(p->begin(), p->end(), p->begin(),
@@ -205,19 +165,19 @@ std::optional<std::string> read_font(xmlNode *root, const char *place) {
 	if (font == nullptr)
 		return std::nullopt;
 	wb::font::Styled st;
-	st.family = node_text(child_named(font, "name")).value_or("Sans");
-	if (auto size = node_text(child_named(font, "size")); size && !size->empty())
+	st.family = xml::text(xml::child(font, "name")).value_or("Sans");
+	if (auto size = xml::text(xml::child(font, "size")); size && !size->empty())
 		st.size = std::atof(size->c_str());
-	if (auto w = node_text(child_named(font, "weight")))
+	if (auto w = xml::text(xml::child(font, "weight")))
 		if (int v = wb::font::weight_named(*w); v > 0)
 			st.weight = v;
-	if (auto sl = node_text(child_named(font, "slant"))) {
+	if (auto sl = xml::text(xml::child(font, "slant"))) {
 		std::string l = *sl;
 		std::transform(l.begin(), l.end(), l.begin(),
 				[](unsigned char c) { return std::tolower(c); });
 		st.italic = l == "italic" || l == "oblique";
 	}
-	if (auto wd = node_text(child_named(font, "width")))
+	if (auto wd = xml::text(xml::child(font, "width")))
 		if (int v = wb::font::width_named(*wd); v > 0)
 			st.width = v;
 	return wb::font::to_pango(st);
@@ -225,24 +185,13 @@ std::optional<std::string> read_font(xmlNode *root, const char *place) {
 
 }  // namespace
 
-RcDocument::RcDocument(RcDocument &&o) noexcept : doc_(o.doc_) {
-	o.doc_ = nullptr;
+void RcDocument::DocFree::operator()(_xmlDoc *d) const {
+	xmlFreeDoc(d);
 }
 
-RcDocument &RcDocument::operator=(RcDocument &&o) noexcept {
-	if (this != &o) {
-		if (doc_ != nullptr)
-			xmlFreeDoc(static_cast<xmlDocPtr>(doc_));
-		doc_ = o.doc_;
-		o.doc_ = nullptr;
-	}
-	return *this;
-}
-
-RcDocument::~RcDocument() {
-	if (doc_ != nullptr)
-		xmlFreeDoc(static_cast<xmlDocPtr>(doc_));
-}
+RcDocument::RcDocument(RcDocument &&) noexcept = default;
+RcDocument &RcDocument::operator=(RcDocument &&) noexcept = default;
+RcDocument::~RcDocument() = default;
 
 namespace {
 
@@ -265,7 +214,7 @@ std::optional<RcDocument> RcDocument::load_file(const std::string &path,
 	auto doc = parse_strict(nullptr, 0, path.c_str(), error);
 	if (!doc)
 		return std::nullopt;
-	return RcDocument(static_cast<void *>(*doc));
+	return RcDocument(*doc);
 }
 
 std::optional<RcDocument> RcDocument::from_string(const std::string &xml,
@@ -273,7 +222,7 @@ std::optional<RcDocument> RcDocument::from_string(const std::string &xml,
 	auto doc = parse_strict(xml.c_str(), static_cast<int>(xml.size()), "rc.xml", error);
 	if (!doc)
 		return std::nullopt;
-	return RcDocument(static_cast<void *>(*doc));
+	return RcDocument(*doc);
 }
 
 bool output_rule_matches(const OutputMatch &rule, const OutputMatch &monitor) {
@@ -294,35 +243,35 @@ int applying_output_rule(const std::vector<OutputSetting> &rules, const OutputMa
 
 WayboxSettings RcDocument::read() const {
 	WayboxSettings s;
-	xmlNode *root = xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_));
+	xmlNode *root = xmlDocGetRootElement(doc_.get());
 	if (root == nullptr)
 		return s;
 
-	s.theme_name = node_text(find_path(root, {"theme", "name"}));
-	s.placement_policy = node_text(find_path(root, {"placement", "policy"}));
-	s.margin_top = to_int(node_text(find_path(root, {"margins", "top"})));
-	s.margin_bottom = to_int(node_text(find_path(root, {"margins", "bottom"})));
-	s.margin_left = to_int(node_text(find_path(root, {"margins", "left"})));
-	s.margin_right = to_int(node_text(find_path(root, {"margins", "right"})));
+	s.theme_name = xml::text(find_path(root, {"theme", "name"}));
+	s.placement_policy = xml::text(find_path(root, {"placement", "policy"}));
+	s.margin_top = to_int(xml::text(find_path(root, {"margins", "top"})));
+	s.margin_bottom = to_int(xml::text(find_path(root, {"margins", "bottom"})));
+	s.margin_left = to_int(xml::text(find_path(root, {"margins", "left"})));
+	s.margin_right = to_int(xml::text(find_path(root, {"margins", "right"})));
 
 	xmlNode *menu = find_path(root, {"waybox", "menu"});
-	s.menu_source = attr_value(menu, "source");
-	s.menu_submenu_open = attr_value(menu, "submenuOpen");
-	s.menu_hover_delay = to_int(attr_value(menu, "hoverDelay"));
-	s.menu_wrap = to_bool(attr_value(menu, "wrap"));
-	s.menu_icons = to_bool(attr_value(menu, "icons"));
+	s.menu_source = xml::attr(menu, "source");
+	s.menu_submenu_open = xml::attr(menu, "submenuOpen");
+	s.menu_hover_delay = to_int(xml::attr(menu, "hoverDelay"));
+	s.menu_wrap = to_bool(xml::attr(menu, "wrap"));
+	s.menu_icons = to_bool(xml::attr(menu, "icons"));
 
 	xmlNode *sw = find_path(root, {"waybox", "switcher"});
-	s.switcher_order = attr_value(sw, "order");
-	s.switcher_osd = to_bool(attr_value(sw, "osd"));
-	s.switcher_wrap = to_bool(attr_value(sw, "wrap"));
-	s.switcher_icons = to_bool(attr_value(sw, "icons"));
+	s.switcher_order = xml::attr(sw, "order");
+	s.switcher_osd = to_bool(xml::attr(sw, "osd"));
+	s.switcher_wrap = to_bool(xml::attr(sw, "wrap"));
+	s.switcher_icons = to_bool(xml::attr(sw, "icons"));
 
 	xmlNode *tb = find_path(root, {"waybox", "titlebar"});
-	s.titlebar_pad_y = to_int(attr_value(tb, "paddingY"));
-	s.titlebar_button_size = to_int(attr_value(tb, "buttonSize"));
-	s.titlebar_resize_grab = to_int(attr_value(tb, "resizeGrab"));
-	s.title_layout = node_text(find_path(root, {"theme", "titleLayout"}));
+	s.titlebar_pad_y = to_int(xml::attr(tb, "paddingY"));
+	s.titlebar_button_size = to_int(xml::attr(tb, "buttonSize"));
+	s.titlebar_resize_grab = to_int(xml::attr(tb, "resizeGrab"));
+	s.title_layout = xml::text(find_path(root, {"theme", "titleLayout"}));
 
 	s.font_active_window = read_font(root, "ActiveWindow");
 	s.font_inactive_window = read_font(root, "InactiveWindow");
@@ -330,19 +279,19 @@ WayboxSettings RcDocument::read() const {
 	s.font_menu_item = read_font(root, "MenuItem");
 	s.font_osd = read_font(root, "ActiveOnScreenDisplay");
 
-	s.desktops_number = to_int(node_text(find_path(root, {"desktops", "number"})));
+	s.desktops_number = to_int(xml::text(find_path(root, {"desktops", "number"})));
 	if (xmlNode *names = find_path(root, {"desktops", "names"})) {
 		std::vector<std::string> list;
 		for (xmlNode *c = names->children; c != nullptr; c = c->next)
 			if (is_element(c, "name"))
-				list.push_back(node_text(c).value_or(""));
+				list.push_back(xml::text(c).value_or(""));
 		s.desktop_names = list;
 	}
-	s.desktop_popup_time = to_int(node_text(find_path(root, {"desktops", "popupTime"})));
+	s.desktop_popup_time = to_int(xml::text(find_path(root, {"desktops", "popupTime"})));
 
 	xmlNode *et = find_path(root, {"waybox", "edgeTiling"});
-	s.edge_tiling = to_bool(attr_value(et, "enabled"));
-	s.edge_tiling_range = to_int(attr_value(et, "range"));
+	s.edge_tiling = to_bool(xml::attr(et, "enabled"));
+	s.edge_tiling_range = to_int(xml::attr(et, "range"));
 
 	if (xmlNode *outs = find_path(root, {"waybox", "outputs"})) {
 		for (xmlNode *o = outs->children; o != nullptr; o = o->next) {
@@ -365,19 +314,19 @@ WayboxSettings RcDocument::read() const {
 			for (xmlAttr *a = o->properties; a != nullptr; a = a->next) {
 				std::string key = reinterpret_cast<const char *>(a->name);
 				if (!is_match_key(key))
-					out.attrs[key] = attr_value(o, key.c_str()).value_or("");
+					out.attrs[key] = xml::attr(o, key.c_str()).value_or("");
 			}
 			s.outputs.push_back(out);
 		}
 	}
-	s.hdr_outputs = attr_value(find_path(root, {"waybox", "hdr"}), "outputs");
-	s.cursor_theme = attr_value(find_path(root, {"waybox", "cursor"}), "theme");
-	s.cursor_size = attr_value(find_path(root, {"waybox", "cursor"}), "size");
+	s.hdr_outputs = xml::attr(find_path(root, {"waybox", "hdr"}), "outputs");
+	s.cursor_theme = xml::attr(find_path(root, {"waybox", "cursor"}), "theme");
+	s.cursor_size = xml::attr(find_path(root, {"waybox", "cursor"}), "size");
 
 	auto read_children = [](xmlNode *parent, std::map<std::string, std::string> &into) {
 		for (xmlNode *c = parent ? parent->children : nullptr; c != nullptr; c = c->next)
 			if (c->type == XML_ELEMENT_NODE)
-				into[reinterpret_cast<const char *>(c->name)] = node_text(c).value_or("");
+				into[reinterpret_cast<const char *>(c->name)] = xml::text(c).value_or("");
 	};
 	read_children(find_path(root, {"keyboard", "xkb"}), s.xkb);
 	read_children(find_path(root, {"mouse", "libinput"}), s.libinput);
@@ -387,28 +336,28 @@ WayboxSettings RcDocument::read() const {
 			if (!is_element(c, "program"))
 				continue;
 			StartupSetting p;
-			p.command = trimmed(node_text(c).value_or(""));
+			p.command = trimmed(xml::text(c).value_or(""));
 			for (xmlAttr *a = c->properties; a != nullptr; a = a->next) {
 				std::string key = reinterpret_cast<const char *>(a->name);
-				p.attrs[key] = attr_value(c, key.c_str()).value_or("");
+				p.attrs[key] = xml::attr(c, key.c_str()).value_or("");
 			}
 			p.name = startup_name(p.attrs.count("name") ? p.attrs["name"] : "", p.command);
 			s.startup.push_back(std::move(p));
 		}
 	}
-	s.idle_screen_off = to_int(attr_value(find_path(root, {"waybox", "idle"}), "screenOff"));
+	s.idle_screen_off = to_int(xml::attr(find_path(root, {"waybox", "idle"}), "screenOff"));
 	if (xmlNode *im = find_path(root, {"waybox", "inputMethod"})) {
 		InputMethodSetting ims;
-		ims.command = attr_value(im, "command").value_or("");
+		ims.command = xml::attr(im, "command").value_or("");
 		for (xmlNode *c = im->children; c != nullptr; c = c->next)
 			if (is_element(c, "env"))
-				ims.env.emplace_back(attr_value(c, "name").value_or(""),
-						attr_value(c, "value").value_or(""));
+				ims.env.emplace_back(xml::attr(c, "name").value_or(""),
+						xml::attr(c, "value").value_or(""));
 		s.input_method = ims;
 	}
 
-	s.xwayland = to_bool(attr_value(find_path(root, {"waybox", "xwayland"}), "enabled"));
-	s.virtual_input = attr_value(find_path(root, {"waybox", "virtualInput"}), "allow");
+	s.xwayland = to_bool(xml::attr(find_path(root, {"waybox", "xwayland"}), "enabled"));
+	s.virtual_input = xml::attr(find_path(root, {"waybox", "virtualInput"}), "allow");
 	return s;
 }
 
@@ -477,8 +426,8 @@ xmlNode *find_program(xmlNode *root, const std::string &name) {
 	for (xmlNode *c = st ? st->children : nullptr; c != nullptr; c = c->next) {
 		if (!is_element(c, "program"))
 			continue;
-		auto n = attr_value(c, "name");
-		if (startup_name(n.value_or(""), trimmed(node_text(c).value_or(""))) == name)
+		auto n = xml::attr(c, "name");
+		if (startup_name(n.value_or(""), trimmed(xml::text(c).value_or(""))) == name)
 			return c;
 	}
 	return nullptr;
@@ -641,7 +590,7 @@ void put_font(xmlNode *root, const char *place,
 		xmlSetProp(font, xc("place"), xc(place));
 	}
 	auto set_child = [&](const char *name, const std::string &text) {
-		xmlNode *c = child_named(font, name);
+		xmlNode *c = xml::child(font, name);
 		if (c == nullptr) {
 			c = xmlNewNode(theme->ns, xc(name));
 			xmlAddChild(font, c);
@@ -649,7 +598,7 @@ void put_font(xmlNode *root, const char *place,
 		xmlNodeSetContent(c, xc(text.c_str()));
 	};
 	auto drop_child = [&](const char *name) {
-		if (xmlNode *c = child_named(font, name)) {
+		if (xmlNode *c = xml::child(font, name)) {
 			xmlUnlinkNode(c);
 			xmlFreeNode(c);
 		}
@@ -671,7 +620,7 @@ void put_font(xmlNode *root, const char *place,
 	/* Openbox's <slant>: written when italic, or when it was there. */
 	if (st.italic)
 		set_child("slant", "italic");
-	else if (child_named(font, "slant") != nullptr)
+	else if (xml::child(font, "slant") != nullptr)
 		set_child("slant", "normal");
 	/* Waybox's <width> (Openbox has none): only when it isn't normal. */
 	if (st.width != 100) {
@@ -860,12 +809,12 @@ void apply_fields(xmlNode *root, const WayboxSettings &s, const WayboxSettings *
 }  // namespace
 
 void RcDocument::apply(const WayboxSettings &s) {
-	if (xmlNode *root = xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_)))
+	if (xmlNode *root = xmlDocGetRootElement(doc_.get()))
 		apply_fields(root, s, nullptr);
 }
 
 void RcDocument::apply(const WayboxSettings &s, const WayboxSettings &unchanged) {
-	if (xmlNode *root = xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_)))
+	if (xmlNode *root = xmlDocGetRootElement(doc_.get()))
 		apply_fields(root, s, &unchanged);
 }
 
@@ -884,12 +833,12 @@ void set_ns_deep(xmlNode *node, xmlNs *ns) {
 }  // namespace
 
 std::string RcDocument::snapshot(const std::vector<const char *> &path) const {
-	xmlNode *root = xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_));
+	xmlNode *root = xmlDocGetRootElement(doc_.get());
 	xmlNode *node = root ? find_path(root, path) : nullptr;
 	if (node == nullptr)
 		return {};
 	xmlBufferPtr buf = xmlBufferCreate();
-	xmlNodeDump(buf, static_cast<xmlDocPtr>(doc_), node, 0, 0);
+	xmlNodeDump(buf, doc_.get(), node, 0, 0);
 	std::string out(reinterpret_cast<const char *>(xmlBufferContent(buf)),
 			static_cast<size_t>(xmlBufferLength(buf)));
 	xmlBufferFree(buf);
@@ -897,7 +846,7 @@ std::string RcDocument::snapshot(const std::vector<const char *> &path) const {
 }
 
 void RcDocument::restore(const std::vector<const char *> &path, const std::string &xml) {
-	xmlDocPtr doc = static_cast<xmlDocPtr>(doc_);
+	xmlDocPtr doc = doc_.get();
 	xmlNode *root = xmlDocGetRootElement(doc);
 	if (root == nullptr || path.empty())
 		return;
@@ -935,7 +884,7 @@ void RcDocument::restore(const std::vector<const char *> &path, const std::strin
 std::string RcDocument::to_string() const {
 	xmlChar *buf = nullptr;
 	int size = 0;
-	xmlDocDumpFormatMemory(static_cast<xmlDocPtr>(doc_), &buf, &size, 0);
+	xmlDocDumpFormatMemory(doc_.get(), &buf, &size, 0);
 	std::string out;
 	if (buf != nullptr) {
 		out.assign(reinterpret_cast<const char *>(buf),
@@ -1057,7 +1006,7 @@ void prune_empty(xmlNode *root, xmlNode *node) {
 }  // namespace
 
 std::optional<std::string> RcDocument::get(const RcLocation &at) const {
-	xmlNode *root = xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_));
+	xmlNode *root = xmlDocGetRootElement(doc_.get());
 	if (root == nullptr)
 		return std::nullopt;
 	if (!at.font.empty())
@@ -1071,18 +1020,18 @@ std::optional<std::string> RcDocument::get(const RcLocation &at) const {
 		bool any = false;
 		for (xmlNode *c = node->children; c != nullptr; c = c->next)
 			if (is_element(c, at.item.c_str())) {
-				lines += (any ? "\n" : "") + node_text(c).value_or("");
+				lines += (any ? "\n" : "") + xml::text(c).value_or("");
 				any = true;
 			}
 		return any ? std::optional<std::string>(lines) : std::nullopt;
 	}
 	if (!at.attr.empty())
-		return attr_value(node, at.attr.c_str());
-	return node_text(node);
+		return xml::attr(node, at.attr.c_str());
+	return xml::text(node);
 }
 
 void RcDocument::set(const RcLocation &at, const std::optional<std::string> &value) {
-	xmlNode *root = xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_));
+	xmlNode *root = xmlDocGetRootElement(doc_.get());
 	if (root == nullptr)
 		return;
 	if (!at.font.empty()) {
@@ -1149,20 +1098,20 @@ std::optional<std::string> execute_command(xmlNode *keybind) {
 			return std::nullopt;
 		only = c;
 	}
-	if (only == nullptr || attr_value(only, "name").value_or("") != "Execute")
+	if (only == nullptr || xml::attr(only, "name").value_or("") != "Execute")
 		return std::nullopt;
-	xmlNode *cmd = child_named(only, "command");
+	xmlNode *cmd = xml::child(only, "command");
 	if (cmd == nullptr)
-		cmd = child_named(only, "execute");
+		cmd = xml::child(only, "execute");
 	if (cmd == nullptr)
 		return std::nullopt;
-	return trimmed(node_text(cmd).value_or(""));
+	return trimmed(xml::text(cmd).value_or(""));
 }
 
 xmlNode *find_keybind(xmlNode *root, const std::string &key) {
 	xmlNode *kb = find_path(root, {"keyboard"});
 	for (xmlNode *c = kb ? kb->children : nullptr; c != nullptr; c = c->next)
-		if (is_element(c, "keybind") && attr_value(c, "key").value_or("") == key)
+		if (is_element(c, "keybind") && xml::attr(c, "key").value_or("") == key)
 			return c;
 	return nullptr;
 }
@@ -1171,29 +1120,29 @@ xmlNode *find_keybind(xmlNode *root, const std::string &key) {
 
 std::vector<std::pair<std::string, std::string>> RcDocument::execute_keybinds() const {
 	std::vector<std::pair<std::string, std::string>> out;
-	xmlNode *root = xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_));
+	xmlNode *root = xmlDocGetRootElement(doc_.get());
 	xmlNode *kb = root ? find_path(root, {"keyboard"}) : nullptr;
 	for (xmlNode *c = kb ? kb->children : nullptr; c != nullptr; c = c->next) {
 		if (!is_element(c, "keybind"))
 			continue;
 		if (auto cmd = execute_command(c))
-			out.emplace_back(attr_value(c, "key").value_or(""), *cmd);
+			out.emplace_back(xml::attr(c, "key").value_or(""), *cmd);
 	}
 	return out;
 }
 
 std::vector<std::string> RcDocument::keybind_keys() const {
 	std::vector<std::string> out;
-	xmlNode *root = xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_));
+	xmlNode *root = xmlDocGetRootElement(doc_.get());
 	xmlNode *kb = root ? find_path(root, {"keyboard"}) : nullptr;
 	for (xmlNode *c = kb ? kb->children : nullptr; c != nullptr; c = c->next)
 		if (is_element(c, "keybind"))
-			out.push_back(attr_value(c, "key").value_or(""));
+			out.push_back(xml::attr(c, "key").value_or(""));
 	return out;
 }
 
 void RcDocument::set_keybind(const std::string &key, const std::optional<std::string> &command) {
-	xmlNode *root = xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_));
+	xmlNode *root = xmlDocGetRootElement(doc_.get());
 	if (root == nullptr || key.empty())
 		return;
 	xmlNode *existing = find_keybind(root, key);
@@ -1243,7 +1192,7 @@ void write_actions(xmlNode *parent, const std::vector<BoundAction> &actions) {
 
 /* A keybind's repeat="…" said yes (as Waybox reads it). */
 bool repeat_on(xmlNode *keybind) {
-	std::string r = attr_value(keybind, "repeat").value_or("");
+	std::string r = xml::attr(keybind, "repeat").value_or("");
 	std::transform(r.begin(), r.end(), r.begin(), [](unsigned char ch) { return std::tolower(ch); });
 	return r == "yes" || r == "true" || r == "on" || r == "1";
 }
@@ -1260,7 +1209,7 @@ void collect_keys(xmlNode *parent, std::vector<std::string> &chain, std::vector<
 	for (xmlNode *c = parent->children; c != nullptr; c = c->next) {
 		if (!is_element(c, "keybind"))
 			continue;
-		chain.push_back(attr_value(c, "key").value_or(""));
+		chain.push_back(xml::attr(c, "key").value_or(""));
 		bool nested = false;
 		for (xmlNode *g = c->children; g != nullptr; g = g->next)
 			if (is_element(g, "keybind"))
@@ -1287,7 +1236,7 @@ bool has_child(xmlNode *n, const char *name) {
 void chain_ends(xmlNode *at, const std::vector<std::string> &chain, size_t i,
 		std::vector<xmlNode *> &out) {
 	for (xmlNode *c = at->children; c != nullptr; c = c->next) {
-		if (!is_element(c, "keybind") || attr_value(c, "key").value_or("") != chain[i])
+		if (!is_element(c, "keybind") || xml::attr(c, "key").value_or("") != chain[i])
 			continue;
 		if (i + 1 == chain.size()) {
 			if (!has_child(c, "keybind"))
@@ -1336,12 +1285,12 @@ xmlNode *find_mousebind(xmlNode *root, const MouseBinding &m) {
 	xmlNode *mouse = find_path(root, {"mouse"});
 	xmlNode *first = nullptr;
 	for (xmlNode *ctx = mouse ? mouse->children : nullptr; ctx != nullptr; ctx = ctx->next) {
-		if (!is_element(ctx, "context") || attr_value(ctx, "name").value_or("") != m.context)
+		if (!is_element(ctx, "context") || xml::attr(ctx, "name").value_or("") != m.context)
 			continue;
 		for (xmlNode *b = ctx->children; b != nullptr; b = b->next)
 			if (is_element(b, "mousebind") &&
-					attr_value(b, "button").value_or("") == m.button &&
-					attr_value(b, "action").value_or("") == m.event) {
+					xml::attr(b, "button").value_or("") == m.button &&
+					xml::attr(b, "action").value_or("") == m.event) {
 				if (read_actions(b) == m.actions)
 					return b;
 				if (first == nullptr)
@@ -1355,7 +1304,7 @@ xmlNode *find_mousebind(xmlNode *root, const MouseBinding &m) {
 
 std::vector<KeyBinding> RcDocument::keybindings() const {
 	std::vector<KeyBinding> out;
-	xmlNode *root = xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_));
+	xmlNode *root = xmlDocGetRootElement(doc_.get());
 	xmlNode *kb = root ? find_path(root, {"keyboard"}) : nullptr;
 	if (kb != nullptr) {
 		std::vector<std::string> chain;
@@ -1366,23 +1315,23 @@ std::vector<KeyBinding> RcDocument::keybindings() const {
 
 std::vector<MouseBinding> RcDocument::mousebindings() const {
 	std::vector<MouseBinding> out;
-	xmlNode *root = xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_));
+	xmlNode *root = xmlDocGetRootElement(doc_.get());
 	xmlNode *mouse = root ? find_path(root, {"mouse"}) : nullptr;
 	for (xmlNode *ctx = mouse ? mouse->children : nullptr; ctx != nullptr; ctx = ctx->next) {
 		if (!is_element(ctx, "context"))
 			continue;
-		std::string name = attr_value(ctx, "name").value_or("");
+		std::string name = xml::attr(ctx, "name").value_or("");
 		for (xmlNode *b = ctx->children; b != nullptr; b = b->next)
 			if (is_element(b, "mousebind"))
-				out.push_back({name, attr_value(b, "button").value_or(""),
-						attr_value(b, "action").value_or(""), read_actions(b)});
+				out.push_back({name, xml::attr(b, "button").value_or(""),
+						xml::attr(b, "action").value_or(""), read_actions(b)});
 	}
 	return out;
 }
 
 bool RcDocument::set_keybinding(const std::vector<std::string> &was,
 		const std::optional<KeyBinding> &now, const std::vector<BoundAction> *was_actions) {
-	xmlNode *root = xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_));
+	xmlNode *root = xmlDocGetRootElement(doc_.get());
 	if (root == nullptr || (now && (now->chain.empty() || any_advanced(now->actions))))
 		return false;
 	xmlNode *kb = find_path(root, {"keyboard"});
@@ -1416,7 +1365,7 @@ bool RcDocument::set_keybinding(const std::vector<std::string> &was,
 		bool last = i + 1 == now->chain.size();
 		xmlNode *next = nullptr;
 		for (xmlNode *c = at->children; c != nullptr && !last && next == nullptr; c = c->next)
-			if (is_element(c, "keybind") && attr_value(c, "key").value_or("") == key &&
+			if (is_element(c, "keybind") && xml::attr(c, "key").value_or("") == key &&
 					!has_child(c, "action"))
 				next = c;
 		if (next == nullptr) {
@@ -1446,7 +1395,7 @@ std::vector<xmlNode *> app_nodes(xmlNode *root) {
 
 std::vector<AppRuleEntry> RcDocument::app_rules() const {
 	std::vector<AppRuleEntry> out;
-	for (xmlNode *n : app_nodes(xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_)))) {
+	for (xmlNode *n : app_nodes(xmlDocGetRootElement(doc_.get()))) {
 		AppRuleXml r = read_app_rule(n);
 		out.push_back({std::move(r.rule), std::move(r.kept), r.position_kept});
 	}
@@ -1454,7 +1403,7 @@ std::vector<AppRuleEntry> RcDocument::app_rules() const {
 }
 
 bool RcDocument::set_app_rule(std::optional<size_t> index, const std::optional<AppRule> &now) {
-	xmlNode *root = xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_));
+	xmlNode *root = xmlDocGetRootElement(doc_.get());
 	if (root == nullptr)
 		return false;
 	std::vector<xmlNode *> nodes = app_nodes(root);
@@ -1479,7 +1428,7 @@ bool RcDocument::set_app_rule(std::optional<size_t> index, const std::optional<A
 }
 
 bool RcDocument::move_app_rule(size_t from, size_t to) {
-	xmlNode *root = xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_));
+	xmlNode *root = xmlDocGetRootElement(doc_.get());
 	std::vector<xmlNode *> nodes = app_nodes(root);
 	if (from >= nodes.size() || to >= nodes.size())
 		return false;
@@ -1509,7 +1458,7 @@ bool RcDocument::move_app_rule(size_t from, size_t to) {
 
 bool RcDocument::set_mousebinding(const std::optional<MouseBinding> &was,
 		const std::optional<MouseBinding> &now) {
-	xmlNode *root = xmlDocGetRootElement(static_cast<xmlDocPtr>(doc_));
+	xmlNode *root = xmlDocGetRootElement(doc_.get());
 	if (root == nullptr || (now && any_advanced(now->actions)))
 		return false;
 	xmlNode *old = was ? find_mousebind(root, *was) : nullptr;
@@ -1542,7 +1491,7 @@ bool RcDocument::set_mousebinding(const std::optional<MouseBinding> &was,
 	xmlNode *mouse = ensure_path(root, {"mouse"});
 	xmlNode *ctx = nullptr;
 	for (xmlNode *c = mouse->children; c != nullptr; c = c->next)
-		if (is_element(c, "context") && attr_value(c, "name").value_or("") == now->context)
+		if (is_element(c, "context") && xml::attr(c, "name").value_or("") == now->context)
 			ctx = c;
 	if (ctx == nullptr) {
 		ctx = new_child(mouse, "context");
