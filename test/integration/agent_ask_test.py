@@ -321,6 +321,8 @@ def main():
         combo("Super_L", "Escape")
         if not wait_for(lambda: "wb-ask open 0 confirm resume" in text()):
             failures.append("the stop key again: no resume card")
+        if "wb-ask asked-by-program" in text():
+            failures.append("the user's own resume card said a program asked")
         time.sleep(0.6)
         key("Return")
         time.sleep(0.3)
@@ -331,6 +333,8 @@ def main():
         confirm(kind="resume")
         if not wait_for(lambda: text().count("wb-ask open 0 confirm resume") >= 2):
             failures.append("Confirm kind resume didn't show the resume card")
+        if "wb-ask asked-by-program 0" not in text():
+            failures.append("a resume card a program asked for didn't say so")
         time.sleep(0.6)
         key("Escape")
         wait_for(lambda: text().count("wb-ask done 0") >= 2, 5)
