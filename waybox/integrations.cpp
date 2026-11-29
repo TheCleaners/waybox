@@ -222,16 +222,14 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 				if (sig.starts_with("SIG"))
 					sig = sig.substr(3);
 				if (words.size() == 1 && words[0] == "none") {
-					in.reload.kind = IntegrationReload::Kind::None;
+					in.reload = reload::None{};
 				} else if (words.size() == 1 && words[0] == "restart") {
-					in.reload.kind = IntegrationReload::Kind::Restart;
+					in.reload = reload::Restart{};
 				} else if (words.size() >= 2 && words[0] == "command") {
-					in.reload.kind = IntegrationReload::Kind::Command;
-					in.reload.argv.assign(words.begin() + 1, words.end());
+					in.reload = reload::Command{{words.begin() + 1, words.end()}};
 				} else if (words.size() == 2 && words[0] == "signal" &&
 						(sig == "USR1" || sig == "USR2" || sig == "HUP")) {
-					in.reload.kind = IntegrationReload::Kind::Signal;
-					in.reload.signal = sig;
+					in.reload = reload::Signal{sig};
 				} else {
 					warn(n, "Reload=" + value + ": command PROGRAM ARGS, signal USR1, USR2 "
 							"or HUP, restart, or none; ignored");
@@ -332,14 +330,14 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 				warn(0, "Exec= gives " + o.flag + " " + named[o.id] + ", which isn't in Files=: "
 						"its page may edit it only once the user sets it");
 	}
-	if (in.reload.kind == IntegrationReload::Kind::Command) {
-		const std::string &r = in.reload.argv[0];
+	if (const auto *command = std::get_if<reload::Command>(&in.reload)) {
+		const std::string &r = command->argv[0];
 		if (r.find('/') != std::string::npos)
 			warn(0, "Reload=command " + r + ": a program's name, without a folder");
 		else if (std::string why = full_access_run(r); !why.empty())
 			warn(0, "Reload=command " + r + " is full access to the account (" + why + ")");
 	}
-	if (in.reload.kind == IntegrationReload::Kind::Signal &&
+	if (std::holds_alternative<reload::Signal>(in.reload) &&
 			(in.binary.empty() ? startup_name("", in.exec) : in.binary) == "waybox")
 		fail(0, "Reload=signal: not to Waybox itself");
 	/* Options: what's dropped or guessed, said where it's written. */

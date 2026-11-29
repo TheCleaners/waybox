@@ -539,25 +539,25 @@ WB_TEST(integration_exec_names_file) {
 }
 
 WB_TEST(integration_reload) {
-	using K = wb::IntegrationReload::Kind;
+	namespace reload = wb::reload;
 	auto read = [](const std::string &reload) {
 		return wb::check_integration("x", "[Integration]\nName=x\nExec=fakebar\nPage=x.lua\n"
 				"Reload=" + reload + "\n");
 	};
 	auto c = read("command makoctl reload");
-	WB_CHECK(c.integration && c.integration->reload.kind == K::Command &&
-			(c.integration->reload.argv == std::vector<std::string>{"makoctl", "reload"}));
+	WB_CHECK(c.integration && c.integration->reload ==
+			wb::IntegrationReload{reload::Command{{"makoctl", "reload"}}});
 	c = read("signal USR2");
-	WB_CHECK(c.integration->reload.kind == K::Signal && c.integration->reload.signal == "USR2");
+	WB_CHECK(c.integration->reload == wb::IntegrationReload{reload::Signal{"USR2"}});
 	c = read("signal SIGHUP");
-	WB_CHECK(c.integration->reload.kind == K::Signal && c.integration->reload.signal == "HUP");
-	WB_CHECK(read("none").integration->reload.kind == K::None);
-	WB_CHECK(read("restart").integration->reload.kind == K::Restart);
+	WB_CHECK(c.integration->reload == wb::IntegrationReload{reload::Signal{"HUP"}});
+	WB_CHECK(std::holds_alternative<reload::None>(read("none").integration->reload));
+	WB_CHECK(std::holds_alternative<reload::Restart>(read("restart").integration->reload));
 	/* Not one of those: said, and ignored. */
 	for (const char *bad : {"signal KILL", "signal TERM", "signal", "command", "restart now",
 			"x y"}) {
 		c = read(bad);
-		WB_CHECK(c.integration->reload.kind == K::Unset &&
+		WB_CHECK(std::holds_alternative<reload::Unset>(c.integration->reload) &&
 				has_problem(c, 5, false, ("Reload=" + std::string(bad) + ": command PROGRAM").c_str()));
 	}
 	/* A command: a program's name; full access said. */
@@ -566,8 +566,7 @@ WB_TEST(integration_reload) {
 	/* Never Waybox. */
 	auto w = wb::check_integration("w", "[Integration]\nName=w\nExec=waybox\nReload=signal USR1\n");
 	WB_CHECK(has_problem(w, 0, true, "not to Waybox itself"));
-	WB_CHECK(!read("command makoctl reload").integration->reload.argv.empty());
-	WB_CHECK(wb::parse_integration("p", "[Integration]\nName=p\nExec=p\n")->reload.kind ==
-			K::Unset);
+	WB_CHECK(std::holds_alternative<reload::Unset>(
+			wb::parse_integration("p", "[Integration]\nName=p\nExec=p\n")->reload));
 }
 
