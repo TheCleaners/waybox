@@ -133,8 +133,8 @@ void ConfirmCard::render() {
 	dim.a = static_cast<uint8_t>(dim.a * 0.75);
 	paint_text(cr, kPad, y, message_, dim, font);
 
-	/* The chosen button in the theme's highlight; the other outlined (and
-	 * filled faintly under the pointer). */
+	/* The chosen button in the theme's highlight; the other outlined; each
+	 * lighter under the pointer. */
 	const std::string *labels[2] = {&no_, &yes_};
 	for (int i = 0; i < 2; ++i) {
 		const Rect &r = buttons_[i];
@@ -142,13 +142,20 @@ void ConfirmCard::render() {
 		const Color &fg = chosen ? hilite.fg : normal.fg;
 		if (chosen) {
 			paint_fill(cr, r.x, r.y, r.width, r.height, hilite.fill);
+			/* (under the pointer too: lighter, framed below, as the other
+			 * answers the pointer; the fill still says Return presses it) */
+			if (i == hover_) {
+				Color f = hilite.fg;
+				f.a = 46;
+				paint_rect(cr, r.x, r.y, r.width, r.height, f);
+			}
 		} else if (i == hover_) {
 			Color f = normal.fg;
 			f.a = 40;
 			paint_rect(cr, r.x, r.y, r.width, r.height, f);
 		}
 		Color edge = fg;
-		edge.a = chosen ? 0 : 110;
+		edge.a = chosen ? (i == hover_ ? 180 : 0) : 110;
 		if (edge.a != 0) {
 			cairo_rectangle(cr, r.x + 0.5, r.y + 0.5, r.width - 1.0, r.height - 1.0);
 			cairo_set_source_rgba(cr, edge.r / 255.0, edge.g / 255.0, edge.b / 255.0,
