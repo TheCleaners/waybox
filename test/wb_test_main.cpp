@@ -2,6 +2,7 @@
 
 #include <clocale>
 #include <cstdlib>
+#include <string_view>
 
 /* Shared entry point for the unit-test executables: run every registered case
  * and report. Exit status is the number of failed checks (clamped), so a
@@ -12,6 +13,14 @@ int main() {
 	if (const char *locale = std::getenv("WB_TEST_LOCALE")) {
 		if (std::setlocale(LC_ALL, locale) == nullptr) {
 			std::fprintf(stderr, "WB_TEST_LOCALE=%s isn't available: skipped\n", locale);
+			return 77;
+		}
+		/* (one that loads but doesn't write decimals with a comma here, a
+		 * partial build of it: these runs would prove nothing) */
+		char probe[16];
+		std::snprintf(probe, sizeof probe, "%.1f", 1.5);
+		if (std::string_view(probe) != "1,5") {
+			std::fprintf(stderr, "WB_TEST_LOCALE=%s writes 1.5 as %s here: skipped\n", locale, probe);
 			return 77;
 		}
 	}
