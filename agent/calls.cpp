@@ -359,7 +359,8 @@ void dispatch(Call &c) {
 				if (it->second->sink.progress)
 					it->second->sink.progress(progress, total, message);
 			},
-			c.who.binding_label);  /* (the indicator's name for it: its binding's label) */
+			c.who.binding_label,  /* (the indicator's name for it: its binding's label) */
+			c.why == "ask");      /* (an ask's window grant: a private window it may take) */
 }
 
 bool may_run(const Call &c) {

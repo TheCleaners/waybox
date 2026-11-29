@@ -88,6 +88,21 @@ WB_TEST(ask_labels) {
 	WB_CHECK(AskModel::label_for(B::Timed, 900) == "Allow for 15 Minutes");
 	WB_CHECK(AskModel::label_for(B::Timed, 60) == "Allow for 1 Minute");
 	WB_CHECK(AskModel::label_for(B::Timed, 7200) == "Allow for 2 Hours");
+	/* Asking about a private window: the compositor's own card. */
+	WB_CHECK(AskModel::label_for(B::Deny, 0, false, "ask_private") == "Cancel");
+	WB_CHECK(AskModel::label_for(B::Once, 0, false, "ask_private") == "Share It");
+	WB_CHECK(AskModel::label_for(B::Session, 0, false, "ask_private") == "Share, Don't Ask for This App");
+	WB_CHECK(AskModel::label_for(B::Timed, 900, false, "ask_private") == "Share, Don't Ask for Any App");
+	using A = AskModel::Answer;
+	WB_CHECK(AskModel::outcome_of(A{true, "once", 0}, false, "ask_private").text == "Shared");
+	WB_CHECK(!AskModel::outcome_of(A{true, "deny", 0}, false, "ask_private").allowed);
+	/* All four answers on its card (its "any app" has no time to show). */
+	wb::AskQuestion pq;
+	pq.local = true;
+	pq.kind = "ask_private";
+	pq.scopes = {"once", "session", "timed"};
+	AskModel pm(pq, 0, 0);
+	WB_CHECK(pm.buttons().size() == 5 && pm.buttons().back() == B::Timed);
 	WB_CHECK(AskModel::label_for(B::Deny, 0) == "Deny");
 	WB_CHECK(AskModel::label_for(B::ShowAll, 0) == "Show all");
 }

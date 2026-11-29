@@ -44,7 +44,7 @@ void answered(struct wb_server *server, const wb::AskModel::Answer &a) {
 	bool confirm = s.card->confirm();
 	wlr_log(WLR_INFO, "wb-ask answer %u %s", id, a.answer.c_str());
 	if (s.card->local())
-		agent_compositor_local_answer(server, s.card->kind(), a.answer == "yes");
+		agent_compositor_local_answer(server, s.card->kind(), a.answer);
 	else if (confirm)
 		agent_compositor_confirmed(server, id, a.answer == "yes", nullptr);
 	else
@@ -150,7 +150,7 @@ void ask_close_all(struct wb_server *server, const char *why) {
 	s.card.reset();
 	s.waiting.clear();
 	for (const std::string &kind : local)
-		agent_compositor_local_answer(server, kind, false);  /* (as no: asked again later) */
+		agent_compositor_local_answer(server, kind, "deny");  /* (as no: asked again later) */
 	for (auto [id, confirm] : ids) {
 		wlr_log(WLR_INFO, "wb-ask closed %u (%s)", id, why);
 		if (confirm)

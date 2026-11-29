@@ -71,14 +71,14 @@ WB_TEST(desktop_calls_refused_before_sending) {
 	desktop_tools_start(true, true, t);
 	const auto tool = desktop_tools().front();
 	bool refused = false, unsent = false;
-	desktop_call(tool, json::Object{}, "", [&](bool ok, const json::Object &body) {
+	desktop_call(tool, json::Object{}, "", false, [&](bool ok, const json::Object &body) {
 		refused = !ok;
 		unsent = body.contains("not_sent");
 	});
 	WB_CHECK(refused && unsent);
 	/* No compositor connected: said so, as a failure. */
 	std::string message;
-	desktop_call(tool, json::Object{{"window", "w1"}}, "", [&](bool ok, const json::Object &body) {
+	desktop_call(tool, json::Object{{"window", "w1"}}, "", false, [&](bool ok, const json::Object &body) {
 		if (!ok)
 			message = body.contains("message") && body.at("message").string() != nullptr
 					? *body.at("message").string() : "";

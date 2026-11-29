@@ -45,15 +45,15 @@ bool app_says_private(const std::string &app_id) {
 
 }  // namespace
 
-bool window_is_private(struct wb_server *server, struct wb_toplevel *t) {
+PrivateBy window_private_by(struct wb_server *server, struct wb_toplevel *t) {
 	if (t == nullptr)
-		return false;
+		return PrivateBy::None;
 	const char *app_id = view_app_id(t), *title = view_title(t);
 	if (server->config != nullptr)
 		if (auto said = rules_say_private(server->config->app_rules, app_id ? app_id : "",
 				title ? title : "", t->tag))
-			return *said;
-	return app_says_private(app_id ? app_id : "");
+			return *said ? PrivateBy::Rule : PrivateBy::None;
+	return app_says_private(app_id ? app_id : "") ? PrivateBy::App : PrivateBy::None;
 }
 
 void private_windows_forget() {

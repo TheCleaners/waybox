@@ -292,9 +292,9 @@ void providers_on_change(std::function<void()> f) {
 }
 
 unsigned providers_call(const OfferedTool &t, const json::Object &args, McpClient::Done done,
-		McpClient::Progress progress, const std::string &who) {
+		McpClient::Progress progress, const std::string &who, bool by_ask) {
 	if (t.provider == kDesktopProvider) {
-		unsigned h = desktop_call(t, args, who, std::move(done));
+		unsigned h = desktop_call(t, args, who, by_ask, std::move(done));
 		return h != 0 ? (h | kDesktopHandle) : 0;
 	}
 	Provider *p = g_compositor.get();

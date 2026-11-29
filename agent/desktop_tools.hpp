@@ -28,7 +28,7 @@ const std::vector<OfferedTool> &desktop_tools();
 /* A call: `done` on the main loop. `who`: the caller's label (the
  * indicator's). A handle for desktop_cancel. */
 unsigned desktop_call(const OfferedTool &t, const json::Object &args, const std::string &who,
-		McpClient::Done done);
+		bool by_ask, McpClient::Done done);
 /* Not wanted: ends it now, as a provider's cancelled call would. */
 void desktop_cancel(unsigned handle);
 

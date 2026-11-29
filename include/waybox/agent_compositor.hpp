@@ -76,7 +76,11 @@ void agent_compositor_ask_about(struct wb_server *server, struct wb_toplevel *to
  * indicator follows. */
 void agent_compositor_outputs_changed(struct wb_server *server);
 /* A confirmation the compositor asked itself (kind "resume") answered. */
-void agent_compositor_local_answer(struct wb_server *server, const std::string &kind, bool yes);
+/* A card of the compositor's own answered: its kind, and the answer
+ * ("yes", "deny"; for asking about a private window "once", "session",
+ * "timed": share, and not ask again for this app, or any). */
+void agent_compositor_local_answer(struct wb_server *server, const std::string &kind,
+		const std::string &answer);
 /* The user became busy, or stopped being (the Busy property). */
 void agent_compositor_busy_changed(struct wb_server *server, bool busy);
 

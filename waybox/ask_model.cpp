@@ -46,7 +46,7 @@ AskModel::AskModel(AskQuestion q, double now_ms, double input_pause_ms)
 			buttons_.push_back(Button::Once);
 		else if (s == "session")
 			buttons_.push_back(Button::Session);
-		else if (s == "timed" && q_.timed_for > 0)
+		else if (s == "timed" && (q_.timed_for > 0 || q_.kind == "ask_private"))  /* (its "any app") */
 			buttons_.push_back(Button::Timed);
 	}
 	focus_ = 1;  /* Deny */
@@ -103,6 +103,15 @@ AskModel::Answer AskModel::press(size_t button, double now_ms) {
 
 std::string AskModel::label_for(Button b, uint32_t timed_for, bool confirm, const std::string &kind) {
 	bool resume = kind == "resume";
+	if (kind == "ask_private") {  /* (asking about a private window) */
+		switch (b) {
+		case Button::Deny: return "Cancel";
+		case Button::Once: return "Share It";
+		case Button::Session: return "Share, Don't Ask for This App";
+		case Button::Timed: return "Share, Don't Ask for Any App";
+		default: break;
+		}
+	}
 	switch (b) {
 	case Button::ShowAll: return "Show all";
 	case Button::Deny: return resume ? "Stay Stopped" : confirm ? "Keep As Is" : "Deny";
@@ -123,6 +132,11 @@ std::string AskModel::label_for(Button b, uint32_t timed_for, bool confirm, cons
 AskModel::Outcome AskModel::outcome_of(const Answer &a, bool confirm, const std::string &kind) {
 	if (kind == "resume")
 		return a.answer == "yes" ? Outcome{"Resumed", true} : Outcome{"Still stopped", false};
+	if (kind == "ask_private")
+		return a.answer == "once" ? Outcome{"Shared", true}
+				: a.answer == "session" ? Outcome{"Shared; not asked again for this app", true}
+				: a.answer == "timed" ? Outcome{"Shared; not asked again for any app", true}
+				: Outcome{"Not shared", false};
 	if (confirm)
 		return a.answer == "yes" ? Outcome{"Allowed", true} : Outcome{"Kept as is", false};
 	if (a.answer == "once")

@@ -115,7 +115,7 @@ void AskCard::layout() {
 	int content_w = std::max(kWidth, answers_w);
 
 	int y = kPad + measure_text("Ag", title).height + kGap;
-	if (q.confirm)
+	if (q.confirm || q.kind == "ask_private")
 		y += 2 * (line_h + 2);               /* what it is; what the answers do */
 	else
 		y += 4 * (line_h + 2);               /* the tool, assistant, provider, its id */
@@ -184,7 +184,17 @@ void AskCard::render() {
 	int w = rect_.width - 2 * kPad;
 	int y = kPad;
 
-	if (q.confirm) {
+	if (q.kind == "ask_private") {
+		/* Asking about a private window: who marked it (the compositor's
+		 * words), what sharing does; the ask and the window in the well. */
+		paint_text(cr, kPad, y, "Share a private window?", normal.fg, title);
+		y += measure_text("Ag", title).height + kGap;
+		paint_text(cr, kPad, y, AskModel::escaped(q.reason, 120), normal.fg, font, w);
+		y += line_h + 2;
+		paint_text(cr, kPad, y, "Sharing lets this ask's assistant see it, for this ask only.",
+				dimmed(normal.fg, 0.8), small, w);
+		y += line_h + 2;
+	} else if (q.confirm) {
 		/* A confirmation: all of it the compositor's words, but the lines
 		 * (the settings' keys and values, in the well). */
 		bool resume = q.kind == "resume", binding = q.kind == "binding";
