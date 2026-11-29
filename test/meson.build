@@ -567,16 +567,20 @@ agent_catalog_test = executable(
 test('agent_catalog', agent_catalog_test, suite: 'unit')
 
 # The hub's own tools: what's offered when, images as MCP content.
-desktop_tools_test = executable(
-  'desktop_tools_test',
-  ['desktop_tools_test.cpp', 'wb_test_main.cpp', json_src, ini_doc_src,
-   meson.project_source_root() / 'agent' / 'desktop_tools.cpp',
-   meson.project_source_root() / 'agent' / 'compositor_link.cpp',
-   meson.project_source_root() / 'agent' / 'catalog.cpp'],
-  include_directories: [inc_dir],
-  dependencies: [dependency('gio-unix-2.0')],
-  )
-test('desktop_tools', desktop_tools_test, suite: 'unit')
+# Needs GIO: not in tests_only (the sanitizer jobs have none).
+gio_for_tests = dependency('gio-unix-2.0', required: false)
+if gio_for_tests.found()
+  desktop_tools_test = executable(
+    'desktop_tools_test',
+    ['desktop_tools_test.cpp', 'wb_test_main.cpp', json_src, ini_doc_src,
+     meson.project_source_root() / 'agent' / 'desktop_tools.cpp',
+     meson.project_source_root() / 'agent' / 'compositor_link.cpp',
+     meson.project_source_root() / 'agent' / 'catalog.cpp'],
+    include_directories: [inc_dir],
+    dependencies: [gio_for_tests],
+    )
+  test('desktop_tools', desktop_tools_test, suite: 'unit')
+endif
 
 # The hub's audit log: lines, modes, rotation, recovery, redaction.
 agent_audit_test = executable(
