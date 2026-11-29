@@ -100,26 +100,26 @@ void paint_icon(cairo_t *cr, const Rect &r, cairo_surface_t *icon) {
 
 
 FrameMetrics frame_metrics_for(const Theme &theme, const FrameStyle &style,
-		int pad_y, int button_size, int resize_grab) {
+		const TitlebarSizes &sizes) {
 	FrameMetrics m;
 	m.border = theme.border_width > 0 ? theme.border_width : 1;
 	int text_h = measure_text("Ag", style.label.font).height;
 	/* Compact by default: one pixel tighter than the theme padding per side
 	 * (Openbox's default frame feels a touch more compact). */
-	int pad = pad_y >= 0 ? pad_y : std::max(theme.padding_y - 1, 1);
+	int pad = sizes.pad_y.value_or(-1) >= 0 ? *sizes.pad_y : std::max(theme.padding_y - 1, 1);
 	m.titlebar = text_h + 2 * pad;
 	if (m.titlebar < 16)
 		m.titlebar = 16;
 	/* Square button: explicit size wins; otherwise a fraction of the
 	 * titlebar so the glyph stays inside it (and scales with the font). */
-	m.button = button_size > 0 ? button_size : (m.titlebar * 2) / 3;
+	m.button = sizes.button_size.value_or(0) > 0 ? *sizes.button_size : (m.titlebar * 2) / 3;
 	if (m.button < 10)
 		m.button = 10;
 	m.title_pad = theme.padding_x > 0 ? theme.padding_x : 4;
 	m.button_spacing = 2;
 	m.corner = 10;
 	/* Invisible margin that widens the border/corner resize grab area. */
-	m.resize_grab = resize_grab >= 0 ? resize_grab : 8;
+	m.resize_grab = sizes.resize_grab.value_or(-1) >= 0 ? *sizes.resize_grab : 8;
 	return m;
 }
 

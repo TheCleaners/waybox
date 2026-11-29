@@ -87,7 +87,7 @@ void new_constraint(struct wb_server *server, void *data) {
 bool constraints_apply(struct wb_server *server) {
 	return server->active_constraint != nullptr && !session_locked(server) &&
 			server->menu == nullptr &&
-			server->cursor->cursor_mode == WB_CURSOR_PASSTHROUGH;
+			server->cursor->cursor_mode == wb_cursor_mode::Passthrough;
 }
 
 }  // namespace

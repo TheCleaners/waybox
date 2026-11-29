@@ -61,7 +61,8 @@ TitlebarLook titlebar_look(Ui *ui) {
 int draw_sample_window(cairo_t *cr, const wb::Theme &theme, const TitlebarLook &look,
 		bool active, double x, double y, int client_w, int client_h, const char *title) {
 	wb::FrameStyle fs = wb::frame_style_from_theme(theme, active);
-	wb::FrameMetrics m = wb::frame_metrics_for(theme, fs, look.pad_y, look.button_size, -1);
+	wb::FrameMetrics m = wb::frame_metrics_for(theme, fs,
+			{.pad_y = look.pad_y, .button_size = look.button_size, .resize_grab = std::nullopt});
 	wb::TitlebarState st;
 	st.title = title;
 	wb::draw_frame_sample(cr, x, y, client_w, client_h, m, fs, look.layout.buttons,

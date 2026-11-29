@@ -119,6 +119,18 @@ def main():
         expect("wb-geom shade-on" in logtext(), "the S button didn't roll the window up")
         click(s_x, bar_y)
         expect("wb-geom shade-off" in logtext(), "a second click on S didn't roll it down")
+
+        # 3. Maximize, then back (M sits second from the right end, as S
+        # from the left; maximized, the window and its bar have moved).
+        w = int(geo[-1][0])
+        click(x + w - 27, bar_y)
+        expect("wb-geom maximize-on" in logtext(), "the M button didn't maximize the window")
+        big = re.findall(r"wb-geom maximize-on (\d+)x(\d+)\+(-?\d+)\+(-?\d+)", logtext())
+        if big:
+            bw, _, bx, by = map(int, big[-1])
+            click(bx + bw - 27, by - 9)
+            expect("wb-geom maximize-off" in logtext(),
+                   "a second click on M didn't restore the window")
         expect(proc.poll() is None, "waybox exited")
     except RuntimeError as e:
         failures.append(str(e))

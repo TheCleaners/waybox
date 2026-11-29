@@ -23,8 +23,14 @@ bool drawn_in(cairo_surface_t *s, const wb::Rect &r, uint32_t fill) {
 WB_TEST(metrics_follow_the_titlebar_settings) {
 	wb::Theme theme = wb::default_theme();
 	wb::FrameStyle fs = wb::frame_style_from_theme(theme, true);
-	wb::FrameMetrics automatic = wb::frame_metrics_for(theme, fs, -1, 0, -1);
-	wb::FrameMetrics set = wb::frame_metrics_for(theme, fs, 8, 30, 4);
+	wb::FrameMetrics automatic = wb::frame_metrics_for(theme, fs);
+	wb::FrameMetrics set = wb::frame_metrics_for(theme, fs,
+			{.pad_y = 8, .button_size = 30, .resize_grab = 4});
+	/* (out of range: as unset) */
+	wb::FrameMetrics odd = wb::frame_metrics_for(theme, fs,
+			{.pad_y = -3, .button_size = 0, .resize_grab = -1});
+	WB_CHECK(odd.titlebar == automatic.titlebar && odd.button == automatic.button &&
+			odd.resize_grab == automatic.resize_grab);
 	WB_CHECK(set.titlebar == automatic.titlebar - 2 * std::max(theme.padding_y - 1, 1) + 16);
 	WB_CHECK(set.button == 30 && set.resize_grab == 4);
 	WB_CHECK(automatic.button == automatic.titlebar * 2 / 3 || automatic.button == 10);
@@ -36,7 +42,7 @@ WB_TEST(titlebar_draws_buttons_where_the_layout_puts_them) {
 	/* A flat fill so "drawn" is easy to tell. */
 	fs.title_bar.fill = wb::SolidPaint{wb::Color{10, 20, 30, 255}};
 	uint32_t fill = 0xff0a141e;
-	wb::FrameMetrics m = wb::frame_metrics_for(theme, fs, -1, 0, -1);
+	wb::FrameMetrics m = wb::frame_metrics_for(theme, fs);
 	int outer_w = 300;
 	wb::TitleLayout layout = wb::parse_title_layout("C:L");  /* close left */
 	if (layout.buttons.empty())

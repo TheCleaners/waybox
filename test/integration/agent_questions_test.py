@@ -149,6 +149,9 @@ def main():
             failures.append(f"two calls: {len(h.questions) - n} questions at once")
         # 7 (the first goes unanswered: withdrawn at QuestionTimeout)
         r8 = a.answer(8, 4)
+        # (the hub answers the agent and closes the question in calls of
+        # their own: the close may come a moment after the answer)
+        wait(lambda: h.closed, 2)
         progress = [m for m in a.messages if m.get("method") == "notifications/progress"
                     and m["params"].get("progressToken") == "p-8"]
         if "No answer" not in result_text(r8) or not h.closed or len(progress) < 3:

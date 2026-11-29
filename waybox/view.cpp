@@ -142,7 +142,8 @@ void view_set_activated(struct wb_toplevel *t, bool activated) {
 	wlr_xdg_toplevel_set_activated(t->xdg_toplevel, activated);
 }
 
-void view_set_maximized(struct wb_toplevel *t, bool horz, bool vert) {
+void view_set_maximized(struct wb_toplevel *t, wb::MaxAxes axes) {
+	const bool horz = axes.horizontal, vert = axes.vertical;
 	if (!view_ready(t))
 		return;
 #if WLR_HAS_XWAYLAND

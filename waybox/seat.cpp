@@ -737,7 +737,7 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 					: !(toplevel->max_horz && toplevel->max_vert);
 		bool h = horz || !vert ? on : toplevel->max_horz;
 		bool v = vert || !horz ? on : toplevel->max_vert;
-		set_toplevel_maximized(toplevel, h, v);
+		set_toplevel_maximized(toplevel, wb::MaxAxes{h, v});
 		break;
 	}
 	case wb::ActionType::Fullscreen: {
@@ -1001,7 +1001,7 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 			if (toplevel->tiled)
 				untile_toplevel(toplevel, true);
 			else if (toplevel->max_horz || toplevel->max_vert)
-				set_toplevel_maximized(toplevel, false, false);
+				set_toplevel_maximized(toplevel, wb::MaxAxes::none());
 		} else if (auto zone = wb::tile_zone_from_name(action.direction)) {
 			tile_toplevel(toplevel, *zone, nullptr);
 		}
@@ -1016,9 +1016,9 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 				toplevel->fullscreen)
 			break;
 		if (action.type == wb::ActionType::Move)
-			begin_interactive(toplevel, WB_CURSOR_MOVE, 0);
+			begin_interactive(toplevel, wb_cursor_mode::Move, 0);
 		else
-			begin_interactive(toplevel, WB_CURSOR_RESIZE,
+			begin_interactive(toplevel, wb_cursor_mode::Resize,
 					nearest_resize_edges(toplevel, server->cursor->cursor->x,
 							server->cursor->cursor->y));
 		break;

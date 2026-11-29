@@ -52,9 +52,7 @@ bool toplevel_wants_ssd(struct wb_toplevel *toplevel) {
 static wb::FrameMetrics frame_metrics(const wb::Theme &theme,
 		const wb::FrameStyle &style, const struct wb_config *config) {
 	return wb::frame_metrics_for(theme, style,
-			config != nullptr ? config->titlebar.pad_y : -1,
-			config != nullptr ? config->titlebar.button_size : 0,
-			config != nullptr ? config->titlebar.resize_grab : -1);
+			config != nullptr ? config->titlebar : wb::TitlebarSizes{});
 }
 
 void update_toplevel_decoration(struct wb_toplevel *toplevel) {

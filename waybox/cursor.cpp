@@ -46,7 +46,7 @@ static void activate_frame_button(struct wb_toplevel *toplevel, int i) {
 		break;
 	case wb::FrameButton::Maximize: {
 		bool full = toplevel->max_horz && toplevel->max_vert;
-		set_toplevel_maximized(toplevel, !full, !full);
+		set_toplevel_maximized(toplevel, wb::MaxAxes::both(!full));
 		break;
 	}
 	case wb::FrameButton::Close:
@@ -78,7 +78,7 @@ static void clear_tile_preview(struct wb_server *server) {
 
 void reset_cursor_mode(struct wb_server *server) {
 	/* Reset the cursor mode to passthrough */
-	server->cursor->cursor_mode = WB_CURSOR_PASSTHROUGH;
+	server->cursor->cursor_mode = wb_cursor_mode::Passthrough;
 	server->grabbed_toplevel = NULL;
 	clear_tile_preview(server);
 }
@@ -161,7 +161,7 @@ static void process_cursor_move(struct wb_server *server) {
 		if (toplevel->tiled)
 			untile_toplevel(toplevel, false);
 		else
-			set_toplevel_maximized(toplevel, false, false);
+			set_toplevel_maximized(toplevel, wb::MaxAxes::none());
 		server->grab_x = along * toplevel->geometry.width;
 	}
 	if (toplevel->scene_tree->node.type == WLR_SCENE_NODE_TREE) {
@@ -353,10 +353,10 @@ static void process_cursor_motion(struct wb_server *server, uint32_t time) {
 	}
 
 	/* If the mode is non-passthrough, delegate to those functions. */
-	if (server->cursor->cursor_mode == WB_CURSOR_MOVE) {
+	if (server->cursor->cursor_mode == wb_cursor_mode::Move) {
 		process_cursor_move(server);
 		return;
-	} else if (server->cursor->cursor_mode == WB_CURSOR_RESIZE) {
+	} else if (server->cursor->cursor_mode == wb_cursor_mode::Resize) {
 		process_cursor_resize(server);
 		return;
 	}
@@ -444,7 +444,7 @@ static void process_cursor_motion(struct wb_server *server, uint32_t time) {
 
 void cursor_refresh_focus(struct wb_server *server) {
 	if (server->cursor == nullptr ||
-			server->cursor->cursor_mode != WB_CURSOR_PASSTHROUGH)
+			server->cursor->cursor_mode != wb_cursor_mode::Passthrough)
 		return;
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
@@ -501,7 +501,7 @@ void wb_cursor::init_touch() {
 		struct wb_toplevel *toplevel = nullptr;
 		if (session_locked(server)) {
 			surface = session_lock_surface_at(server, lx, ly, &sx, &sy);
-		} else if (server->menu == nullptr && cursor_mode == WB_CURSOR_PASSTHROUGH) {
+		} else if (server->menu == nullptr && cursor_mode == wb_cursor_mode::Passthrough) {
 			toplevel = get_toplevel_at(server, lx, ly, &surface, &sx, &sy);
 			/* A frame over the point: Waybox's, so a pointer. */
 			wb::FrameHit fh;
@@ -1007,7 +1007,7 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 			focus_toplevel(ft);
 			if (fh.part == wb::FramePart::Titlebar) {
 				if (event->button == wb::MOUSE_BUTTON_LEFT)
-					begin_interactive(ft, WB_CURSOR_MOVE, 0);
+					begin_interactive(ft, wb_cursor_mode::Move, 0);
 			} else if (fh.part == wb::FramePart::Button && is_icon_button(ft, fh.button)) {
 				/* The icon, without a binding for it: the window menu, as
 				 * Openbox's default bindings do. */
@@ -1027,7 +1027,7 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 				uint32_t edges = static_cast<uint32_t>(
 						wb::frame_part_resize_edges(fh.part));
 				if (edges != 0 && event->button == wb::MOUSE_BUTTON_LEFT)
-					begin_interactive(ft, WB_CURSOR_RESIZE, edges);
+					begin_interactive(ft, wb_cursor_mode::Resize, edges);
 			}
 			idle_activity(server, seat);
 			return;
@@ -1042,10 +1042,10 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 						event->button == wb::MOUSE_BUTTON_RIGHT)) {
 			focus_toplevel(toplevel);
 			if (event->button == wb::MOUSE_BUTTON_LEFT) {
-				begin_interactive(toplevel, WB_CURSOR_MOVE, 0);
+				begin_interactive(toplevel, wb_cursor_mode::Move, 0);
 			} else {
 				/* Resize from the corner nearest the pointer. */
-				begin_interactive(toplevel, WB_CURSOR_RESIZE,
+				begin_interactive(toplevel, wb_cursor_mode::Resize,
 						nearest_resize_edges(toplevel, cursor->x, cursor->y));
 			}
 			idle_activity(server, seat);
@@ -1074,7 +1074,7 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 	}
 	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 		/* Dropped on an edge zone: tile there. */
-		if (server->cursor->cursor_mode == WB_CURSOR_MOVE &&
+		if (server->cursor->cursor_mode == wb_cursor_mode::Move &&
 				server->grabbed_toplevel != nullptr &&
 				server->pending_tile != static_cast<int>(wb::TileZone::None))
 			tile_toplevel(server->grabbed_toplevel,
@@ -1101,7 +1101,7 @@ void wb_cursor::on_axis(void *data) {
 					event->source == WL_POINTER_AXIS_SOURCE_WHEEL, event->delta)
 			: 0;
 	if (steps != 0 && !session_locked(server) && server->menu == nullptr &&
-			server->cursor->cursor_mode == WB_CURSOR_PASSTHROUGH) {
+			server->cursor->cursor_mode == wb_cursor_mode::Passthrough) {
 		struct wb_toplevel *window = nullptr;
 		if (auto context = pointer_context(server, &window)) {
 			uint32_t button = steps < 0 ? wb::MOUSE_BUTTON_UP

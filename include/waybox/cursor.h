@@ -10,10 +10,10 @@
 
 struct wb_server;
 
-enum wb_cursor_mode {
-	WB_CURSOR_PASSTHROUGH,
-	WB_CURSOR_MOVE,
-	WB_CURSOR_RESIZE,
+enum class wb_cursor_mode {
+	Passthrough,
+	Move,
+	Resize,
 };
 
 struct wb_cursor {
@@ -34,7 +34,7 @@ struct wb_cursor {
 
 	struct wb_server *server = nullptr;
 
-	enum wb_cursor_mode cursor_mode = WB_CURSOR_PASSTHROUGH;
+	wb_cursor_mode cursor_mode = wb_cursor_mode::Passthrough;
 	/* Scroll-wheel fractions (value120) not yet making up a whole notch. */
 	int32_t scroll_value120 = 0;
 

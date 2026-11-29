@@ -483,7 +483,7 @@ const std::map<std::string, Tool> &tools() {
 					}
 					/* (directly: the actions skip a window not shown) */
 					if (state == "maximized")
-						set_toplevel_maximized(t, on, on);
+						set_toplevel_maximized(t, wb::MaxAxes::both(on));
 					else if (state == "minimized")
 						set_toplevel_minimized(t, on);
 					else if (state == "fullscreen")

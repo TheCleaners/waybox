@@ -14,7 +14,7 @@
 #include "waybox/agent_compositor.hpp"
 
 void assign_scene_descriptor(struct wlr_scene_node *node,
-		enum wb_scene_descriptor_type type, void *data) {
+		wb_scene_descriptor_type type, void *data) {
 	auto *desc = new wb_scene_descriptor{};
 	desc->type = type;
 	desc->data = data;
@@ -38,7 +38,7 @@ static void arrange_surface(struct wb_output *output, struct wlr_box *full_area,
 			continue;
 		}
 
-		if (desc->type == WB_SCENE_DESC_LAYER_SHELL) {
+		if (desc->type == wb_scene_descriptor_type::LayerShell) {
 			struct wb_layer_surface *surface = static_cast<struct wb_layer_surface *>(desc->data);
 			/* Configure only after the client's initial commit (the
 			 * protocol's order); that commit arranges it. */
@@ -237,7 +237,7 @@ void layer_shell_output_destroy(struct wb_output *output) {
 		struct wlr_scene_node *node;
 		wl_list_for_each(node, &tree->children, link) {
 			auto *desc = static_cast<struct wb_scene_descriptor *>(node->data);
-			if (desc != NULL && desc->type == WB_SCENE_DESC_LAYER_SHELL)
+			if (desc != NULL && desc->type == wb_scene_descriptor_type::LayerShell)
 				surfaces.push_back(static_cast<struct wb_layer_surface *>(desc->data));
 		}
 	}
@@ -262,7 +262,7 @@ static struct wb_layer_surface *popup_get_layer(
 	while (current) {
 		if (current->data) {
 			struct wb_scene_descriptor *desc = static_cast<struct wb_scene_descriptor *>(current->data);
-			if (desc->type == WB_SCENE_DESC_LAYER_SHELL) {
+			if (desc->type == wb_scene_descriptor_type::LayerShell) {
 				return static_cast<wb_layer_surface *>(desc->data);
 			}
 		}
@@ -324,7 +324,7 @@ static struct wb_layer_popup *create_popup(struct wlr_xdg_popup *wlr_popup,
 		return nullptr;
 	}
 
-	assign_scene_descriptor(&popup->scene->node, WB_SCENE_DESC_LAYER_SHELL_POPUP,
+	assign_scene_descriptor(&popup->scene->node, wb_scene_descriptor_type::LayerShellPopup,
 			popup);
 
 	popup->commit.connect(&wlr_popup->base->surface->events.commit,
@@ -405,7 +405,7 @@ void handle_layer_shell_surface(struct wb_server *server, void *data) {
 		wb_layer_surface_create(scene_surface);
 
 	assign_scene_descriptor(&scene_surface->tree->node,
-		WB_SCENE_DESC_LAYER_SHELL, surface);
+		wb_scene_descriptor_type::LayerShell, surface);
 	if (!scene_surface->tree->node.data) {
 		wlr_layer_surface_v1_destroy(layer_surface);
 		return;

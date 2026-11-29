@@ -34,11 +34,7 @@ struct BellStyle {
 	int duration_ms = 150;  /* each blink (Osd: how long the note shows) */
 	int count = 1;          /* blinks */
 	int width = 4;          /* Border */
-	bool operator==(const BellStyle &o) const {
-		return flash == o.flash && color.r == o.color.r && color.g == o.color.g &&
-				color.b == o.color.b && color.a == o.color.a &&
-				duration_ms == o.duration_ms && count == o.count && width == o.width;
-	}
+	bool operator==(const BellStyle &) const = default;
 };
 
 constexpr int kBellMinPeriodMs = 334;  /* at most 3 blinks a second */

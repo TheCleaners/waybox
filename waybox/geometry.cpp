@@ -117,7 +117,8 @@ Rect clamp_resize(Rect box, bool resizing_left, bool resizing_top,
 	return box;
 }
 
-Rect maximize_within(const Rect &restore, const Rect &area, bool horz, bool vert) {
+Rect maximize_within(const Rect &restore, const Rect &area, MaxAxes axes) {
+	const bool horz = axes.horizontal, vert = axes.vertical;
 	Rect r = restore;
 	if (horz) {
 		r.x = area.x;

@@ -186,7 +186,7 @@ void view_set_activated(struct wb_toplevel *toplevel, bool activated);
  * menus and popups from it; no-op for xdg-shell, whose clients don't know
  * their position). */
 void view_moved(struct wb_toplevel *toplevel);
-void view_set_maximized(struct wb_toplevel *toplevel, bool horz, bool vert);
+void view_set_maximized(struct wb_toplevel *toplevel, wb::MaxAxes axes);
 void view_set_fullscreen(struct wb_toplevel *toplevel, bool fullscreen);
 void view_set_minimized(struct wb_toplevel *toplevel, bool minimized);
 void view_close(struct wb_toplevel *toplevel);
@@ -231,13 +231,13 @@ void raise_toplevel(struct wb_toplevel *toplevel);
 void lower_toplevel(struct wb_toplevel *toplevel);
 /* `raise`: a newly maximized window comes to the front; re-fitting one
  * (arrange_toplevels) leaves the stacking alone. */
-void set_toplevel_maximized(struct wb_toplevel *toplevel, bool horz, bool vert,
+void set_toplevel_maximized(struct wb_toplevel *toplevel, wb::MaxAxes axes,
 		bool raise = true);
 void set_toplevel_fullscreen(struct wb_toplevel *toplevel, bool fullscreen);
 void arrange_toplevels(struct wb_server *server);
 void constrain_toplevel_to_usable_area(struct wb_toplevel *toplevel);
 void begin_interactive(struct wb_toplevel *toplevel,
-		enum wb_cursor_mode mode, uint32_t edges);
+		wb_cursor_mode mode, uint32_t edges);
 /* The corner nearest (x, y), as WLR_EDGE_* bits, for resizing from it. */
 uint32_t nearest_resize_edges(struct wb_toplevel *toplevel, double x, double y);
 /* Whether `toplevel` is still one of the server's windows. */
