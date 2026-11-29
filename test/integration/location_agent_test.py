@@ -326,6 +326,8 @@ def main():
         got = ask(sp, lines, "fifth.unknown.tool", 5, "deny:once")
         if got != "answer fifth.unknown.tool false 0" or "card: fifth" not in agent_text(errlog):
             failures.append(f"no actions in notifications, no card: {got}")
+            print("the agent's log, last lines:\n" + "\n".join(agent_text(errlog).splitlines()[-25:]),
+                  file=sys.stderr)
     finally:
         for p in reversed(procs):
             if p.poll() is None:
