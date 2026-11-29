@@ -1073,6 +1073,30 @@ WB_TEST(bindings_kept_apart) {
 
 /* Window rules (#237): read as Waybox reads them; edited, added, moved and
  * removed in place, what Waybox doesn't read kept as written. */
+WB_TEST(app_rules_private) {
+	auto doc = wb::RcDocument::from_string(R"(<?xml version="1.0"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <applications>
+    <application class="org.keepassxc.KeePassXC">
+      <private>yes</private>
+    </application>
+  </applications>
+</openbox_config>
+)");
+	WB_CHECK(doc.has_value());
+	if (!doc)
+		return;
+	auto rules = doc->app_rules();
+	WB_CHECK(rules.size() == 1 && rules[0].rule.keep_private == true && rules[0].kept.empty());
+	wb::AppRule r = rules[0].rule;
+	r.keep_private = false;  /* (over the app's own wish) */
+	WB_CHECK(doc->set_app_rule(0, r));
+	WB_CHECK(doc->to_string().find("<private>no</private>") != std::string::npos);
+	r.keep_private.reset();
+	WB_CHECK(doc->set_app_rule(0, r));
+	WB_CHECK(doc->to_string().find("<private>") == std::string::npos);
+}
+
 WB_TEST(app_rules_read_and_edit) {
 	auto doc = wb::RcDocument::from_string(R"(<?xml version="1.0"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">

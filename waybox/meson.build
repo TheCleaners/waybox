@@ -72,6 +72,8 @@ wb_src = [
     'threads.cpp',
     'glib_thread.cpp',
     'agent_capture.cpp',
+    'private_rules.cpp',
+    'private_windows.cpp',
     'agent_compositor.cpp',
     'agent_tools_provider.cpp',
     'proc_info.cpp',

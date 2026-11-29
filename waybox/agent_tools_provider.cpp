@@ -1,6 +1,7 @@
 /*
  * The compositor's own agent tools (agent_tools_provider.hpp).
  */
+#include "waybox/private_windows.hpp"
 #include "waybox/agent_tools_provider.hpp"
 
 #include <errno.h>
@@ -197,7 +198,12 @@ Object windows(struct wb_server *server, bool titles) {
 			continue;
 		Object w = *ipc_window_json(t).object();
 		if (titles) {
-			list.push_back(Object{{"id", w["id"]}, {"title", w["title"]}});
+			/* A private window's title is withheld (a password manager's
+			 * often names its database): said so, not left out silently. */
+			if (wb::window_is_private(server, t))
+				list.push_back(Object{{"id", w["id"]}, {"title", nullptr}, {"private", true}});
+			else
+				list.push_back(Object{{"id", w["id"]}, {"title", w["title"]}});
 			continue;
 		}
 		w.erase("title");

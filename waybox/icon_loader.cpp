@@ -8,6 +8,10 @@
 #include "waybox/atomic_file.hpp"
 
 #include <algorithm>
+#include <filesystem>
+#include <optional>
+#include <ranges>
+#include <unordered_map>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -25,6 +29,8 @@ constexpr off_t kMaxIconFileBytes = 8 * 1024 * 1024;
 #endif
 
 #include "waybox/icon.hpp"
+#include "waybox/glib_ptr.hpp"
+#include <glib.h>
 #include "waybox/contains.hpp"
 
 namespace wb {
@@ -166,9 +172,10 @@ CairoSurface load_themed_icon(const std::string &name, const std::string &theme,
 	return {};
 }
 
-std::string desktop_file_icon(std::string_view app_id) {
-	if (app_id.empty() || wb::contains(app_id, '/'))
-		return {};
+namespace {
+
+/* The XDG data folders, the user's first. */
+std::vector<std::string> data_dirs() {
 	std::vector<std::string> dirs;
 	const char *home = getenv("HOME");
 	const char *xdh = getenv("XDG_DATA_HOME");
@@ -176,35 +183,83 @@ std::string desktop_file_icon(std::string_view app_id) {
 			: (home ? std::string(home) + "/.local/share" : std::string()));
 	const char *xdd = getenv("XDG_DATA_DIRS");
 	std::string list = (xdd && xdd[0]) ? xdd : "/usr/local/share:/usr/share";
-	size_t start = 0;
-	while (start <= list.size()) {
-		size_t colon = list.find(':', start);
-		std::string dir = list.substr(start, colon == std::string::npos
-				? std::string::npos : colon - start);
-		if (!dir.empty())
-			dirs.push_back(dir);
-		if (colon == std::string::npos)
-			break;
-		start = colon + 1;
-	}
-	std::string id(app_id), lower = id;
-	std::transform(lower.begin(), lower.end(), lower.begin(),
-			[](unsigned char c) { return std::tolower(c); });
-	for (const std::string &name : {id, lower}) {
-		for (const std::string &dir : dirs) {
-			if (dir.empty())
-				continue;
-			/* The name is the window's choice: a regular file only (a FIFO
-			 * there would block the compositor), and not a huge one. */
-			std::optional<std::string> contents =
-					read_regular_file(dir + "/applications/" + name + ".desktop", 256 * 1024);
-			if (!contents)
-				continue;
-			std::string icon = desktop_entry_icon(*contents);
-			if (!icon.empty())
-				return icon;
+	for (auto part : list | std::views::split(':'))
+		if (std::string dir(part.begin(), part.end()); !dir.empty())
+			dirs.push_back(std::move(dir));
+	std::erase(dirs, std::string());
+	return dirs;
+}
+
+std::string lowered(std::string_view s) {
+	std::string out(s);
+	std::ranges::transform(out, out.begin(), [](unsigned char c) { return std::tolower(c); });
+	return out;
+}
+
+/* StartupWMClass (lowercased) → its desktop file's path: the first folder's. */
+std::optional<std::unordered_map<std::string, std::string>> &wm_class_index() {
+	static std::optional<std::unordered_map<std::string, std::string>> index;
+	return index;
+}
+
+}  // namespace
+
+std::optional<std::string> desktop_file_text(std::string_view name) {
+	if (name.empty() || wb::contains(name, '/') || name.starts_with('.'))
+		return std::nullopt;
+	const std::vector<std::string> dirs = data_dirs();
+	for (const std::string &n : {std::string(name), lowered(name)})
+		for (const std::string &dir : dirs)
+			/* (the window's choice: a regular file only, a FIFO there would
+			 * block the compositor, and not a huge one) */
+			if (auto text = read_regular_file(dir + "/applications/" + n + ".desktop", 256 * 1024))
+				return text;
+	return std::nullopt;
+}
+
+std::optional<std::string> desktop_file_by_wm_class(std::string_view app_id) {
+	if (app_id.empty())
+		return std::nullopt;
+	auto &index = wm_class_index();
+	if (!index) {
+		index.emplace();
+		namespace fs = std::filesystem;
+		for (const std::string &dir : data_dirs()) {
+			std::error_code ec;
+			for (const fs::directory_entry &e : fs::directory_iterator(dir + "/applications", ec)) {
+				if (e.path().extension() != ".desktop" || !e.is_regular_file(ec))
+					continue;
+				auto text = read_regular_file(e.path().string(), 256 * 1024);
+				if (!text)
+					continue;
+				GKeyFile *kf = g_key_file_new();
+				if (g_key_file_load_from_data(kf, text->data(), text->size(), G_KEY_FILE_NONE, nullptr))
+					if (wb::GCharPtr c{g_key_file_get_string(kf, G_KEY_FILE_DESKTOP_GROUP,
+							"StartupWMClass", nullptr)})
+						index->try_emplace(lowered(c.get()), e.path().string());
+				g_key_file_free(kf);
+			}
 		}
 	}
+	auto it = index->find(lowered(app_id));
+	return it != index->end() ? read_regular_file(it->second, 256 * 1024) : std::nullopt;
+}
+
+void desktop_files_forget() {
+	wm_class_index().reset();
+}
+
+std::string desktop_file_icon(std::string_view app_id) {
+	if (app_id.empty() || wb::contains(app_id, '/'))
+		return {};
+	const std::vector<std::string> dirs = data_dirs();
+	for (const std::string &name : {std::string(app_id), lowered(app_id)})
+		for (const std::string &dir : dirs)
+			/* (the name is the window's choice: a regular file only, and not
+			 * a huge one) */
+			if (auto contents = read_regular_file(dir + "/applications/" + name + ".desktop", 256 * 1024))
+				if (std::string icon = desktop_entry_icon(*contents); !icon.empty())
+					return icon;
 	return {};
 }
 

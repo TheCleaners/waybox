@@ -1,5 +1,6 @@
 #include "wb_test.hpp"
 
+#include "waybox/private_windows.hpp"
 #include "waybox/applications.hpp"
 
 #include <vector>
@@ -176,4 +177,28 @@ WB_TEST(rule_monitor_by_place_or_name) {
 	AppRule r;
 	r.monitor = "DP-1";
 	WB_CHECK(wb::app_rule_effects(r) == (std::vector<std::string>{"On DP-1"}));
+}
+
+WB_TEST(private_windows_who_decides) {
+	using V = std::vector<std::string>;
+	/* The first matching rule that says it, past a broad one before it. */
+	AppRule broad;  /* (matches everything, says nothing of privacy) */
+	broad.maximized = true;
+	AppRule vault;
+	vault.class_pattern = "org.keepassxc.*";
+	vault.keep_private = true;
+	AppRule allowed;
+	allowed.class_pattern = "org.keepassxc.KeePassXC";
+	allowed.title_pattern = "*demo*";
+	allowed.keep_private = false;
+	std::vector<AppRule> rules = {broad, allowed, vault};
+	WB_CHECK(wb::rules_say_private(rules, "org.keepassxc.KeePassXC", "Passwords.kdbx") == true);
+	WB_CHECK(wb::rules_say_private(rules, "org.keepassxc.KeePassXC", "demo vault") == false);
+	WB_CHECK(!wb::rules_say_private(rules, "foot", "shell").has_value());
+	WB_CHECK(app_rule_effects(vault) == (V{"Kept from assistants' captures"}));
+	/* The app's own wish, in its desktop file. */
+	WB_CHECK(wb::desktop_file_says_private("[Desktop Entry]\nName=Vault\nX-AgentTools-Sensitive=true\n"));
+	WB_CHECK(!wb::desktop_file_says_private("[Desktop Entry]\nName=Vault\nX-AgentTools-Sensitive=false\n"));
+	WB_CHECK(!wb::desktop_file_says_private("[Other]\nX-AgentTools-Sensitive=true\n"));
+	WB_CHECK(!wb::desktop_file_says_private("not a desktop file at all"));
 }

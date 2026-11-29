@@ -80,24 +80,29 @@ bool glob_match(std::string_view pattern, std::string_view text) {
 	return p == pattern.size();
 }
 
+bool app_rule_matches(const AppRule &rule, std::string_view app_id, std::string_view title,
+		std::string_view tag) {
+	auto k = rule.patterns;
+	if (!rule.class_pattern.empty() && !pattern_match(k, rule.class_pattern, app_id))
+		return false;
+	if (!rule.name_pattern.empty() && !pattern_match(k, rule.name_pattern, app_id))
+		return false;
+	if (!rule.title_pattern.empty() && !pattern_match(k, rule.title_pattern, title))
+		return false;
+	/* A tag pattern never matches a window without a tag. */
+	if (!rule.tag_pattern.empty() && (tag.empty() || !pattern_match(k, rule.tag_pattern, tag)))
+		return false;
+	/* A rule with no patterns at all matches everything; that is the
+	 * caller's choice (Openbox treats it the same way). */
+	return true;
+}
+
 const AppRule *match_app_rule(const std::vector<AppRule> &rules,
 		std::string_view app_id, std::string_view title, std::string_view tag) {
-	for (const AppRule &rule : rules) {
-		auto k = rule.patterns;
-		if (!rule.class_pattern.empty() && !pattern_match(k, rule.class_pattern, app_id))
-			continue;
-		if (!rule.name_pattern.empty() && !pattern_match(k, rule.name_pattern, app_id))
-			continue;
-		if (!rule.title_pattern.empty() && !pattern_match(k, rule.title_pattern, title))
-			continue;
-		/* A tag pattern never matches a window without a tag. */
-		if (!rule.tag_pattern.empty() && (tag.empty() || !pattern_match(k, rule.tag_pattern, tag)))
-			continue;
-		/* A rule with no patterns at all matches everything; that is the
-		 * caller's choice (Openbox treats it the same way). */
-		return &rule;
-	}
-	return nullptr;
+	auto it = std::ranges::find_if(rules, [&](const AppRule &r) {
+		return app_rule_matches(r, app_id, title, tag);
+	});
+	return it != rules.end() ? &*it : nullptr;
 }
 
 std::optional<int> resolve_position(std::string_view spec, int start, int size, int window) {
@@ -163,6 +168,9 @@ std::vector<std::string> app_rule_effects(const AppRule &r) {
 		out.push_back(*r.maximized ? "Maximized" : "Not maximized");
 	if (r.iconic)
 		out.push_back(*r.iconic ? "Starts minimized" : "Not minimized");
+	if (r.keep_private)
+		out.push_back(*r.keep_private ? "Kept from assistants' captures"
+				: "Assistants may capture it (over the app's own wish)");
 	if (r.x || r.y || !r.x_spec.empty() || !r.y_spec.empty())
 		out.push_back("At " + (r.x ? num(*r.x) : !r.x_spec.empty() ? r.x_spec : std::string("auto")) +
 				", " + (r.y ? num(*r.y) : !r.y_spec.empty() ? r.y_spec : std::string("auto")));

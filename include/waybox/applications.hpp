@@ -36,6 +36,10 @@ struct AppRule {
 	std::optional<bool> fullscreen;
 	std::optional<bool> iconic;      /* start minimised */
 	std::optional<bool> focus;       /* whether to focus on map */
+	/* <private>: kept from assistants' captures (yes), or not even if the
+	 * app's own desktop file asks (no): see private_windows.hpp. Unlike
+	 * the rest, decided by the first rule that matches and says it. */
+	std::optional<bool> keep_private;
 	std::optional<bool> decor;       /* server-side decorations on/off */
 	std::optional<int> layer;        /* <layer>: -1 below, 0 normal, 1 above */
 	/* Desktop to open on (0-based), or kAllDesktops for every desktop. */
@@ -99,6 +103,9 @@ std::string app_rule_pattern_error(const AppRule &rule);
 /* Glob match supporting '*' (any run) and '?' (any one char). Case-sensitive. */
 bool glob_match(std::string_view pattern, std::string_view text);
 
+/* Whether every non-empty pattern of `rule` matches. */
+bool app_rule_matches(const AppRule &rule, std::string_view app_id, std::string_view title,
+		std::string_view tag = {});
 /* The first rule whose every non-empty pattern matches, or nullptr. */
 const AppRule *match_app_rule(const std::vector<AppRule> &rules,
 		std::string_view app_id, std::string_view title, std::string_view tag = {});

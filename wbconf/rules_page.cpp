@@ -364,6 +364,7 @@ void read_fields(RuleEdit *e) {
 	r.iconic = tri_of(e->tri["iconic"]);
 	r.decor = tri_of(e->tri["decor"]);
 	r.focus = tri_of(e->tri["focus"]);
+	r.keep_private = tri_of(e->tri["private"]);
 	guint l = gtk_drop_down_get_selected(GTK_DROP_DOWN(e->layer));
 	if (l == 1)
 		r.layer = 1;
@@ -421,6 +422,7 @@ void show_fields(RuleEdit *e) {
 	tri(e->tri["iconic"], r.iconic);
 	tri(e->tri["decor"], r.decor);
 	tri(e->tri["focus"], r.focus);
+	tri(e->tri["private"], r.keep_private);
 	gtk_drop_down_set_selected(GTK_DROP_DOWN(e->layer), !r.layer ? 0 : *r.layer > 0 ? 1
 			: *r.layer == 0 ? 2 : 3);
 	e->updating = false;
@@ -748,7 +750,9 @@ GtkWidget *build_editor(RuleEdit *e) {
 			Tri{"fullscreen", _("Full screen"), _("Yes"), _("No")},
 			Tri{"iconic", _("Starts minimized"), _("Yes"), _("No")},
 			Tri{"decor", _("Title bar"), _("Shown"), _("Hidden")},
-			Tri{"focus", _("Focus when it opens"), _("Yes"), _("No")}}) {
+			Tri{"focus", _("Focus when it opens"), _("Yes"), _("No")},
+			Tri{"private", _("Private from assistants"), _("Kept from their captures"),
+					_("Captured even if the app asks not to be")}}) {
 		e->tri[t.key] = choices(e, {_("As usual"), t.yes, t.no});
 		gtk_box_append(GTK_BOX(box), field(labels, t.label, e->tri[t.key]));
 	}
@@ -1089,7 +1093,7 @@ void rule_dump(Ui *ui) {
  *   rule-open:N   rule-remove:N   rule-undo:N   rule-earlier:N   rule-later:N
  *   rule-set:N=field=value  (program, title, tag; patterns: glob, regex,
  *       iregex; desktop: "", all, 2...; width, height, x, y; maximized,
- *       fullscreen, iconic, decor, focus: "", yes, no; layer: "", above,
+ *       fullscreen, iconic, decor, focus, private: "", yes, no; layer: "", above,
  *       normal, below)
  *   rule-add   (a new rule, last)
  */
