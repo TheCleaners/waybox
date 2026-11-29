@@ -11,6 +11,10 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
+#include <filesystem>
+#include <glib/gstdio.h>
+#include <gio/gunixsocketaddress.h>
 #include <chrono>
 #include <deque>
 #include <format>
@@ -18,6 +22,7 @@
 #include <memory>
 #include <unordered_map>
 
+#include "peer.hpp"
 #include "provider_store.hpp"
 
 namespace wb::agent {
@@ -78,6 +83,21 @@ struct Known {
 	bool tools_changed = false;  /* (its approval withdrawn for it: the card says so) */
 };
 
+/* A program on the registration socket, before its handshake. */
+struct Registering {
+	unsigned id = 0;
+	wb::GObjectPtr<GSocketConnection> sc;
+	wb::GObjectPtr<GCancellable> cancel{g_cancellable_new()};
+	std::string buf;
+	pid_t pid = 0;
+	guint deadline = 0;
+	~Registering() {
+		if (deadline != 0)
+			g_source_remove(deadline);
+		g_cancellable_cancel(cancel.get());
+	}
+};
+
 struct State {
 	std::string hub_version, state_dir;
 	Tunables t;
@@ -85,6 +105,13 @@ struct State {
 	std::map<std::string, Known> known;  /* by id */
 	std::map<std::string, std::shared_ptr<Provider>> running;  /* by id: the compositor's too */
 	bool started = false;
+	/* Registering providers: the socket, those still owing their
+	 * handshake, and those that registered while pending (held, nothing
+	 * offered, until the user approves them). */
+	wb::GObjectPtr<GSocketService> service;
+	std::unordered_map<unsigned, std::unique_ptr<Registering>> registering;
+	std::map<std::string, wb::GObjectPtr<GSocketConnection>> held;
+	unsigned next_registering = 1;
 };
 State g;
 
@@ -177,7 +204,7 @@ void settle(Provider *p) {
 
 void read_more(const std::shared_ptr<Provider> &p);
 void start_activated(const std::string &id);
-void stop_one(const std::string &id, const char *why);
+void stop_one(const std::string &id, const char *why, bool keep_held = false);
 
 /* Every model-facing part of the manifest's tools as the provider lists
  * them (their schemas with every text in them; the description is the
@@ -236,6 +263,8 @@ void gone(const std::shared_ptr<Provider> &p, std::string_view why) {
 	auto k = g.known.find(id);
 	if (k == g.known.end() || k->second.state != Approvals::State::Approved || k->second.restart != 0)
 		return;
+	if (k->second.file.manifest.mode != "activated")
+		return;  /* (a registering one runs on its own: it registers again when it's back) */
 	auto now = std::chrono::steady_clock::now();
 	auto &r = k->second.restarts;
 	while (!r.empty() && now - r.front() > std::chrono::minutes(1))
@@ -296,9 +325,9 @@ void read_more(const std::shared_ptr<Provider> &p) {
 
 /* A provider on its socket: MCP from the start (server/discover, the
  * older era after a moment). */
-void connect(const std::shared_ptr<Provider> &p, wb::GObjectPtr<GSocket> sock) {
+void connect_on(const std::shared_ptr<Provider> &p, wb::GObjectPtr<GSocketConnection> sc) {
 	p->max_frame = g.t.max_frame;
-	p->sc.reset(g_socket_connection_factory_create_connection(sock.get()));
+	p->sc = std::move(sc);
 	p->client = std::make_unique<McpClient>("waybox-agent-hub", g.hub_version, g.t.max_result);
 	p->discover_wait = g_timeout_add_full(G_PRIORITY_DEFAULT, kDiscoverWaitMs, [](gpointer d) -> gboolean {
 		if (auto p = static_cast<Weak *>(d)->lock()) {
@@ -310,6 +339,175 @@ void connect(const std::shared_ptr<Provider> &p, wb::GObjectPtr<GSocket> sock) {
 	g.running[p->id] = p;
 	send_lines(p.get(), p->client->start());
 	read_more(p);
+}
+
+void connect(const std::shared_ptr<Provider> &p, wb::GObjectPtr<GSocket> sock) {
+	connect_on(p, wb::GObjectPtr<GSocketConnection>(g_socket_connection_factory_create_connection(sock.get())));
+}
+
+/* An approved registering provider on the connection it registered on. */
+void start_registered(const std::string &id, wb::GObjectPtr<GSocketConnection> sc) {
+	auto k = g.known.find(id);
+	if (k == g.known.end())
+		return;
+	auto p = std::make_shared<Provider>();
+	p->id = id;
+	p->manifest = k->second.file.manifest;
+	p->digest = k->second.file.digest;
+	say("{}: registered", id);
+	connect_on(p, std::move(sc));
+}
+
+/* Where a registering provider finds its token: the user's config, a
+ * folder only theirs. */
+std::string token_path(const std::string &id) {
+	return std::string(g_get_user_config_dir()) + "/agents/tools/tokens/providers/" + id + ".token";
+}
+
+/* Its approval mints a token (256 random bits) in a file only the user's
+ * (mode 0600), the hub keeping only its hash: what an interpreted
+ * provider, or any, presents when it registers. */
+void mint_token(const std::string &id) {
+	std::array<unsigned char, 32> raw{};
+	if (getentropy(raw.data(), raw.size()) != 0) {
+		say("{}: no randomness for its token", id);
+		return;
+	}
+	std::string token;
+	for (unsigned char c : raw)
+		token += std::format("{:02x}", c);
+	std::string path = token_path(id);
+	wb::GCharPtr dir(g_path_get_dirname(path.c_str()));
+	g_mkdir_with_parents(dir.get(), 0700);
+	g_chmod(dir.get(), 0700);
+	std::string text = token + "\n";
+	if (!g_file_set_contents_full(path.c_str(), text.c_str(), static_cast<gssize>(text.size()),
+			G_FILE_SET_CONTENTS_CONSISTENT, 0600, nullptr)) {
+		say("{}: its token couldn't be written ({})", id, path);
+		return;
+	}
+	g.approvals.set_token_hash(id, manifest_digest(token));
+	g.approvals.save();
+}
+
+/* The manifest's Exec program, as the system names it (a name searched in
+ * PATH, a link followed): "" if there's none. */
+std::string exec_program(const Manifest &m) {
+	wb::GStrvPtr argv;
+	if (m.exec.empty() || !g_shell_parse_argv(m.exec.c_str(), nullptr, wb::out_ptr(argv), nullptr))
+		return {};
+	wb::GCharPtr found(g_find_program_in_path(argv.get()[0]));
+	if (!found)
+		return {};
+	std::error_code ec;
+	std::filesystem::path real = std::filesystem::canonical(found.get(), ec);
+	return ec ? std::string() : real.string();
+}
+
+void reg_read(unsigned id);
+
+void reg_done(unsigned id) {
+	g.registering.erase(id);
+}
+
+/* Its one line: {"agent-tools-provider": 1, "id": "...", "token": "..."};
+ * answered ok (with its state) or not, and then MCP. */
+void reg_line(Registering &r, std::string_view line) {
+	auto answer = [&](json::Object a) {
+		std::string out = json::dump(json::Value(std::move(a))) + "\n";
+		GOutputStream *os = g_io_stream_get_output_stream(G_IO_STREAM(r.sc.get()));
+		g_output_stream_write_all(os, out.data(), out.size(), nullptr, nullptr, nullptr);
+	};
+	auto refuse = [&](const std::string &why) {
+		say("a provider's registration refused: {}", why);
+		answer(json::Object{{"ok", false}, {"error", why}});
+		reg_done(r.id);
+	};
+	auto hs = json::parse(line);
+	const json::Value *version = hs ? hs->get("agent-tools-provider") : nullptr;
+	if (!hs || hs->object() == nullptr || version == nullptr || version->number() == nullptr ||
+			*version->number() != 1)
+		return refuse("not a handshake this hub speaks (agent-tools-provider 1)");
+	std::string id = hs->str("id"), token = hs->str("token");
+	auto k = g.known.find(id);
+	if (k == g.known.end() || k->second.file.manifest.mode != "registers")
+		return refuse("no registering provider " + id + " (no manifest of that Id with Mode=registers)");
+	if (k->second.state == Approvals::State::Refused)
+		return refuse(id + ": refused by the user");
+	if (running(id) || g.held.contains(id))
+		return refuse(id + ": registered already");
+	std::string hash = g.approvals.token_hash(id);
+	bool token_ok = !token.empty() && !hash.empty() && manifest_digest(token) == hash;
+	std::string program = exec_program(k->second.file.manifest);
+	std::string peer = executable_of(r.pid);
+	if (registration_identity(program, peer, token_ok) == RegisterAs::Refused)
+		return refuse(id + ": not its program (" + (peer.empty() ? "unknown" : peer) + "), and no "
+				"good token: an interpreted provider presents the one its approval made, in " +
+				token_path(id));
+	bool approved = k->second.state == Approvals::State::Approved;
+	answer(json::Object{{"ok", true}, {"state", approved ? "approved" : "pending"}});
+	auto sc = std::move(r.sc);
+	reg_done(r.id);
+	if (approved) {
+		start_registered(id, std::move(sc));
+	} else {
+		say("{}: registered while pending: held until the user approves it", id);
+		g.held[id] = std::move(sc);
+	}
+	changed();
+}
+
+void reg_read(unsigned id) {
+	auto it = g.registering.find(id);
+	if (it == g.registering.end())
+		return;
+	Registering &r = *it->second;
+	g_input_stream_read_bytes_async(g_io_stream_get_input_stream(G_IO_STREAM(r.sc.get())), 4096,
+			G_PRIORITY_DEFAULT, r.cancel.get(), [](GObject *src, GAsyncResult *res, gpointer d) {
+		unsigned id = GPOINTER_TO_UINT(d);
+		wb::GErrorPtr err;
+		wb::GBytesPtr bytes(g_input_stream_read_bytes_finish(G_INPUT_STREAM(src), res, wb::out_ptr(err)));
+		auto it = g.registering.find(id);
+		if (g_error_matches(err.get(), G_IO_ERROR, G_IO_ERROR_CANCELLED) || it == g.registering.end())
+			return;
+		gsize n = 0;
+		const char *data = bytes ? static_cast<const char *>(g_bytes_get_data(bytes.get(), &n)) : nullptr;
+		if (n == 0)
+			return reg_done(id);
+		Registering &r = *it->second;
+		r.buf.append(data, n);
+		if (size_t nl = r.buf.find('\n'); nl != std::string::npos)
+			return reg_line(r, std::string_view(r.buf).substr(0, nl));
+		if (r.buf.size() > 4096)
+			return reg_done(id);  /* (no handshake is that long) */
+		reg_read(id);
+	}, GUINT_TO_POINTER(id));
+}
+
+gboolean on_registering(GSocketService *, GSocketConnection *sc, GObject *, gpointer) {
+	int fd = g_socket_get_fd(g_socket_connection_get_socket(sc));
+	auto peer = peer_of(fd);
+	if (!peer || peer->uid != getuid()) {
+		say("a provider's registration refused: {}", peer ? "another user's" : "no credentials");
+		return TRUE;
+	}
+	auto r = std::make_unique<Registering>();
+	r->id = g.next_registering++;
+	r->sc.reset(wb::ref(sc));
+	r->pid = peer->pid;
+	r->deadline = g_timeout_add(static_cast<guint>(g.t.handshake_wait.count()), [](gpointer d) -> gboolean {
+		unsigned id = GPOINTER_TO_UINT(d);
+		if (auto it = g.registering.find(id); it != g.registering.end()) {
+			it->second->deadline = 0;
+			say("a provider's registration: no handshake within HandshakeWait");
+			reg_done(id);
+		}
+		return G_SOURCE_REMOVE;
+	}, GUINT_TO_POINTER(r->id));
+	unsigned id = r->id;
+	g.registering.emplace(id, std::move(r));
+	reg_read(id);
+	return TRUE;
 }
 
 /* An approved activated provider started: Exec (quoted as desktop files
@@ -366,7 +564,9 @@ void start_activated(const std::string &id) {
 	connect(p, std::move(sock));
 }
 
-void stop_one(const std::string &id, const char *why) {
+void stop_one(const std::string &id, const char *why, bool keep_held) {
+	if (!keep_held)
+		g.held.erase(id);
 	if (auto p = running(id)) {
 		g.running.erase(id);
 		p->client->lost(why);
@@ -444,6 +644,23 @@ void providers_start_external(const std::string &state_dir, const std::string &h
 	providers_rescan();
 }
 
+bool providers_listen(const std::string &path) {
+	unlink(path.c_str());  /* a stale one, in the hub's own folder */
+	g.service.reset(g_socket_service_new());
+	wb::GObjectPtr<GSocketAddress> addr(g_unix_socket_address_new(path.c_str()));
+	wb::GErrorPtr err;
+	if (!g_socket_listener_add_address(G_SOCKET_LISTENER(g.service.get()), addr.get(),
+			G_SOCKET_TYPE_STREAM, G_SOCKET_PROTOCOL_DEFAULT, nullptr, nullptr, wb::out_ptr(err))) {
+		say("{}: {}", path, err->message);
+		g.service.reset();
+		return false;
+	}
+	g_signal_connect(g.service.get(), "incoming", G_CALLBACK(on_registering), nullptr);
+	g_socket_service_start(g.service.get());
+	say("listening for providers at {}", path);
+	return true;
+}
+
 void providers_rescan() {
 	if (!g.started)
 		return;
@@ -456,8 +673,8 @@ void providers_rescan() {
 		}
 		if (m.mode == "compositor")
 			continue;  /* (the compositor's own: its socket, not ours to start) */
-		if (m.mode != "activated") {
-			say("{}: Mode={}: not yet (registering providers come later)", m.id, m.mode);
+		if (m.mode != "activated" && m.mode != "registers") {
+			say("{}: Mode={}: not one the hub knows", m.id, m.mode);
 			continue;
 		}
 		if (next.contains(m.id)) {
@@ -477,15 +694,17 @@ void providers_rescan() {
 	/* Gone, changed (pending again) or refused: stopped. */
 	for (auto &[id, k] : g.known) {
 		auto n = next.find(id);
-		if (n == next.end() || n->second.file.digest != k.file.digest ||
-				n->second.state != Approvals::State::Approved)
-			stop_one(id, "its manifest changed or it isn't approved");
+		bool same = n != next.end() && n->second.file.digest == k.file.digest;
+		/* (a registering one held while pending stays held, for its approval) */
+		if (!same || n->second.state != Approvals::State::Approved)
+			stop_one(id, "its manifest changed or it isn't approved",
+					same && n->second.state == Approvals::State::Pending);
 	}
 	g.known = std::move(next);
 	for (auto &[id, k] : g.known) {
 		if (k.state == Approvals::State::Pending)
 			say("{}: pending (the user hasn't approved this manifest)", id);
-		if (k.state == Approvals::State::Approved && !running(id))
+		if (k.state == Approvals::State::Approved && !running(id) && k.file.manifest.mode == "activated")
 			start_activated(id);
 	}
 	changed();
@@ -523,7 +742,14 @@ bool providers_approve(const std::string &id, const std::string &digest) {
 	k->second.restarts.clear();
 	k->second.tools_changed = false;
 	say("{}: approved", id);
-	start_activated(id);
+	if (k->second.file.manifest.mode == "registers") {
+		mint_token(id);
+		/* (registered while pending: offered from that connection now) */
+		if (auto held = g.held.extract(id); !held.empty())
+			start_registered(id, std::move(held.mapped()));
+	} else {
+		start_activated(id);
+	}
 	changed();
 	return true;
 }
@@ -542,6 +768,13 @@ bool providers_refuse(const std::string &id) {
 }
 
 void providers_stop() {
+	if (g.service) {
+		g_socket_service_stop(g.service.get());
+		g_socket_listener_close(G_SOCKET_LISTENER(g.service.get()));
+		g.service.reset();
+	}
+	g.registering.clear();
+	g.held.clear();
 	for (auto &[id, k] : g.known)
 		if (k.restart != 0)
 			g_source_remove(k.restart);

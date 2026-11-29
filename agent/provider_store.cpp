@@ -76,6 +76,7 @@ void Approvals::load(const std::string &path) {
 		s.approved = doc.get(sec, "State").value_or("") == "approved";
 		s.digest = doc.get(sec, "Digest").value_or("");
 		s.definitions = doc.get(sec, "Definitions").value_or("");
+		s.token = doc.get(sec, "Token").value_or("");
 		by_id_[sec.substr(kSection.size())] = s;
 	}
 }
@@ -89,6 +90,8 @@ bool Approvals::save() const {
 		doc.set(sec, "Digest", s.digest);
 		if (!s.definitions.empty())
 			doc.set(sec, "Definitions", s.definitions);
+		if (!s.token.empty())
+			doc.set(sec, "Token", s.token);
 	}
 	wb::GCharPtr dir(g_path_get_dirname(path_.c_str()));
 	g_mkdir_with_parents(dir.get(), 0700);
@@ -105,11 +108,11 @@ Approvals::State Approvals::state(const std::string &id, const std::string &dige
 }
 
 void Approvals::approve(const std::string &id, const std::string &digest) {
-	by_id_[id] = Said{true, digest, {}};
+	by_id_[id] = Said{true, digest, {}, {}};
 }
 
 void Approvals::refuse(const std::string &id, const std::string &digest) {
-	by_id_[id] = Said{false, digest, {}};
+	by_id_[id] = Said{false, digest, {}, {}};
 }
 
 void Approvals::forget(const std::string &id) {
@@ -124,6 +127,37 @@ std::string Approvals::definitions(const std::string &id) const {
 void Approvals::pin_definitions(const std::string &id, const std::string &digest) {
 	if (auto it = by_id_.find(id); it != by_id_.end())
 		it->second.definitions = digest;
+}
+
+std::string Approvals::token_hash(const std::string &id) const {
+	auto it = by_id_.find(id);
+	return it != by_id_.end() ? it->second.token : std::string();
+}
+
+void Approvals::set_token_hash(const std::string &id, const std::string &hash) {
+	if (auto it = by_id_.find(id); it != by_id_.end())
+		it->second.token = hash;
+}
+
+bool interpreter_program(std::string_view path) {
+	std::string_view base = path.substr(path.rfind('/') + 1);
+	/* (the name, its version digits and dots aside: python3.14, perl5) */
+	while (!base.empty() && (g_ascii_isdigit(base.back()) || base.back() == '.'))
+		base.remove_suffix(1);
+	static constexpr std::string_view kInterpreters[] = {
+		"python", "perl", "ruby", "node", "nodejs", "deno", "bun", "sh", "bash", "dash", "zsh",
+		"ksh", "fish", "lua", "luajit", "php", "tclsh", "wish", "java", "guile", "racket", "Rscript",
+		"pypy", "julia", "gjs", "osascript", "env"};
+	return std::ranges::find(kInterpreters, base) != std::end(kInterpreters);
+}
+
+RegisterAs registration_identity(std::string_view exec_program, std::string_view peer_exe,
+		bool token_ok) {
+	if (token_ok)
+		return RegisterAs::ByToken;
+	if (!exec_program.empty() && peer_exe == exec_program && !interpreter_program(peer_exe))
+		return RegisterAs::ByExecutable;
+	return RegisterAs::Refused;
 }
 
 const char *Approvals::name(State s) {

@@ -88,3 +88,20 @@ WB_TEST(provider_approvals_pinned_to_the_manifest) {
 	c.forget("org.example.A");
 	WB_CHECK(c.state("org.example.A", "sha256:1") == S::Pending);
 }
+
+WB_TEST(provider_registration_identity) {
+	using wb::agent::RegisterAs;
+	using wb::agent::registration_identity;
+	/* Its own program: known by it. */
+	WB_CHECK(registration_identity("/usr/bin/waybar", "/usr/bin/waybar", false) == RegisterAs::ByExecutable);
+	/* Another program, or none named: refused without the token. */
+	WB_CHECK(registration_identity("/usr/bin/waybar", "/usr/bin/evil", false) == RegisterAs::Refused);
+	WB_CHECK(registration_identity("", "/usr/bin/waybar", false) == RegisterAs::Refused);
+	/* An interpreter matches any script: never an identity. */
+	WB_CHECK(registration_identity("/usr/bin/python3.14", "/usr/bin/python3.14", false) == RegisterAs::Refused);
+	WB_CHECK(registration_identity("/bin/sh", "/bin/sh", false) == RegisterAs::Refused);
+	/* The token, whatever the program. */
+	WB_CHECK(registration_identity("/usr/bin/python3", "/usr/bin/python3", true) == RegisterAs::ByToken);
+	WB_CHECK(wb::agent::interpreter_program("/usr/bin/perl5.40") && wb::agent::interpreter_program("node") &&
+			!wb::agent::interpreter_program("/usr/bin/waybar") && !wb::agent::interpreter_program("/usr/bin/shiny"));
+}
