@@ -39,7 +39,7 @@ struct State {
 	Audit *audit = nullptr;
 	size_t recent_max = 100;
 	guint owner = 0, registration = 0, idle = 0;
-	GDBusConnection *conn = nullptr;
+	wb::GObjectPtr<GDBusConnection> conn;
 	GDBusNodeInfo *node = nullptr;
 	std::unordered_map<std::string, wb::GVariantPtr> last;  /* each property as last sent */
 	std::deque<json::Object> recent;          /* CallEnded's, newest last */
@@ -138,10 +138,10 @@ gboolean send_changes(gpointer) {
 	}
 	GVariant *body = g_variant_new("(sa{sv}as)", kIface, &changed, nullptr);
 	if (any)
-		g_dbus_connection_emit_signal(g->conn, nullptr, kPath, "org.freedesktop.DBus.Properties",
+		g_dbus_connection_emit_signal(g->conn.get(), nullptr, kPath, "org.freedesktop.DBus.Properties",
 				"PropertiesChanged", body, nullptr);
 	else
-		g_variant_unref(g_variant_ref_sink(body));
+		wb::GVariantPtr(g_variant_ref_sink(body));  /* (a floating one: dropped) */
 	return G_SOURCE_REMOVE;
 }
 
@@ -149,10 +149,9 @@ void say(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
 void say(const char *fmt, ...) {
 	va_list ap;
 	va_start(ap, fmt);
-	gchar *text = g_strdup_vprintf(fmt, ap);
+	wb::GCharPtr text(g_strdup_vprintf(fmt, ap));
 	va_end(ap);
-	g_printerr("waybox-agent-hub: %s\n", text);
-	g_free(text);
+	g_printerr("waybox-agent-hub: %s\n", text.get());
 }
 
 std::string str(GVariant *dict, const char *key) {
@@ -247,10 +246,9 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 			std::string all;
 			for (const json::Value &l : lines)
 				all += *l.string() + "\n";
-			gchar *d = g_compute_checksum_for_string(G_CHECKSUM_SHA256, all.c_str(), -1);
+			wb::GCharPtr d(g_compute_checksum_for_string(G_CHECKSUM_SHA256, all.c_str(), -1));
 			json::Object change{{"kind", "binding"}, {"lines", lines}, {"profile", profile},
-					{"digest", std::string("sha256:") + d}, {"input_pause_ms", 500.0}};
-			g_free(d);
+					{"digest", std::string("sha256:") + d.get()}, {"input_pause_ms", 500.0}};
 			compositor_confirm(change, [asked](uint32_t id) {
 				if (g && id != 0)
 					g->binding_asked[id] = asked;
@@ -326,15 +324,14 @@ void hub_state_start(Audit *audit, size_t recent_max) {
 			[](GDBusConnection *conn, const char *, gpointer) {
 				if (!g)
 					return;
-				GError *err = nullptr;
+				wb::GErrorPtr err;
 				g->registration = g_dbus_connection_register_object(conn, kPath,
-						g->node->interfaces[0], &kVtable, nullptr, nullptr, &err);
+						g->node->interfaces[0], &kVtable, nullptr, nullptr, wb::out_ptr(err));
 				if (g->registration == 0) {
 					say("the state for surfaces isn't published: %s", err->message);
-					g_error_free(err);
 					return;
 				}
-				g->conn = G_DBUS_CONNECTION(g_object_ref(conn));
+				g->conn.reset(wb::ref(conn));  /* (the bus's, borrowed) */
 			},
 			[](GDBusConnection *, const char *name, gpointer) { say("published as %s", name); },
 			[](GDBusConnection *conn, const char *name, gpointer) {
@@ -349,10 +346,10 @@ State::~State() {
 	if (idle != 0)
 		g_source_remove(idle);
 	if (conn != nullptr && registration != 0)
-		g_dbus_connection_unregister_object(conn, registration);
+		g_dbus_connection_unregister_object(conn.get(), registration);
 	if (owner != 0)
 		g_bus_unown_name(owner);
-	g_clear_object(&conn);
+	conn.reset();
 	if (node != nullptr)
 		g_dbus_node_info_unref(node);
 }
@@ -398,7 +395,7 @@ void hub_state_call_started(const json::Object &call) {
 	hub_state_changed();
 	if (!g || g->conn == nullptr)
 		return;
-	g_dbus_connection_emit_signal(g->conn, nullptr, kPath, kIface, "CallStarted",
+	g_dbus_connection_emit_signal(g->conn.get(), nullptr, kPath, kIface, "CallStarted",
 			g_variant_new("(@a{sv})", record(call)), nullptr);
 }
 
@@ -410,7 +407,7 @@ void hub_state_call_ended(const json::Object &call) {
 	while (g->recent.size() > g->recent_max)
 		g->recent.pop_front();
 	if (g->conn != nullptr)
-		g_dbus_connection_emit_signal(g->conn, nullptr, kPath, kIface, "CallEnded",
+		g_dbus_connection_emit_signal(g->conn.get(), nullptr, kPath, kIface, "CallEnded",
 				g_variant_new("(@a{sv})", record(call)), nullptr);
 }
 

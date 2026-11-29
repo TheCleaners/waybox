@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "waybox/glib_ptr.hpp"
 #include "agents.hpp"
 #include "audit.hpp"
 #include "calls.hpp"
@@ -41,7 +42,7 @@ constexpr int kCallTimeoutMs = 5000;
 
 struct Hub {
 	GMainLoop *loop = nullptr;
-	GDBusConnection *compositor = nullptr;
+	wb::GObjectPtr<GDBusConnection> compositor;
 	bool locked = false, away = false, stopped = false;
 	std::string provider;  /* the compositor's tools' manifest, from Hello */
 };
@@ -50,10 +51,9 @@ void say(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
 void say(const char *fmt, ...) {
 	va_list ap;
 	va_start(ap, fmt);
-	gchar *text = g_strdup_vprintf(fmt, ap);
+	wb::GCharPtr text(g_strdup_vprintf(fmt, ap));
 	va_end(ap);
-	g_printerr("waybox-agent-hub: %s\n", text);
-	g_free(text);
+	g_printerr("waybox-agent-hub: %s\n", text.get());
 }
 
 /* An fd the compositor handed over, named in the environment (which
@@ -107,22 +107,20 @@ std::string runtime_dir() {
 }
 
 bool get_bool(Hub &hub, const char *name, bool &out) {
-	GError *err = nullptr;
-	GVariant *r = g_dbus_connection_call_sync(hub.compositor, nullptr, kPath,
+	wb::GErrorPtr err;
+	wb::GVariantPtr r(g_dbus_connection_call_sync(hub.compositor.get(), nullptr, kPath,
 			"org.freedesktop.DBus.Properties", "Get", g_variant_new("(ss)", kIface, name),
-			G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, &err);
-	if (r == nullptr) {
+			G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, wb::out_ptr(err)));
+	if (!r) {
 		say("the compositor's %s: %s", name, err->message);
-		g_clear_error(&err);
 		return false;
 	}
-	GVariant *v = nullptr;
-	g_variant_get(r, "(v)", &v);
-	bool ok = g_variant_is_of_type(v, G_VARIANT_TYPE_BOOLEAN);
+	GVariant *raw = nullptr;
+	g_variant_get(r.get(), "(v)", &raw);
+	wb::GVariantPtr v(raw);
+	bool ok = g_variant_is_of_type(v.get(), G_VARIANT_TYPE_BOOLEAN);
 	if (ok)
-		out = g_variant_get_boolean(v);
-	g_variant_unref(v);
-	g_variant_unref(r);
+		out = g_variant_get_boolean(v.get());
 	return ok;
 }
 
@@ -130,12 +128,13 @@ void on_changed(GDBusConnection *, const char *, const char *, const char *, con
 		GVariant *params, gpointer data) {
 	auto *hub = static_cast<Hub *>(data);
 	const char *iface = nullptr;
-	GVariantIter *changed = nullptr;
-	g_variant_get(params, "(&sa{sv}as)", &iface, &changed, nullptr);
+	GVariantIter *raw = nullptr;
+	g_variant_get(params, "(&sa{sv}as)", &iface, &raw, nullptr);
+	wb::GVariantIterPtr changed(raw);
 	if (g_strcmp0(iface, kIface) == 0) {
 		const char *name;
 		GVariant *value;
-		while (g_variant_iter_loop(changed, "{&sv}", &name, &value)) {
+		while (g_variant_iter_loop(changed.get(), "{&sv}", &name, &value)) {
 			if (!g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN))
 				continue;
 			bool b = g_variant_get_boolean(value);
@@ -160,36 +159,31 @@ void on_changed(GDBusConnection *, const char *, const char *, const char *, con
 			say("changed %s=%s", name, b ? "true" : "false");
 		}
 	}
-	g_variant_iter_free(changed);
 }
 
 /* Connected, Hello said, the state read and followed. */
 bool start(Hub &hub, int fd) {
-	GError *err = nullptr;
-	GSocket *sock = g_socket_new_from_fd(fd, &err);
-	if (sock == nullptr) {
+	wb::GErrorPtr err;
+	wb::GObjectPtr<GSocket> sock(g_socket_new_from_fd(fd, wb::out_ptr(err)));
+	if (!sock) {
 		close(fd);
 		say("the compositor's socket: %s", err->message);
-		g_clear_error(&err);
 		return false;
 	}
-	GSocketConnection *stream = g_socket_connection_factory_create_connection(sock);
-	g_object_unref(sock);
-	hub.compositor = g_dbus_connection_new_sync(G_IO_STREAM(stream), nullptr,
-			G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT, nullptr, nullptr, &err);
-	g_object_unref(stream);
-	if (hub.compositor == nullptr) {
+	wb::GObjectPtr<GSocketConnection> stream(g_socket_connection_factory_create_connection(sock.get()));
+	hub.compositor.reset(g_dbus_connection_new_sync(G_IO_STREAM(stream.get()), nullptr,
+			G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT, nullptr, nullptr, wb::out_ptr(err)));
+	if (!hub.compositor) {
 		say("the compositor's connection: %s", err->message);
-		g_clear_error(&err);
 		return false;
 	}
-	g_dbus_connection_set_exit_on_close(hub.compositor, FALSE);
-	g_signal_connect(hub.compositor, "closed", G_CALLBACK(+[](GDBusConnection *, gboolean,
+	g_dbus_connection_set_exit_on_close(hub.compositor.get(), FALSE);
+	g_signal_connect(hub.compositor.get(), "closed", G_CALLBACK(+[](GDBusConnection *, gboolean,
 			GError *, gpointer data) {
 		say("the compositor's connection closed");
 		g_main_loop_quit(static_cast<Hub *>(data)->loop);
 	}), &hub);
-	g_dbus_connection_signal_subscribe(hub.compositor, nullptr, "org.freedesktop.DBus.Properties",
+	g_dbus_connection_signal_subscribe(hub.compositor.get(), nullptr, "org.freedesktop.DBus.Properties",
 			"PropertiesChanged", kPath, kIface, G_DBUS_SIGNAL_FLAGS_NONE, on_changed, &hub,
 			nullptr);
 
@@ -197,25 +191,23 @@ bool start(Hub &hub, int fd) {
 	g_variant_builder_init(&mine, G_VARIANT_TYPE("a{sv}"));
 	g_variant_builder_add(&mine, "{sv}", "version", g_variant_new_string(WB_HUB_VERSION));
 	g_variant_builder_add(&mine, "{sv}", "agents", g_variant_new_uint32(0));
-	GVariant *r = g_dbus_connection_call_sync(hub.compositor, nullptr, kPath, kIface, "Hello",
+	wb::GVariantPtr r(g_dbus_connection_call_sync(hub.compositor.get(), nullptr, kPath, kIface, "Hello",
 			g_variant_new("(ua{sv})", kVersion, &mine), G_VARIANT_TYPE("(ua{sv})"),
-			G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, &err);
-	if (r == nullptr) {
+			G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, wb::out_ptr(err)));
+	if (!r) {
 		say("Hello: %s", err->message);
-		g_clear_error(&err);
 		return false;
 	}
 	guint32 version = 0;
-	GVariant *info = nullptr;
-	g_variant_get(r, "(u@a{sv})", &version, &info);
+	GVariant *raw = nullptr;
+	g_variant_get(r.get(), "(u@a{sv})", &version, &raw);
+	wb::GVariantPtr info(raw);
 	const char *name = "?";
-	g_variant_lookup(info, "name", "&s", &name);
+	g_variant_lookup(info.get(), "name", "&s", &name);
 	const char *provider = nullptr;
-	if (g_variant_lookup(info, "provider", "&s", &provider) && provider != nullptr)
+	if (g_variant_lookup(info.get(), "provider", "&s", &provider) && provider != nullptr)
 		hub.provider = provider;
 	say("connected to %s (compositor interface %u)", name, version);
-	g_variant_unref(info);
-	g_variant_unref(r);
 
 	if (!get_bool(hub, "Locked", hub.locked) || !get_bool(hub, "Away", hub.away) ||
 			!get_bool(hub, "AssistantsStopped", hub.stopped))
@@ -232,13 +224,12 @@ wb::agent::Tunables read_tunables() {
 	std::vector<std::string> notes;
 	auto apply = [&](const std::string &dir, bool system) {
 		std::string path = dir + "/agents/tools/settings.ini";
-		gchar *text = nullptr;
+		wb::GCharPtr text;
 		gsize len = 0;
-		if (!g_file_get_contents(path.c_str(), &text, &len, nullptr))
+		if (!g_file_get_contents(path.c_str(), wb::out_ptr(text), &len, nullptr))
 			return;
 		std::vector<std::string> mine;
-		wb::agent::apply_tunables(t, std::string_view(text, len), system, mine);
-		g_free(text);
+		wb::agent::apply_tunables(t, std::string_view(text.get(), len), system, mine);
 		for (const std::string &n : mine)
 			say("%s: %s", path.c_str(), n.c_str());
 	};
@@ -289,7 +280,7 @@ int main() {
 		wb::agent::calls_set_away(hub.away);
 		wb::agent::calls_set_stopped(hub.stopped);  /* (kept through a restart: the compositor's) */
 		/* Questions: asked through the compositor, answered back. */
-		wb::agent::compositor_link_init(hub.compositor);
+		wb::agent::compositor_link_init(hub.compositor.get());
 		wb::agent::compositor_on_answered([](uint32_t id, const std::string &answer,
 				const wb::agent::AnswerDetails &d) { wb::agent::calls_answered(id, answer, d); });
 		wb::agent::compositor_on_confirmed([](uint32_t id, bool yes, const std::string &closed) {
@@ -314,9 +305,9 @@ int main() {
 	wb::agent::providers_stop();
 	wb::agent::calls_stop();
 	wb::agent::compositor_link_stop();
-	if (hub.compositor != nullptr) {
-		g_dbus_connection_close_sync(hub.compositor, nullptr, nullptr);
-		g_object_unref(hub.compositor);
+	if (hub.compositor) {
+		g_dbus_connection_close_sync(hub.compositor.get(), nullptr, nullptr);
+		hub.compositor.reset();
 	}
 	g_main_loop_unref(hub.loop);
 	return status;

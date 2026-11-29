@@ -110,7 +110,10 @@ void ask_update(struct wb_server *server) {
 }
 
 void ask_enqueue(struct wb_server *server, wb::AskQuestion q, double input_pause_ms) {
-	wlr_log(WLR_INFO, "wb-ask queued %u", q.id);
+	/* (how many lines and scopes, never their text: a summary may hold a
+	 * window's title) */
+	wlr_log(WLR_INFO, "wb-ask queued %u lines=%zu scopes=%zu", q.id, q.summary.size(),
+			q.scopes.size());
 	/* Ending a program ends all its windows: the question names them. */
 	if (q.provider_id == kCompositorProviderId && q.tool == "kill_window")
 		q.consequence = agent_tools_kill_note(server, q.window);

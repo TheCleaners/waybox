@@ -1,6 +1,7 @@
 /*
  * The hub's consent calls to the compositor (compositor_link.hpp).
  */
+#include "waybox/glib_ptr.hpp"
 #include "compositor_link.hpp"
 
 #include <gio/gio.h>
@@ -15,7 +16,7 @@ constexpr const char *kPath = "/org/freedesktop/AgentCompositor1";
 constexpr const char *kIface = "org.freedesktop.AgentCompositor1";
 constexpr int kCallTimeoutMs = 5000;
 
-GDBusConnection *g_conn = nullptr;
+wb::GObjectPtr<GDBusConnection> g_conn;
 guint g_sub = 0, g_sub_confirmed = 0;
 std::function<void(uint32_t, const std::string &, const AnswerDetails &)> g_answered;
 std::function<void(uint32_t, bool, const std::string &)> g_confirmed;
@@ -48,8 +49,10 @@ void on_answered(GDBusConnection *, const char *, const char *, const char *, co
 		GVariant *params, gpointer) {
 	guint32 id = 0;
 	const char *answer = nullptr;
-	GVariant *details = nullptr;
-	g_variant_get(params, "(u&s@a{sv})", &id, &answer, &details);
+	GVariant *raw = nullptr;
+	g_variant_get(params, "(u&s@a{sv})", &id, &answer, &raw);
+	wb::GVariantPtr held(raw);
+	GVariant *details = raw;
 	AnswerDetails d;
 	gint64 until = 0;
 	if (g_variant_lookup(details, "until", "x", &until))
@@ -61,7 +64,6 @@ void on_answered(GDBusConnection *, const char *, const char *, const char *, co
 	if (g_variant_lookup(details, "closed", "&s", &closed) && closed != nullptr)
 		d.closed = closed;
 	std::string a = answer != nullptr ? answer : "deny";
-	g_variant_unref(details);
 	if (g_answered)
 		g_answered(id, a, d);
 }
@@ -70,13 +72,14 @@ void on_confirmed(GDBusConnection *, const char *, const char *, const char *, c
 		GVariant *params, gpointer) {
 	guint32 id = 0;
 	gboolean yes = FALSE;
-	GVariant *details = nullptr;
-	g_variant_get(params, "(ub@a{sv})", &id, &yes, &details);
+	GVariant *raw = nullptr;
+	g_variant_get(params, "(ub@a{sv})", &id, &yes, &raw);
+	wb::GVariantPtr held(raw);
+	GVariant *details = raw;
 	const char *closed = nullptr;
 	std::string why;
 	if (g_variant_lookup(details, "closed", "&s", &closed) && closed != nullptr)
 		why = closed;
-	g_variant_unref(details);
 	if (g_confirmed)
 		g_confirmed(id, yes && why.empty(), why);
 }
@@ -88,18 +91,16 @@ void call_for_id(const char *method, const json::Object &arg, std::function<void
 		return;
 	}
 	auto *cb = new std::function<void(uint32_t)>(std::move(asked));
-	g_dbus_connection_call(g_conn, nullptr, kPath, kIface, method,
+	g_dbus_connection_call(g_conn.get(), nullptr, kPath, kIface, method,
 			g_variant_new("(@a{sv})", to_vardict(arg)), G_VARIANT_TYPE("(u)"),
 			G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr,
 			[](GObject *src, GAsyncResult *res, gpointer data) {
 				std::unique_ptr<std::function<void(uint32_t)>> cb(
 						static_cast<std::function<void(uint32_t)> *>(data));
-				GVariant *r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, nullptr);
+				wb::GVariantPtr r(g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, nullptr));
 				guint32 id = 0;
-				if (r != nullptr) {
-					g_variant_get(r, "(u)", &id);
-					g_variant_unref(r);
-				}
+				if (r)
+					g_variant_get(r.get(), "(u)", &id);
 				(*cb)(id);
 			}, cb);
 }
@@ -108,19 +109,19 @@ void call_for_id(const char *method, const json::Object &arg, std::function<void
 
 void compositor_link_init(GDBusConnection *conn) {
 	compositor_link_stop();
-	g_conn = G_DBUS_CONNECTION(g_object_ref(conn));
-	g_sub = g_dbus_connection_signal_subscribe(g_conn, nullptr, kIface, "Answered", kPath, nullptr,
+	g_conn.reset(wb::ref(conn));  /* (the hub's, borrowed) */
+	g_sub = g_dbus_connection_signal_subscribe(g_conn.get(), nullptr, kIface, "Answered", kPath, nullptr,
 			G_DBUS_SIGNAL_FLAGS_NONE, on_answered, nullptr, nullptr);
-	g_sub_confirmed = g_dbus_connection_signal_subscribe(g_conn, nullptr, kIface, "Confirmed", kPath,
+	g_sub_confirmed = g_dbus_connection_signal_subscribe(g_conn.get(), nullptr, kIface, "Confirmed", kPath,
 			nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_confirmed, nullptr, nullptr);
 }
 
 void compositor_link_stop() {
 	if (g_conn == nullptr)
 		return;
-	g_dbus_connection_signal_unsubscribe(g_conn, g_sub);
-	g_dbus_connection_signal_unsubscribe(g_conn, g_sub_confirmed);
-	g_clear_object(&g_conn);
+	g_dbus_connection_signal_unsubscribe(g_conn.get(), g_sub);
+	g_dbus_connection_signal_unsubscribe(g_conn.get(), g_sub_confirmed);
+	g_conn.reset();
 	g_sub = g_sub_confirmed = 0;
 }
 
@@ -135,14 +136,14 @@ void compositor_confirm(const json::Object &change, std::function<void(uint32_t 
 void compositor_stop_assistants() {
 	if (g_conn == nullptr)
 		return;
-	g_dbus_connection_call(g_conn, nullptr, kPath, kIface, "StopAssistants", nullptr, nullptr,
+	g_dbus_connection_call(g_conn.get(), nullptr, kPath, kIface, "StopAssistants", nullptr, nullptr,
 			G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, nullptr, nullptr);
 }
 
 void compositor_close_question(uint32_t id) {
 	if (g_conn == nullptr)
 		return;
-	g_dbus_connection_call(g_conn, nullptr, kPath, kIface, "CloseQuestion", g_variant_new("(u)", id),
+	g_dbus_connection_call(g_conn.get(), nullptr, kPath, kIface, "CloseQuestion", g_variant_new("(u)", id),
 			nullptr, G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, nullptr, nullptr);
 }
 

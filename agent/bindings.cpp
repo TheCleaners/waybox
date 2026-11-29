@@ -124,12 +124,11 @@ void bindings_load(const std::string &state_dir, const std::string &config_dir) 
 		.tokens_dir = config_dir + "/tokens",
 		.by_id = {},
 	});
-	gchar *text = nullptr;
+	wb::GCharPtr text;
 	gsize len = 0;
-	if (!g_file_get_contents(g->path.c_str(), &text, &len, nullptr))
+	if (!g_file_get_contents(g->path.c_str(), wb::out_ptr(text), &len, nullptr))
 		return;
-	auto doc = ini::Document::parse(std::string_view(text, len));
-	g_free(text);
+	auto doc = ini::Document::parse(std::string_view(text.get(), len));
 	for (const std::string &sec : doc.sections()) {
 		if (!sec.starts_with(kSection) || sec.size() != kSection.size() + 64)
 			continue;
@@ -190,11 +189,10 @@ std::optional<Binding> bindings_create(const std::string &profile, const std::st
 	}
 	g_chmod(g->tokens_dir.c_str(), 0700);
 	std::string content = token + "\n";
-	GError *err = nullptr;
+	wb::GErrorPtr err;
 	if (!g_file_set_contents_full(b.token_file.c_str(), content.c_str(),
-			static_cast<gssize>(content.size()), G_FILE_SET_CONTENTS_CONSISTENT, 0600, &err)) {
+			static_cast<gssize>(content.size()), G_FILE_SET_CONTENTS_CONSISTENT, 0600, wb::out_ptr(err))) {
 		*error = err->message;
-		g_error_free(err);
 		return std::nullopt;
 	}
 	g->by_id.emplace(b.id, b);

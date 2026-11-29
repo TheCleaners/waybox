@@ -1,6 +1,7 @@
 /*
  * Every call an agent makes (calls.hpp).
  */
+#include "waybox/glib_ptr.hpp"
 #include "calls.hpp"
 
 #include <glib.h>
@@ -497,20 +498,19 @@ json::Object question_for(const Call &c) {
 		scopes.push_back("session");
 		scopes.push_back("timed");
 	}
-	gchar *digest = g_compute_checksum_for_string(G_CHECKSUM_SHA256, json::dump(c.args).c_str(), -1);
+	wb::GCharPtr digest(g_compute_checksum_for_string(G_CHECKSUM_SHA256, json::dump(c.args).c_str(), -1));
 	json::Object q{
 		{"profile", c.who.profile}, {"label", c.who.label}, {"agent_claim", c.who.claim},
 		{"provider", c.tool.provider_name.empty() ? c.tool.provider : c.tool.provider_name},
 		{"provider_id", c.tool.provider}, {"tool", c.tool.tool}, {"sensitivity", s},
 		{"tool_title", c.tool.manifest.title_for(languages())},
 		{"summary", summary}, {"arguments", arguments},
-		{"digest", std::string("sha256:") + digest},
+		{"digest", std::string("sha256:") + digest.get()},
 		{"expanded", s == "exec" || s == "destroy" || s == "input" || c.tool.manifest.reach == "outside"},
 		{"scopes", scopes},
 		{"timed_for", static_cast<double>(g->t.timed_grant.count() / 1000)},
 		{"input_pause_ms", static_cast<double>(g->t.input_pause.count())},
 	};
-	g_free(digest);
 	if (!c.purpose.empty())
 		q["agent_purpose"] = c.purpose;
 	if (!c.flow.empty())

@@ -1,6 +1,7 @@
 /*
  * The hub's providers (providers.hpp).
  */
+#include "waybox/glib_ptr.hpp"
 #include "providers.hpp"
 
 #include <gio/gio.h>
@@ -25,17 +26,16 @@ void say(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
 void say(const char *fmt, ...) {
 	va_list ap;
 	va_start(ap, fmt);
-	gchar *text = g_strdup_vprintf(fmt, ap);
+	wb::GCharPtr text(g_strdup_vprintf(fmt, ap));
 	va_end(ap);
-	g_printerr("waybox-agent-hub: %s\n", text);
-	g_free(text);
+	g_printerr("waybox-agent-hub: %s\n", text.get());
 }
 
 struct Provider {
 	std::string id;
 	Manifest manifest;
-	GSocketConnection *sc = nullptr;
-	GCancellable *cancel = g_cancellable_new();
+	wb::GObjectPtr<GSocketConnection> sc;
+	wb::GObjectPtr<GCancellable> cancel{g_cancellable_new()};
 	std::unique_ptr<McpClient> client;
 	std::string buf;
 	std::deque<std::shared_ptr<std::string>> outq;
@@ -46,16 +46,13 @@ struct Provider {
 	~Provider() {
 		if (discover_wait != 0)
 			g_source_remove(discover_wait);
-		g_cancellable_cancel(cancel);
-		if (sc != nullptr) {
-			g_io_stream_close(G_IO_STREAM(sc), nullptr, nullptr);
-			g_object_unref(sc);
-		}
-		g_object_unref(cancel);
+		g_cancellable_cancel(cancel.get());
+		if (sc)
+			g_io_stream_close(G_IO_STREAM(sc.get()), nullptr, nullptr);
 	}
 };
 
-Provider *g_compositor = nullptr;
+std::unique_ptr<Provider> g_compositor;
 std::vector<OfferedTool> g_offered;
 std::function<void()> g_on_change;
 unsigned g_next_handle = 1;
@@ -71,22 +68,22 @@ void write_next(Provider *p) {
 	auto data = p->outq.front();
 	p->outq.pop_front();
 	auto *keep = new std::shared_ptr<std::string>(data);
-	g_output_stream_write_all_async(g_io_stream_get_output_stream(G_IO_STREAM(p->sc)),
-			data->data(), data->size(), G_PRIORITY_DEFAULT, p->cancel,
+	g_output_stream_write_all_async(g_io_stream_get_output_stream(G_IO_STREAM(p->sc.get())),
+			data->data(), data->size(), G_PRIORITY_DEFAULT, p->cancel.get(),
 			[](GObject *src, GAsyncResult *res, gpointer d) {
 				std::unique_ptr<std::shared_ptr<std::string>> keep(
 						static_cast<std::shared_ptr<std::string> *>(d));
-				GError *err = nullptr;
-				bool ok = g_output_stream_write_all_finish(G_OUTPUT_STREAM(src), res, nullptr, &err);
-				bool cancelled = g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED);
-				g_clear_error(&err);
+				wb::GErrorPtr err;
+				bool ok = g_output_stream_write_all_finish(G_OUTPUT_STREAM(src), res, nullptr,
+						wb::out_ptr(err));
+				bool cancelled = g_error_matches(err.get(), G_IO_ERROR, G_IO_ERROR_CANCELLED);
 				if (cancelled || g_compositor == nullptr)
 					return;
 				if (!ok) {
 					g_compositor->client->lost("the provider's socket closed");
 					return;
 				}
-				write_next(g_compositor);
+				write_next(g_compositor.get());
 			}, keep);
 }
 
@@ -125,21 +122,14 @@ void settle(Provider *p) {
 void read_more(Provider *p);
 
 void on_read(GObject *src, GAsyncResult *res, gpointer) {
-	GError *err = nullptr;
-	GBytes *bytes = g_input_stream_read_bytes_finish(G_INPUT_STREAM(src), res, &err);
-	bool cancelled = g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED);
-	g_clear_error(&err);
-	if (cancelled || g_compositor == nullptr) {
-		if (bytes != nullptr)
-			g_bytes_unref(bytes);
+	wb::GErrorPtr err;
+	wb::GBytesPtr bytes(g_input_stream_read_bytes_finish(G_INPUT_STREAM(src), res, wb::out_ptr(err)));
+	if (g_error_matches(err.get(), G_IO_ERROR, G_IO_ERROR_CANCELLED) || g_compositor == nullptr)
 		return;
-	}
-	Provider *p = g_compositor;
+	Provider *p = g_compositor.get();
 	gsize n = 0;
-	const char *data = bytes != nullptr ? static_cast<const char *>(g_bytes_get_data(bytes, &n)) : nullptr;
+	const char *data = bytes ? static_cast<const char *>(g_bytes_get_data(bytes.get(), &n)) : nullptr;
 	if (n == 0) {
-		if (bytes != nullptr)
-			g_bytes_unref(bytes);
 		say("%s: its connection closed", p->id.c_str());
 		p->client->lost("the provider went away");
 		g_offered.clear();
@@ -148,13 +138,13 @@ void on_read(GObject *src, GAsyncResult *res, gpointer) {
 		return;
 	}
 	p->buf.append(data, n);
-	g_bytes_unref(bytes);
+	bytes.reset();
 	size_t start = 0;
 	for (size_t nl; (nl = p->buf.find('\n', start)) != std::string::npos; start = nl + 1) {
 		std::string_view line(p->buf.data() + start, nl - start);
 		if (!line.empty())
 			send_lines(p, p->client->receive(line));
-		if (g_compositor != p)
+		if (g_compositor.get() != p)
 			return;
 		settle(p);
 	}
@@ -171,8 +161,8 @@ void on_read(GObject *src, GAsyncResult *res, gpointer) {
 }
 
 void read_more(Provider *p) {
-	g_input_stream_read_bytes_async(g_io_stream_get_input_stream(G_IO_STREAM(p->sc)), kReadChunk,
-			G_PRIORITY_DEFAULT, p->cancel, on_read, nullptr);
+	g_input_stream_read_bytes_async(g_io_stream_get_input_stream(G_IO_STREAM(p->sc.get())), kReadChunk,
+			G_PRIORITY_DEFAULT, p->cancel.get(), on_read, nullptr);
 }
 
 /* The manifest `id`, from the user's data folder, else the system's. */
@@ -182,12 +172,11 @@ Manifest find_manifest(const std::string &id) {
 		dirs.emplace_back(*d);
 	for (const std::string &dir : dirs) {
 		std::string path = dir + "/agents/tools/" + id + ".ini";
-		gchar *text = nullptr;
+		wb::GCharPtr text;
 		gsize len = 0;
-		if (!g_file_get_contents(path.c_str(), &text, &len, nullptr))
+		if (!g_file_get_contents(path.c_str(), wb::out_ptr(text), &len, nullptr))
 			continue;
-		Manifest m = read_manifest(std::string_view(text, len));
-		g_free(text);
+		Manifest m = read_manifest(std::string_view(text.get(), len));
 		if (m.error.empty() && m.id != id)
 			m.error = "its Id is " + m.id + ", not " + id;
 		if (!m.error.empty())
@@ -210,26 +199,24 @@ void providers_start_compositor(int fd, const std::string &id, const std::string
 		close(fd);
 		return;
 	}
-	GError *err = nullptr;
-	GSocket *sock = g_socket_new_from_fd(fd, &err);
-	if (sock == nullptr) {
+	wb::GErrorPtr err;
+	wb::GObjectPtr<GSocket> sock(g_socket_new_from_fd(fd, wb::out_ptr(err)));
+	if (!sock) {
 		close(fd);
 		say("the compositor's tools socket: %s", err->message);
-		g_clear_error(&err);
 		return;
 	}
-	auto *p = new Provider;
+	g_compositor = std::make_unique<Provider>();
+	Provider *p = g_compositor.get();
 	p->id = id;
 	p->manifest = std::move(m);
 	p->max_frame = t.max_frame;
-	p->sc = g_socket_connection_factory_create_connection(sock);
-	g_object_unref(sock);
+	p->sc.reset(g_socket_connection_factory_create_connection(sock.get()));
 	p->client = std::make_unique<McpClient>("waybox-agent-hub", hub_version);
-	g_compositor = p;
 	p->discover_wait = g_timeout_add(kDiscoverWaitMs, [](gpointer) -> gboolean {
 		if (g_compositor != nullptr) {
 			g_compositor->discover_wait = 0;
-			send_lines(g_compositor, g_compositor->client->timed_out());
+			send_lines(g_compositor.get(), g_compositor->client->timed_out());
 		}
 		return G_SOURCE_REMOVE;
 	}, nullptr);
@@ -238,12 +225,9 @@ void providers_start_compositor(int fd, const std::string &id, const std::string
 }
 
 void providers_stop() {
-	Provider *p = g_compositor;
-	g_compositor = nullptr;
-	if (p != nullptr) {
+	/* (gone from the global before it's told: as it was) */
+	if (std::unique_ptr<Provider> p = std::move(g_compositor))
 		p->client->lost("the hub is ending");
-		delete p;
-	}
 	g_offered.clear();
 }
 
@@ -253,7 +237,7 @@ const std::vector<OfferedTool> &offered_tools() {
 
 json::Array providers_state() {
 	json::Array out;
-	Provider *p = g_compositor;
+	Provider *p = g_compositor.get();
 	if (p == nullptr)
 		return out;
 	static const char *order[] = {"read", "content", "ui", "act", "destroy", "capture", "input", "exec"};
@@ -281,7 +265,7 @@ void providers_on_change(std::function<void()> f) {
 
 unsigned providers_call(const OfferedTool &t, const json::Object &args, McpClient::Done done,
 		McpClient::Progress progress) {
-	Provider *p = g_compositor;
+	Provider *p = g_compositor.get();
 	if (p == nullptr || t.provider != p->id) {
 		done(false, json::Object{{"code", -32603.0}, {"message", "its provider isn't connected"},
 				{"not_sent", true}});
@@ -303,7 +287,7 @@ unsigned providers_call(const OfferedTool &t, const json::Object &args, McpClien
 }
 
 void providers_cancel(unsigned handle) {
-	Provider *p = g_compositor;
+	Provider *p = g_compositor.get();
 	if (p == nullptr)
 		return;
 	auto it = p->calls.find(handle);

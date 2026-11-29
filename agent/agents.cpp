@@ -1,6 +1,7 @@
 /*
  * The hub's agent socket (agents.hpp).
  */
+#include "waybox/glib_ptr.hpp"
 #include "agents.hpp"
 
 #include <gio/gio.h>
@@ -45,18 +46,17 @@ void say(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
 void say(const char *fmt, ...) {
 	va_list ap;
 	va_start(ap, fmt);
-	gchar *text = g_strdup_vprintf(fmt, ap);
+	wb::GCharPtr text(g_strdup_vprintf(fmt, ap));
 	va_end(ap);
-	g_printerr("waybox-agent-hub: %s\n", text);
-	g_free(text);
+	g_printerr("waybox-agent-hub: %s\n", text.get());
 }
 
 class HubTools;
 
 struct Conn {
 	unsigned id = 0;
-	GSocketConnection *sc = nullptr;
-	GCancellable *cancel = g_cancellable_new();
+	wb::GObjectPtr<GSocketConnection> sc;
+	wb::GObjectPtr<GCancellable> cancel{g_cancellable_new()};
 	std::string buf;
 	bool handshaken = false;
 	bool done_reading = false;
@@ -77,24 +77,21 @@ struct Conn {
 	~Conn() {
 		if (deadline != 0)
 			g_source_remove(deadline);
-		g_cancellable_cancel(cancel);
-		if (sc != nullptr) {
-			g_io_stream_close(G_IO_STREAM(sc), nullptr, nullptr);
-			g_object_unref(sc);
-		}
-		g_object_unref(cancel);
+		g_cancellable_cancel(cancel.get());
+		if (sc)
+			g_io_stream_close(G_IO_STREAM(sc.get()), nullptr, nullptr);
 	}
 };
 
 struct Agents {
 	Tunables t;
-	GSocketService *service = nullptr;
+	wb::GObjectPtr<GSocketService> service;
 	std::string path, hub_version;
 	unsigned next_id = 1;
 	std::unordered_map<unsigned, std::unique_ptr<Conn>> conns;
 };
 
-Agents *g_agents = nullptr;
+std::unique_ptr<Agents> g_agents;
 Audit *g_audit = nullptr;
 LevelSettings g_levels;  /* what the settings give tools */
 
@@ -295,14 +292,14 @@ void write_next(Conn *c) {
 	c->writing = true;
 	auto *op = new WriteOp{c->id, c->outq.front()};
 	c->outq.pop_front();
-	GOutputStream *out = g_io_stream_get_output_stream(G_IO_STREAM(c->sc));
+	GOutputStream *out = g_io_stream_get_output_stream(G_IO_STREAM(c->sc.get()));
 	g_output_stream_write_all_async(out, op->data->data(), op->data->size(), G_PRIORITY_DEFAULT,
-			c->cancel, [](GObject *src, GAsyncResult *res, gpointer data) {
+			c->cancel.get(), [](GObject *src, GAsyncResult *res, gpointer data) {
 				std::unique_ptr<WriteOp> op(static_cast<WriteOp *>(data));
-				GError *err = nullptr;
-				bool ok = g_output_stream_write_all_finish(G_OUTPUT_STREAM(src), res, nullptr, &err);
-				bool cancelled = g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED);
-				g_clear_error(&err);
+				wb::GErrorPtr err;
+				bool ok = g_output_stream_write_all_finish(G_OUTPUT_STREAM(src), res, nullptr,
+						wb::out_ptr(err));
+				bool cancelled = g_error_matches(err.get(), G_IO_ERROR, G_IO_ERROR_CANCELLED);
 				if (cancelled)
 					return;
 				Conn *c = find(op->id);
@@ -356,21 +353,17 @@ bool peer_of(int fd, uid_t &uid, pid_t &pid) {
  * started a shim): "" if it can't be known. */
 std::string parent_executable(pid_t pid) {
 #if defined(__linux__)
-	gchar *stat = nullptr;
+	wb::GCharPtr stat;
 	std::string stat_path = "/proc/" + std::to_string(pid) + "/stat";
-	if (!g_file_get_contents(stat_path.c_str(), &stat, nullptr, nullptr))
+	if (!g_file_get_contents(stat_path.c_str(), wb::out_ptr(stat), nullptr, nullptr))
 		return {};
-	const char *close = strrchr(stat, ')');
+	const char *close = strrchr(stat.get(), ')');
 	int ppid = 0;
-	bool ok = close != nullptr && sscanf(close + 1, " %*c %d", &ppid) == 1 && ppid > 1;
-	g_free(stat);
-	if (!ok)
+	if (close == nullptr || sscanf(close + 1, " %*c %d", &ppid) != 1 || ppid <= 1)
 		return {};
 	std::string exe_path = "/proc/" + std::to_string(ppid) + "/exe";
-	gchar *exe = g_file_read_link(exe_path.c_str(), nullptr);
-	std::string out = exe != nullptr ? exe : "";
-	g_free(exe);
-	return out;
+	wb::GCharPtr exe(g_file_read_link(exe_path.c_str(), nullptr));
+	return exe ? std::string(exe.get()) : std::string();
 #elif defined(__FreeBSD__) || defined(__DragonFly__)
 	int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, static_cast<int>(pid)};
 	struct kinfo_proc kp {};
@@ -393,7 +386,7 @@ std::string parent_executable(pid_t pid) {
 /* Who's on the other end: only this user; its process, and the agent
  * that started it (shown and audited, never trusted). */
 bool identify(Conn *c) {
-	int fd = g_socket_get_fd(g_socket_connection_get_socket(c->sc));
+	int fd = g_socket_get_fd(g_socket_connection_get_socket(c->sc.get()));
 	uid_t uid = 0;
 	pid_t pid = 0;
 	if (!peer_of(fd, uid, pid)) {
@@ -473,24 +466,19 @@ void on_line(Conn *c, std::string_view line) {
 
 void on_read(GObject *src, GAsyncResult *res, gpointer data) {
 	unsigned id = GPOINTER_TO_UINT(data);
-	GError *err = nullptr;
-	GBytes *bytes = g_input_stream_read_bytes_finish(G_INPUT_STREAM(src), res, &err);
-	if (bytes == nullptr) {
-		bool cancelled = g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED);
-		g_clear_error(&err);
-		if (!cancelled)
+	wb::GErrorPtr err;
+	wb::GBytesPtr bytes(g_input_stream_read_bytes_finish(G_INPUT_STREAM(src), res, wb::out_ptr(err)));
+	if (!bytes) {
+		if (!g_error_matches(err.get(), G_IO_ERROR, G_IO_ERROR_CANCELLED))
 			close_conn(id, "a read failed");
 		return;
 	}
 	Conn *c = find(id);
-	if (c == nullptr) {
-		g_bytes_unref(bytes);
+	if (c == nullptr)
 		return;
-	}
 	gsize n = 0;
-	const char *p = static_cast<const char *>(g_bytes_get_data(bytes, &n));
+	const char *p = static_cast<const char *>(g_bytes_get_data(bytes.get(), &n));
 	if (n == 0) {
-		g_bytes_unref(bytes);
 		/* Done sending: what's still to answer goes out (open listen
 		 * streams closed, as a graceful end), then the hub closes. */
 		c->done_reading = true;
@@ -501,7 +489,7 @@ void on_read(GObject *src, GAsyncResult *res, gpointer data) {
 		return;
 	}
 	c->buf.append(p, n);
-	g_bytes_unref(bytes);
+	bytes.reset();
 	if (!take_lines(c))
 		return;
 	if (!c->paused && !c->done_reading)
@@ -546,8 +534,8 @@ bool take_lines(Conn *c) {
 }
 
 void read_more(Conn *c) {
-	GInputStream *in = g_io_stream_get_input_stream(G_IO_STREAM(c->sc));
-	g_input_stream_read_bytes_async(in, kReadChunk, G_PRIORITY_DEFAULT, c->cancel, on_read,
+	GInputStream *in = g_io_stream_get_input_stream(G_IO_STREAM(c->sc.get()));
+	g_input_stream_read_bytes_async(in, kReadChunk, G_PRIORITY_DEFAULT, c->cancel.get(), on_read,
 			GUINT_TO_POINTER(c->id));
 }
 
@@ -560,7 +548,7 @@ gboolean on_incoming(GSocketService *, GSocketConnection *sc, GObject *, gpointe
 	}
 	auto c = std::make_unique<Conn>();
 	c->id = g_agents->next_id++;
-	c->sc = G_SOCKET_CONNECTION(g_object_ref(sc));
+	c->sc.reset(wb::ref(sc));  /* (the service's, borrowed: a reference of its own) */
 	c->who = "agent " + std::to_string(c->id);
 	if (!identify(c.get()))
 		return TRUE;  /* (closed with c) */
@@ -583,29 +571,24 @@ gboolean on_incoming(GSocketService *, GSocketConnection *sc, GObject *, gpointe
 
 bool agents_listen(const std::string &path, const std::string &hub_version,
 		const Tunables &t) {
-	auto *a = new Agents;
+	auto a = std::make_unique<Agents>();
 	a->t = t;
 	a->path = path;
 	a->hub_version = hub_version;
 	unlink(path.c_str());  /* a stale one, in the hub's own folder */
-	a->service = g_socket_service_new();
-	GSocketAddress *addr = g_unix_socket_address_new(path.c_str());
-	GError *err = nullptr;
-	bool ok = g_socket_listener_add_address(G_SOCKET_LISTENER(a->service), addr,
-			G_SOCKET_TYPE_STREAM, G_SOCKET_PROTOCOL_DEFAULT, nullptr, nullptr, &err);
-	g_object_unref(addr);
-	if (!ok) {
+	a->service.reset(g_socket_service_new());
+	wb::GObjectPtr<GSocketAddress> addr(g_unix_socket_address_new(path.c_str()));
+	wb::GErrorPtr err;
+	if (!g_socket_listener_add_address(G_SOCKET_LISTENER(a->service.get()), addr.get(),
+			G_SOCKET_TYPE_STREAM, G_SOCKET_PROTOCOL_DEFAULT, nullptr, nullptr, wb::out_ptr(err))) {
 		say("%s: %s", path.c_str(), err->message);
-		g_clear_error(&err);
-		g_object_unref(a->service);
-		delete a;
 		return false;
 	}
-	g_signal_connect(a->service, "incoming", G_CALLBACK(on_incoming), nullptr);
+	g_signal_connect(a->service.get(), "incoming", G_CALLBACK(on_incoming), nullptr);
 	/* What's offered changed: each agent is told. */
 	providers_on_change([] { agents_tools_changed(); });
-	g_socket_service_start(a->service);
-	g_agents = a;
+	g_socket_service_start(a->service.get());
+	g_agents = std::move(a);
 	say("listening for agents at %s", path.c_str());
 	return true;
 }
@@ -668,16 +651,13 @@ void agents_tools_changed() {
 }
 
 void agents_stop() {
-	Agents *a = g_agents;
-	if (a == nullptr)
+	if (!g_agents)
 		return;
-	g_socket_service_stop(a->service);
-	g_socket_listener_close(G_SOCKET_LISTENER(a->service));
-	g_object_unref(a->service);
-	a->conns.clear();
-	g_agents = nullptr;
-	unlink(a->path.c_str());
-	delete a;
+	g_socket_service_stop(g_agents->service.get());
+	g_socket_listener_close(G_SOCKET_LISTENER(g_agents->service.get()));
+	g_agents->conns.clear();  /* (while it's still there, as the connections may look) */
+	unlink(g_agents->path.c_str());
+	g_agents.reset();
 }
 
 }  // namespace wb::agent
