@@ -1,5 +1,6 @@
 #include "waybox/numbers.hpp"
 #include "waybox/toml_doc.hpp"
+#include "waybox/contains.hpp"
 
 #include <format>
 #include <cerrno>
@@ -192,7 +193,7 @@ struct Reader {
 		size_t e = t.find(close, p);
 		if (e == std::string_view::npos)
 			return fail("a string that doesn't end");
-		if (!multi && t.substr(p, e - p).find('\n') != std::string_view::npos)
+		if (!multi && wb::contains(t.substr(p, e - p), '\n'))
 			return fail("a line break inside a string");
 		size_t end = e + (multi ? 3 : 1);
 		if (multi)

@@ -1,5 +1,6 @@
 #include "waybox/numbers.hpp"
 #include "waybox/jsonc_doc.hpp"
+#include "waybox/contains.hpp"
 
 #include <format>
 #include <cerrno>
@@ -367,7 +368,7 @@ bool rewrite_lines(const std::string &t, const Node &old, const Value &value,
 		if (!scalar(v))
 			return false;
 	std::string_view span(t.data() + old.start, old.end - old.start);
-	if (span.find('\n') == std::string_view::npos)
+	if (!wb::contains(span, '\n'))
 		return false;
 	for (const Node &it : old.items)
 		if (it.type == Type::Array || it.type == Type::Object || !starts_line(t, it.start))
@@ -418,8 +419,8 @@ bool rewrite_lines(const std::string &t, const Node &old, const Value &value,
 		item.after = t.substr(rest, eol - rest);
 		/* Another item, or the ']', on its line: not one a line. */
 		if (item.after.find_first_not_of(" \t") != std::string::npos &&
-				item.after.find("//") == std::string::npos &&
-				item.after.find("/*") == std::string::npos)
+				!wb::contains(item.after, "//") &&
+				!wb::contains(item.after, "/*"))
 			return false;
 		item.value = to_value(it);
 		prev = after_line(it.end);
@@ -654,7 +655,7 @@ bool Document::set(const Path &path, const Value &value) {
 		/* "{}" or "{\n}": a line of its own, inside. */
 		std::string outer = line_indent(text_, open);
 		std::string inner = outer + unit;
-		bool multiline = text_.substr(open, parent->end - open).find('\n') != std::string::npos;
+		bool multiline = wb::contains(text_.substr(open, parent->end - open), '\n');
 		std::string line = "\n" + inner + prefix + serialize(add, inner, unit) +
 				(multiline ? "" : "\n" + outer);
 		edit(open + 1, 0, line);

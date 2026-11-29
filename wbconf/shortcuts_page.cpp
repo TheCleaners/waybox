@@ -24,6 +24,7 @@
 #include "waybox/action_catalog.hpp"
 #include "waybox/binding_clash.hpp"
 #include "waybox/key_label.hpp"
+#include "waybox/contains.hpp"
 
 namespace wbconf {
 
@@ -178,7 +179,7 @@ std::string mouse_text(const wb::MouseBinding &m) {
  * button="Left Middle", <context name="Frame Client">): Openbox's
  * alternatives, each running the same; shown, edited in rc.xml. */
 bool has_space(const std::string &s) {
-	return s.find(' ') != std::string::npos;
+	return wb::contains(s, ' ');
 }
 std::vector<std::string> words(const std::string &s) {
 	std::vector<std::string> out;
@@ -1205,7 +1206,7 @@ bool row_matches(const ShortcutEdit *e, const std::vector<std::string> &words) {
 			if (std::ranges::find(caps_seen, w) == caps_seen.end() &&
 					std::ranges::find(said, w) == said.end())
 				return false;
-		} else if (hay.find(w) == std::string::npos) {
+		} else if (!wb::contains(hay, w)) {
 			return false;
 		}
 	}
@@ -1237,7 +1238,7 @@ void suggest(Ui *ui, const std::vector<std::string> &words) {
 	int n = 0;
 	for (const wb::ActionInfo &a : wb::action_catalog()) {
 		std::string hay = fold(a.label + " " + a.name + " " + a.category);
-		bool match = std::ranges::all_of(words, [&hay](const std::string &w) { return hay.find(w) != std::string::npos; });
+		bool match = std::ranges::all_of(words, [&hay](const std::string &w) { return wb::contains(hay, w); });
 		if (!match)
 			continue;
 		bool bound = false;

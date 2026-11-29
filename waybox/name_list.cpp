@@ -1,4 +1,5 @@
 #include "waybox/name_list.hpp"
+#include "waybox/contains.hpp"
 
 #include <algorithm>
 
@@ -41,7 +42,7 @@ std::string to_text(const List &list) {
 
 bool add(List &list, std::string_view name) {
 	std::string_view t = trim(name);
-	if (t.empty() || t.find('\n') != std::string_view::npos ||
+	if (t.empty() || wb::contains(t, '\n') ||
 			std::ranges::find(list, t) != list.end())
 		return false;
 	list.emplace_back(t);

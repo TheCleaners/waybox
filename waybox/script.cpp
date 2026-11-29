@@ -51,6 +51,7 @@
 #include "waybox/proc_group.hpp"
 #include "waybox/stall.hpp"
 #include "waybox/xdg_shell.h"
+#include "waybox/contains.hpp"
 
 #if LUA_VERSION_NUM < 502
 #define lua_rawlen lua_objlen
@@ -227,7 +228,7 @@ bool call(int ref, const std::function<int(lua_State *)> &push, const char *what
 		const char *msg = lua_tostring(L, -1);
 		std::string m = msg ? msg : "(no message)";
 		wlr_log(WLR_ERROR, "wb-script error in %s: %s", what, m.c_str());
-		if (m.find(kTooLong) != std::string::npos && ++g->strikes[ref] >= kStrikes) {
+		if (wb::contains(m, kTooLong) && ++g->strikes[ref] >= kStrikes) {
 			wlr_log(WLR_ERROR, "wb-script %s turned off: it kept running too long", what);
 			forget(ref);
 		}
@@ -265,7 +266,7 @@ bool call_policy(int ref, const std::function<int(lua_State *)> &push, int nresu
 		const char *msg = lua_tostring(L, -1);
 		std::string m = msg ? msg : "(no message)";
 		wlr_log(WLR_ERROR, "wb-script error in %s: %s", what, m.c_str());
-		if (m.find(kTooLong) != std::string::npos && ++g->strikes[ref] >= kStrikes) {
+		if (wb::contains(m, kTooLong) && ++g->strikes[ref] >= kStrikes) {
 			wlr_log(WLR_ERROR, "wb-script %s turned off: it kept running too long", what);
 			forget(ref);
 		}

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "waybox/glib_ptr.hpp"
+#include "waybox/contains.hpp"
 #include "geo_picker.hpp"
 #include "wbconf_ui.hpp"
 
@@ -34,7 +35,7 @@ bool is_running(Ui *ui, const std::string &binary) {
 
 bool installed(const std::string &binary) {
 	/* A full path (helpers in /usr/libexec aren't on PATH). */
-	if (binary.find('/') != std::string::npos)
+	if (wb::contains(binary, '/'))
 		return access(binary.c_str(), X_OK) == 0;
 	return wb::GCharPtr(g_find_program_in_path(binary.c_str())) != nullptr;
 }
@@ -77,7 +78,7 @@ std::string pair_key(const std::string &a, const std::string &b) {
 
 bool kept_both(const std::string &a, const std::string &b) {
 	std::string all = "," + view_get("kept-both") + ",";
-	return all.find("," + pair_key(a, b) + ",") != std::string::npos;
+	return wb::contains(all, "," + pair_key(a, b) + ",");
 }
 
 void set_kept_both(const std::string &a, const std::string &b, bool keep) {

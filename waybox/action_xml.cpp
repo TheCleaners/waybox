@@ -4,6 +4,7 @@
 #include "waybox/action_xml.hpp"
 
 #include "waybox/conditions.hpp"
+#include "waybox/contains.hpp"
 
 #include <cstring>
 #include <string>
@@ -195,7 +196,7 @@ std::optional<Action> parse_action_depth(xmlNode *action_node, int depth) {
 			if (is(c, "query")) {
 				queries = true;
 				cond->queries.push_back(parse_query(c->children,
-						std::string(attr(c, "target")).find("focus") != std::string::npos));
+						wb::contains(attr(c, "target"), "focus")));
 			} else if (is(c, "then")) {
 				cond->then_actions = branch(c, depth);
 			} else if (is(c, "else")) {

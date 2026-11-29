@@ -11,6 +11,7 @@
 
 #include "waybox/key_label.hpp"
 #include "waybox/monitor_layout.hpp"
+#include "waybox/contains.hpp"
 
 namespace wbconf {
 
@@ -1009,7 +1010,7 @@ void restore_view(Ui *ui) {
 	if (view_get("remember-tree") == "1") {
 		std::string open = "," + view_get("tree-open") + ",";
 		for (Ui::CategoryView &c : ui->categories)
-			c.open_by_user = open.find("," + c.id + ",") != std::string::npos;
+			c.open_by_user = wb::contains(open, "," + c.id + ",");
 		show_tree(ui);
 	}
 	if (view_get("reopen-last") != "1")

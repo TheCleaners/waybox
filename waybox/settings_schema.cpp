@@ -2,6 +2,7 @@
  * The settings schema (see settings_schema.hpp).
  */
 #include "waybox/settings_schema.hpp"
+#include "waybox/contains.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -194,9 +195,9 @@ bool setting_matches(const SettingDef &s, std::string_view category_title,
 			if (!problem)
 				return false;
 		} else if (lw.starts_with("@id:")) {
-			if (lower(s.id).find(lw.substr(4)) == std::string::npos)
+			if (!wb::contains(lower(s.id), lw.substr(4)))
 				return false;
-		} else if (hay.find(lw) == std::string::npos) {
+		} else if (!wb::contains(hay, lw)) {
 			return false;
 		}
 	}

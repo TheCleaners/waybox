@@ -25,6 +25,7 @@ constexpr off_t kMaxIconFileBytes = 8 * 1024 * 1024;
 #endif
 
 #include "waybox/icon.hpp"
+#include "waybox/contains.hpp"
 
 namespace wb {
 
@@ -166,7 +167,7 @@ CairoSurface load_themed_icon(const std::string &name, const std::string &theme,
 }
 
 std::string desktop_file_icon(std::string_view app_id) {
-	if (app_id.empty() || app_id.find('/') != std::string_view::npos)
+	if (app_id.empty() || wb::contains(app_id, '/'))
 		return {};
 	std::vector<std::string> dirs;
 	const char *home = getenv("HOME");

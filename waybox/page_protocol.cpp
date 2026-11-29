@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include <climits>
 #include "waybox/page_protocol.hpp"
+#include "waybox/contains.hpp"
 
 #include <set>
 
@@ -300,8 +301,8 @@ bool path_allowed(const std::string &path, const std::vector<std::string> &files
 	/* Only exactly a declared file, written plainly: no "." or ".." steps,
 	 * no "//" (each another spelling of a path, past the checks that name
 	 * what a file does, such as runs at login). */
-	if (p.empty() || p[0] != '/' || p.find("/../") != std::string::npos ||
-			p.find("/./") != std::string::npos || p.find("//") != std::string::npos ||
+	if (p.empty() || p[0] != '/' || wb::contains(p, "/../") ||
+			wb::contains(p, "/./") || wb::contains(p, "//") ||
 			p.ends_with("/.") || p.ends_with("/..") || p.ends_with("/"))
 		return false;
 	for (const std::string &f : files)
@@ -311,7 +312,7 @@ bool path_allowed(const std::string &path, const std::vector<std::string> &files
 }
 
 bool run_allowed(const std::vector<std::string> &argv, const std::vector<std::string> &runs) {
-	if (argv.empty() || argv[0].empty() || argv[0].find('/') != std::string::npos)
+	if (argv.empty() || argv[0].empty() || wb::contains(argv[0], '/'))
 		return false;
 	for (const std::string &r : runs)
 		if (r == argv[0])

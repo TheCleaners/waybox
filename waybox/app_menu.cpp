@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "waybox/action.hpp"
+#include "waybox/contains.hpp"
 
 namespace wb {
 
@@ -135,7 +136,7 @@ constexpr Category kCategories[] = {
 bool program_found(const std::string &name) {
 	if (name.empty())
 		return true;
-	if (name.find('/') != std::string::npos)
+	if (wb::contains(name, '/'))
 		return access(name.c_str(), X_OK) == 0;
 	const char *path = getenv("PATH");
 	std::string_view rest = path ? path : "/usr/local/bin:/usr/bin:/bin";

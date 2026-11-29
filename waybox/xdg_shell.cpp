@@ -21,6 +21,7 @@
 #include "decoration.h"
 #include "waybox/workspace.h"
 #include "waybox/menu_widget.hpp"
+#include "waybox/contains.hpp"
 
 static void log_geometry(struct wb_toplevel *toplevel, const char *tag);
 
@@ -1636,7 +1637,7 @@ bool wb_test_fail_once(const char *what) {
 	if (spec == nullptr || failed.contains(what))
 		return false;
 	std::string all = std::string(",") + spec + ",";
-	if (all.find(std::string(",") + what + ",") == std::string::npos)
+	if (!wb::contains(all, std::string(",") + what + ","))
 		return false;
 	failed.insert(what);
 	wlr_log(WLR_INFO, "wb-test-fail %s", what);

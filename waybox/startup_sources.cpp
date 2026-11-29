@@ -7,6 +7,7 @@
 #include <sstream>
 
 #include "waybox/startup.hpp"
+#include "waybox/contains.hpp"
 
 namespace wb {
 
@@ -178,7 +179,7 @@ std::string simple_start(const std::vector<std::string> &words) {
 	if (i >= words.size() - 1)
 		return "";
 	const std::string &run = words[i];
-	if (run.find('=') != std::string::npos || run[0] == '\'' || run[0] == '"' ||
+	if (wb::contains(run, '=') || run[0] == '\'' || run[0] == '"' ||
 			run[0] == '$' || is_redirection(run))
 		return "";
 	for (const char *k : kOpeners)
@@ -343,7 +344,7 @@ std::string function_defined(std::string_view line) {
 	if (n == 0)
 		return "";
 	std::string_view rest = trim(l.substr(n));
-	if (rest.substr(0, 2) == "()" || line.find("function ") != std::string_view::npos)
+	if (rest.substr(0, 2) == "()" || wb::contains(line, "function "))
 		return std::string(l.substr(0, n));
 	return "";
 }

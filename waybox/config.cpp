@@ -28,6 +28,7 @@
 #include "config.h"
 #include "waybox/action_xml.hpp"
 #include "waybox/xml_strict.hpp"
+#include "waybox/contains.hpp"
 
 /* mousebind.cpp encodes the modifier bits itself so it can stay wlroots-free;
  * verify those values still agree with wlroots here, where both are visible. */
@@ -596,7 +597,7 @@ static void parse_input_method(struct wb_config *config, xmlXPathContextPtr ctxt
 			if (!wb::xml::is_element(c, "env"))
 				continue;
 			std::string name = get_attribute(c, "name");
-			bool ok = !name.empty() && name.find('=') == std::string::npos;
+			bool ok = !name.empty() && !wb::contains(name, '=');
 			if (ok)
 				config->input_method_env.emplace_back(name,
 						get_attribute(c, "value"));
@@ -659,7 +660,7 @@ static void parse_cursor(struct wb_config *config, xmlXPathContextPtr ctxt) {
 		xmlNode *n = object->nodesetval->nodeTab[0];
 		std::string theme = get_attribute(n, "theme");
 		/* A theme is a folder's name: no path in it. */
-		if (theme.find('/') != std::string::npos || theme == "." || theme == "..")
+		if (wb::contains(theme, '/') || theme == "." || theme == "..")
 			wlr_log(WLR_ERROR, "Ignoring the cursor theme \"%s\"", theme.c_str());
 		else
 			config->cursor_theme = theme;

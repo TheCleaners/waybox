@@ -41,6 +41,7 @@
 #include "waybox/menu.hpp"
 #include "waybox/menu_widget.hpp"
 #include "waybox/style.hpp"
+#include "waybox/contains.hpp"
 
 using wb::json::Array;
 using wb::json::Object;
@@ -643,7 +644,7 @@ bool answer_lines(Client *c) {
 void after_answering(struct wb_ipc_state *st, Client *c, bool more) {
 	if (c->closing)
 		return;
-	if (!c->hangup && c->in.size() > kMaxRequest && c->in.find('\n') == std::string::npos) {
+	if (!c->hangup && c->in.size() > kMaxRequest && !wb::contains(c->in, '\n')) {
 		/* A line already too long, no end in sight: refused, not read on. */
 		reply(c, error("a request longer than 64 KiB"));
 		c->in.clear();
@@ -663,7 +664,7 @@ void schedule_resume(struct wb_ipc_state *st) {
 		st->resume = nullptr;
 		std::vector<Client *> waiting;
 		for (auto &c : st->clients)
-			if (!c->closing && c->in.find('\n') != std::string::npos)
+			if (!c->closing && wb::contains(c->in, '\n'))
 				waiting.push_back(c.get());
 		for (Client *c : waiting) {
 			bool more = answer_lines(c);

@@ -10,6 +10,7 @@
 #include "waybox/icon_loader.hpp"
 #include "waybox/server.h"
 #include "waybox/xdg_shell.h"
+#include "waybox/contains.hpp"
 
 /* The icon's size: twice the titlebar button, so it stays sharp on scaled
  * outputs (it is drawn scaled down to fit). */
@@ -42,7 +43,7 @@ void toplevel_update_icon(struct wb_toplevel *t) {
 		 * program mustn't make waybox open files of its choosing); only
 		 * an installed desktop file's Icon= may be a path. */
 		auto from_client = [&](const std::string &name) {
-			if (name.find('/') == std::string::npos)
+			if (!wb::contains(name, '/'))
 				themed(name);
 		};
 		from_client(t->client_icon_name);
