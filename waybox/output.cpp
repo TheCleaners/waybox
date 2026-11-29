@@ -6,6 +6,7 @@
 #include <optional>
 #include <vector>
 
+#include "waybox/output_state.hpp"
 #include "waybox/stall.hpp"
 #include "waybox/wlroots.hpp"
 
@@ -152,20 +153,17 @@ static const wb::OutputRule *output_rule(struct wb_server *server, struct wlr_ou
  * the output is enabled (false too when it couldn't be set up). */
 static bool configure_output(struct wb_server *server, struct wlr_output *wlr_output,
 		const wb::OutputRule *rule) {
-	struct wlr_output_state state;
-	wlr_output_state_init(&state);
+	wb::OutputState state;
 	if (rule != nullptr && rule->enabled == false) {
-		wlr_output_state_set_enabled(&state, false);
-		wlr_output_commit_state(wlr_output, &state);
-		wlr_output_state_finish(&state);
+		wlr_output_state_set_enabled(state.get(), false);
+		wlr_output_commit_state(wlr_output, state.get());
 		wlr_log(WLR_INFO, "%s: %s", wlr_output->name, _("disabled in rc.xml"));
 		return false;
 	}
 	if (!output_take_renderer(server, wlr_output)) {
-		wlr_output_state_finish(&state);
 		return false;  /* it can't draw with this renderer: stays off */
 	}
-	wlr_output_state_set_enabled(&state, true);
+	wlr_output_state_set_enabled(state.get(), true);
 
 	std::vector<struct wlr_output_mode *> modes;
 	std::vector<wb::ModeInfo> infos;
@@ -185,7 +183,7 @@ static bool configure_output(struct wb_server *server, struct wlr_output *wlr_ou
 						mode->width, mode->height, mode->refresh / 1000.0);
 		} else if (modes.empty()) {
 			/* Nested and headless outputs take any size. */
-			wlr_output_state_set_custom_mode(&state, rule->width, rule->height,
+			wlr_output_state_set_custom_mode(state.get(), rule->width, rule->height,
 					(int32_t) (rule->refresh * 1000));
 		} else {
 			wlr_log(WLR_ERROR, "%s: %s %dx%d", wlr_output->name,
@@ -197,50 +195,49 @@ static bool configure_output(struct wb_server *server, struct wlr_output *wlr_ou
 		mode = i >= 0 ? modes[i] : nullptr;
 	}
 	if (mode != nullptr)
-		wlr_output_state_set_mode(&state, mode);
+		wlr_output_state_set_mode(state.get(), mode);
 
 	double scale = (rule != nullptr && rule->scale) ? *rule->scale
 			: compute_default_scale(wlr_output, mode);
-	wlr_output_state_set_scale(&state, (float) scale);
+	wlr_output_state_set_scale(state.get(), (float) scale);
 	if (rule != nullptr && rule->transform)
-		wlr_output_state_set_transform(&state,
+		wlr_output_state_set_transform(state.get(),
 				static_cast<enum wl_output_transform>(*rule->transform));
 	if (rule != nullptr && rule->adaptive_sync)
-		wlr_output_state_set_adaptive_sync_enabled(&state, *rule->adaptive_sync);
-	apply_output_color(server, wlr_output, &state);
+		wlr_output_state_set_adaptive_sync_enabled(state.get(), *rule->adaptive_sync);
+	apply_output_color(server, wlr_output, state.get());
 
 	/* Refused: drop what was asked for, one thing at a time, until the
 	 * output takes it, so no rule can leave a monitor dark. */
-	if (!wlr_output_test_state(wlr_output, &state) && rule != nullptr &&
+	if (!wlr_output_test_state(wlr_output, state.get()) && rule != nullptr &&
 			rule->adaptive_sync == true) {
 		wlr_log(WLR_ERROR, "%s: %s", wlr_output->name,
 				_("the output refused adaptive sync; leaving it off"));
-		wlr_output_state_set_adaptive_sync_enabled(&state, false);
+		wlr_output_state_set_adaptive_sync_enabled(state.get(), false);
 	}
-	if (!wlr_output_test_state(wlr_output, &state)) {
+	if (!wlr_output_test_state(wlr_output, state.get())) {
 		struct wlr_output_mode *preferred = wlr_output_preferred_mode(wlr_output);
 		if (preferred != nullptr && preferred != mode) {
 			wlr_log(WLR_ERROR, "%s: %s", wlr_output->name,
 					_("the output refused that mode; using its preferred mode"));
-			wlr_output_state_set_mode(&state, preferred);
+			wlr_output_state_set_mode(state.get(), preferred);
 			mode = preferred;
 		}
 	}
-	if (!wlr_output_test_state(wlr_output, &state) && rule != nullptr &&
+	if (!wlr_output_test_state(wlr_output, state.get()) && rule != nullptr &&
 			(rule->transform || rule->scale)) {
 		wlr_log(WLR_ERROR, "%s: %s", wlr_output->name,
 				_("the output refused that rotation or scale; using none"));
-		wlr_output_state_set_transform(&state, WL_OUTPUT_TRANSFORM_NORMAL);
+		wlr_output_state_set_transform(state.get(), WL_OUTPUT_TRANSFORM_NORMAL);
 		scale = compute_default_scale(wlr_output, mode);
-		wlr_output_state_set_scale(&state, (float) scale);
+		wlr_output_state_set_scale(state.get(), (float) scale);
 	}
-	bool committed = wlr_output_commit_state(wlr_output, &state);
+	bool committed = wlr_output_commit_state(wlr_output, state.get());
 	if (!committed)
 		wlr_log(WLR_ERROR, "%s: %s", wlr_output->name, _("could not set up the output"));
 	else if (mode != nullptr)
 		wlr_log(WLR_INFO, "%s: %dx%d@%.3f %s %.2f", wlr_output->name, mode->width,
 				mode->height, mode->refresh / 1000.0, _("scale"), scale);
-	wlr_output_state_finish(&state);
 	/* Not on (it refused even its preferred mode): not in the layout. */
 	return committed && wlr_output->enabled;
 }
@@ -313,35 +310,32 @@ static bool apply_output_config(struct wb_server *server,
 				changed.push_back(head->state.output);
 	wl_list_for_each(head, &config->heads, link) {
 		struct wlr_output *wlr_output = head->state.output;
-		struct wlr_output_state state;
-		wlr_output_state_init(&state);
-		wlr_output_state_set_enabled(&state, head->state.enabled);
+		wb::OutputState state;
+		wlr_output_state_set_enabled(state.get(), head->state.enabled);
 		if (head->state.enabled && !output_take_renderer(server, wlr_output)) {
 			ok = false;  /* it can't draw with this renderer: stays off */
-			wlr_output_state_finish(&state);
 			continue;
 		}
 		if (head->state.enabled) {
 			if (head->state.mode != NULL) {
-				wlr_output_state_set_mode(&state, head->state.mode);
+				wlr_output_state_set_mode(state.get(), head->state.mode);
 			} else {
-				wlr_output_state_set_custom_mode(&state,
+				wlr_output_state_set_custom_mode(state.get(),
 						head->state.custom_mode.width,
 						head->state.custom_mode.height,
 						head->state.custom_mode.refresh);
 			}
-			wlr_output_state_set_scale(&state, head->state.scale);
-			wlr_output_state_set_transform(&state, head->state.transform);
-			wlr_output_state_set_adaptive_sync_enabled(&state,
+			wlr_output_state_set_scale(state.get(), head->state.scale);
+			wlr_output_state_set_transform(state.get(), head->state.transform);
+			wlr_output_state_set_adaptive_sync_enabled(state.get(),
 					head->state.adaptive_sync_enabled);
-			apply_output_color(server, wlr_output, &state);
+			apply_output_color(server, wlr_output, state.get());
 		}
 		if (test_only) {
-			ok = wlr_output_test_state(wlr_output, &state) && ok;
+			ok = wlr_output_test_state(wlr_output, state.get()) && ok;
 		} else {
-			ok = wlr_output_commit_state(wlr_output, &state) && ok;
+			ok = wlr_output_commit_state(wlr_output, state.get()) && ok;
 		}
-		wlr_output_state_finish(&state);
 	}
 
 	if (test_only || !ok) {
@@ -393,6 +387,56 @@ static bool output_wants_tearing(struct wb_output *output) {
 	return false;
 }
 
+/* The frame rendered (if anything changed) and committed: unsynchronised
+ * when `tearing` (and the hardware takes it), else at the display's
+ * refresh. */
+static void commit_frame(wb_output *output, struct wlr_scene_output *scene_output, bool want) {
+	if (want) {
+		if (!wlr_scene_output_needs_frame(scene_output))
+			return;  /* nothing new (as wlr_scene_output_commit) */
+		wb::OutputState state;
+		if (wlr_scene_output_build_state(scene_output, state.get(), NULL)) {
+			state->tearing_page_flip = true;
+			/* The hardware (or driver) may not do it: then synced. */
+			if (!wlr_output_test_state(output->wlr_output, state.get()))
+				state->tearing_page_flip = false;
+			if (output->tearing != state->tearing_page_flip) {
+				output->tearing = state->tearing_page_flip;
+				wlr_log(WLR_INFO, "wb-tearing %s %s", output->wlr_output->name,
+						output->tearing ? "on" : "unsupported");
+			}
+			if (wlr_output_commit_state(output->wlr_output, state.get()))
+				session_lock_output_frame(output);
+		}
+	} else {
+		if (output->tearing) {
+			output->tearing = false;
+			wlr_log(WLR_INFO, "wb-tearing %s off", output->wlr_output->name);
+		}
+		/* What wlr_scene_output_commit does, in its two halves, each timed:
+		 * building the frame (the scene walked, rendered) and committing it. */
+		if (!wlr_scene_output_needs_frame(scene_output))
+			return;
+		wb::OutputState state;
+		if (output->stall_build.empty()) {
+			output->stall_build = std::string("frame-build:") + output->wlr_output->name;
+			output->stall_commit = std::string("frame-commit:") + output->wlr_output->name;
+		}
+		bool built;
+		{
+			wb::StallScope build_timing("frame-build");
+			wb::StallScope build_output_timing(output->stall_build.c_str());
+			built = wlr_scene_output_build_state(scene_output, state.get(), NULL);
+		}
+		if (built) {
+			wb::StallScope commit_timing("frame-commit");
+			wb::StallScope commit_output_timing(output->stall_commit.c_str());
+			if (wlr_output_commit_state(output->wlr_output, state.get()))
+				session_lock_output_frame(output);
+		}
+	}
+}
+
 void wb_output::on_frame(void *data) {
 	/* Called every time the output is ready to display a frame, generally at
 	 * the output's refresh rate (e.g. 60Hz). */
@@ -415,55 +459,7 @@ void wb_output::on_frame(void *data) {
 		output->tearing_wanted = want;
 		wlr_log(WLR_INFO, "wb-tearing-wanted %s %d", output->wlr_output->name, want ? 1 : 0);
 	}
-	if (want) {
-		if (!wlr_scene_output_needs_frame(scene_output))
-			goto frame_done;  /* nothing new (as wlr_scene_output_commit) */
-		struct wlr_output_state state;
-		wlr_output_state_init(&state);
-		if (wlr_scene_output_build_state(scene_output, &state, NULL)) {
-			state.tearing_page_flip = true;
-			/* The hardware (or driver) may not do it: then synced. */
-			if (!wlr_output_test_state(output->wlr_output, &state))
-				state.tearing_page_flip = false;
-			if (output->tearing != state.tearing_page_flip) {
-				output->tearing = state.tearing_page_flip;
-				wlr_log(WLR_INFO, "wb-tearing %s %s", output->wlr_output->name,
-						output->tearing ? "on" : "unsupported");
-			}
-			if (wlr_output_commit_state(output->wlr_output, &state))
-				session_lock_output_frame(output);
-		}
-		wlr_output_state_finish(&state);
-	} else {
-		if (output->tearing) {
-			output->tearing = false;
-			wlr_log(WLR_INFO, "wb-tearing %s off", output->wlr_output->name);
-		}
-		/* What wlr_scene_output_commit does, in its two halves, each timed:
-		 * building the frame (the scene walked, rendered) and committing it. */
-		if (!wlr_scene_output_needs_frame(scene_output))
-			goto frame_done;
-		struct wlr_output_state state;
-		wlr_output_state_init(&state);
-		if (output->stall_build.empty()) {
-			output->stall_build = std::string("frame-build:") + output->wlr_output->name;
-			output->stall_commit = std::string("frame-commit:") + output->wlr_output->name;
-		}
-		bool built;
-		{
-			wb::StallScope build_timing("frame-build");
-			wb::StallScope build_output_timing(output->stall_build.c_str());
-			built = wlr_scene_output_build_state(scene_output, &state, NULL);
-		}
-		if (built) {
-			wb::StallScope commit_timing("frame-commit");
-			wb::StallScope commit_output_timing(output->stall_commit.c_str());
-			if (wlr_output_commit_state(output->wlr_output, &state))
-				session_lock_output_frame(output);
-		}
-		wlr_output_state_finish(&state);
-	}
-frame_done:
+	commit_frame(output, scene_output, want);
 
 	/* This lets the client know that we've displayed that frame and it can
 	 * prepare another one now if it likes. */
@@ -641,11 +637,9 @@ bool output_set_power(struct wb_output *output, bool on) {
 	 * in the settings stays disabled. */
 	if (on ? !output->powered_off : !wlr_output->enabled)
 		return false;
-	struct wlr_output_state state;
-	wlr_output_state_init(&state);
-	wlr_output_state_set_enabled(&state, on);
-	bool ok = wlr_output_commit_state(wlr_output, &state);
-	wlr_output_state_finish(&state);
+	wb::OutputState state;
+	wlr_output_state_set_enabled(state.get(), on);
+	bool ok = wlr_output_commit_state(wlr_output, state.get());
 	if (!ok) {
 		wlr_log(WLR_ERROR, "Couldn't switch %s %s", wlr_output->name, on ? "on" : "off");
 		return false;

@@ -134,6 +134,9 @@ def main():
             failures.append("a window that asked for fullscreen before showing opened windowed")
         if wanted() != "1":
             failures.append("a fullscreen window asking for tearing didn't get it")
+        # (and its frames committed as tearing ones: headless takes them)
+        elif not re.search(r"wb-tearing \S+ on", logtext_of("allowed")):
+            failures.append("tearing was wanted, but no frame was committed tearing")
         send("vsync")
         if wanted() != "0":
             failures.append("switching to vsync didn't end tearing")

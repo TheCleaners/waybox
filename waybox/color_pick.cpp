@@ -1,3 +1,4 @@
+#include "waybox/output_state.hpp"
 #include "color_pick.h"
 
 #include <algorithm>
@@ -78,11 +79,10 @@ bool read_pixel(struct wb_server *server, double lx, double ly, wb::Color *out,
 
 	/* The cursor isn't part of what's under it. */
 	wlr_cursor_unset_image(server->cursor->cursor);
-	struct wlr_output_state state;
-	wlr_output_state_init(&state);
-	bool ok = wlr_scene_output_build_state(so, &state, nullptr) && state.buffer != nullptr;
+	wb::OutputState state;
+	bool ok = wlr_scene_output_build_state(so, state.get(), nullptr) && state->buffer != nullptr;
 	if (ok) {
-		struct wlr_texture *tex = wlr_texture_from_buffer(server->renderer, state.buffer);
+		struct wlr_texture *tex = wlr_texture_from_buffer(server->renderer, state->buffer);
 		uint32_t pixel = 0;
 		ok = tex != nullptr;
 		if (ok) {
@@ -100,7 +100,6 @@ bool read_pixel(struct wb_server *server, double lx, double ly, wb::Color *out,
 			out->b = static_cast<uint8_t>(pixel);
 		}
 	}
-	wlr_output_state_finish(&state);  /* never shown */
 	if (!ok)
 		*error = "could not read the screen there";
 	return ok;
