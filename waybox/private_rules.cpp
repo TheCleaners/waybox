@@ -4,7 +4,7 @@
  */
 #include "waybox/private_windows.hpp"
 
-#include <glib.h>
+#include <ranges>
 
 #include <algorithm>
 
@@ -21,13 +21,33 @@ std::optional<bool> rules_say_private(const std::vector<AppRule> &rules, std::st
 }
 
 bool desktop_file_says_private(std::string_view text) {
-	/* (desktop files as GLib reads them: a malformed one says nothing) */
-	GKeyFile *kf = g_key_file_new();
-	gboolean yes = FALSE;
-	if (g_key_file_load_from_data(kf, text.data(), text.size(), G_KEY_FILE_NONE, nullptr))
-		yes = g_key_file_get_boolean(kf, G_KEY_FILE_DESKTOP_GROUP, "X-AgentTools-Sensitive", nullptr);
-	g_key_file_free(kf);
-	return yes;
+	/* The key in [Desktop Entry] (the Desktop Entry spec: "key=value"
+	 * lines, spaces around "=" allowed, booleans "true" or "false"; a
+	 * later group ends the entry's). Plain C++: no GLib needed. */
+	bool in_entry = false;
+	for (auto part : text | std::views::split('\n')) {
+		std::string_view line(part.begin(), part.end());
+		if (!line.empty() && line.back() == '\r')
+			line.remove_suffix(1);
+		if (line.starts_with('[')) {
+			in_entry = line == "[Desktop Entry]";
+			continue;
+		}
+		if (!in_entry || !line.starts_with("X-AgentTools-Sensitive"))
+			continue;
+		std::string_view rest = line.substr(std::string_view("X-AgentTools-Sensitive").size());
+		auto trim = [](std::string_view s) {
+			while (!s.empty() && (s.front() == ' ' || s.front() == '\t'))
+				s.remove_prefix(1);
+			while (!s.empty() && (s.back() == ' ' || s.back() == '\t'))
+				s.remove_suffix(1);
+			return s;
+		};
+		rest = trim(rest);
+		if (rest.starts_with('='))
+			return trim(rest.substr(1)) == "true";
+	}
+	return false;
 }
 
 }  // namespace wb

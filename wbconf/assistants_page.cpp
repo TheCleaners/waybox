@@ -25,6 +25,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "waybox/numbers.hpp"
 #include "waybox/agent_clients.hpp"
 #include "waybox/assistant_setup.hpp"
 #include "waybox/atomic_file.hpp"
@@ -68,6 +69,8 @@ std::vector<Record> records(GVariant *v) {
 				r[key] = g_variant_get_string(value, nullptr);
 			else if (g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN))
 				r[key] = g_variant_get_boolean(value) ? "true" : "";
+			else if (g_variant_is_of_type(value, G_VARIANT_TYPE_INT64))
+				r[key] = std::to_string(g_variant_get_int64(value));
 		}
 		out.push_back(std::move(r));
 	}
@@ -428,14 +431,30 @@ void clear(GtkWidget *box) {
 		gtk_box_remove(GTK_BOX(box), c);
 }
 
+/* A connected assistant as its row names it: the user's label, and what
+ * the agent calls itself when that says more (not the same words twice);
+ * when it connected, so two alike are told apart ("since 08:32"). */
+std::string connected_name(const Record &a) {
+	std::string label = a.contains("label") && !a.at("label").empty() ? a.at("label") : _("(unnamed)");
+	std::string client = a.contains("client") ? a.at("client") : "";
+	std::string name = client.empty() || client == label ? label : label + " \u00b7 " + client;
+	if (auto since = a.contains("since") ? wb::parse_number<int64_t>(a.at("since")) : std::nullopt;
+			since && *since > 0) {
+		wb::GDateTimePtr t(g_date_time_new_from_unix_local(*since));
+		if (t) {
+			wb::GCharPtr hm(g_date_time_format(t.get(), "%H:%M"));
+			name += wb::printf_string(_("  (since %s)"), hm.get());
+		}
+	}
+	return name;
+}
+
 void fill_lists(Page *p) {
 	clear(p->connected);
 	clear(p->bound);
 	for (const Record &a : p->agents) {
 		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-		std::string label = a.contains("label") && !a.at("label").empty() ? a.at("label") : _("(unnamed)");
-		std::string client = a.contains("client") ? a.at("client") : "";
-		GtkWidget *name = row_label(client.empty() ? label : label + " · " + client);
+		GtkWidget *name = row_label(connected_name(a));
 		gtk_widget_set_hexpand(name, TRUE);
 		gtk_box_append(GTK_BOX(row), name);
 		gtk_box_append(GTK_BOX(row), row_label(a.contains("profile") ? a.at("profile") : "", true));
@@ -706,9 +725,12 @@ std::string assistants_test(const std::string &step) {
 	std::string clients;
 	for (const wb::AgentClient &c : p->clients)
 		clients += (clients.empty() ? "" : ",") + c.app_id;
-	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}",
+	std::string rows;
+	for (const Record &a : p->agents)
+		rows += (rows.empty() ? "" : ";") + connected_name(a);
+	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}|rows={}",
 			gtk_switch_get_active(p->enabled) ? "on" : "off", clients, list(p->agents),
-			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)));
+			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)), rows);
 }
 
 }  // namespace wbconf

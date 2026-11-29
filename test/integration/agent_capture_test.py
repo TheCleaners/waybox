@@ -6,7 +6,8 @@ hub; the distribution's settings set Preset=full, so calls run unasked.
 1. tools/list: desktop__capture_window, read-only, from "The desktop";
 2. a capture: the window's PNG, its size and its own pixels (the client's
    green), marked untrusted; the compositor's indicator says so
-   ("captured") and goes once the hold is over;
+   ("captured"), the window outlined, both gone once the hold is over;
+   minimized, captured all the same, the indicator but no outline;
 2b. private windows: one by the user's rule, one by its own desktop
    file (X-AgentTools-Sensitive; found by its app id, by StartupWMClass,
    by a reverse-DNS id's last part): refused, their titles withheld from
@@ -189,8 +190,18 @@ def main():
             failures.append(f"a capture not marked untrusted: {r.get('result', {}).get('_meta')}")
         if not wait_for(lambda: "wb-indicator captured" in text(), 5):
             failures.append("the indicator didn't show the capture")
+        if f"wb-capture-outline {wid}" not in text():
+            failures.append("the captured window wasn't outlined")
         if not wait_for(lambda: text().rfind("wb-indicator hidden") > text().rfind("wb-indicator captured"), 8):
             failures.append("the indicator kept showing the capture")
+        if not wait_for(lambda: text().rfind("wb-cycle-outline hidden") > text().rfind("wb-capture-outline"), 3):
+            failures.append("the outline outlived the hold")
+        agent([("tools/call", {"name": "waybox__set_window_state",
+                               "arguments": {"window": wid, "state": "minimized", "on": True}})])
+        outlined = text().count("wb-capture-outline")
+        if image(capture(agent, {"window": wid})) is None or text().count("wb-capture-outline") != outlined:
+            failures.append("a minimized window: not captured, or outlined")
+        agent([("tools/call", {"name": "waybox__focus_window", "arguments": {"window": wid}})])
         # 2b
         ids = {}
         for app in ("wb-private", "wb-vendor", "wb-vendor-ok", "wb-wmclass", "org.example.wblast"):

@@ -1273,6 +1273,26 @@ Who decides, first first:
    says otherwise when they want.
 3. **Otherwise** the window isn't private.
 
+The user always has the last word: an app's mark is a hint about its own
+content, never a lock on what the user may do with their own machine. Their
+rule says otherwise when they want, and asking about a window ("Asking about
+a window") is their choice of it: it's captured for that grant even if
+private, once they've confirmed it.
+
+**Asking about a private window** shows the compositor's confirmation first
+(drawn and answered as any, Cancel the default): the window is private, and
+who said so (the user's rule, or the app's own hint). The answers:
+- **Share it:** the ask goes ahead, that window captured for its grant;
+- **Share it, and don't ask again for this app;**
+- **Share it, and don't ask again for any app;**
+- **Cancel:** nothing is started.
+
+The two "don't ask again" answers are kept in the settings
+(`AskPrivate=` in `[Agent Tools]`: app ids, or `any`) and shown there to
+undo; they only skip this confirmation when the user asks about a window,
+and make no app capturable otherwise (its `<private>` still holds for
+everything else).
+
 Decided when a capture or a listing happens, from the window's app id and
 title then (a title changes; rules match on it). Waybox's rules carry it as
 `<private>yes</private>` in an `<application>` rule, and the settings show
