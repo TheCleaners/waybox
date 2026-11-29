@@ -1,6 +1,7 @@
 #include "waybox/numbers.hpp"
 #include "waybox/about_card.hpp"
 
+#include <chrono>
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
@@ -141,7 +142,9 @@ bool new_year() {
 		month = tm.tm_mon + 1;
 		day = tm.tm_mday;
 	}
-	return (month == 12 && day == 31) || (month == 1 && day == 1);
+	namespace ch = std::chrono;
+	const ch::month_day today{ch::month{static_cast<unsigned>(month)}, ch::day{static_cast<unsigned>(day)}};
+	return today == ch::December / 31 || today == ch::January / 1;
 }
 
 }  // namespace
