@@ -12,6 +12,7 @@
  */
 #include <algorithm>
 #include "waybox/numbers.hpp"
+#include "waybox/contains.hpp"
 #include "wbconf_ui.hpp"
 
 namespace wbconf {
@@ -253,7 +254,7 @@ void fill_gaps(Ui *ui) {
 		return;
 	std::string err;
 	for (const std::string &m : wb::missing_fallbacks(id, ui->gtk.icon_themes)) {
-		if (m == id || m == "hicolor" || m.find('/') != std::string::npos || m == "..")
+		if (m == id || m == "hicolor" || wb::contains(m, '/') || m == "..")
 			continue;
 		fs::path dir = fs::path(data_home()) / "icons" / m;
 		std::error_code ec;

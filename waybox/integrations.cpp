@@ -16,6 +16,7 @@
 #include <sstream>
 
 #include "waybox/startup.hpp"
+#include "waybox/contains.hpp"
 
 namespace fs = std::filesystem;
 
@@ -201,7 +202,7 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 			else if (key == "Page") {
 				in.page = value;
 				bool lua = value.size() > 4 && value.compare(value.size() - 4, 4, ".lua") == 0;
-				if (lua && value.find('/') != std::string::npos)
+				if (lua && wb::contains(value, '/'))
 					warn(n, "Page=" + value + ": a page's script is beside the file, named "
 							"without a folder");
 				else if (!lua && value != "wallpaper" && value != "location")
@@ -309,7 +310,7 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 	if (!lua_page && (!in.files.empty() || !in.runs.empty()))
 		warn(0, "Files= and Runs= are for a Lua page (Page=NAME.lua): ignored");
 	for (const std::string &r : in.runs) {
-		if (r.find('/') != std::string::npos || r.find(' ') != std::string::npos)
+		if (wb::contains(r, '/') || wb::contains(r, ' '))
 			warn(0, "Runs=" + r + ": a program's name, without a folder or arguments");
 		else if (std::string why = full_access_run(r); !why.empty())
 			warn(0, "Runs=" + r + " is full access to the account (" + why + "): a page "
@@ -332,7 +333,7 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 	}
 	if (const auto *command = std::get_if<reload::Command>(&in.reload)) {
 		const std::string &r = command->argv[0];
-		if (r.find('/') != std::string::npos)
+		if (wb::contains(r, '/'))
 			warn(0, "Reload=command " + r + ": a program's name, without a folder");
 		else if (std::string why = full_access_run(r); !why.empty())
 			warn(0, "Reload=command " + r + " is full access to the account (" + why + ")");
@@ -493,13 +494,13 @@ namespace {
  * places programs keep theirs (not any folder of that name: a page
  * naming its program "share" doesn't own ~/.local/share). */
 bool own_file(const std::string &tilde_path, const std::string &binary) {
-	if (binary.empty() || binary.find('/') != std::string::npos || binary[0] == '.')
+	if (binary.empty() || wb::contains(binary, '/') || binary[0] == '.')
 		return false;
 	for (const char *base : {"~/.config/", "~/.local/share/", "~/.local/state/", "~/.cache/",
 			"~/.", "/etc/xdg/"}) {
 		std::string dir = std::string(base) + binary + "/";
 		if (tilde_path.size() > dir.size() && tilde_path.starts_with(dir) &&
-				tilde_path.find("/../") == std::string::npos)
+				!wb::contains(tilde_path, "/../"))
 			return true;
 	}
 	return false;
@@ -538,7 +539,7 @@ PageAccess file_access(const Integration &in, const std::string &path,
 
 std::string lua_page_path(const Integration &in) {
 	const std::string &p = in.page;
-	if (p.size() <= 4 || p.compare(p.size() - 4, 4, ".lua") != 0 || p.find('/') != std::string::npos
+	if (p.size() <= 4 || p.compare(p.size() - 4, 4, ".lua") != 0 || wb::contains(p, '/')
 			|| in.dir.empty())
 		return "";
 	return in.dir + "/" + p;
@@ -614,7 +615,7 @@ std::vector<std::string> split_command(std::string_view command) {
 		} else if (quote == '"') {
 			if (c == '"') quote = 0;
 			else if (c == '\\' && i + 1 < command.size() &&
-					std::string_view("\"\\$`").find(command[i + 1]) != std::string_view::npos)
+					wb::contains("\"\\$`", command[i + 1]))
 				cur += command[++i];
 			else cur += c;
 		} else if (c == '\'' || c == '"') {
@@ -832,7 +833,7 @@ std::vector<std::string> shell_words(std::string_view l) {
 	for (char c : l) {
 		if (c == '#' && word.empty())
 			break;  /* a comment after code */
-		if (std::string_view(" \t;&|()<>'\"`$").find(c) != std::string_view::npos)
+		if (wb::contains(" \t;&|()<>'\"`$", c))
 			flush();
 		else
 			word += c;

@@ -6,6 +6,7 @@
  * typed, or one of the suggestions.
  */
 #include <algorithm>
+#include "waybox/contains.hpp"
 #include "wbconf_ui.hpp"
 
 namespace wbconf {
@@ -380,7 +381,7 @@ bool sections_control_test(SectionsControl *c, const std::string &action) {
 	size_t i = static_cast<size_t>(atoi(arg.c_str()));
 	if (i >= c->items.size())
 		return false;
-	std::string rest = arg.find(':') == std::string::npos ? "" : arg.substr(arg.find(':') + 1);
+	std::string rest = !wb::contains(arg, ':') ? "" : arg.substr(arg.find(':') + 1);
 	if (what == "rename") {
 		gtk_editable_set_text(GTK_EDITABLE(c->name_entries[i]), rest.c_str());
 		return true;

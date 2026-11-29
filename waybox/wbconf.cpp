@@ -29,6 +29,7 @@
 
 #include "waybox/theme.hpp"
 #include "waybox/xml_strict.hpp"
+#include "waybox/contains.hpp"
 
 namespace wb {
 
@@ -1332,7 +1333,7 @@ bool RcDocument::set_keybinding(const std::vector<std::string> &was,
 		return false;  /* only rc.xml edits those */
 	/* key="W-a W-b" (Openbox's alternatives): rc.xml's too. */
 	if (std::ranges::any_of(was, [](const std::string &k) {
-			return k.find(' ') != std::string::npos; }))
+			return wb::contains(k, ' '); }))
 		return false;
 	if (!was.empty() && old == nullptr)
 		return false;
@@ -1459,8 +1460,8 @@ bool RcDocument::set_mousebinding(const std::optional<MouseBinding> &was,
 	if (old != nullptr && any_advanced(read_actions(old)))
 		return false;
 	/* Several buttons or places in one (Openbox's alternatives): rc.xml's. */
-	if (was && (was->context.find(' ') != std::string::npos ||
-			was->button.find(' ') != std::string::npos))
+	if (was && (wb::contains(was->context, ' ') ||
+			wb::contains(was->button, ' ')))
 		return false;
 	bool same_place = was && now && was->context == now->context &&
 			was->button == now->button && was->event == now->event;

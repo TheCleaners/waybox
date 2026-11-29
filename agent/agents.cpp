@@ -32,6 +32,7 @@
 #include "providers.hpp"
 #include "tunables.hpp"
 #include "waybox/platform.hpp"
+#include "waybox/contains.hpp"
 
 namespace wb::agent {
 
@@ -452,7 +453,7 @@ bool take_lines(Conn *c) {
 		}
 	}
 	c->buf.erase(0, start);
-	if (c->buf.size() > g_agents->t.max_frame && c->buf.find('\n') == std::string::npos) {
+	if (c->buf.size() > g_agents->t.max_frame && !wb::contains(c->buf, '\n')) {
 		close_conn(id, "a message longer than MaxFrame");
 		return false;
 	}

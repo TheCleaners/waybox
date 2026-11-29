@@ -8,6 +8,7 @@
 #include "waybox/parse.hpp"
 #include "waybox/numbers.hpp"
 #include "waybox/theme.hpp"
+#include "waybox/contains.hpp"
 
 #include <algorithm>
 #include <array>
@@ -177,7 +178,7 @@ void apply_color(std::string_view value, Color &out) {
 }
 
 void apply_texture_type(std::string_view value, Texture &out) {
-	out.type = to_lower(value).find("gradient") != std::string::npos
+	out.type = wb::contains(to_lower(value), "gradient")
 			? TextureType::Gradient
 			: TextureType::Solid;
 }
@@ -310,11 +311,11 @@ void apply_key(Theme &t, std::string_view key, std::string_view value) {
 	if (key == "window.active.button.*.pressed.bg") { apply_texture_type(value, t.window_active.button_pressed_bg); return; }
 	if (key == "window.active.button.*.bg") {
 		t.window_active.button_bg_parentrelative =
-				to_lower(value).find("parentrelative") != std::string::npos;
+				wb::contains(to_lower(value), "parentrelative");
 		return;
 	}
 	if (key == "window.*.button.*.bg") {
-		bool pr = to_lower(value).find("parentrelative") != std::string::npos;
+		bool pr = wb::contains(to_lower(value), "parentrelative");
 		t.window_active.button_bg_parentrelative = pr;
 		t.window_inactive.button_bg_parentrelative = pr;
 		return;
@@ -328,7 +329,7 @@ void apply_key(Theme &t, std::string_view key, std::string_view value) {
 	if (key == "window.inactive.button.*.pressed.bg") { apply_texture_type(value, t.window_inactive.button_pressed_bg); return; }
 	if (key == "window.inactive.button.*.bg") {
 		t.window_inactive.button_bg_parentrelative =
-				to_lower(value).find("parentrelative") != std::string::npos;
+				wb::contains(to_lower(value), "parentrelative");
 		return;
 	}
 	/* Openbox's osd.* keys: each marks itself set (the displays keep the

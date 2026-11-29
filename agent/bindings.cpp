@@ -25,6 +25,7 @@
 #include <unordered_map>
 
 #include "waybox/ini_doc.hpp"
+#include "waybox/contains.hpp"
 
 namespace wb::agent {
 
@@ -171,7 +172,7 @@ bool bindings_valid_integration(std::string_view id) {
 	/* (as the Desktop Entry spec names files: at least two parts, each of
 	 * [A-Za-z0-9_-], not starting with a digit; at most 255) */
 	if (id.empty() || id.size() > 255 || id.front() == '.' || id.back() == '.' ||
-			id.find('.') == std::string_view::npos || id.find("..") != std::string_view::npos)
+			!wb::contains(id, '.') || wb::contains(id, ".."))
 		return false;
 	bool part_start = true;
 	for (char c : id) {

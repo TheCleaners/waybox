@@ -15,6 +15,7 @@
 #include "waybox/glib_ptr.hpp"
 #include "waybox/ini_doc.hpp"
 #include "waybox/parse.hpp"
+#include "waybox/contains.hpp"
 
 namespace fs = std::filesystem;
 
@@ -136,9 +137,9 @@ std::optional<AgentClient> parse_agent_client(std::string_view app_id, std::stri
 		c.mcp_key = "mcpServers";
 		c.problems.push_back("McpConfig= without McpKey=: mcpServers is used");
 	}
-	if (!c.mcp_add.empty() && c.mcp_add.find("%s") == std::string::npos)
+	if (!c.mcp_add.empty() && !wb::contains(c.mcp_add, "%s"))
 		c.problems.push_back("McpAdd=: no %s, where the hub's command goes");
-	if (!c.ask.empty() && !c.ask_is_url() && c.ask.find("%q") == std::string::npos)
+	if (!c.ask.empty() && !c.ask_is_url() && !wb::contains(c.ask, "%q"))
 		c.problems.push_back("Ask=: no %q, where the question goes");
 	return c;
 }

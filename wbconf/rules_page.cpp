@@ -19,6 +19,7 @@
 
 #include "waybox/applications.hpp"
 #include "waybox/binding_clash.hpp"
+#include "waybox/contains.hpp"
 
 namespace wbconf {
 
@@ -536,7 +537,7 @@ std::string literal(const std::string &text, wb::AppRule::Patterns kind) {
 		return text;
 	std::string out = "^";
 	for (char c : text) {
-		if (std::string_view(".[]{}()\\*+?^$|").find(c) != std::string_view::npos)
+		if (wb::contains(".[]{}()\\*+?^$|", c))
 			out += '\\';
 		out += c;
 	}

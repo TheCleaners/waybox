@@ -1,4 +1,5 @@
 #include "wbconf_ui.hpp"
+#include "waybox/contains.hpp"
 
 #if defined(__FreeBSD__) || defined(__DragonFly__)
 #include <sys/param.h>
@@ -188,7 +189,7 @@ JsonObject *waybox_request(const std::string &request, int timeout_s) {
 			write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size())) {
 		char buf[512];
 		ssize_t n;
-		while (reply.find('\n') == std::string::npos && reply.size() < (1 << 20) &&
+		while (!wb::contains(reply, '\n') && reply.size() < (1 << 20) &&
 				(n = read(fd, buf, sizeof(buf))) > 0)
 			reply.append(buf, static_cast<size_t>(n));
 	}

@@ -35,6 +35,7 @@
 #include "geo_map.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "waybox/location_agent.hpp"
+#include "waybox/contains.hpp"
 
 namespace loc = wb::location;
 
@@ -543,10 +544,10 @@ void show_card(const Request &r) {
 		if (spec == "wait")
 			return;
 		bool yes = spec.starts_with("allow");
-		guint hold = spec.find("always") != std::string::npos ? 2
-				: spec.find("session") != std::string::npos ? 1 : 0;
+		guint hold = wb::contains(spec, "always") ? 2
+				: wb::contains(spec, "session") ? 1 : 0;
 		gtk_drop_down_set_selected(g.hold, hold);
-		if (spec.find("every") != std::string::npos)
+		if (wb::contains(spec, "every"))
 			gtk_check_button_set_active(g.every, TRUE);
 		g_timeout_add_once(300, [](gpointer y) { answer(GPOINTER_TO_INT(y) != 0); },
 				GINT_TO_POINTER(yes ? 1 : 0));
