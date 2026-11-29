@@ -506,6 +506,11 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 60)
+  test('integration_agent_providers', find_program('python3'),
+    args: [files('integration' / 'agent_providers_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 90)
   test('integration_agent_bind', find_program('python3'),
     args: [files('integration' / 'agent_bind_test.py'), agent_hub_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
@@ -577,6 +582,19 @@ if glib_for_tests.found()
     dependencies: [glib_for_tests],
     )
   test('asks', asks_test, suite: 'unit')
+endif
+
+# Other programs' providers: manifests found, approvals pinned (GLib: not in tests_only).
+if glib_for_tests.found()
+  provider_store_test = executable(
+    'provider_store_test',
+    ['provider_store_test.cpp', 'wb_test_main.cpp', json_src, ini_doc_src,
+     meson.project_source_root() / 'agent' / 'provider_store.cpp',
+     meson.project_source_root() / 'agent' / 'catalog.cpp'],
+    include_directories: [inc_dir],
+    dependencies: [glib_for_tests],
+    )
+  test('provider_store', provider_store_test, suite: 'unit')
 endif
 
 # The hub's own tools: what's offered when, images as MCP content.

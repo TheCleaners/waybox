@@ -1,0 +1,57 @@
+#ifndef WB_AGENT_PROVIDER_STORE_HPP
+#define WB_AGENT_PROVIDER_STORE_HPP
+
+/*
+ * Other programs' providers (doc/agent-tools.md, "The manifest",
+ * "Identity"), the parts without I/O but files: the manifests installed in
+ * the XDG data folders, each with its digest (what an approval is pinned
+ * to), and the user's answers about them, kept in the hub's state
+ * (providers.ini: approved or refused, and for which digest). Pure but for
+ * reading and writing those files; unit-tested.
+ */
+#include <map>
+#include <string>
+#include <vector>
+
+#include "catalog.hpp"
+
+namespace wb::agent {
+
+struct ManifestFile {
+	std::string path, text, digest;  /* digest: "sha256:" and the text's hash */
+	Manifest manifest;
+};
+
+/* Every .ini in agents/tools/: the user's data folder first, then each system
+ * one; a file name seen already is skipped (the user's wins, as XDG has
+ * it). Manifests that don't read come with their error. */
+std::vector<ManifestFile> discover_manifests(const std::string &data_home,
+		const std::vector<std::string> &data_dirs);
+
+std::string manifest_digest(const std::string &text);
+
+/* What the user said of each provider. A changed manifest (another digest)
+ * is pending again, whatever was said of the old one. */
+class Approvals {
+public:
+	enum class State { Pending, Approved, Refused };
+	/* (a missing or unreadable file: nothing said yet) */
+	void load(const std::string &path);
+	bool save() const;  /* (the hub's state: mode 0600) */
+	State state(const std::string &id, const std::string &digest) const;
+	void approve(const std::string &id, const std::string &digest);
+	void refuse(const std::string &id, const std::string &digest);
+	static const char *name(State s);
+
+private:
+	struct Said {
+		bool approved = false;
+		std::string digest;
+	};
+	std::string path_;
+	std::map<std::string, Said> by_id_;
+};
+
+}  // namespace wb::agent
+
+#endif /* WB_AGENT_PROVIDER_STORE_HPP */

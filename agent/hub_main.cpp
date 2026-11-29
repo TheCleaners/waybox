@@ -302,6 +302,9 @@ int main() {
 		wb::agent::settings_start(tunables, &audit, true);
 		/* The state for surfaces, on the session bus (if there's one). */
 		wb::agent::hub_state_start(&audit, 100);
+		/* Other programs' providers: those the user approved, started. */
+		wb::agent::providers_start_external(std::string(g_get_user_state_dir()) + "/agents/tools",
+				WB_HUB_VERSION, tunables);
 		/* The hub's own tools, as far as the compositor supports them. */
 		wb::agent::providers_start_desktop(hub.capture, hub.indicator, tunables);
 		/* The compositor's own tools, if it offers any. */

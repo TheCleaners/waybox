@@ -1,0 +1,121 @@
+/*
+ * Manifests and the user's answers about them (provider_store.hpp).
+ */
+#include "provider_store.hpp"
+
+#include <glib.h>
+#include <glib/gstdio.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <unordered_set>
+
+#include "waybox/glib_ptr.hpp"
+#include "waybox/ini_doc.hpp"
+
+namespace wb::agent {
+
+namespace {
+
+constexpr std::string_view kSection = "Provider ";
+
+std::string read_text(const std::string &path) {
+	wb::GCharPtr text;
+	gsize len = 0;
+	if (!g_file_get_contents(path.c_str(), wb::out_ptr(text), &len, nullptr))
+		return {};
+	return std::string(text.get(), len);
+}
+
+}  // namespace
+
+std::string manifest_digest(const std::string &text) {
+	wb::GCharPtr sum(g_compute_checksum_for_data(G_CHECKSUM_SHA256,
+			reinterpret_cast<const guchar *>(text.data()), text.size()));
+	return std::string("sha256:") + sum.get();
+}
+
+std::vector<ManifestFile> discover_manifests(const std::string &data_home,
+		const std::vector<std::string> &data_dirs) {
+	namespace fs = std::filesystem;
+	std::vector<std::string> dirs;
+	if (!data_home.empty())
+		dirs.push_back(data_home);
+	dirs.insert(dirs.end(), data_dirs.begin(), data_dirs.end());
+	std::vector<ManifestFile> out;
+	std::unordered_set<std::string> seen;
+	for (const std::string &dir : dirs) {
+		std::error_code ec;
+		std::vector<fs::path> files;
+		for (const fs::directory_entry &e : fs::directory_iterator(fs::path(dir) / "agents" / "tools", ec))
+			if (e.path().extension() == ".ini" && e.is_regular_file(ec))
+				files.push_back(e.path());
+		std::ranges::sort(files);  /* (a steady order: the listing's isn't) */
+		for (const fs::path &f : files) {
+			if (f.filename() == "settings.ini" || !seen.insert(f.filename().string()).second)
+				continue;
+			ManifestFile m;
+			m.path = f.string();
+			m.text = read_text(m.path);
+			m.digest = manifest_digest(m.text);
+			m.manifest = read_manifest(m.text);
+			out.push_back(std::move(m));
+		}
+	}
+	return out;
+}
+
+void Approvals::load(const std::string &path) {
+	path_ = path;
+	by_id_.clear();
+	auto doc = ini::Document::parse(read_text(path));
+	for (const std::string &sec : doc.sections()) {
+		if (!sec.starts_with(kSection))
+			continue;
+		Said s;
+		s.approved = doc.get(sec, "State").value_or("") == "approved";
+		s.digest = doc.get(sec, "Digest").value_or("");
+		by_id_[sec.substr(kSection.size())] = s;
+	}
+}
+
+bool Approvals::save() const {
+	auto doc = ini::Document::parse("# Providers the user approved or refused, each for the manifest\n"
+			"# it was shown (its digest): written by the hub.\n");
+	for (const auto &[id, s] : by_id_) {
+		std::string sec = std::string(kSection) + id;
+		doc.set(sec, "State", s.approved ? "approved" : "refused");
+		doc.set(sec, "Digest", s.digest);
+	}
+	wb::GCharPtr dir(g_path_get_dirname(path_.c_str()));
+	g_mkdir_with_parents(dir.get(), 0700);
+	std::string text = doc.text();
+	return g_file_set_contents_full(path_.c_str(), text.c_str(), static_cast<gssize>(text.size()),
+			G_FILE_SET_CONTENTS_CONSISTENT, 0600, nullptr);
+}
+
+Approvals::State Approvals::state(const std::string &id, const std::string &digest) const {
+	auto it = by_id_.find(id);
+	if (it == by_id_.end() || it->second.digest != digest)
+		return State::Pending;
+	return it->second.approved ? State::Approved : State::Refused;
+}
+
+void Approvals::approve(const std::string &id, const std::string &digest) {
+	by_id_[id] = Said{true, digest};
+}
+
+void Approvals::refuse(const std::string &id, const std::string &digest) {
+	by_id_[id] = Said{false, digest};
+}
+
+const char *Approvals::name(State s) {
+	switch (s) {
+	case State::Approved: return "approved";
+	case State::Refused: return "refused";
+	case State::Pending: return "pending";
+	}
+	return "pending";
+}
+
+}  // namespace wb::agent

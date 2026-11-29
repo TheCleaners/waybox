@@ -1,0 +1,79 @@
+/* Other programs' providers: their manifests found, and the user's
+ * answers pinned to each manifest's digest (agent/provider_store.hpp). */
+#include "wb_test.hpp"
+#include "../agent/provider_store.hpp"
+
+#include <stdlib.h>
+
+#include <filesystem>
+#include <fstream>
+
+using wb::agent::Approvals;
+using wb::agent::discover_manifests;
+namespace fs = std::filesystem;
+
+namespace {
+
+struct Tree {
+	fs::path root;
+	Tree() {
+		char tmpl[] = "/tmp/wb-providerstore-XXXXXX";
+		root = mkdtemp(tmpl);
+	}
+	~Tree() { fs::remove_all(root); }
+	void write(const fs::path &rel, const std::string &text) const {
+		fs::create_directories((root / rel).parent_path());
+		std::ofstream(root / rel) << text;
+	}
+	std::string dir(const char *rel) const { return (root / rel).string(); }
+};
+
+std::string manifest(const std::string &id, const std::string &extra = {}) {
+	return "[Provider]\nId=" + id + "\nName=" + id + "\nExec=/usr/bin/" + id + "\n" + extra +
+			"\n[Tool get]\nSensitivity=read\nDescription=Gets it\n";
+}
+
+}  // namespace
+
+WB_TEST(provider_manifests_found_the_users_first) {
+	Tree t;
+	t.write("home/agents/tools/a.ini", manifest("org.example.A", "Description=mine\n"));
+	t.write("sys/agents/tools/a.ini", manifest("org.example.A", "Description=the package's\n"));
+	t.write("sys/agents/tools/b.ini", manifest("org.example.B"));
+	t.write("sys/agents/tools/settings.ini", "[Agent Tools]\nEnabled=true\n");
+	t.write("sys/agents/tools/broken.ini", "[Provider]\nName=no id\n");
+	t.write("sys/agents/tools/odd.ini", "[Provider]\nId=org.example.Odd\nMode=telepathy\n");
+	auto all = discover_manifests(t.dir("home"), {t.dir("sys")});
+	WB_CHECK(all.size() == 4);  /* (a, b, broken, odd: not settings.ini) */
+	auto find = [&](const std::string &name) -> const wb::agent::ManifestFile * {
+		for (const auto &m : all)
+			if (fs::path(m.path).filename() == name)
+				return &m;
+		return nullptr;
+	};
+	WB_CHECK(find("a.ini") && find("a.ini")->manifest.description == "mine");
+	WB_CHECK(find("b.ini") && find("b.ini")->manifest.mode == "activated" &&
+			find("b.ini")->manifest.exec == "/usr/bin/org.example.B" && find("b.ini")->digest.starts_with("sha256:"));
+	WB_CHECK(find("broken.ini") && !find("broken.ini")->manifest.error.empty());
+	WB_CHECK(find("odd.ini") && find("odd.ini")->manifest.error.find("Mode=") != std::string::npos);
+}
+
+WB_TEST(provider_approvals_pinned_to_the_manifest) {
+	Tree t;
+	std::string path = t.dir("state") + "/providers.ini";
+	Approvals a;
+	a.load(path);
+	using S = Approvals::State;
+	WB_CHECK(a.state("org.example.A", "sha256:1") == S::Pending);
+	a.approve("org.example.A", "sha256:1");
+	a.refuse("org.example.B", "sha256:2");
+	WB_CHECK(a.save());
+	Approvals b;
+	b.load(path);
+	WB_CHECK(b.state("org.example.A", "sha256:1") == S::Approved);
+	WB_CHECK(b.state("org.example.B", "sha256:2") == S::Refused);
+	/* A changed manifest: pending again, whatever was said of the old one. */
+	WB_CHECK(b.state("org.example.A", "sha256:changed") == S::Pending);
+	WB_CHECK(b.state("org.example.B", "sha256:changed") == S::Pending);
+	WB_CHECK((fs::status(path).permissions() & fs::perms::others_read) == fs::perms::none);
+}

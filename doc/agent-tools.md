@@ -470,7 +470,12 @@ app's id and its profile.
 - **The calls:** tools, resources, and notifications for state that
   changes (media playing, battery).
 - **Activated providers** get the socket as their standard input and
-  output, or as a passed file descriptor.
+  output, or as a passed file descriptor. The hub starts an approved one
+  when it starts (and on its approval); one whose program ends is started
+  again, a growing delay apart, at most three times a minute (its calls
+  in flight end as outcome unknown). One ends when its socket closes
+  (the hub gone, or the provider refused or changed), as a stdio server
+  ends at its input's end.
 - **Registering providers** connect to `$XDG_RUNTIME_DIR/agents/tools/hub`.
 
 ### MCP revisions

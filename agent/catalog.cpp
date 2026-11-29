@@ -51,6 +51,9 @@ Manifest read_manifest(std::string_view ini_text) {
 	auto doc = ini::Document::parse(ini_text);
 	m.id = doc.get("Provider", "Id").value_or("");
 	m.name = doc.get("Provider", "Name").value_or(m.id);
+	m.mode = doc.get("Provider", "Mode").value_or("activated");
+	m.exec = doc.get("Provider", "Exec").value_or("");
+	m.description = doc.get("Provider", "Description").value_or("");
 	std::string version = doc.get("Provider", "Version").value_or("1");
 	if (m.id.empty()) {
 		m.error = "no [Provider] Id";
@@ -60,6 +63,11 @@ Manifest read_manifest(std::string_view ini_text) {
 		m.error = "manifest version " + version + " (this hub reads 1)";
 		return m;
 	}
+	if (m.mode != "activated" && m.mode != "registers" && m.mode != "compositor") {
+		m.error = "Mode=" + m.mode + ": activated, registers or compositor";
+		return m;
+	}
+
 	for (const std::string &section : doc.sections()) {
 		if (!section.starts_with("Tool "))
 			continue;
