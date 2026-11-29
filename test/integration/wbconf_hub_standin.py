@@ -23,6 +23,7 @@ PATH = "/org/waybox/AgentHub1"
 XML = """<node><interface name="org.waybox.AgentHub1">
   <property name="Agents" type="aa{sv}" access="read"/>
   <property name="Bindings" type="aa{sv}" access="read"/>
+  <property name="Grants" type="aa{sv}" access="read"/>
   <method name="Propose"><arg name="change" type="a{sv}" direction="in"/></method>
   <method name="Revoke"><arg name="id" type="s" direction="in"/></method>
   <method name="Stop"/>
@@ -34,6 +35,9 @@ agents = [{"id": "7", "label": "phone", "client": "Some Agent", "profile": "safe
           {"id": "8", "label": "claude-code", "client": "claude-code", "profile": "safe",
            "since": 1795500000}]
 bindings = []
+# (a window shared with the connected claude-code by "Ask AI": its grant)
+grants = [{"id": "w-9", "window": "abc123", "app_id": "org.keepassxc.KeePassXC", "ask": "laptop",
+           "sensitivity": "content, capture", "agent": "8", "since": 1795500300, "until": 0}]
 conn = None
 next_id = [1]
 
@@ -77,11 +81,13 @@ def on_call(c, sender, path, iface, method, params, invocation):
         log({"Revoke": bid})
         bindings[:] = [b for b in bindings if b["id"] != bid]
         changed("Bindings", bindings)
+        grants[:] = [g for g in grants if g["id"] != bid]
+        changed("Grants", grants)
     invocation.return_value(None)
 
 
 def on_get(c, sender, path, iface, prop):
-    return as_variant(agents if prop == "Agents" else bindings)
+    return as_variant(agents if prop == "Agents" else grants if prop == "Grants" else bindings)
 
 
 conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)

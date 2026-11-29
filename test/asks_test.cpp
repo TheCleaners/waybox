@@ -99,9 +99,9 @@ WB_TEST(asks_tickets_once_in_time_for_their_binding) {
 	using namespace std::chrono;
 	AskTickets t;
 	auto now = steady_clock::now();
-	std::string a = t.mint({"b-1", "w-1", "laptop", now});
-	std::string b = t.mint({"b-1", "w-2", "laptop", now});
-	std::string c = t.mint({"b-1", "w-3", "laptop", now - minutes(5)});
+	std::string a = t.mint({"b-1", "w-1", "laptop", now, ""});
+	std::string b = t.mint({"b-1", "w-2", "laptop", now, ""});
+	std::string c = t.mint({"b-1", "w-3", "laptop", now - minutes(5), ""});
 	WB_CHECK(a.size() == 32 && a != b);
 	/* Another binding's: refused, and the ticket gone. */
 	WB_CHECK(!t.redeem(a, "b-2", now, minutes(1)));
@@ -112,7 +112,7 @@ WB_TEST(asks_tickets_once_in_time_for_their_binding) {
 	WB_CHECK(!t.redeem(b, "b-1", now, minutes(1)));
 	/* Too late. */
 	WB_CHECK(!t.redeem(c, "b-1", now, minutes(1)));
-	std::string d = t.mint({"b-1", "w-4", "laptop", now - minutes(5)});
+	std::string d = t.mint({"b-1", "w-4", "laptop", now - minutes(5), ""});
 	t.expire(now, minutes(1));
 	WB_CHECK(t.size() == 0);
 	(void) d;

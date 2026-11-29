@@ -101,7 +101,8 @@ struct Calls {
 	unsigned next = 1;
 	/* Window grants: by the user's click on "Ask AI about this window". */
 	struct WindowGrant : WindowGrantScope {
-		std::string id, ask;
+		std::string id, ask, app_id;
+		int64_t since = 0;  /* Unix seconds */
 		int64_t until_unix = 0;  /* 0: while the connection lasts */
 		guint timer = 0;
 	};
@@ -899,8 +900,9 @@ json::Array calls_grants_state() {
 	for (const auto &w : g->window_grants) {
 		if (now >= w.until)
 			continue;
-		json::Object o{{"id", w.id}, {"window", w.window}, {"ask", w.ask},
-				{"sensitivity", "content, capture"}, {"until", static_cast<double>(w.until_unix)}};
+		json::Object o{{"id", w.id}, {"window", w.window}, {"app_id", w.app_id}, {"ask", w.ask},
+				{"sensitivity", "content, capture"}, {"until", static_cast<double>(w.until_unix)},
+				{"since", static_cast<double>(w.since)}};
 		if (w.conn != 0)
 			o["agent"] = std::to_string(w.conn);
 		else
@@ -1074,13 +1076,16 @@ bool window_grant_tool(const OfferedTool &t) {
 	return props != nullptr && props->get("window") != nullptr;
 }
 
-std::string calls_grant_window(const std::string &window, const std::string &ask, unsigned conn,
-		const std::string &binding_id, std::chrono::milliseconds for_) {
+std::string calls_grant_window(const std::string &window, const std::string &app_id,
+		const std::string &ask, unsigned conn, const std::string &binding_id,
+		std::chrono::milliseconds for_) {
 	if (g == nullptr || window.empty())
 		return {};
 	Calls::WindowGrant gr;
 	gr.id = "w-" + std::to_string(g->next++);
 	gr.window = window;
+	gr.app_id = app_id;
+	gr.since = g_get_real_time() / 1000000;
 	gr.ask = ask;
 	gr.conn = conn;
 	gr.binding = conn != 0 ? std::string() : binding_id;
