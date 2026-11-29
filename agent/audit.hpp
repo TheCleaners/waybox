@@ -5,7 +5,7 @@
  * The hub's audit log (doc/agent-tools.md, "The audit log"): one JSON line
  * per event, appended to $XDG_STATE_HOME/agents/tools/audit.log, the
  * user's alone (0600, in a 0700 folder). Lines are only ever added; past
- * AuditRotate the file becomes audit.log.1 (AuditKeep kept). Important
+ * AuditRotate the file becomes audit.log.1 (as many kept as AuditRotate says). Important
  * lines (intents, and what AuditSync names) are synced as written.
  *
  * At start, recover() ends each intent line with no ending as outcome
@@ -41,7 +41,7 @@ public:
 	/* Intents with no ending, ended as outcome unknown; how many. Read
 	 * across the kept files (audit.log.N … audit.log), oldest first: an
 	 * intent rotated out of the current one is still found; one in a file
-	 * past AuditKeep is gone with it. */
+	 * past those AuditRotate keeps is gone with it. */
 	size_t recover();
 
 	/* Arguments as the audit keeps them: each `secrets` name's value

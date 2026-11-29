@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -39,7 +40,10 @@ namespace {
 
 constexpr const char *kHub = "org.waybox.AgentHub1";
 constexpr const char *kHubPath = "/org/waybox/AgentHub1";
-constexpr const char *kProfiles[] = {"safe", "trusted", "full"};
+/* The profiles, as GTK takes a list of strings (ended by a null), and as
+ * the page counts them (without it). */
+constexpr const char *kProfileStrings[] = {"safe", "trusted", "full", nullptr};
+constexpr std::span<const char *const> kProfiles(kProfileStrings, std::size(kProfileStrings) - 1);
 
 /* A record of the hub's (a{sv}): its strings, by key. */
 using Record = std::unordered_map<std::string, std::string>;
@@ -404,7 +408,7 @@ void fill_lists(Page *p) {
 		gtk_editable_set_text(GTK_EDITABLE(name_entry),
 				a.contains("label") && !a.at("label").empty() ? a.at("label").c_str() : "");
 		gtk_entry_set_placeholder_text(GTK_ENTRY(name_entry), _("Name"));
-		GtkWidget *prof = gtk_drop_down_new_from_strings(kProfiles);
+		GtkWidget *prof = gtk_drop_down_new_from_strings(kProfileStrings);
 		GtkWidget *go = gtk_button_new_with_label(_("Bind…"));
 		gtk_widget_add_css_class(go, "suggested-action");
 		g_object_set_data_full(G_OBJECT(go), "wb-id", g_strdup(a.contains("id") ? a.at("id").c_str() : ""), g_free);
@@ -573,7 +577,7 @@ GtkWidget *build_assistants_block(Ui *ui) {
 	gtk_entry_set_placeholder_text(p->name, _("laptop, local model…"));
 	gtk_grid_attach(GTK_GRID(grid), row_label(_("Name")), 0, 1, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), GTK_WIDGET(p->name), 1, 1, 1, 1);
-	p->profile = GTK_DROP_DOWN(gtk_drop_down_new_from_strings(kProfiles));
+	p->profile = GTK_DROP_DOWN(gtk_drop_down_new_from_strings(kProfileStrings));
 	gtk_widget_set_tooltip_text(GTK_WIDGET(p->profile),
 			_("safe: reads and asks before acting; trusted: acts, asks for the riskiest; "
 			"full: acts without asking"));

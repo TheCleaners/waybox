@@ -985,7 +985,7 @@ audit and the state agree on.
   the same id when it ends. A hub starting after a crash marks each intent
   with no ending as outcome unknown, across the audit's kept files (an
   intent rotated out of the current one is still found; one in a file past
-  `AuditKeep` is gone with it).
+  those `AuditRotate` keeps is gone with it).
 
 ## State for surfaces
 
@@ -1964,9 +1964,15 @@ for those that don't, the hub's instructions say so.
 
 - **No well-known names in the trust path.** The compositor starts the hub
   and gives it a private connection. Shims find the hub through the
-  environment, in a directory only the user can enter, and check the hub's
-  executable. The consent backend is reached through the private
-  connection. Nothing can be impersonated by claiming a name first. (The
+  environment, in a directory only the user can enter, and before their
+  token goes, check the socket's other end: the user's own, running the
+  hub's program (the installed one, or a build's beside the shim). That
+  keeps a token from a program that took the socket's place, by mistake or
+  first; it's no barrier to the user's own unconfined programs, which can
+  read the token file anyway (that boundary is a sandbox's: "The
+  limits"). The consent backend is reached through the
+  private connection. Nothing can be impersonated by claiming a name
+  first. (The
   hub does call an agent app by its well-known name, its
   `org.freedesktop.AgentClient1`; nothing in that interface carries power,
   so a name claimed first gains nothing: "The agent's own interface".)

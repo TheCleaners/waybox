@@ -51,6 +51,41 @@ def reap_on_exit(proc):
     return proc
 
 
+_BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:dir={dir}</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
+
+
+def private_bus(workdir):
+    """A session bus of the test's own, reaped at exit: (process, address).
+    It activates nothing (no service folders: the system's portals, gvfs
+    and the rest never start), and its socket is in the test's folder, so
+    nothing it does reaches the user's runtime folder."""
+    folder = os.path.join(workdir, "bus")
+    os.makedirs(folder, 0o700, exist_ok=True)
+    config = os.path.join(folder, "session.conf")
+    with open(config, "w") as f:
+        f.write(_BUS_CONFIG.format(dir=folder))
+    env = dict(os.environ, XDG_RUNTIME_DIR=folder)
+    proc = reap_on_exit(subprocess.Popen(
+        ["dbus-daemon", "--config-file=" + config, "--nofork", "--print-address"],
+        stdout=subprocess.PIPE, text=True, env=env))
+    address = proc.stdout.readline().strip()
+    if not address:
+        raise RuntimeError("dbus-daemon didn't start")
+    return proc, address
+
+
 def image_data_dir(workdir):
     """Folders for XDG_DATA_DIRS (colon-separated) with only the system's
     glycin-loaders and mime, each system data folder's own, in its order:

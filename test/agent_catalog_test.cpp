@@ -187,6 +187,30 @@ WB_TEST(client_stateless) {
 	WB_CHECK(got);
 }
 
+WB_TEST(client_refuses_results_past_max_result) {
+	McpClient c("hub", "1", 64);
+	c.start();
+	auto out = c.receive(answer("discover", R"({"supportedVersions":["2026-07-28"]})"));
+	c.receive(answer(id_of(out[1]), R"({"tools":[{"name":"a"}]})"));
+	/* Within it: answered. */
+	bool small = false;
+	c.call("a", {}, [&](bool ok, const json::Object &) { small = ok; });
+	c.receive(answer(c.last_call(), R"({"content":[]})"));
+	WB_CHECK(small);
+	/* Past it: refused, marked, and its id forgotten (a second answer is
+	 * nobody's). */
+	bool refused = false, twice = false;
+	c.call("a", {}, [&](bool ok, const json::Object &body) {
+		twice = refused;
+		refused = !ok && body.contains("too_large");
+	});
+	std::string big = answer(c.last_call(),
+			R"({"content":[{"type":"text","text":")" + std::string(100, 'x') + R"("}]})");
+	c.receive(big);
+	c.receive(big);
+	WB_CHECK(refused && !twice);
+}
+
 WB_TEST(client_falls_back_to_initialize) {
 	McpClient c("hub", "1");
 	c.start();

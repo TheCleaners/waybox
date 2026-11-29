@@ -10,7 +10,9 @@
  * era's list_changed notification, or a listen stream for it. Calls go out
  * with call() and come back to their callback. Pure; unit-tested.
  */
+#include <cstddef>
 #include <functional>
+#include <limits>
 #include <map>
 #include <string>
 #include <string_view>
@@ -31,7 +33,10 @@ public:
 	using Progress = std::function<void(double progress, const json::Value &total,
 			const std::string &message)>;
 
-	McpClient(std::string name, std::string version);
+	/* `max_result`: an answer to a call longer than this (its line) is
+	 * refused, the call failing as "too_large" (the MaxResult tunable). */
+	McpClient(std::string name, std::string version,
+			size_t max_result = std::numeric_limits<size_t>::max());
 
 	/* The first lines to send. */
 	std::vector<std::string> start();
@@ -62,6 +67,7 @@ public:
 
 private:
 	std::string name_, version_;
+	size_t max_result_;
 	State state_ = State::Discovering;
 	Era era_ = Era::Unknown;
 	json::Array tools_, listing_;
@@ -75,7 +81,8 @@ private:
 	json::Object meta() const;
 	std::string request(const std::string &id, const std::string &method, json::Object params);
 	std::vector<std::string> list(const std::string &cursor = {});
-	std::vector<std::string> on_response(const std::string &id, const json::Value &msg);
+	std::vector<std::string> on_response(const std::string &id, const json::Value &msg,
+			size_t size);
 };
 
 }  // namespace wb::agent

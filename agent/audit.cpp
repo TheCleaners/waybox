@@ -86,7 +86,7 @@ void Audit::open_file() {
 	size_ = static_cast<size_t>(st.st_size);
 }
 
-/* audit.log → audit.log.1 → … (AuditKeep kept), and a new one. */
+/* audit.log → audit.log.1 → … (as many kept as AuditRotate says), and a new one. */
 void Audit::rotate() {
 	std::string oldest = path_ + "." + std::to_string(t_.audit_keep);
 	unlink(oldest.c_str());
