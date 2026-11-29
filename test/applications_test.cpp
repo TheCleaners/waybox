@@ -201,4 +201,9 @@ WB_TEST(private_windows_who_decides) {
 	WB_CHECK(!wb::desktop_file_says_private("[Desktop Entry]\nName=Vault\nX-AgentTools-Sensitive=false\n"));
 	WB_CHECK(!wb::desktop_file_says_private("[Other]\nX-AgentTools-Sensitive=true\n"));
 	WB_CHECK(!wb::desktop_file_says_private("not a desktop file at all"));
+	/* Spaces around "=", CRLF lines; a later group's key isn't the entry's. */
+	WB_CHECK(wb::desktop_file_says_private("[Desktop Entry]\r\nX-AgentTools-Sensitive = true\r\n"));
+	WB_CHECK(!wb::desktop_file_says_private("[Desktop Entry]\nName=V\n[Desktop Action x]\n"
+			"X-AgentTools-Sensitive=true\n"));
+	WB_CHECK(!wb::desktop_file_says_private("[Desktop Entry]\nX-AgentTools-SensitiveX=true\n"));
 }

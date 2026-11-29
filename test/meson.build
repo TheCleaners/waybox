@@ -43,7 +43,6 @@ applications_test = executable(
   ['applications_test.cpp', 'wb_test_main.cpp', applications_src,
    meson.project_source_root() / 'waybox' / 'private_rules.cpp'],
   include_directories: [inc_dir],
-  dependencies: [dependency('glib-2.0')],
   )
 test('applications', applications_test, suite: 'unit')
 
