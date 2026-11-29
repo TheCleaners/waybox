@@ -1,3 +1,4 @@
+#include <unordered_set>
 #include <errno.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -627,7 +628,7 @@ bool wb_terminate(struct wb_server* server) {
 	server->main_queue_source = nullptr;
 	if (server->main_queue)
 		server->main_queue->close();
-	for (struct wb_main_timer *t : std::set<struct wb_main_timer *>(server->main_timers))
+	for (struct wb_main_timer *t : std::unordered_set<struct wb_main_timer *>(server->main_timers))
 		wb_main_timer_free(server, t);
 	server->main_sched.reset();
 	server->worker_sched.reset();

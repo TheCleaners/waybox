@@ -7,6 +7,7 @@
  */
 #include "toplevel_drag.h"
 
+#include <vector>
 #include <list>
 #include <memory>
 
@@ -29,7 +30,7 @@ struct ToplevelDrag {
 	wb::Listener toplevel_destroy;
 };
 
-std::list<std::unique_ptr<ToplevelDrag>> drags;
+std::vector<std::unique_ptr<ToplevelDrag>> drags;
 
 ToplevelDrag *from_resource(struct wl_resource *resource) {
 	return static_cast<ToplevelDrag *>(wl_resource_get_user_data(resource));
@@ -102,7 +103,7 @@ void drag_resource_destroy(struct wl_resource *resource) {
 	ToplevelDrag *d = from_resource(resource);
 	if (d == nullptr)
 		return;
-	drags.remove_if([d](const auto &p) { return p.get() == d; });
+	std::erase_if(drags, [d](const auto &p) { return p.get() == d; });
 }
 
 void manager_destroy(struct wl_client *, struct wl_resource *resource) {

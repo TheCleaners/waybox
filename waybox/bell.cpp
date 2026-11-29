@@ -1,5 +1,6 @@
 #include "bell.h"
 
+#include <vector>
 #include <list>
 #include <memory>
 
@@ -32,7 +33,7 @@ struct Flash {
 struct BellState {
 	struct wlr_xdg_system_bell_v1 *bell = nullptr;
 	wb::Listener ring, destroy;
-	std::list<std::unique_ptr<Flash>> flashes;
+	std::vector<std::unique_ptr<Flash>> flashes;
 	std::unique_ptr<wb::DesktopPopup> note;
 	wb::BellPacer pacer;
 	wb::RingGate gate;
@@ -56,7 +57,7 @@ void drop(Flash *f) {
 	f->tree_destroy.disconnect();
 	if (f->tree != nullptr)
 		wlr_scene_node_destroy(&f->tree->node);
-	state->flashes.remove_if([f](const auto &p) { return p.get() == f; });
+	std::erase_if(state->flashes, [f](const auto &p) { return p.get() == f; });
 }
 
 void show(Flash *f, bool visible) {

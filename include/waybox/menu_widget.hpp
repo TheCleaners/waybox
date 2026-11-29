@@ -141,7 +141,7 @@ private:
 	 * open; re-run the next time it opens, as Openbox does), running jobs,
 	 * and the placeholder shown meanwhile. */
 	std::map<std::string, std::unique_ptr<MenuFile>> pipe_results_;
-	std::map<std::string, std::unique_ptr<PipeJob>> pipe_jobs_;
+	std::unordered_map<std::string, std::unique_ptr<PipeJob>> pipe_jobs_;
 
 	/* Hover-to-open waits behavior_.submenu_delay_ms (<menu hoverDelay>):
 	 * the submenu item the pointer rests on, and the timer that opens it. */

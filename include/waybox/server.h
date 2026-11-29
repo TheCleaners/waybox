@@ -1,6 +1,7 @@
 #ifndef _WB_SERVER_H
 #define _WB_SERVER_H
 
+#include <unordered_set>
 #include <string>
 #include "waybox/wlroots.hpp"
 
@@ -230,7 +231,7 @@ struct wb_server {
 	std::unique_ptr<wb::WorkerScheduler> worker_sched;
 	std::unique_ptr<wb::GLibThread> glib;
 	/* main_sched's timers not fired yet (freed at shutdown). */
-	std::set<struct wb_main_timer *> main_timers;
+	std::unordered_set<struct wb_main_timer *> main_timers;
 	struct wl_event_source *main_queue_source = nullptr;
 	/* wbconf's Test for the on-screen display: settings not saved yet. */
 	std::unique_ptr<wb::DesktopPopup> osd_preview;

@@ -4,6 +4,7 @@
 #include "waybox/numbers.hpp"
 #include "waybox/integrations.hpp"
 
+#include <unordered_set>
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -82,7 +83,7 @@ bool option_value_valid(const IntegrationOption &o, std::string_view value) {
 
 namespace {
 
-const std::set<std::string> kIntegrationKeys = {"Name", "Category", "Comment", "Exec", "Binary",
+const std::unordered_set<std::string> kIntegrationKeys = {"Name", "Category", "Comment", "Exec", "Binary",
 		"Version", "Configure", "Manages", "Page", "Kind", "Env", "Key", "FormatVersion",
 		"Files", "Runs", "Reload", "Provides", "Location"};
 
@@ -102,9 +103,9 @@ std::vector<std::string> comma_list(const std::string &value) {
 	}
 	return out;
 }
-const std::set<std::string> kOptionKeys = {"Label", "Flag", "Hint", "Type", "Default",
+const std::unordered_set<std::string> kOptionKeys = {"Label", "Flag", "Hint", "Type", "Default",
 		"Choices", "Min", "Max"};
-const std::set<std::string> kTypeNames = {"text", "file", "folder", "image", "image-folder",
+const std::unordered_set<std::string> kTypeNames = {"text", "file", "folder", "image", "image-folder",
 		"image-or-folder", "color", "colour", "choice", "number", "switch"};
 
 /* "2", "1.3": the major and minor; nullopt if not a version. */
@@ -143,7 +144,7 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 	std::string section;
 	bool in_integration = false, seen_integration = false, newer = false;
 	IntegrationOption *opt = nullptr;
-	std::set<std::string> keys_here, option_ids;
+	std::unordered_set<std::string> keys_here, option_ids;
 	std::map<std::string, int> option_line;
 	std::istringstream lines{std::string(text)};
 	std::string raw;
@@ -189,7 +190,7 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 		}
 		if (!in_integration && opt == nullptr)
 			continue;  /* in an unknown section: said so once */
-		const std::set<std::string> &known = in_integration ? kIntegrationKeys : kOptionKeys;
+		const std::unordered_set<std::string> &known = in_integration ? kIntegrationKeys : kOptionKeys;
 		if (!known.count(key)) {
 			warn(n, "unknown key " + key + "= in [" + section + "]: ignored");
 			continue;
@@ -356,7 +357,7 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 			(in.binary.empty() ? startup_name("", in.exec) : in.binary) == "waybox")
 		fail(0, "Reload=signal: not to Waybox itself");
 	/* Options: what's dropped or guessed, said where it's written. */
-	std::set<std::string> first_seen;
+	std::unordered_set<std::string> first_seen;
 	std::vector<IntegrationOption> kept;
 	for (IntegrationOption &o : in.options) {
 		int at = option_line[o.id];
@@ -417,7 +418,7 @@ std::string full_access_run(const std::string &program) {
 	while (!name.empty() && (std::isdigit(static_cast<unsigned char>(name.back())) ||
 			name.back() == '.' || name.back() == '-'))
 		name.pop_back();
-	static const std::set<std::string> any = {
+	static const std::unordered_set<std::string> any = {
 		/* shells */
 		"sh", "bash", "dash", "zsh", "fish", "ksh", "mksh", "oksh", "tcsh", "csh", "yash",
 		"busybox", "toybox", "elvish", "nu", "xonsh",
@@ -476,7 +477,7 @@ std::string full_access_file(const std::string &path, const std::string &home) {
 	if (p.rfind("~/", 0) != 0)
 		return "";
 	std::string rel = p.substr(2);
-	static const std::set<std::string> startup = {
+	static const std::unordered_set<std::string> startup = {
 		".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".zshrc",
 		".zprofile", ".zshenv", ".zlogin", ".kshrc", ".cshrc", ".tcshrc", ".mkshrc",
 		".xinitrc", ".xprofile", ".xsession", ".xsessionrc", ".Xresources",
@@ -531,7 +532,7 @@ PageAccess run_access(const Integration &in, const std::string &program) {
 	 * prefix would let "s" cover strace or steam. */
 	const std::string &b = in.binary;
 	if (!b.empty() && program.compare(0, b.size(), b) == 0) {
-		static const std::set<std::string> companion = {"", "ctl", "-ctl", "msg", "-msg",
+		static const std::unordered_set<std::string> companion = {"", "ctl", "-ctl", "msg", "-msg",
 				"client", "-client", "cli", "-cli"};
 		if (companion.count(program.substr(b.size())))
 			return {Reach::Own, ""};
@@ -562,7 +563,7 @@ std::string lua_page_path(const Integration &in) {
 
 std::vector<Integration> load_integrations(const std::vector<std::string> &dirs) {
 	std::vector<Integration> out;
-	std::set<std::string> seen;
+	std::unordered_set<std::string> seen;
 	for (const std::string &dir : dirs) {
 		std::error_code ec;
 		std::vector<fs::path> files;

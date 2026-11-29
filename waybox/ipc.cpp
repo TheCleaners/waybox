@@ -7,6 +7,7 @@
 #include "waybox/stall.hpp"
 #include "waybox/wlroots.hpp"
 
+#include <unordered_set>
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
@@ -63,7 +64,7 @@ struct Client {
 	struct wl_event_source *source = nullptr;
 	std::string in, out;
 	size_t out_off = 0;  /* sent of `out` so far */
-	std::set<std::string> events;  /* subscribed to */
+	std::unordered_set<std::string> events;  /* subscribed to */
 	bool closing = false;
 	bool picking = false;  /* waiting for a color pick's answer */
 	bool overflow = false;  /* more queued than allowed: it goes */
@@ -286,7 +287,7 @@ Value handle(Client *c, const Value &req) {
 	/* While the screen is locked: nothing that runs a command, restarts a
 	 * program or acts on the session (as key and mouse bindings can't).
 	 * Queries and subscriptions stay, for bars and other session services. */
-	static const std::set<std::string> kNotWhileLocked = {
+	static const std::unordered_set<std::string> kNotWhileLocked = {
 			"action", "bell", "restart_program", "preview_menu", "pick_color", "pick_window"};
 	if (session_locked(server) && kNotWhileLocked.count(cmd))
 		return error("the screen is locked");
@@ -558,7 +559,7 @@ Value handle(Client *c, const Value &req) {
 		return Object{{"ok", true}};
 	}
 	if (cmd == "subscribe") {
-		static const std::set<std::string> known = {"window", "desktop", "output", "config",
+		static const std::unordered_set<std::string> known = {"window", "desktop", "output", "config",
 				"bell"};
 		const Value *ev = req.get("events");
 		if (ev == nullptr || ev->array() == nullptr)

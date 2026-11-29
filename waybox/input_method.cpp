@@ -2,6 +2,7 @@
  * The input method relay: text-input-v3 (applications) <-> input-method-v2
  * (fcitx5, ibus, ...). See input_method.h.
  */
+#include <vector>
 #include <algorithm>
 #include "waybox/input_method.h"
 
@@ -35,8 +36,8 @@ struct wb_input_method_relay {
 	struct wb_server *server;
 	struct wlr_text_input_manager_v3 *text_input_manager;
 	struct wlr_input_method_manager_v2 *input_method_manager;
-	std::list<std::unique_ptr<wb_text_input>> text_inputs;
-	std::list<std::unique_ptr<wb_ime_popup>> popups;
+	std::vector<std::unique_ptr<wb_text_input>> text_inputs;
+	std::vector<std::unique_ptr<wb_ime_popup>> popups;
 	/* The text input on the focused surface that is enabled, if any. */
 	wb_text_input *active = nullptr;
 	struct wlr_input_method_v2 *input_method = nullptr;
@@ -232,7 +233,7 @@ static void new_text_input(wb_input_method_relay *relay, struct wlr_text_input_v
 			}
 			update_popups(relay);
 		}
-		relay->text_inputs.remove_if([t](const auto &p) { return p.get() == t; });
+		std::erase_if(relay->text_inputs, [t](const auto &p) { return p.get() == t; });
 	});
 	relay->text_inputs.push_back(std::move(owned));
 
@@ -258,7 +259,7 @@ static void new_popup(wb_input_method_relay *relay, struct wlr_input_popup_surfa
 	});
 	p->destroy.connect(&popup->events.destroy, [p](void *) {
 		wlr_scene_node_destroy(&p->tree->node);
-		p->relay->popups.remove_if([p](const auto &q) { return q.get() == p; });
+		std::erase_if(p->relay->popups, [p](const auto &q) { return q.get() == p; });
 	});
 	relay->popups.push_back(std::move(owned));
 }
