@@ -91,6 +91,7 @@ struct Page {
 	GtkDropDown *profile = nullptr;
 	GtkCheckButton *shell_off = nullptr;
 	GtkWidget *add = nullptr;
+	GtkWidget *stop = nullptr;
 	GtkWidget *status = nullptr;
 	bool updating = false;
 	std::vector<wb::AgentClient> clients;  /* the dropdown's, then "Another assistant" */
@@ -335,6 +336,26 @@ void finish_add(Page *p) {
 	}
 }
 
+/* A connected assistant bound as it is (Propose, kind binding, with its
+ * connection): Waybox's card shows its executable too. */
+void bind_connected(Page *p, const std::string &connection, const std::string &label,
+		const std::string &profile) {
+	if (!p->hub || label.empty())
+		return;
+	propose(p, binding_change(profile, label, connection));
+	set_status(p, wb::printf_string(_("Waybox asks you to confirm binding \"%s\" (%s): answer "
+			"its card. It uses its binding from its next start."), label.c_str(), profile.c_str()));
+}
+
+/* Stop all: what the stop key does (the hub asks the compositor). */
+void stop_all(Page *p) {
+	if (!p->hub)
+		return;
+	g_dbus_proxy_call(p->hub.get(), "Stop", nullptr, G_DBUS_CALL_FLAGS_NONE, 3000, nullptr,
+			nullptr, nullptr);
+	set_status(p, _("Assistants stopped: resume them at Waybox's indicator."));
+}
+
 void revoke(Page *p, const std::string &id) {
 	if (!p->hub)
 		return;
@@ -374,6 +395,37 @@ void fill_lists(Page *p) {
 		gtk_widget_set_hexpand(name, TRUE);
 		gtk_box_append(GTK_BOX(row), name);
 		gtk_box_append(GTK_BOX(row), row_label(a.contains("profile") ? a.at("profile") : "", true));
+		GtkWidget *bind = gtk_menu_button_new();
+		gtk_menu_button_set_label(GTK_MENU_BUTTON(bind), _("Bind…"));
+		gtk_widget_set_tooltip_text(bind, _("Give it a name and a profile of its own (Waybox asks you to confirm)"));
+		GtkWidget *pop = gtk_popover_new();
+		GtkWidget *form = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+		GtkWidget *name_entry = gtk_entry_new();
+		gtk_editable_set_text(GTK_EDITABLE(name_entry),
+				a.contains("label") && !a.at("label").empty() ? a.at("label").c_str() : "");
+		gtk_entry_set_placeholder_text(GTK_ENTRY(name_entry), _("Name"));
+		GtkWidget *prof = gtk_drop_down_new_from_strings(kProfiles);
+		GtkWidget *go = gtk_button_new_with_label(_("Bind…"));
+		gtk_widget_add_css_class(go, "suggested-action");
+		g_object_set_data_full(G_OBJECT(go), "wb-id", g_strdup(a.contains("id") ? a.at("id").c_str() : ""), g_free);
+		g_object_set_data(G_OBJECT(go), "wb-name", name_entry);
+		g_object_set_data(G_OBJECT(go), "wb-profile", prof);
+		g_object_set_data(G_OBJECT(go), "wb-popover", pop);
+		g_signal_connect(go, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer data) {
+			auto *page = static_cast<Page *>(data);
+			auto *entry = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(b), "wb-name"));
+			auto *drop = static_cast<GtkDropDown *>(g_object_get_data(G_OBJECT(b), "wb-profile"));
+			guint i = gtk_drop_down_get_selected(drop);
+			bind_connected(page, static_cast<const char *>(g_object_get_data(G_OBJECT(b), "wb-id")),
+					gtk_editable_get_text(GTK_EDITABLE(entry)), i < std::size(kProfiles) ? kProfiles[i] : "safe");
+			gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(b), "wb-popover")));
+		}), p);
+		gtk_box_append(GTK_BOX(form), name_entry);
+		gtk_box_append(GTK_BOX(form), prof);
+		gtk_box_append(GTK_BOX(form), go);
+		gtk_popover_set_child(GTK_POPOVER(pop), form);
+		gtk_menu_button_set_popover(GTK_MENU_BUTTON(bind), pop);
+		gtk_box_append(GTK_BOX(row), bind);
 		gtk_box_append(GTK_BOX(p->connected), row);
 	}
 	if (p->agents.empty())
@@ -417,6 +469,7 @@ void refresh(Page *p) {
 			p->hub.get(), "Bindings")).get()) : std::vector<Record>{};
 	fill_lists(p);
 	gtk_widget_set_sensitive(p->add, running);
+	gtk_widget_set_sensitive(p->stop, running);
 	finish_add(p);
 }
 
@@ -483,6 +536,13 @@ GtkWidget *build_assistants_block(Ui *ui) {
 			set_enabled(page, gtk_switch_get_active(page->enabled));
 	}), p);
 	gtk_box_append(GTK_BOX(top), GTK_WIDGET(p->enabled));
+	p->stop = gtk_button_new_with_label(_("Stop All"));
+	gtk_widget_add_css_class(p->stop, "destructive-action");
+	gtk_widget_set_tooltip_text(p->stop, _("What the stop key does: assistants stop until you resume them"));
+	g_signal_connect(p->stop, "clicked", G_CALLBACK(+[](GtkButton *, gpointer d) {
+		stop_all(static_cast<Page *>(d));
+	}), p);
+	gtk_box_append(GTK_BOX(top), p->stop);
 	gtk_box_append(GTK_BOX(p->box), top);
 	p->hub_note = row_label("", true);
 	gtk_box_append(GTK_BOX(p->box), p->hub_note);
@@ -578,6 +638,15 @@ std::string assistants_test(const std::string &step) {
 		for (const Record &b : p->bindings)
 			if (b.contains("label") && b.at("label") == step.substr(7) && b.contains("id"))
 				revoke(p, b.at("id"));
+	} else if (step.starts_with("bind=")) {
+		/* "bind=CONNECTION,LABEL,PROFILE" */
+		std::vector<std::string> f;
+		for (auto part : std::string_view(step).substr(5) | std::views::split(','))
+			f.emplace_back(part.begin(), part.end());
+		if (f.size() == 3)
+			bind_connected(p, f[0], f[1], f[2]);
+	} else if (step == "stop") {
+		stop_all(p);
 	} else if (step.starts_with("enable=")) {
 		gtk_switch_set_active(p->enabled, step.substr(7) == "on");
 	}

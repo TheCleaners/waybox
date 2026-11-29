@@ -24,6 +24,7 @@ XML = """<node><interface name="org.waybox.AgentHub1">
   <property name="Bindings" type="aa{sv}" access="read"/>
   <method name="Propose"><arg name="change" type="a{sv}" direction="in"/></method>
   <method name="Revoke"><arg name="id" type="s" direction="in"/></method>
+  <method name="Stop"/>
 </interface></node>"""
 
 log_path, tokens = sys.argv[1], sys.argv[2]
@@ -65,6 +66,8 @@ def on_call(c, sender, path, iface, method, params, invocation):
         log({"Propose": change})
         if change.get("kind") == "binding":
             GLib.timeout_add(300, bind, change.get("profile", ""), change.get("label", ""))
+    elif method == "Stop":
+        log({"Stop": True})
     elif method == "Revoke":
         bid = params.unpack()[0]
         log({"Revoke": bid})
