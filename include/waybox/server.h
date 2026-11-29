@@ -86,6 +86,11 @@ struct wb_server {
 	std::vector<std::pair<struct wlr_renderer *, struct wlr_allocator *>> old_renderers;
 	/* text-input-v3 / input-method-v2 (see input_method.h). */
 	std::unique_ptr<wb_input_method_relay, wb_input_method_relay_free> input_method_relay;
+	/* Whether the input being handled now came from a virtual device, or
+	 * from none (IPC, a script, a timer): only a physical one may consent,
+	 * as a click on "Ask AI about this window" does. Set for each button,
+	 * key and touch while it's handled; true otherwise. */
+	bool input_virtual = true;
 	/* xdg-toplevel-icon: icons clients set for their windows. */
 	struct wlr_xdg_toplevel_icon_manager_v1 *toplevel_icon_manager = nullptr;
 	wb::Listener set_toplevel_icon;

@@ -27,7 +27,7 @@ reach it as a real keyboard's; a stand-in hub (agent_ask_standin.py) asks.
 
 Skips (exit 77) without Xvfb, python3-xlib or the Python GObject bindings.
 
-Usage: agent_ask_test.py <waybox> <lock_client>
+Usage: agent_ask_test.py <waybox> <lock_client> <dialog_client>
 """
 import json
 import os
@@ -51,7 +51,7 @@ CHANGE = {"kind": "level", "title": "Allow assistants more?",
 
 
 def main():
-    waybox, lock_client = sys.argv[1:3]
+    waybox, lock_client, dialog_client = sys.argv[1:4]
     if shutil.which("Xvfb") is None:
         print("SKIP: Xvfb not found", file=sys.stderr)
         return SKIP
@@ -68,6 +68,12 @@ def main():
     os.makedirs(run, 0o700)
     tools = os.path.join(work, "config", "agents", "tools")
     os.makedirs(tools)
+    # (only the window menu's key: no other settings)
+    os.makedirs(os.path.join(work, "config", "waybox"), exist_ok=True)
+    with open(os.path.join(work, "config", "waybox", "rc.xml"), "w") as f:
+        f.write('<openbox_config xmlns="http://openbox.org/3.4/rc"><keyboard>'
+                '<keybind key="A-space"><action name="ShowMenu"><menu>client-menu</menu>'
+                '</action></keybind></keyboard></openbox_config>\n')
     with open(os.path.join(tools, "settings.ini"), "w") as f:
         f.write("[Agent Tools]\nEnabled=true\n")
     cmd = os.path.join(work, "cmd")
@@ -407,6 +413,37 @@ def main():
         time.sleep(0.45)
         key("Escape")
         answer_of(q2)
+        # 8b "Ask AI about this window" (before 9, whose lock stays): the hub offers one ask; the window
+        # menu shows it (above Close and End Program); a physical choice of
+        # it sends AskAbout with the window's id; through a virtual
+        # keyboard, nothing.
+        with open(cmd, "a") as f:
+            f.write(json.dumps({"offers": [["laptop", "Laptop"]]}) + "\n")
+        wait_for(lambda: "offered" in events())
+        win = subprocess.Popen([dialog_client, "export", "askme"], env=wenv, stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        procs.append(win)
+        if not wait_for(lambda: "wb-geom mapped" in text() and "askme" in text(), 5):
+            failures.append("the window didn't show")
+        time.sleep(0.5)
+        if shutil.which("wtype"):
+            subprocess.run(["wtype", "-M", "alt", "-k", "space", "-m", "alt", "-k", "Up", "-k", "Up",
+                            "-k", "Up", "-k", "Return"], env=wenv, capture_output=True, timeout=10)
+            time.sleep(0.8)
+            if any(e.startswith("askabout ") for e in events()) or \
+                    "wb-ask-about refused" not in text():
+                failures.append("a virtual keyboard chose the ask")
+            key("Escape")
+        combo("Alt_L", "space")
+        for _ in range(3):
+            key("Up")
+        key("Return")
+        if not wait_for(lambda: any(e.startswith("askabout ") for e in events()), 5):
+            failures.append(f"choosing the ask sent no AskAbout: {text()[-800:]}")
+        else:
+            got = [e for e in events() if e.startswith("askabout ")][0].split()
+            if len(got) != 3 or got[2] != "laptop" or not got[1]:
+                failures.append(f"AskAbout: {got}")
         # 9 (one showing its answer, then two waiting, then the lock)
         wait_for(lambda: f"wb-ask done {q2}" in text(), 5)
         q0 = ask()

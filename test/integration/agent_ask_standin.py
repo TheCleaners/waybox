@@ -6,6 +6,8 @@ it through files:
 - STANDIN_CMD: JSON lines it acts on, read as they're appended:
     {"ask": {QUESTION}}   Ask; its id written as "asked N"
     {"close": N}          CloseQuestion
+    {"offers": [[ID, LABEL], ...]}  SetOffers (the asks); AskAbout written as
+                          "askabout WINDOW ASK"
     {"confirm": {CHANGE}} Confirm; "asked N", or "refused" (an error)
 - STANDIN_OUT: what happened, one line each:
     ready
@@ -47,6 +49,9 @@ def main():
                                        Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT, None, None)
     loop = GLib.MainLoop()
     conn.connect("closed", lambda *a: loop.quit())
+    conn.signal_subscribe(None, IFACE, "AskAbout", PATH, None, Gio.DBusSignalFlags.NONE,
+                          lambda _c, _s, _p, _i, _sig, params, *_data: say(
+                              "askabout {} {}".format(*params.unpack()[:2])))
 
     def changed(_c, _s, _p, _i, _sig, params):
         _iface, props, _inval = params.unpack()
@@ -97,6 +102,12 @@ def main():
                     say(f"asked {r.unpack()[0]}")
                 except GLib.Error:
                     say("refused")
+            elif "offers" in c:
+                asks = GLib.Variant("a(ss)", [tuple(a) for a in c["offers"]])
+                conn.call_sync(None, PATH, IFACE, "SetOffers",
+                               GLib.Variant("(a{sv})", ({"asks": asks},)), None,
+                               Gio.DBusCallFlags.NONE, 5000, None)
+                say("offered")
             elif "close" in c:
                 conn.call_sync(None, PATH, IFACE, "CloseQuestion", GLib.Variant("(u)", (c["close"],)),
                                None, Gio.DBusCallFlags.NONE, 5000, None)

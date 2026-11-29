@@ -29,7 +29,12 @@ struct ClientMenuState {
 	bool shaded = false;
 	bool decorated = false;
 	bool can_decorate = true;  /* false for a client that draws its own */
+	/* "Ask AI about this window": the asks offered (id, label), in order;
+	 * none: no entry, one: the entry, several: a submenu of their labels. */
+	std::vector<std::pair<std::string, std::string>> asks;
 };
+
+constexpr std::string_view kClientMenuAskId = "client-menu-ask";
 
 MenuFile build_client_menu(const ClientMenuState &state);
 

@@ -92,6 +92,29 @@ MenuFile build_client_menu(const ClientMenuState &s) {
 	if (s.can_decorate)
 		menu.items.push_back(entry(s.decorated ? "Undecorate" : "Decorate", "",
 				ActionType::ToggleDecorations));
+	if (!s.asks.empty()) {
+		menu.items.push_back(separator());
+		auto ask = [](const std::string &label, const std::string &id) {
+			MenuItem item = entry(label, "", ActionType::AskAbout);
+			item.actions.front().to = id;
+			return item;
+		};
+		if (s.asks.size() == 1) {
+			menu.items.push_back(ask("Ask AI about this window", s.asks.front().first));
+		} else {
+			Menu asks;
+			asks.id = std::string(kClientMenuAskId);
+			asks.label = "Ask AI about this window";
+			for (const auto &[id, label] : s.asks)
+				asks.items.push_back(ask(label, id));
+			MenuItem sub;
+			sub.kind = MenuItem::Kind::Submenu;
+			sub.label = asks.label;
+			sub.submenu_id = asks.id;
+			menu.items.push_back(std::move(sub));
+			file.menus.push_back(std::move(asks));
+		}
+	}
 	menu.items.push_back(separator());
 	menu.items.push_back(entry("Close", "window-close", ActionType::Close));
 	/* For a window that doesn't close: its program ended (SIGTERM; again

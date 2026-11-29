@@ -397,6 +397,7 @@ void wb_show_client_menu(struct wb_server *server) {
 	state.shaded = t->shaded;
 	state.decorated = t->frame != nullptr;
 	state.can_decorate = t->kind == wb_view_kind::Xwayland || t->decoration != nullptr;
+	state.asks = agent_compositor_asks(server);
 
 	server->menu.reset();  /* it may refer to the previous client_menu */
 	server->client_menu = std::make_unique<wb::MenuFile>(wb::build_client_menu(state));
@@ -854,6 +855,16 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 	case wb::ActionType::ScriptCall:
 		script_menu_call(server, action.script_callback);
 		break;
+	case wb::ActionType::AskAbout:
+		/* The click is the consent, for this window and this ask: only a
+		 * physical one (doc/agent-tools.md, "Asking about a window"). */
+		if (server->input_virtual) {
+			wlr_log(WLR_INFO, "%s", "wb-ask-about refused: not physical input");
+			break;
+		}
+		if (struct wb_toplevel *t = action_target(server))
+			agent_compositor_ask_about(server, t, action.to);
+		break;
 	case wb::ActionType::GoToDesktop: {
 		/* Desktops per monitor: the monitor <monitor> names (the focused
 		 * window's, else the pointer's, by default), or every one ("all"),
@@ -1200,6 +1211,8 @@ void wb_keyboard::on_key(void *data) {
 
 	if (wb_input_blocked(server, &keyboard->base))
 		return;
+	server->input_virtual = wb_input_is_virtual(&keyboard->base);
+	struct Reset { wb_server *s; ~Reset() { s->input_virtual = true; } } reset{server};
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED)
 		server->pressed_ms = wb::ask_now_ms();
 	/* Any key event ends a binding's repeat: its key let go, another

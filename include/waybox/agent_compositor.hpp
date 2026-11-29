@@ -27,6 +27,8 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
 struct wb_server;
 
@@ -64,6 +66,12 @@ bool agent_compositor_indicator_press(struct wb_server *server, double x, double
 /* A surface proposed resuming (Confirm, kind "resume"): the resume card,
  * if stopped. */
 void agent_compositor_propose_resume(struct wb_server *server);
+/* "Ask AI about this window": the asks the hub offers (SetOffers), as
+ * (id, label); none while assistants are stopped or there's no hub. */
+std::vector<std::pair<std::string, std::string>> agent_compositor_asks(struct wb_server *server);
+/* The user chose one, on `toplevel` (a physical click): AskAbout to the hub. */
+void agent_compositor_ask_about(struct wb_server *server, struct wb_toplevel *toplevel,
+		const std::string &ask);
 /* Monitors added, removed or moved, or a panel's space changed: the
  * indicator follows. */
 void agent_compositor_outputs_changed(struct wb_server *server);

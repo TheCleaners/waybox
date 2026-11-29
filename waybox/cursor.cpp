@@ -493,6 +493,8 @@ void wb_cursor::init_touch() {
 		auto *e = static_cast<struct wlr_touch_down_event *>(data);
 		if (wb_input_blocked(server, &e->touch->base))
 			return;
+		server->input_virtual = wb_input_is_virtual(&e->touch->base);
+		struct Reset { wb_server *s; ~Reset() { s->input_virtual = true; } } reset{server};
 		struct wlr_seat *seat = server->seat->seat;
 		double lx, ly, sx = 0, sy = 0;
 		wlr_cursor_absolute_to_layout_coords(cursor, &e->touch->base, e->x, e->y, &lx, &ly);
@@ -803,7 +805,9 @@ void wb_cursor::on_button(void *data) {
 	auto *event = static_cast<struct wlr_pointer_button_event *>(data);
 	if (wb_input_blocked(server, &event->pointer->base))
 		return;
+	server->input_virtual = wb_input_is_virtual(&event->pointer->base);
 	button_event(event);
+	server->input_virtual = true;
 }
 
 void wb_cursor::button_event(struct wlr_pointer_button_event *event) {
