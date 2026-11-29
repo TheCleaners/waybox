@@ -516,6 +516,12 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 90)
+  test('integration_agent_media', find_program('python3'),
+    args: [files('integration' / 'agent_media_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml',
+           media_tools_exe],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 60)
   test('integration_agent_register', find_program('python3'),
     args: [files('integration' / 'agent_register_test.py'), agent_hub_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
@@ -585,6 +591,15 @@ agent_catalog_test = executable(
   include_directories: [inc_dir],
   )
 test('agent_catalog', agent_catalog_test, suite: 'unit')
+
+# The media players' tools (waybox-media-tools): pure.
+media_tools_test = executable(
+  'media_tools_test',
+  ['media_tools_test.cpp', 'wb_test_main.cpp', json_src,
+   meson.project_source_root() / 'agent' / 'media_tools.cpp'],
+  include_directories: [inc_dir],
+  )
+test('media_tools', media_tools_test, suite: 'unit')
 
 # "Ask AI about this window": settings, resolution, questions, tickets.
 # (needs GLib, through the agent integration reader: not in tests_only)

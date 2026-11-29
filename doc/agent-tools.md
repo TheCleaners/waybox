@@ -317,6 +317,29 @@ Description=Play or pause the current media player
   Sensitivities protect the user from an agent misusing a *trusted*
   provider. Approving a provider means trusting its code.
 
+### Providers for a class of programs
+
+Many programs already share an interface: every media player speaks MPRIS
+(`org.mpris.MediaPlayer2`), every notification daemon
+`org.freedesktop.Notifications`, every tray icon StatusNotifierItem. One
+provider can then offer the tools of the whole class, through that
+interface, and no program of it needs a provider of its own:
+- **An ordinary provider:** a manifest and a program, approved and pinned
+  like any. The class's programs aren't asked: they speak their interface
+  already, and the user approves the provider that reads it.
+- **Each program named:** its tools take which one (`player`), as the
+  interface names them (a bus name's last part), or the one in use when
+  none is named.
+- **Their texts untrusted:** what a program says of itself (a track's
+  title, its own name) is its own; a tool that returns it says so
+  (`Untrusted=yes`), as any.
+- **Asked afresh each call:** programs come and go; a hung one, which
+  answers nothing in time, is left out rather than waited for.
+
+Waybox ships one: `waybox-media-tools` (`org.waybox.Media`): `players`
+(read), `now_playing` (content: what the user listens to or watches is
+theirs, as a window's content), and `play_pause`, `next`, `previous` (act).
+
 ### Existing MCP servers as providers
 
 Any MCP server can be put behind the hub unchanged: an activated provider
