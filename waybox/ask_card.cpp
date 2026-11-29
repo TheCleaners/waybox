@@ -700,9 +700,20 @@ void AskCard::render() {
 		Color fg = focus ? hilite.fg : normal.fg;
 		if (!live)
 			fg = dimmed(fg, 0.4);
+		bool hovered = static_cast<int>(i) == hover_ && live;
 		if (focus && live) {
 			paint_fill(cr, r.x, r.y, r.width, r.height, hilite.fill);
-		} else if (static_cast<int>(i) == hover_ && live) {
+			/* (under the pointer too: lighter, framed, as any button answers
+			 * the pointer; the fill still says Return presses it) */
+			if (hovered) {
+				paint_rect(cr, r.x, r.y, r.width, r.height, dimmed(hilite.fg, 0.18));
+				Color edge = dimmed(hilite.fg, 0.7);
+				cairo_rectangle(cr, r.x + 0.5, r.y + 0.5, r.width - 1.0, r.height - 1.0);
+				cairo_set_source_rgba(cr, edge.r / 255.0, edge.g / 255.0, edge.b / 255.0, edge.a / 255.0);
+				cairo_set_line_width(cr, 1.0);
+				cairo_stroke(cr);
+			}
+		} else if (hovered) {
 			paint_rect(cr, r.x, r.y, r.width, r.height, dimmed(normal.fg, 0.16));
 		}
 		if (!(focus && live)) {
