@@ -25,9 +25,9 @@ std::optional<Peer> peer_of(int fd);
 /* The process's parent; 0 if unknown (or init). */
 pid_t parent_of(pid_t pid);
 
-/* The program a process runs, as an absolute path; "" if unknown. One
- * replaced on disk since it started (an install over it) still names its
- * path. */
+/* The program a process runs, as an absolute path; "" if unknown. On
+ * Linux one replaced on disk since it started (an install over it) still
+ * names its path; FreeBSD can't name it (see replaced_program_name). */
 std::string executable_of(pid_t pid);
 
 /* Where the system can't name a program replaced on disk since it
