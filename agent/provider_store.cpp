@@ -35,6 +35,65 @@ std::string manifest_digest(const std::string &text) {
 	return std::string("sha256:") + sum.get();
 }
 
+namespace {
+
+/* The language of a translated line ("Name[de]=…": "de"), or "". */
+std::string_view line_language(std::string_view line) {
+	size_t eq = line.find('=');
+	if (eq == std::string_view::npos || line.starts_with('#') || line.starts_with('['))
+		return {};
+	std::string_view key = line.substr(0, eq);
+	while (!key.empty() && (key.back() == ' ' || key.back() == '\t'))
+		key.remove_suffix(1);
+	size_t open = key.find('[');
+	if (open == std::string_view::npos || open == 0 || !key.ends_with(']'))
+		return {};
+	return key.substr(open + 1, key.size() - open - 2);
+}
+
+}  // namespace
+
+std::string approval_digest(const std::string &text, const std::vector<std::string> &languages) {
+	std::string kept;
+	for (size_t at = 0; at < text.size();) {
+		size_t nl = text.find('\n', at);
+		std::string_view line = std::string_view(text).substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+		std::string_view lang = line_language(line);
+		if (lang.empty() || std::ranges::find(languages, lang) != languages.end()) {
+			kept += line;
+			kept += '\n';
+		}
+		if (nl == std::string::npos)
+			break;
+		at = nl + 1;
+	}
+	return manifest_digest(kept);
+}
+
+std::vector<std::string> translated_languages(const std::string &text) {
+	std::vector<std::string> out;
+	for (size_t at = 0; at < text.size();) {
+		size_t nl = text.find('\n', at);
+		std::string_view line = std::string_view(text).substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+		if (std::string_view lang = line_language(line);
+				!lang.empty() && std::ranges::find(out, lang) == out.end())
+			out.emplace_back(lang);
+		if (nl == std::string::npos)
+			break;
+		at = nl + 1;
+	}
+	return out;
+}
+
+std::vector<std::string> user_languages(const std::vector<std::string> &language_names) {
+	std::vector<std::string> out;
+	for (const std::string &l : language_names)
+		if (!l.empty() && l != "C" && l != "POSIX" && !l.starts_with("C.") &&
+				std::ranges::find(out, l) == out.end())
+			out.push_back(l);
+	return out;
+}
+
 std::vector<ManifestFile> discover_manifests(const std::string &data_home,
 		const std::vector<std::string> &data_dirs) {
 	namespace fs = std::filesystem;
@@ -77,6 +136,16 @@ void Approvals::load(const std::string &path) {
 		s.digest = doc.get(sec, "Digest").value_or("");
 		s.definitions = doc.get(sec, "Definitions").value_or("");
 		s.token = doc.get(sec, "Token").value_or("");
+		std::string langs = doc.get(sec, "Languages").value_or("");
+		for (size_t at = 0; at < langs.size();) {
+			size_t semi = langs.find(';', at);
+			if (std::string one = langs.substr(at, semi == std::string::npos ? std::string::npos : semi - at);
+					!one.empty())
+				s.languages.push_back(one);
+			if (semi == std::string::npos)
+				break;
+			at = semi + 1;
+		}
 		by_id_[sec.substr(kSection.size())] = s;
 	}
 }
@@ -92,6 +161,12 @@ bool Approvals::save() const {
 			doc.set(sec, "Definitions", s.definitions);
 		if (!s.token.empty())
 			doc.set(sec, "Token", s.token);
+		if (!s.languages.empty()) {
+			std::string langs;
+			for (const std::string &l : s.languages)
+				langs += l + ";";
+			doc.set(sec, "Languages", langs);
+		}
 	}
 	wb::GCharPtr dir(g_path_get_dirname(path_.c_str()));
 	g_mkdir_with_parents(dir.get(), 0700);
@@ -108,11 +183,28 @@ Approvals::State Approvals::state(const std::string &id, const std::string &dige
 }
 
 void Approvals::approve(const std::string &id, const std::string &digest) {
-	by_id_[id] = Said{true, digest, {}, {}};
+	by_id_[id] = Said{true, digest, {}, {}, {}};
+}
+
+void Approvals::reapprove(const std::string &id, const std::string &digest) {
+	if (auto it = by_id_.find(id); it != by_id_.end() && it->second.approved)
+		it->second.digest = digest;
+}
+
+std::optional<std::vector<std::string>> Approvals::languages(const std::string &id) const {
+	auto it = by_id_.find(id);
+	if (it == by_id_.end())
+		return std::nullopt;
+	return it->second.languages;
+}
+
+void Approvals::set_languages(const std::string &id, const std::vector<std::string> &languages) {
+	if (auto it = by_id_.find(id); it != by_id_.end())
+		it->second.languages = languages;
 }
 
 void Approvals::refuse(const std::string &id, const std::string &digest) {
-	by_id_[id] = Said{false, digest, {}, {}};
+	by_id_[id] = Said{false, digest, {}, {}, {}};
 }
 
 void Approvals::forget(const std::string &id) {

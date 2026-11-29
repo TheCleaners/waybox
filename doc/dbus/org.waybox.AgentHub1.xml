@@ -55,6 +55,9 @@
         connected (b)  reachable now
         tools (u)      number of tools
         highest (s)    its most sensitive tool's sensitivity
+        new_languages (as)  languages the user reads now that its translations
+                       weren't reviewed in (shown untranslated): Propose kind
+                       "provider" shows them; only when there are some
     -->
     <property name="Providers" type="aa{sv}" access="read"/>
 

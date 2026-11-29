@@ -23,8 +23,20 @@
 
 namespace wb::agent {
 
+/* A text and its translations (Key[de]=…; "" the untranslated one). */
+struct Localized {
+	std::map<std::string, std::string> by_language;
+	/* For a list of languages, most preferred first, as
+	 * g_get_language_names() gives them ("de_DE.UTF-8", "de_DE", "de",
+	 * "C"…): the first that has one; else the untranslated one ("" if
+	 * there's none). */
+	std::string for_(const std::vector<std::string> &languages) const;
+	std::string untranslated() const;
+};
+
 struct ManifestTool {
 	std::string sensitivity, description;
+	Localized descriptions;  /* Description= and its translations */
 	/* Title= and its translations (Title[de]=…; "" the untranslated one):
 	 * what people read first, on cards and in settings. */
 	std::map<std::string, std::string> titles;
@@ -47,6 +59,7 @@ struct Manifest {
 	std::string mode = "activated";
 	std::string exec;         /* Exec=, quoted as desktop files are */
 	std::string description;  /* the provider's own Description= */
+	Localized names, descriptions;  /* Name=, Description= and their translations */
 	std::map<std::string, ManifestTool> tools;
 };
 Manifest read_manifest(std::string_view ini_text);

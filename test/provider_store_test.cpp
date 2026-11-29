@@ -4,7 +4,9 @@
 #include "../agent/provider_store.hpp"
 
 #include <stdlib.h>
+#include <unistd.h>
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 
@@ -120,4 +122,49 @@ WB_TEST(provider_argument_lines) {
 	WB_CHECK(wb::agent::argument_lines(*wb::json::parse("{}")) == std::vector<std::string>{"  (no arguments)"});
 	auto few = wb::agent::argument_lines(schema, 2);
 	WB_CHECK(few.size() == 3 && few.back() == "  \u2026 2 more");
+}
+
+WB_TEST(provider_approval_digest_translations) {
+	using wb::agent::approval_digest;
+	std::string base = "[Provider]\nId=org.x.Y\nName=Y\nName[de]=Ypsilon\nName[fr]=Igrec\n"
+			"[Tool a]\nDescription=Does a\nDescription[de]=Macht a\n";
+	std::vector<std::string> de{"de_DE.UTF-8", "de_DE", "de"};
+	/* A translation in a language the user doesn't read: nothing changed. */
+	std::string fr_changed = base;
+	fr_changed.replace(fr_changed.find("Igrec"), 5, "Autre");
+	WB_CHECK(approval_digest(base, de) == approval_digest(fr_changed, de));
+	std::string fr_added = base + "Description[fr]=Fait a\n";
+	WB_CHECK(approval_digest(base, de) == approval_digest(fr_added, de));
+	/* One in theirs, or the untranslated text: changed. */
+	std::string de_changed = base;
+	de_changed.replace(de_changed.find("Macht a"), 7, "Macht b");
+	WB_CHECK(approval_digest(base, de) != approval_digest(de_changed, de));
+	std::string plain_changed = base;
+	plain_changed.replace(plain_changed.find("Does a"), 6, "Does b");
+	WB_CHECK(approval_digest(base, de) != approval_digest(plain_changed, de));
+	WB_CHECK(approval_digest(base, de) != approval_digest(base, {"fr"}));
+	WB_CHECK((wb::agent::translated_languages(base) == std::vector<std::string>{"de", "fr"}));
+	WB_CHECK((wb::agent::user_languages({"de_DE.UTF-8", "de", "C", "POSIX"}) ==
+			std::vector<std::string>{"de_DE.UTF-8", "de"}));
+}
+
+WB_TEST(provider_approvals_languages_kept) {
+	char dir[] = "/tmp/wb-approvals-XXXXXX";
+	WB_CHECK(mkdtemp(dir) != nullptr);
+	std::string path = std::string(dir) + "/providers.ini";
+	wb::agent::Approvals a;
+	a.load(path);
+	a.approve("org.x.Y", "sha256:1");
+	a.pin_definitions("org.x.Y", "sha256:d");
+	a.set_languages("org.x.Y", {"de_DE", "de"});
+	a.reapprove("org.x.Y", "sha256:2");  /* (another language reviewed) */
+	WB_CHECK(a.save());
+	wb::agent::Approvals b;
+	b.load(path);
+	WB_CHECK(b.state("org.x.Y", "sha256:2") == wb::agent::Approvals::State::Approved);
+	WB_CHECK(b.definitions("org.x.Y") == "sha256:d");
+	WB_CHECK((b.languages("org.x.Y") == std::vector<std::string>{"de_DE", "de"}));
+	WB_CHECK(!b.languages("org.x.Z"));  /* (nothing said of it) */
+	std::remove(path.c_str());
+	rmdir(dir);
 }

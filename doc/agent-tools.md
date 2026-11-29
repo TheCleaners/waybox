@@ -243,15 +243,19 @@ Description=Play or pause the current media player
   - **What's pinned:** the untranslated text, and the translations in the
     user's languages at the approval (their locale's, in its order), so a
     provider can't tell the user one thing and the model another. A
-    changed one of those makes the provider pending again.
+    changed one of those makes the provider pending again. The approval
+    keeps those languages (`Languages=`, beside its digest).
+  - **Shown beside the untranslated text:** where a translation on a card
+    differs from what assistants read, the card shows both.
   - **Only pinned translations are shown;** in another language the
     untranslated text is. So a translation added or changed in a language
     the user doesn't use asks nothing (a distribution's translation
     updates don't send the user back to approve), and can't mislead.
   - **A language the user takes up later:** the provider stays approved,
-    shown untranslated in it, and the settings offer to review that
-    language's translations (the compositor's confirmation, each beside
-    the untranslated text); approved, they're pinned with the rest.
+    shown untranslated in it, and `Providers` lists it (`new_languages`);
+    the settings offer to review that language's translations (`Propose`
+    kind `provider`: the compositor's confirmation, each beside the
+    untranslated text); approved, they're pinned with the rest.
 
 **Tool fields:**
 - **Title:** what the tool does, in a few words for people ("Close a
@@ -1350,7 +1354,7 @@ as an example:
 | `check_config` | read | Waybox's parser on a proposed rc.xml, without applying it |
 | `focus_window`, `move_window`, `resize_window`, `set_window_state`, `send_to_desktop`, `switch_desktop` | act | as their actions do |
 | `close_window` | destroy | asks the window to close, as its close button |
-| `kill_window` | destroy | ends the process that owns a window (Waybox's Kill), for one that doesn't answer: every window of that process goes, with any unsaved work; the question names them. A first call asks the process to end (`SIGTERM`); calling it again within a few seconds with `force` ends it (`SIGKILL`), which always asks afresh, whatever grant covered the first (`OnceOnly=force`). Not for X11 windows, whose process id is the program's own claim |
+| `kill_window` | destroy | ends the process that owns a window (Waybox's Kill), for one that doesn't answer: every window of that process goes, with any unsaved work; the question names them. A first call asks the process to end (`SIGTERM`); calling it again within a few seconds with `force` ends it (`SIGKILL`), which always asks afresh, whatever grant covered the first (`OnceOnly=force`). Not for X11 windows, whose connection's process can be a proxy's (`ssh -X`): Waybox's own Kill cuts an X11 program off from the X server instead |
 | `run_action` | exec | any rc.xml action by name (Execute among them) |
 | `run_command` | exec | a command, as Execute runs it |
 | `write_config` | exec | rc.xml replaced (backed up, checked first, then Reconfigure; its question shows the change): it can run commands |
