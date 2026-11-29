@@ -63,8 +63,12 @@ Description=Runs.
 
 
 class Harness:
-    def __init__(self, hub, work, xml_path, env_extra=None):
+    def __init__(self, hub, work, xml_path, env_extra=None, capture=None):
         self.work = work
+        # (None: no capture; "sealed" or "unsealed": Hello says capture and the
+        # indicator, and Capture answers a 1x1 PNG in a memfd sealed or not;
+        # changeable between calls)
+        self.capture = capture
         self.locked = False
         self.away = False
         self.stopped = False
@@ -206,10 +210,23 @@ class Harness:
             inv.return_value(None)
             return
         if method == "Hello":
-            inv.return_value(GLib.Variant("(ua{sv})", (1, {
-                "name": GLib.Variant("s", "harness"),
-                "locked": GLib.Variant("b", self.locked),
-                "provider": GLib.Variant("s", "org.test.Harness")})))
+            info = {"name": GLib.Variant("s", "harness"),
+                    "locked": GLib.Variant("b", self.locked),
+                    "provider": GLib.Variant("s", "org.test.Harness")}
+            if self.capture:
+                info["capture"] = GLib.Variant("b", True)
+                info["indicator"] = GLib.Variant("b", True)
+            inv.return_value(GLib.Variant("(ua{sv})", (1, info)))
+        elif method == "Capture" and self.capture:
+            import fcntl
+            fd = os.memfd_create("harness-capture", os.MFD_ALLOW_SEALING)
+            os.write(fd, _png_1x1())
+            os.lseek(fd, 0, os.SEEK_SET)
+            if self.capture == "sealed":
+                fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE | fcntl.F_SEAL_SHRINK |
+                            fcntl.F_SEAL_GROW | fcntl.F_SEAL_SEAL)
+            fds = Gio.UnixFDList.new_from_array([fd])
+            inv.return_value_with_unix_fd_list(GLib.Variant("(h)", (0,)), fds)
         else:
             inv.return_dbus_error("org.freedesktop.DBus.Error.NotSupported", "no")
 
@@ -378,6 +395,17 @@ class Harness:
 
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
+
+
+def _png_1x1():
+    """A valid 1x1 RGBA PNG."""
+    import struct
+    import zlib
+
+    def chunk(tag, body):
+        return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(b"\x00\x40\xa0\x40\xff")) + chunk(b"IEND", b""))
 
 
 class Agent:
