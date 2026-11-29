@@ -375,6 +375,30 @@ The audit and the questions always show the full names (the provider's
   the user to rename it. Nothing depends on a hash being unique by luck.
 - **No impersonation:** `com.evil.Waybox` can't appear as `waybox__close_window`.
 
+### How many tools an agent sees
+
+Every approved tool listed to every agent doesn't scale: each provider
+adds its tools, and many clients load every tool's schema into the
+model's context, so a few hundred tools crowd out the conversation,
+worst for small local models. Clients differ: some cap the list, some
+load tools on demand (by search), many do neither. So the hub bounds
+what it lists, and the rest stays one step away:
+- **Listed (the first layer):** the compositor's tools, the hub's own
+  (`desktop`), and three gateway tools: `tools__search` (a query: matching
+  tools' names and one-line descriptions), `tools__describe` (a tool's
+  full definition) and `tools__call` (a tool by name, with its arguments).
+- **Reached through the gateway:** every other approved provider's tools.
+  A call through `tools__call` is the call itself for the hub: its level,
+  its question, the flow guard, the grant and the audit are the tool's,
+  never the gateway's. The gateway grants nothing.
+- **Per profile:** `List=` says what a profile's agents are listed:
+  `first` (the default), `all` (for clients that load tools on demand
+  themselves), or providers by `Id` added to the first layer.
+- **A cap on any list:** `MaxListedTools` (tunable); past it, the rest are
+  left to the gateway, and the settings say so.
+- **Changes:** an agent's list changes (a provider approved, a profile's
+  `List=` edited) with MCP's `tools/list_changed`, as for any change.
+
 ### Transport
 
 **Agent to hub:** the shim passes MCP lines both ways.
@@ -1244,6 +1268,12 @@ its sensitivity, reach and schema in the script.
 - **A policy hook,** `wb.policy("mcp", fn)`, sees every call routed through
   the compositor (its own tools and scripts' tools) after the hub has
   allowed it, and can refuse it; it can't allow what the hub refused.
+- **An integration's page isn't a provider:** its Lua runs in wbconf only
+  while the page is shown. An integration that offers tools ships a
+  script (above) or is a provider with a manifest of its own.
+- **Many tools:** a script's tools, like any provider's other than the
+  compositor's, are reached through the gateway unless a profile lists
+  them ("How many tools an agent sees").
 
 ## Agents in practice
 
@@ -1892,6 +1922,7 @@ interoperability, not taste.
 | `ProgressInterval` | 10 s | progress sent for a call waiting on a question: shorter keeps more clients waiting, at a little traffic |
 | `AwayAfter` | the compositor's idle time | when the user counts as away (questions not shown) |
 | `UiTimeout` | 5 s | a UI provider that doesn't answer gives way to the next one |
+| `MaxListedTools` | 40 | the most tools an agent is listed; past it, the rest through the gateway tools: more lets clients that cope see everything at once, but floods the context of those that don't |
 | `MaxResult` | 1 MiB | a provider's result larger than this is refused: larger allows big outputs, but floods the agent's context and memory |
 | `QuestionRate` | 6 a minute per agent | more questions than this are refused unasked: higher suits busy agents, but lets one wear the user down |
 | `ProposeRate` | 3 a minute | `Propose` calls shown, the rest refused |
