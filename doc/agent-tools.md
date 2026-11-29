@@ -236,14 +236,24 @@ Description=Play or pause the current media player
   tool's), `Title[fr]=` (each tool's), as desktop files have them. The user reads their language in
   the approval, the questions and the settings; agents always get the
   untranslated description, the one approved, so it doesn't change with
-  the locale. Translations are part of the approved content: a changed one
-  makes the provider pending again, so a provider can't tell the user one
-  thing and the model another.
+  the locale.
+  - **What's pinned:** the untranslated text, and the translations in the
+    user's languages at the approval (their locale's, in its order), so a
+    provider can't tell the user one thing and the model another. A
+    changed one of those makes the provider pending again.
+  - **Only pinned translations are shown;** in another language the
+    untranslated text is. So a translation added or changed in a language
+    the user doesn't use asks nothing (a distribution's translation
+    updates don't send the user back to approve), and can't mislead.
+  - **A language the user takes up later:** the provider stays approved,
+    shown untranslated in it, and the settings offer to review that
+    language's translations (the compositor's confirmation, each beside
+    the untranslated text); approved, they're pinned with the rest.
 
 **Tool fields:**
 - **Title:** what the tool does, in a few words for people ("Close a
   window"): what questions and settings lead with, in the user's language
-  when translated. Agents get the untranslated one, as MCP's `title`.
+  when a pinned translation has it. Agents get the untranslated one, as MCP's `title`.
   Without one, a question leads with the tool's name made readable.
 - **Description:** what's shown to the user when approving, and the *only*
   description agents ever see. Tool names and descriptions reach the model,
@@ -338,7 +348,8 @@ pending. It is offered to no agent until the user approves it:
 - **How it's approved:** in a confirmation the compositor draws, showing the
   full id, the executable, and each tool's description and sensitivity.
 - **The approval is pinned** to the manifest's content: any change makes the
-  provider pending again.
+  provider pending again (for translations, only those it pinned: see
+  the manifest's translations, above).
 - **Over D-Bus a provider can only be refused,** never approved.
 
 ### Naming
@@ -910,8 +921,18 @@ literal text, visibly apart from the compositor's own words.
   tools the question opens with it shown.
 - **Secrets** (each tool's `Secret`) show as a placeholder with their
   length, the rest of the call (where it goes) shown in full.
-- **Too long to show** (beyond `MaxShownArgs`): the call isn't asked about;
-  it's refused, "too long to show the user".
+- **A file replaced is shown as the change:** for a tool whose argument
+  is a file's new content and whose file the hub can read (`write_config`:
+  rc.xml), the summary and the full view show the difference from the
+  file as it is (a unified diff, escaped like any argument), not the
+  whole new file. The file is read when the question is made; if it
+  changed before the call runs, the call is refused, not run against
+  what wasn't shown.
+- **Too long to show** (what the question would show beyond
+  `MaxShownArgs`: the arguments, or a file's change): the call isn't asked
+  about; it's refused, "too long to show the user". A change that large
+  is the user's to make; a script that long (`run_lua`) belongs in a file
+  the user installs.
 - **What's approved is what was shown:** the question carries a digest of
   the canonical arguments; the hub dispatches exactly those, and nothing
   the agent sends later.
@@ -1137,8 +1158,8 @@ object `/org/freedesktop/AgentCompositor1`. Everything in it takes and
 returns `a{sv}` for what may grow; unknown keys are ignored. The sketch:
 
 - **`Hello(u version, a{sv} hub) → (u version, a{sv} compositor)`:** each
-  side's version and what it supports (`capture`, `input`, `indicator`,
-  the stop key's binding); the hub offers only what the compositor said it
+  side's version and what it supports (its capabilities, below, and the
+  stop key's binding); the hub offers only what the compositor said it
   supports.
 - **`Ask(a{sv} question) → u id`**, answered later by
   **`Answered(u id, s answer, a{sv} details)`**: a question about a call.
@@ -1182,26 +1203,49 @@ grants one window. libei, which RemoteDesktop uses underneath, is kept: it
 is the standard for synthetic input, so a compositor that has EIS for the
 portal has most of `OpenInput` already.
 
-**A compositor implementing this provides:**
-- **the compositor interface,** answered only on the hub's socket:
-  capture and input for the hub's own tools, the stopped and away states;
-- **its tools,** as an MCP provider with a manifest (windows, desktops:
-  what's its own);
-- **confirmations and questions,** drawn by itself, answered by physical
-  input only;
-- **the stop key,** always, and the stopped state it owns;
-- **the agent's processes** held to their levels (`AgentProcess`), and UI
-  providers' windows kept from taking focus (`UiRequest`);
-- **the indicator,** with its states (see "The indicator"). Switchable; a
-  surface may show one too;
-- **the user's focus kept while they type:** a tool never moves the
-  keyboard's focus to another window while the user is typing or clicking
-  (a key or a button pressed in about the last second or two), or their
-  keys land there, a password among them. Focusing a window then marks it
-  for their attention instead (raised, urgent), as a program's own request
-  made without input is; a tool whose effect moves the focus anyway
-  (another desktop shown, the focused window minimized or sent away) is
-  refused, saying so, and may be tried again once they pause.
+### What a compositor provides
+
+Two parts: a minimal part every compositor does, which is enough for
+consent and the stop, and capabilities it may add, each said in `Hello`.
+A compositor can start with the minimal part; the hub offers only what
+the compositor says it supports, and without a capability does the safe
+thing, never an unguarded one.
+
+**The minimal part** (the compositor interface, answered only on the hub's
+socket):
+- **`Hello`;**
+- **questions and confirmations** (`Ask`, `Answered`, `CloseQuestion`,
+  `Confirm`, `Confirmed`), drawn by itself, answered by physical input
+  only;
+- **the stop key,** always, and the stopped state it owns
+  (`AssistantsStopped`, `Stopped`, `StopAssistants`, `Resumed`);
+- **`Locked`.** (`Away` and `Busy` may stay false: questions are then
+  never held back.)
+
+With only that, assistants use other providers' tools under the user's
+consent, bindings and approvals work, and the stop key stops everything.
+
+**Capabilities** (each a key in `Hello`'s answer; absent is no):
+
+| Key | What it adds | Without it |
+|---|---|---|
+| `provider` | its own tools, as an MCP provider with a manifest (windows, desktops: what's its own) | none of its own |
+| `capture` | `Capture`, for the hub's capture tools | no capture tools |
+| `input` | `OpenInput`, for the hub's input tools | no input tools |
+| `indicator` | `SetActivity`, and the indicator with its states (see "The indicator"; switchable; a surface may show one too) | no capture or input tools either: an agent looking or acting unseen is refused |
+| `processes` | `AgentProcess`, `LevelsFor`, `ForgetAgent`, `ClientCall`: the agent's own programs held to its levels | the programs an agent starts aren't held, only the hub's tools; the settings say so |
+| `agent_ui` | `UiRequest`: UI providers' windows framed as agent UI and kept from taking focus | no Agent UI |
+| `window_menu` | `SetOffers`, `AskAbout`, `ShareWith`: asks and shares in its window menu | no asks or shares; the settings say why |
+
+**Whatever it supports, the user's focus is kept while they type** (for
+its own tools that move focus): a tool never moves the keyboard's focus
+to another window while the user is typing or clicking
+(a key or a button pressed in about the last second or two), or their
+keys land there, a password among them. Focusing a window then marks it
+for their attention instead (raised, urgent), as a program's own request
+made without input is; a tool whose effect moves the focus anyway
+(another desktop shown, the focused window minimized or sent away) is
+refused, saying so, and may be tried again once they pause.
 
 ### A compositor's own tools: Waybox's
 
@@ -1221,7 +1265,7 @@ as an example:
 | `kill_window` | destroy | ends the process that owns a window (Waybox's Kill), for one that doesn't answer: every window of that process goes, with any unsaved work; the question names them. A first call asks the process to end (`SIGTERM`); calling it again within a few seconds with `force` ends it (`SIGKILL`), which always asks afresh, whatever grant covered the first (`OnceOnly=force`). Not for X11 windows, whose process id is the program's own claim |
 | `run_action` | exec | any rc.xml action by name (Execute among them) |
 | `run_command` | exec | a command, as Execute runs it |
-| `write_config` | exec | rc.xml replaced (backed up, checked first, then Reconfigure): it can run commands |
+| `write_config` | exec | rc.xml replaced (backed up, checked first, then Reconfigure; its question shows the change): it can run commands |
 | `run_lua` | exec | Lua run in Waybox (when built with Lua), the code kept in full beside the audit (see "The audit log") |
 
 ### The hub's own tools: capture and input
@@ -1449,8 +1493,9 @@ compositor what to show (`SetOffers`, `asks`).
     app's own `Ask` method, where it implements one ("The agent's own
     interface"), and then it's shared.
 - **Not offered,** and the settings say why: a name nothing matches, a
-  binding revoked or never made, or no way to start it (no `Ask=`, and no
-  `Ask` method).
+  binding revoked or never made, no way to start it (no `Ask=`, and no
+  `Ask` method), or a compositor without the window menu's asks (its
+  `window_menu` capability).
 - **Only the click chooses.** No window, app or agent picks the
   assistant, and nothing is sent until the user chooses one.
 - **Not while stopped or locked:** while assistants are stopped (the stop
@@ -1633,7 +1678,9 @@ A prompt-injected agent with a shell doesn't need the hub to take a
 screenshot (`grim`), type (`wtype`) or close a window (the compositor's own
 IPC): it runs a program that does. Those programs are Wayland or IPC
 clients of the compositor, so the compositor can tell that they act for
-the agent, and hold them to its levels.
+the agent, and hold them to its levels. (A compositor's `processes`
+capability; one without it holds only the hub's tools to the levels, and
+the settings say so: "What a compositor provides".)
 
 - **The hub tells the compositor the agent's process:** at the handshake
   (from the shim's parent), `AgentProcess(conn, info)`: a pidfd where the
@@ -1886,7 +1933,9 @@ injected instructions into it. The rules:
     decides by who opened it, not by
     what the window says: the hub tells it a UI provider's process while
     that provider has a request open (`UiRequest(conn, info)` on the
-    compositor interface, as `AgentProcess`), and any window that process
+    compositor interface, as `AgentProcess`; a compositor's `agent_ui`
+    capability, without which the hub offers no Agent UI), and any window
+    that process
     opens meanwhile is agent UI: never focused when it appears, opened
     beside, not over, the focused window, and framed as agent UI. The
     `agent-ui` tag (xdg-toplevel-tag) is a description only. A provider
@@ -2034,7 +2083,7 @@ interoperability, not taste.
 | `InputPause` | 500 ms | input ignored after a question or confirmation appears: shorter answers faster, but a click or keypress meant for something else can land on it |
 | `CallDeadline` | 10 min | an absolute limit from dispatch, which progress doesn't extend: longer suits slow tools, but a stuck or stalling provider holds a call that long |
 | `MaxInFlight` | 8 per agent, 8 per provider | calls running at once; more wait: higher suits busy agents, but lets one flood a provider |
-| `MaxShownArgs` | 64 KiB | arguments longer than this can't be shown in a question, so such calls are refused rather than asked |
+| `MaxShownArgs` | 64 KiB | what a question shows (arguments, or a replaced file's change) longer than this can't be shown, so such calls are refused rather than asked |
 | `CallTimeout` | 30 s, reset by each progress notification | how long a provider may take before the call fails: longer suits slow tools, but an agent waits that long on a stuck one |
 | `TimedGrant` | 15 min | how long a "for a set time" answer grants: longer asks less often, but a grant outlives the task it was for |
 | `QuestionTimeout` | 2 min | an unanswered question closes as denied: longer leaves room to decide, but the agent waits |
@@ -2271,7 +2320,8 @@ log; "state" means the hub's D-Bus state (`PropertiesChanged`).
 ### A program the agent started
 
 1. At the handshake, the hub learns the agent's process (the shim's
-   parent), checks or makes its scope, and tells the compositor:
+   parent), checks or makes its scope, and tells the compositor (one with
+   `processes`):
    `AgentProcess(conn, info)`, then `LevelsFor(conn, levels)`.
 2. The agent runs `grim` itself, from its own shell, not through the hub.
 3. `grim` asks the compositor for a screen capture, as any Wayland client.

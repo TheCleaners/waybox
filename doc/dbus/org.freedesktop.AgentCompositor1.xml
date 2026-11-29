@@ -38,11 +38,17 @@
     <!--
       Hello: each side's version and what it supports. hub: "version" (s, the
       hub's own), "agents" (u, connected). Returned: "name" (s, the
-      compositor), "capture" (b), "input" (b), "indicator" (b), "locked" (b), "stop_key"
-      (s, its binding as shown to the user), "provider" (s: the manifest Id of
-      the compositor's own tools, served as MCP on the second socket it hands
-      the hub, AGENT_COMPOSITOR_TOOLS_FD; absent: it offers none). The hub offers only what the
-      compositor says it supports.
+      compositor), "locked" (b, the lock's state now), "stop_key" (s, its
+      binding as shown to the user), and its capabilities (doc/agent-tools.md,
+      "What a compositor provides"; absent is no): "provider" (s: the
+      manifest Id of the compositor's own tools, served as MCP on the second
+      socket it hands the hub, AGENT_COMPOSITOR_TOOLS_FD), "capture" (b),
+      "input" (b), "indicator" (b; capture and input are offered only with
+      it), "processes" (b: AgentProcess, LevelsFor, ForgetAgent,
+      ClientCall), "agent_ui" (b: UiRequest), "window_menu" (b: SetOffers,
+      AskAbout, ShareWith). The minimal part (Hello, Ask, Confirm, the stop,
+      Locked) every compositor answers. The hub offers only what the
+      compositor says it supports, and calls nothing it didn't.
     -->
     <method name="Hello">
       <arg name="version" type="u" direction="in"/>
