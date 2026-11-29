@@ -1780,17 +1780,17 @@ void seat_focus_surface(struct wb_seat *seat, struct wlr_surface *surface) {
 	 * keyboard hot-plugged later): otherwise the surface never receives
 	 * wl_keyboard.enter and ignores keys once a keyboard does appear. */
 	struct wlr_keyboard *kb = wlr_seat_get_keyboard(seat->seat);
-	if (kb != NULL) {
+	if (kb != nullptr) {
 		wlr_seat_keyboard_notify_enter(seat->seat, surface, kb->keycodes,
 			kb->num_keycodes, &kb->modifiers);
 	} else {
-		wlr_seat_keyboard_notify_enter(seat->seat, surface, NULL, 0, NULL);
+		wlr_seat_keyboard_notify_enter(seat->seat, surface, nullptr, 0, nullptr);
 	}
 }
 
 void seat_set_focus_layer(struct wb_seat *seat, struct wlr_layer_surface_v1 *layer) {
 	if (!layer) {
-		seat->focused_layer = NULL;
+		seat->focused_layer = nullptr;
 		return;
 	}
 	seat_focus_surface(seat, layer->surface);

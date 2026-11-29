@@ -154,17 +154,16 @@ static std::optional<std::string> parse_xpath_expr(const char *expr, xmlXPathCon
 /* Whether `expr` matches anything. */
 static bool xpath_exists(const char *expr, xmlXPathContextPtr ctxt) {
 	XPathResult object = eval(expr, ctxt);
-	bool found = object != NULL && object->nodesetval != NULL &&
+	bool found = object != nullptr && object->nodesetval != nullptr &&
 			object->nodesetval->nodeNr > 0;
 	return found;
 }
 
-static xmlChar *get_attribute(xmlNode *node, const char *attr_name) {
-	static xmlChar empty[1] = {};
+static const char *get_attribute(xmlNode *node, const char *attr_name) {
 	xmlAttr *attr = node->properties;
-	while (attr && strcmp((char *) attr->name, attr_name) != 0)
+	while (attr && strcmp(reinterpret_cast<const char *>(attr->name), attr_name) != 0)
 		attr = attr->next;
-	return (attr && attr->children) ? attr->children->content : empty;
+	return (attr && attr->children) ? reinterpret_cast<const char *>(attr->children->content) : "";
 }
 
 /* Parse a "key" attribute like "W-S-M" into a keysym + modifier mask, matching
@@ -198,7 +197,7 @@ void wb_parse_key_combo(const char *spec, uint32_t *sym, uint32_t *modifiers) {
  * "Frame Client"): Openbox reads each as an alternative. */
 static std::vector<std::string> attr_words(xmlNode *node, const char *name) {
 	std::vector<std::string> out;
-	const char *v = (const char *) get_attribute(node, name);
+	const char *v = get_attribute(node, name);
 	std::istringstream in(v != nullptr ? v : "");
 	for (std::string w; in >> w;)
 		out.push_back(w);
@@ -212,17 +211,17 @@ static std::vector<std::string> attr_words(xmlNode *node, const char *name) {
  * and chain under each. */
 static std::vector<wb::KeyBinding> parse_keybind(xmlNode *node) {
 	wb::KeyBinding binding;
-	if (const char *r = (const char *) get_attribute(node, "repeat"))
+	if (const char *r = get_attribute(node, "repeat"))
 		binding.repeat = strcasecmp(r, "yes") == 0 || strcasecmp(r, "true") == 0 ||
 				strcasecmp(r, "on") == 0 || strcmp(r, "1") == 0;
 
 	for (xmlNode *child = node->children; child; child = child->next) {
 		if (child->type != XML_ELEMENT_NODE)
 			continue;
-		if (strcmp((char *) child->name, "keybind") == 0) {
+		if (wb::xml::is_element(child, "keybind")) {
 			for (wb::KeyBinding &k : parse_keybind(child))
 				binding.children.push_back(std::move(k));
-		} else if (strcmp((char *) child->name, "action") == 0) {
+		} else if (wb::xml::is_element(child, "action")) {
 			if (auto action = wb::parse_action_xml(child))
 				binding.actions.push_back(std::move(*action));
 		}
@@ -251,7 +250,7 @@ static bool parse_key_bindings(struct wb_config *config, xmlXPathContextPtr ctxt
 
 	for (int i = 0; i < object->nodesetval->nodeNr; i++) {
 		xmlNode *node = object->nodesetval->nodeTab[i];
-		if (node != NULL)
+		if (node != nullptr)
 			for (wb::KeyBinding &k : parse_keybind(node))
 				config->key_bindings.push_back(std::move(k));
 	}
@@ -267,7 +266,7 @@ static void parse_mouse_bindings(struct wb_config *config, xmlXPathContextPtr ct
 	if (object->nodesetval) {
 		for (int i = 0; i < object->nodesetval->nodeNr; i++) {
 			xmlNode *ctx_node = object->nodesetval->nodeTab[i];
-			if (ctx_node == NULL)
+			if (ctx_node == nullptr)
 				continue;
 			/* name="Frame Client", button="Left Middle": each an
 			 * alternative (as Openbox); an unknown one skipped, the rest
@@ -278,10 +277,10 @@ static void parse_mouse_bindings(struct wb_config *config, xmlXPathContextPtr ct
 					continue;
 				for (xmlNode *mb = ctx_node->children; mb; mb = mb->next) {
 					if (mb->type != XML_ELEMENT_NODE ||
-							strcmp((char *) mb->name, "mousebind") != 0)
+							!wb::xml::is_element(mb, "mousebind"))
 						continue;
 					std::optional<wb::MouseEvent> event = wb::mouse_event_from_name(
-							(const char *) get_attribute(mb, "action"));
+							get_attribute(mb, "action"));
 					if (!event)
 						continue;
 					std::vector<wb::Action> actions;
@@ -309,9 +308,9 @@ static void parse_mouse_bindings(struct wb_config *config, xmlXPathContextPtr ct
 /* The text of a named child element, or nullptr. */
 static const char *child_text(xmlNode *parent, const char *name) {
 	for (xmlNode *c = parent->children; c; c = c->next) {
-		if (c->type == XML_ELEMENT_NODE && strcmp((char *) c->name, name) == 0 &&
+		if (wb::xml::is_element(c, name) &&
 				c->children && c->children->content)
-			return (const char *) c->children->content;
+			return reinterpret_cast<const char *>(c->children->content);
 	}
 	return nullptr;
 }
@@ -319,7 +318,7 @@ static const char *child_text(xmlNode *parent, const char *name) {
 /* The first named child element node, or nullptr. */
 static xmlNode *child_node(xmlNode *parent, const char *name) {
 	for (xmlNode *c = parent->children; c; c = c->next) {
-		if (c->type == XML_ELEMENT_NODE && strcmp((char *) c->name, name) == 0)
+		if (wb::xml::is_element(c, name))
 			return c;
 	}
 	return nullptr;
@@ -347,7 +346,7 @@ static void parse_app_rules(struct wb_config *config, xmlXPathContextPtr ctxt) {
 	if (object->nodesetval) {
 		for (int i = 0; i < object->nodesetval->nodeNr; i++) {
 			xmlNode *app = object->nodesetval->nodeTab[i];
-			if (app == NULL)
+			if (app == nullptr)
 				continue;
 
 			/* The reader wbconf's editor shares: one meaning for both. */
@@ -380,8 +379,7 @@ static void parse_desktops(struct wb_config *config, xmlXPathContextPtr ctxt) {
 					wb::parse_popup_time(t, config->desktops.popup_time_ms);
 		if (xmlNode *names = child_node(node, "names")) {
 			for (xmlNode *c = names->children; c; c = c->next) {
-				if (c->type != XML_ELEMENT_NODE ||
-						strcmp((const char *) c->name, "name") != 0)
+				if (!wb::xml::is_element(c, "name"))
 					continue;
 				config->desktops.names.emplace_back(wb::xml::text(c).value_or(""));
 			}
@@ -399,19 +397,19 @@ static void parse_menu_behavior(struct wb_config *config,
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *node = object->nodesetval->nodeTab[0];
-		if (node != NULL) {
-			if (const char *v = (const char *) get_attribute(node, "submenuOpen"))
+		if (node != nullptr) {
+			if (const char *v = get_attribute(node, "submenuOpen"))
 				if (auto m = wb::submenu_open_from_name(v))
 					config->menu_behavior.submenu_open = *m;
-			if (const char *v = (const char *) get_attribute(node, "hoverDelay"))
+			if (const char *v = get_attribute(node, "hoverDelay"))
 				if (auto n = wb::leading_number<int>(v); n && *n >= 0)
 					config->menu_behavior.submenu_delay_ms = *n;
-			if (auto w = parse_bool((const char *) get_attribute(node, "wrap")))
+			if (auto w = parse_bool(get_attribute(node, "wrap")))
 				config->menu_behavior.wrap = *w;
-			if (auto si = parse_bool((const char *) get_attribute(node, "icons")))
+			if (auto si = parse_bool(get_attribute(node, "icons")))
 				config->menu_behavior.show_icons = *si;
 			config->menu_source = wb::menu_source_from_config(
-					(const char *) get_attribute(node, "source"));
+					get_attribute(node, "source"));
 		}
 	}
 }
@@ -425,21 +423,21 @@ static void parse_switcher_behavior(struct wb_config *config,
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *node = object->nodesetval->nodeTab[0];
-		if (node != NULL) {
-			if (const char *v = (const char *) get_attribute(node, "order"))
+		if (node != nullptr) {
+			if (const char *v = get_attribute(node, "order"))
 				if (auto o = wb::switcher_order_from_name(v))
 					config->switcher_behavior.order = *o;
-			if (auto osd = parse_bool((const char *) get_attribute(node, "osd")))
+			if (auto osd = parse_bool(get_attribute(node, "osd")))
 				config->switcher_behavior.show_on_hold = *osd;
-			if (auto w = parse_bool((const char *) get_attribute(node, "wrap")))
+			if (auto w = parse_bool(get_attribute(node, "wrap")))
 				config->switcher_behavior.wrap = *w;
-			if (auto i = parse_bool((const char *) get_attribute(node, "icons")))
+			if (auto i = parse_bool(get_attribute(node, "icons")))
 				config->switcher_behavior.show_icons = *i;
-			if (auto c = parse_bool((const char *) get_attribute(node, "close")))
+			if (auto c = parse_bool(get_attribute(node, "close")))
 				config->switcher_behavior.close = *c;
-			if (const char *k = (const char *) get_attribute(node, "closeKey"))
+			if (const char *k = get_attribute(node, "closeKey"))
 				config->switcher_behavior.close_key = k;
-			if (const char *k = (const char *) get_attribute(node, "killKey"))
+			if (const char *k = get_attribute(node, "killKey"))
 				config->switcher_behavior.kill_key = k;
 		}
 	}
@@ -453,7 +451,7 @@ static void parse_virtual_input(struct wb_config *config,
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *node = object->nodesetval->nodeTab[0];
-		const char *v = node ? (const char *) get_attribute(node, "allow") : nullptr;
+		const char *v = node ? get_attribute(node, "allow") : nullptr;
 		if (v == nullptr || strcmp(v, "unlocked") == 0)
 			config->virtual_input = wb_config::VirtualInput::Unlocked;
 		else if (strcmp(v, "always") == 0)
@@ -473,7 +471,7 @@ static void parse_xwayland(struct wb_config *config, xmlXPathContextPtr ctxt) {
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *node = object->nodesetval->nodeTab[0];
 		if (node != nullptr) {
-			if (auto v = parse_bool((const char *) get_attribute(node, "enabled")))
+			if (auto v = parse_bool(get_attribute(node, "enabled")))
 				config->xwayland = *v;
 		}
 	}
@@ -486,7 +484,7 @@ static void parse_hdr(struct wb_config *config, xmlXPathContextPtr ctxt) {
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *node = object->nodesetval->nodeTab[0];
-		std::string list = node ? (const char *) get_attribute(node, "outputs") : "";
+		std::string list = node ? get_attribute(node, "outputs") : "";
 		for (char &c : list)
 			if (c == ',')
 				c = ' ';
@@ -551,9 +549,9 @@ static void parse_edge_tiling(struct wb_config *config, xmlXPathContextPtr ctxt)
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *node = object->nodesetval->nodeTab[0];
 		if (node != nullptr) {
-			if (auto v = parse_bool((const char *) get_attribute(node, "enabled")))
+			if (auto v = parse_bool(get_attribute(node, "enabled")))
 				config->edge_tiling.enabled = *v;
-			if (auto r = wb::leading_number<int>((const char *) get_attribute(node, "range")); r && *r >= 0)
+			if (auto r = wb::leading_number<int>(get_attribute(node, "range")); r && *r >= 0)
 				config->edge_tiling.range = *r;
 		}
 	}
@@ -567,7 +565,7 @@ static void parse_session_restore(struct wb_config *config, xmlXPathContextPtr c
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *node = object->nodesetval->nodeTab[0];
 		if (node != nullptr)
-			if (auto v = parse_bool((const char *) get_attribute(node, "enabled")))
+			if (auto v = parse_bool(get_attribute(node, "enabled")))
 				config->session_restore = *v;
 	}
 }
@@ -585,10 +583,10 @@ static void parse_startup(struct wb_config *config, xmlXPathContextPtr ctxt) {
 			: command.substr(b, command.find_last_not_of(" \t\r\n") - b + 1);
 		wb::StartupProgram p;
 		p.command = command;
-		p.name = wb::startup_name((const char *) get_attribute(node, "name"), command);
-		if (auto v = parse_bool((const char *) get_attribute(node, "enabled")))
+		p.name = wb::startup_name(get_attribute(node, "name"), command);
+		if (auto v = parse_bool(get_attribute(node, "enabled")))
 			p.enabled = *v;
-		if (auto v = parse_bool((const char *) get_attribute(node, "restart")))
+		if (auto v = parse_bool(get_attribute(node, "restart")))
 			p.restart = *v;
 		if (p.command.empty()) {
 			wlr_log(WLR_ERROR, "%s", _("Ignoring a startup program with no command"));
@@ -605,15 +603,15 @@ static void parse_input_method(struct wb_config *config, xmlXPathContextPtr ctxt
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *node = object->nodesetval->nodeTab[0];
-		config->input_method = (const char *) get_attribute(node, "command");
+		config->input_method = get_attribute(node, "command");
 		for (xmlNode *c = node->children; c != nullptr; c = c->next) {
-			if (c->type != XML_ELEMENT_NODE || strcmp((const char *) c->name, "env") != 0)
+			if (!wb::xml::is_element(c, "env"))
 				continue;
-			std::string name = (const char *) get_attribute(c, "name");
+			std::string name = get_attribute(c, "name");
 			bool ok = !name.empty() && name.find('=') == std::string::npos;
 			if (ok)
 				config->input_method_env.emplace_back(name,
-						(const char *) get_attribute(c, "value"));
+						get_attribute(c, "value"));
 			else
 				wlr_log(WLR_ERROR, "%s \"%s\"", _("Ignoring the input method variable"),
 						name.c_str());
@@ -627,7 +625,7 @@ static void parse_activation(struct wb_config *config, xmlXPathContextPtr ctxt) 
 	if (!object)
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
-		const char *v = (const char *) get_attribute(object->nodesetval->nodeTab[0], "focus");
+		const char *v = get_attribute(object->nodesetval->nodeTab[0], "focus");
 		if (v != nullptr) {
 			std::string f = v;
 			if (f == "always")
@@ -646,7 +644,7 @@ static void parse_ipc(struct wb_config *config, xmlXPathContextPtr ctxt) {
 	if (!object)
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
-		if (auto v = parse_bool((const char *) get_attribute(
+		if (auto v = parse_bool(get_attribute(
 				object->nodesetval->nodeTab[0], "enabled")))
 			config->ipc_enabled = *v;
 	}
@@ -658,7 +656,7 @@ static void parse_shortcuts_inhibit(struct wb_config *config, xmlXPathContextPtr
 	if (!object)
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
-		if (auto v = parse_bool((const char *) get_attribute(
+		if (auto v = parse_bool(get_attribute(
 				object->nodesetval->nodeTab[0], "allow")))
 			config->allow_shortcuts_inhibit = *v;
 	}
@@ -671,13 +669,13 @@ static void parse_cursor(struct wb_config *config, xmlXPathContextPtr ctxt) {
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *n = object->nodesetval->nodeTab[0];
-		std::string theme = (const char *) get_attribute(n, "theme");
+		std::string theme = get_attribute(n, "theme");
 		/* A theme is a folder's name: no path in it. */
 		if (theme.find('/') != std::string::npos || theme == "." || theme == "..")
 			wlr_log(WLR_ERROR, "Ignoring the cursor theme \"%s\"", theme.c_str());
 		else
 			config->cursor_theme = theme;
-		std::string size = (const char *) get_attribute(n, "size");
+		std::string size = get_attribute(n, "size");
 		if (!size.empty()) {
 			auto v = wb::parse_number<int>(size);
 			if (!v || *v < 8 || *v > 512)
@@ -695,7 +693,7 @@ static void parse_bell(struct wb_config *config, xmlXPathContextPtr ctxt) {
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *n = object->nodesetval->nodeTab[0];
-		auto a = [n](const char *k) { return std::string((const char *) get_attribute(n, k)); };
+		auto a = [n](const char *k) { return std::string(get_attribute(n, k)); };
 		std::vector<std::string> problems;
 		config->bell_style = wb::parse_bell_style(a("flash"), a("color"), a("duration"),
 				a("count"), a("width"), &problems);
@@ -712,7 +710,7 @@ static void parse_osd(struct wb_config *config, xmlXPathContextPtr ctxt) {
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *n = object->nodesetval->nodeTab[0];
-		auto a = [n](const char *k) { return std::string((const char *) get_attribute(n, k)); };
+		auto a = [n](const char *k) { return std::string(get_attribute(n, k)); };
 		std::vector<std::string> problems;
 		config->osd = wb::parse_osd_config(a("position"), a("opacity"), a("cornerRadius"),
 				a("bg"), a("text"), a("border"), &problems);
@@ -728,10 +726,10 @@ static void parse_scripts(struct wb_config *config, xmlXPathContextPtr ctxt) {
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *n = object->nodesetval->nodeTab[0];
-		if (auto budget = wb::leading_number<int>((const char *) get_attribute(n, "budget")); budget && *budget > 0)
+		if (auto budget = wb::leading_number<int>(get_attribute(n, "budget")); budget && *budget > 0)
 			config->script_budget_ms = std::min(*budget, 1000);
 		for (xmlNode *c = n->children; c != nullptr; c = c->next) {
-			if (c->type != XML_ELEMENT_NODE || strcmp((const char *) c->name, "script") != 0)
+			if (!wb::xml::is_element(c, "script"))
 				continue;
 			if (auto text = wb::xml::text(c)) {
 				std::string path = std::move(*text);
@@ -752,7 +750,7 @@ static void parse_tearing(struct wb_config *config, xmlXPathContextPtr ctxt) {
 	if (!object)
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
-		if (auto v = parse_bool((const char *) get_attribute(
+		if (auto v = parse_bool(get_attribute(
 				object->nodesetval->nodeTab[0], "allow")))
 			config->allow_tearing = *v;
 	}
@@ -764,7 +762,7 @@ static void parse_idle(struct wb_config *config, xmlXPathContextPtr ctxt) {
 	if (!object)
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
-		const char *v = (const char *) get_attribute(object->nodesetval->nodeTab[0],
+		const char *v = get_attribute(object->nodesetval->nodeTab[0],
 				"screenOff");
 		if (auto secs = wb::parse_number<int>(v); secs && *secs >= 0 && *secs <= 24 * 3600)
 			config->idle_screen_off_s = *secs;
@@ -782,10 +780,10 @@ static void parse_titlebar(struct wb_config *config, xmlXPathContextPtr ctxt) {
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *node = object->nodesetval->nodeTab[0];
-		if (node != NULL) {
+		if (node != nullptr) {
 			/* (each read as Openbox reads a number; no digits keeps the default) */
 			auto whole = [&](const char *name) {
-				return wb::leading_number<int>((const char *) get_attribute(node, name));
+				return wb::leading_number<int>(get_attribute(node, name));
 			};
 			if (auto v = whole("paddingY"))
 				config->titlebar.pad_y = *v;
@@ -807,10 +805,10 @@ static void parse_fonts(struct wb_config *config, xmlXPathContextPtr ctxt) {
 	if (object->nodesetval) {
 		for (int i = 0; i < object->nodesetval->nodeNr; i++) {
 			xmlNode *node = object->nodesetval->nodeTab[i];
-			if (node == NULL)
+			if (node == nullptr)
 				continue;
-			const char *place = (const char *) get_attribute(node, "place");
-			if (place == NULL)
+			const char *place = get_attribute(node, "place");
+			if (place == nullptr)
 				continue;
 			auto fp = wb::font_place_from_name(place);
 			if (!fp)
@@ -830,28 +828,27 @@ static void parse_fonts(struct wb_config *config, xmlXPathContextPtr ctxt) {
 			}
 			if (target == nullptr)
 				continue;
-			for (xmlNode *c = node->children; c != NULL; c = c->next) {
+			for (xmlNode *c = node->children; c != nullptr; c = c->next) {
 				if (c->type != XML_ELEMENT_NODE)
 					continue;
 				std::string content = wb::xml::text(c).value_or("");
 				const char *v = content.c_str();
-				if (xmlStrcmp(c->name, (const xmlChar *) "name") == 0 &&
+				if (wb::xml::is_element(c, "name") &&
 						v[0] != '\0') {
 					target->family = v;
-				} else if (xmlStrcmp(c->name, (const xmlChar *) "size") == 0 &&
+				} else if (wb::xml::is_element(c, "size") &&
 						v[0] != '\0') {
 					if (auto pt = wb::leading_number<int>(v); pt && *pt > 0)
 						target->size_pt = *pt;
-				} else if (xmlStrcmp(c->name, (const xmlChar *) "weight") == 0) {
+				} else if (wb::xml::is_element(c, "weight")) {
 					/* Openbox's bold or normal; Waybox also takes the
 					 * other weights' names (semibold, light) or a number. */
 					int w = wb::font::weight_named(v);
 					target->weight = w > 0 ? w : 400;
-				} else if (xmlStrcmp(c->name, (const xmlChar *) "slant") == 0) {
-					target->italic = xmlStrcasecmp((const xmlChar *) v,
-							(const xmlChar *) "italic") == 0 || xmlStrcasecmp(
-							(const xmlChar *) v, (const xmlChar *) "oblique") == 0;
-				} else if (xmlStrcmp(c->name, (const xmlChar *) "width") == 0) {
+				} else if (wb::xml::is_element(c, "slant")) {
+					target->italic = g_ascii_strcasecmp(v, "italic") == 0 ||
+							g_ascii_strcasecmp(v, "oblique") == 0;
+				} else if (wb::xml::is_element(c, "width")) {
 					/* Waybox's own (Openbox has none): condensed, expanded... */
 					int w = wb::font::width_named(v);
 					target->width = w > 0 ? w : 100;
@@ -864,7 +861,7 @@ static void parse_fonts(struct wb_config *config, xmlXPathContextPtr ctxt) {
 /* The rc.xml to read: --config-file, else $WB_RC_XML (which the session
  * script sets), else the first that exists of the user's and the system's. */
 static fs::path chosen_rc_file(struct wb_server *server) {
-	if (server->config_file != NULL)
+	if (server->config_file != nullptr)
 		return server->config_file;
 	if (const char *env = getenv("WB_RC_XML"); env && env[0] != '\0')
 		return env;
@@ -900,7 +897,7 @@ static struct wb_config *load_config_file(const fs::path &rc_file, std::string *
 			*problem = _("Couldn't create new context!");
 		return nullptr;
 	}
-	if (xmlXPathRegisterNs(ctxt, (const xmlChar *) "ob", (const xmlChar *) "http://openbox.org/3.4/rc") != 0) {
+	if (xmlXPathRegisterNs(ctxt, wb::xml::xc("ob"), wb::xml::xc("http://openbox.org/3.4/rc")) != 0) {
 		wlr_log(WLR_INFO, "%s", _("Couldn't register the namespace"));
 	}
 

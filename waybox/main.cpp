@@ -65,7 +65,7 @@ int main(int argc, char **argv) {
 	textdomain(GETTEXT_PACKAGE);
 #endif
 
-	char *startup_cmd = NULL;
+	char *startup_cmd = nullptr;
 	enum wlr_log_importance debuglevel = WLR_ERROR;
 	if (argc > 1) {
 		int i;
@@ -102,7 +102,7 @@ int main(int argc, char **argv) {
 		}
 	}
 
-	wlr_log_init(debuglevel, NULL);
+	wlr_log_init(debuglevel, nullptr);
 
 	if (wb_create_backend(&server)) {
 		wlr_log(WLR_INFO, "%s", _("Successfully created backend"));

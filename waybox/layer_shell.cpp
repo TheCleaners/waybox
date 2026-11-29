@@ -34,7 +34,7 @@ static void arrange_surface(struct wb_output *output, struct wlr_box *full_area,
 	struct wlr_scene_node *node;
 	wl_list_for_each(node, &scene_tree->children, link) {
 		struct wb_scene_descriptor *desc = static_cast<struct wb_scene_descriptor *>(node->data);
-		if (desc == NULL) {
+		if (desc == nullptr) {
 			continue;
 		}
 
@@ -118,7 +118,7 @@ static struct wlr_scene_tree *wb_layer_get_scene(struct wb_output *output,
 	}
 
 	/* Unreachable */
-	return NULL;
+	return nullptr;
 }
 
 static struct wb_layer_surface *wb_layer_surface_create(
@@ -188,7 +188,7 @@ static void handle_map(struct wb_layer_surface *surface, void *data) {
 static void handle_unmap(struct wb_layer_surface *surface, void *data) {
 	struct wb_seat *seat = surface->server->seat.get();
 	if (seat->focused_layer == surface->scene->layer_surface) {
-		seat_set_focus_layer(seat, NULL);
+		seat_set_focus_layer(seat, nullptr);
 	}
 
 	/* Give the keyboard back to a window only if this surface had it (a
@@ -204,7 +204,7 @@ static void handle_unmap(struct wb_layer_surface *surface, void *data) {
 }
 
 static void wb_layer_surface_destroy(struct wb_layer_surface *surface) {
-	if (surface == NULL) {
+	if (surface == nullptr) {
 		return;
 	}
 	/* Do not touch surface->scene->layer_surface here: this runs from the
@@ -237,7 +237,7 @@ void layer_shell_output_destroy(struct wb_output *output) {
 		struct wlr_scene_node *node;
 		wl_list_for_each(node, &tree->children, link) {
 			auto *desc = static_cast<struct wb_scene_descriptor *>(node->data);
-			if (desc != NULL && desc->type == wb_scene_descriptor_type::LayerShell)
+			if (desc != nullptr && desc->type == wb_scene_descriptor_type::LayerShell)
 				surfaces.push_back(static_cast<struct wb_layer_surface *>(desc->data));
 		}
 	}
@@ -246,7 +246,7 @@ void layer_shell_output_destroy(struct wb_output *output) {
 		wlr_log(WLR_INFO, "wb-layer closed %s (its output %s went)",
 				surface->scene->layer_surface->namespace_ ? surface->scene->layer_surface->namespace_ : "",
 				output->wlr_output->name);
-		surface->output = NULL;
+		surface->output = nullptr;
 		wlr_layer_surface_v1_destroy(surface->scene->layer_surface);
 	}
 }
@@ -267,13 +267,13 @@ static struct wb_layer_surface *popup_get_layer(
 			}
 		}
 
-		if (current->parent == NULL) {
+		if (current->parent == nullptr) {
 			break;
 		}
 		current = &current->parent->node;
 	}
 
-	return NULL;
+	return nullptr;
 }
 
 static void popup_unconstrain(struct wb_layer_popup *popup) {
@@ -284,7 +284,7 @@ static void popup_unconstrain(struct wb_layer_popup *popup) {
 
 	struct wlr_xdg_popup *wlr_popup = popup->wlr_popup;
 	struct wb_output *output = surface->output;
-	if (output == NULL) {
+	if (output == nullptr) {
 		return;
 	}
 
@@ -362,7 +362,7 @@ static void handle_new_popup(struct wb_layer_surface *surface, void *data) {
 void handle_layer_shell_surface(struct wb_server *server, void *data) {
 	struct wlr_layer_surface_v1 *layer_surface = static_cast<struct wlr_layer_surface_v1 *>(data);
 
-	if (layer_surface->output == NULL) {
+	if (layer_surface->output == nullptr) {
 		/* The client didn't request a specific output, so pick one for it.
 		 * Most layer clients (panels, launchers like rofi) rely on this.
 		 * Prefer the output under the cursor, then the active toplevel's
@@ -370,13 +370,13 @@ void handle_layer_shell_surface(struct wb_server *server, void *data) {
 		struct wlr_output *output = wlr_output_layout_output_at(
 				server->output_layout,
 				server->cursor->cursor->x, server->cursor->cursor->y);
-		if (output == NULL) {
+		if (output == nullptr) {
 			struct wb_toplevel *toplevel = first_toplevel(server);
-			if (toplevel != NULL) {
+			if (toplevel != nullptr) {
 				output = get_active_output(toplevel);
 			}
 		}
-		if (output == NULL && !wl_list_empty(&server->outputs)) {
+		if (output == nullptr && !wl_list_empty(&server->outputs)) {
 			struct wb_output *first_output =
 				wl_container_of(server->outputs.next, first_output, link);
 			output = first_output->wlr_output;
@@ -384,7 +384,7 @@ void handle_layer_shell_surface(struct wb_server *server, void *data) {
 		layer_surface->output = output;
 	}
 
-	if (layer_surface->output == NULL || layer_surface->output->data == NULL) {
+	if (layer_surface->output == nullptr || layer_surface->output->data == nullptr) {
 		/* We have no connected output at all; reject the surface rather than
 		 * dereferencing a NULL output. */
 		wlr_layer_surface_v1_destroy(layer_surface);
