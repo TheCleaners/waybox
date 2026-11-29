@@ -1,3 +1,4 @@
+#include "waybox/numbers.hpp"
 #include "waybox/output_rules.hpp"
 
 #include <charconv>
@@ -32,10 +33,10 @@ bool parse_mode(std::string_view text, int &width, int &height, double &refresh)
 		std::string rate(text.substr(at + 1));
 		if (rate.size() > 2 && (rate.ends_with("Hz") || rate.ends_with("hz")))
 			rate.resize(rate.size() - 2);
-		char *end = nullptr;
-		hz = std::strtod(rate.c_str(), &end);
-		if (rate.empty() || end != rate.c_str() + rate.size() || !(hz > 0))
+		auto r = wb::parse_number<double>(rate);
+		if (!r || !(*r > 0))
 			return false;
+		hz = *r;
 		text = text.substr(0, at);
 	}
 	size_t x = text.find('x');

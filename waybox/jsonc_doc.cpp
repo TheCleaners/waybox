@@ -1,3 +1,4 @@
+#include "waybox/numbers.hpp"
 #include "waybox/jsonc_doc.hpp"
 
 #include <cerrno>
@@ -246,11 +247,11 @@ Value to_value(const Node &n) {
 			v.integer = i;
 		} else {
 			v.type = Type::Number;
-			v.number = std::strtod(n.scalar.c_str(), nullptr);
+			v.number = wb::parse_number<double>(n.scalar).value_or(0);
 		}
 		break;
 	}
-	case Type::Number: v.number = std::strtod(n.scalar.c_str(), nullptr); break;
+	case Type::Number: v.number = wb::parse_number<double>(n.scalar).value_or(0); break;
 	case Type::String: v.string = n.scalar; break;
 	case Type::Array:
 		for (const Node &i : n.items)
@@ -476,13 +477,7 @@ std::string serialize(const Value &v, const std::string &indent, const std::stri
 	case Type::Number: {
 		if (!std::isfinite(v.number))
 			return "null";
-		char buf[40];
-		for (int prec = 15; prec <= 17; ++prec) {
-			std::snprintf(buf, sizeof buf, "%.*g", prec, v.number);
-			if (std::strtod(buf, nullptr) == v.number)
-				break;
-		}
-		std::string s = buf;
+		std::string s = wb::format_number(v.number);  /* (shortest round trip, any locale) */
 		if (s.find_first_of(".eEn") == std::string::npos)
 			s += ".0";
 		return s;

@@ -8,6 +8,8 @@
  * is, only when clicked: the xdg-desktop-portal Location portal (which
  * may ask the user first), where there is one.
  */
+#include <format>
+
 #include "geo_picker.hpp"
 #include "geo_map.hpp"
 
@@ -684,10 +686,8 @@ std::string geo_picker_view(GtkWidget *picker) {
 	auto *p = static_cast<Picker *>(g_object_get_data(G_OBJECT(picker), "wb-geo"));
 	if (p == nullptr)
 		return "";
-	char buf[96];
-	g_snprintf(buf, sizeof buf, "%.2f %s %s", p->zoom, wb::geo::format_degrees(p->view.lat).c_str(),
-			wb::geo::format_degrees(p->view.lon).c_str());
-	return buf;
+	return std::format("{:.2f} {} {}", p->zoom, wb::geo::format_degrees(p->view.lat),
+			wb::geo::format_degrees(p->view.lon));
 }
 
 }  // namespace wbconf

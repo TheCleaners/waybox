@@ -1,0 +1,50 @@
+#include "wb_test.hpp"
+
+#include <clocale>
+#include <cstdlib>
+
+#include "waybox/numbers.hpp"
+
+using wb::format_number;
+using wb::parse_number;
+
+/* (Run twice by the build: in the C locale, and in a comma-decimal one.) */
+
+WB_TEST(numbers_read_a_point_whatever_the_locale) {
+	WB_CHECK(parse_number<double>("1.5") == 1.5);
+	WB_CHECK(parse_number<double>(" 0.25\n") == 0.25);
+	WB_CHECK(parse_number<double>("+2") == 2.0);
+	WB_CHECK(parse_number<double>("-1e3") == -1000.0);
+	WB_CHECK(parse_number<float>("0.5") == 0.5f);
+	/* the whole text, a number, finite */
+	for (const char *bad : {"", " ", "1,5", "1.5x", "x1.5", "+-1", "++1", "inf", "nan", "0x10", "1 2"})
+		WB_CHECK(!parse_number<double>(bad));
+	WB_CHECK(!parse_number<float>("1e40"));  /* (past a float's range) */
+}
+
+WB_TEST(numbers_integers) {
+	WB_CHECK(parse_number<int>("42") == 42);
+	WB_CHECK(parse_number<int>(" -7 ") == -7);
+	WB_CHECK(parse_number<long>("+12") == 12L);
+	for (const char *bad : {"4.2", "12abc", "", "99999999999", "0x1f"})
+		WB_CHECK(!parse_number<int>(bad));
+	WB_CHECK(!parse_number<unsigned>("-1"));
+}
+
+WB_TEST(numbers_written_with_a_point_and_shortest) {
+	WB_CHECK(format_number(1.5) == "1.5");
+	WB_CHECK(format_number(30) == "30");
+	WB_CHECK(format_number(0.1) == "0.1");
+	WB_CHECK(format_number(-2.25) == "-2.25");
+	WB_CHECK(parse_number<double>(format_number(1.0 / 3)) == 1.0 / 3);  /* (round trip) */
+}
+
+/* The locale the build chose is in force (when it chose one): the point of
+ * running these twice. */
+WB_TEST(numbers_the_locale_in_force) {
+	if (std::getenv("WB_TEST_LOCALE") == nullptr)
+		return;
+	char buf[16];
+	std::snprintf(buf, sizeof buf, "%.1f", 1.5);
+	WB_CHECK(std::string(buf) == "1,5");  /* (printf does follow it: the bug's cause) */
+}

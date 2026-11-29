@@ -1,3 +1,4 @@
+#include "waybox/numbers.hpp"
 #include "waybox/geo.hpp"
 
 #include <algorithm>
@@ -61,10 +62,13 @@ std::vector<City> load_cities(std::string_view tsv) {
 		City c;
 		c.name = std::string(f[0]);
 		c.country = std::string(f[1]);
-		c.at.lat = std::strtod(std::string(f[2]).c_str(), nullptr);
-		c.at.lon = std::strtod(std::string(f[3]).c_str(), nullptr);
+		auto lat = wb::parse_number<double>(f[2]), lon = wb::parse_number<double>(f[3]);
+		if (!lat || !lon)
+			continue;  /* (a line that isn't a place) */
+		c.at.lat = *lat;
+		c.at.lon = *lon;
 		if (f.size() > 4)
-			c.population = std::strtol(std::string(f[4]).c_str(), nullptr, 10);
+			c.population = wb::parse_number<long>(f[4]).value_or(0);
 		out.push_back(std::move(c));
 	}
 	return out;

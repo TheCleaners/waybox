@@ -9,6 +9,7 @@
 
 #include <cstdlib>
 
+#include "waybox/numbers.hpp"
 #include "waybox/stall.hpp"
 
 namespace {
@@ -34,10 +35,8 @@ int on_tick(void *) {
 void init_stall_watch(struct wb_server *server) {
 	wb::Stalls &s = wb::Stalls::get();
 	if (const char *ms = getenv("WAYBOX_STALL_MS")) {
-		char *end = nullptr;
-		double v = strtod(ms, &end);
-		if (end != ms && v >= 0)
-			s.threshold_ms = v;
+		if (auto v = wb::parse_number<double>(ms); v && *v >= 0)
+			s.threshold_ms = *v;
 	}
 	s.on_slow = [](const std::string &name, double ms) {
 		wlr_log(WLR_INFO, "wb-stall %s %.1f ms", name.c_str(), ms);

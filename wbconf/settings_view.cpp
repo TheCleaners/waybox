@@ -5,6 +5,7 @@
  * title, description, control, a bar marking it as set in rc.xml (or not
  * saved yet) and a menu to reset it or copy it.
  */
+#include "waybox/numbers.hpp"
 #include "geo_picker.hpp"
 #include "wbconf_ui.hpp"
 
@@ -223,7 +224,7 @@ void show_value(Ui *ui, Ui::SettingRow *r) {
 		gtk_check_button_set_active(r->check, wb::setting_true(v));
 		break;
 	case wb::SettingType::Int:
-		gtk_spin_button_set_value(r->spin, atof(v.c_str()) / d.scale);
+		gtk_spin_button_set_value(r->spin, wb::parse_number<double>(v).value_or(0) / d.scale);
 		break;
 	case wb::SettingType::Enum: {
 		guint idx = 0;

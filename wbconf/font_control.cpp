@@ -8,6 +8,7 @@
  * Emoji:size=12:weight=bold", foot and fuzzel), fallbacks and the
  * properties it doesn't edit kept.
  */
+#include "waybox/numbers.hpp"
 #include "wbconf_ui.hpp"
 
 #include "waybox/font_spec.hpp"
@@ -664,7 +665,7 @@ bool font_control_test(FontControl *c, const std::string &action) {
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(c->mono_toggle), arg == "on");
 
 	} else if (what == "size") {
-		gtk_spin_button_set_value(c->size, atof(arg.c_str()));
+		gtk_spin_button_set_value(c->size, wb::parse_number<double>(arg).value_or(0));
 	} else if (what == "size-step") {
 		/* "+" or "−" clicked; then "size-update": as when it loses focus. */
 		gtk_spin_button_spin(c->size, arg == "down" ? GTK_SPIN_STEP_BACKWARD
