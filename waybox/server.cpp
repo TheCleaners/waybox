@@ -5,6 +5,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "waybox/output_state.hpp"
 #include "waybox/output.h"
 #include "waybox/stall.hpp"
 #include "waybox/render.hpp"
@@ -162,11 +163,9 @@ bool wb_reconfigure(struct wb_server *server, std::string *problem) {
 	apply_output_rules(server);
 	struct wb_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
-		struct wlr_output_state state;
-		wlr_output_state_init(&state);
-		apply_output_color(server, output->wlr_output, &state);
-		wlr_output_commit_state(output->wlr_output, &state);
-		wlr_output_state_finish(&state);
+		wb::OutputState state;
+		apply_output_color(server, output->wlr_output, state.get());
+		wlr_output_commit_state(output->wlr_output, state.get());
 	}
 	workspace_schedule_sync(server);  /* names or count may have changed */
 	arrange_toplevels(server);
@@ -246,11 +245,9 @@ static void renderer_lost(struct wb_server *server) {
 		all = false;
 		wlr_log(WLR_ERROR, "wb-renderer %s can't render with the new renderer: turned off",
 				output->wlr_output->name);
-		struct wlr_output_state off;
-		wlr_output_state_init(&off);
-		wlr_output_state_set_enabled(&off, false);
-		wlr_output_commit_state(output->wlr_output, &off);
-		wlr_output_state_finish(&off);
+		wb::OutputState off;
+		wlr_output_state_set_enabled(off.get(), false);
+		wlr_output_commit_state(output->wlr_output, off.get());
 	}
 	if (all) {
 		wlr_allocator_destroy(old_allocator);
