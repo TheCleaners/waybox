@@ -48,6 +48,7 @@ struct Hub {
 	wb::GObjectPtr<GDBusConnection> compositor;
 	bool locked = false, away = false, stopped = false;
 	std::string provider;  /* the compositor's tools' manifest, from Hello */
+	bool capture = false, indicator = false;  /* what it supports, from Hello */
 };
 
 
@@ -202,6 +203,11 @@ bool start(Hub &hub, int fd) {
 	const char *provider = nullptr;
 	if (g_variant_lookup(info.get(), "provider", "&s", &provider) && provider != nullptr)
 		hub.provider = provider;
+	/* (absent is no) */
+	gboolean yes = FALSE;
+	hub.capture = g_variant_lookup(info.get(), "capture", "b", &yes) && yes;
+	yes = FALSE;
+	hub.indicator = g_variant_lookup(info.get(), "indicator", "b", &yes) && yes;
 	say("connected to {} (compositor interface {})", name, version);
 
 	if (!get_bool(hub, "Locked", hub.locked) || !get_bool(hub, "Away", hub.away) ||
@@ -285,6 +291,8 @@ int main() {
 		wb::agent::settings_start(tunables, &audit, true);
 		/* The state for surfaces, on the session bus (if there's one). */
 		wb::agent::hub_state_start(&audit, 100);
+		/* The hub's own tools, as far as the compositor supports them. */
+		wb::agent::providers_start_desktop(hub.capture, hub.indicator, tunables);
 		/* The compositor's own tools, if it offers any. */
 		if (tools_fd >= 0 && !hub.provider.empty())
 			wb::agent::providers_start_compositor(tools_fd, hub.provider, WB_HUB_VERSION, tunables);

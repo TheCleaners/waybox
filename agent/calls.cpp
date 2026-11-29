@@ -349,7 +349,8 @@ void dispatch(Call &c) {
 				arm_timeout(*it->second);
 				if (it->second->sink.progress)
 					it->second->sink.progress(progress, total, message);
-			});
+			},
+			c.who.binding_label);  /* (the indicator's name for it: its binding's label) */
 }
 
 bool may_run(const Call &c) {

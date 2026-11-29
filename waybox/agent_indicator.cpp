@@ -30,15 +30,19 @@ std::string AgentIndicator::title_of(State s) {
 	switch (s) {
 	case State::Stopped: return "\xe2\x96\xa0  Assistants stopped";
 	case State::Unavailable: return "Assistants unavailable";
+	case State::Captured: return "\xe2\x97\x8f  An assistant captured a window";
 	case State::Hidden: return {};
 	}
 	return {};
 }
 
-std::string AgentIndicator::hint_of(State s, const std::string &stop_key) {
+std::string AgentIndicator::hint_of(State s, const std::string &stop_key, const std::string &who) {
 	switch (s) {
 	case State::Stopped: return "Click or " + stop_key + " to resume";
 	case State::Unavailable: return "Agent tools aren't running";
+	case State::Captured:
+		return (who.empty() ? std::string("An unbound assistant") : who) + " \xc2\xb7 " + stop_key +
+				" stops assistants";
 	case State::Hidden: return {};
 	}
 	return {};
@@ -53,13 +57,15 @@ AgentIndicator::~AgentIndicator() {
 		wlr_scene_node_destroy(&tree_->node);
 }
 
-void AgentIndicator::set(State state, const std::string &stop_key) {
-	if (state == state_ && stop_key == stop_key_)
+void AgentIndicator::set(State state, const std::string &stop_key, const std::string &who) {
+	if (state == state_ && stop_key == stop_key_ && who == who_)
 		return;
 	state_ = state;
 	stop_key_ = stop_key;
+	who_ = who;
 	wlr_log(WLR_INFO, "wb-indicator %s", state == State::Stopped ? "stopped"
-			: state == State::Unavailable ? "unavailable" : "hidden");
+			: state == State::Unavailable ? "unavailable"
+			: state == State::Captured ? "captured" : "hidden");
 	draw();
 }
 
@@ -98,7 +104,7 @@ void AgentIndicator::draw() {
 	title.weight = 700;
 	FontSpec small = style_.item_text.font;
 	small.size_pt = std::max(7, small.size_pt * 9 / 10);
-	std::string t = title_of(state_), h = hint_of(state_, stop_key_);
+	std::string t = title_of(state_), h = hint_of(state_, stop_key_, who_);
 	TextExtents te = measure_text(t, title), he = measure_text(h, small);
 	int w = std::max(te.width, he.width) + 2 * kPadX;
 	int ht = te.height + he.height + 2 + 2 * kPadY;

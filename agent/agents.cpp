@@ -60,6 +60,7 @@ struct Conn {
 	std::unique_ptr<McpServer> endpoint;
 	std::string profile = "safe";
 	std::string binding;  /* its binding's id ("": none: the settings' default) */
+	std::string binding_label;  /* that binding's label, as confirmed */
 	std::string label;
 	gint64 since = 0;  /* when it connected (Unix seconds) */
 	std::string who;  /* for the log: "agent 3" */
@@ -163,6 +164,7 @@ public:
 		who.profile = profile_;
 		if (c != nullptr) {
 			who.label = c->label;
+			who.binding_label = c->binding_label;
 			if (c->endpoint)
 				who.claim = c->endpoint->claimed_name();
 		}
@@ -347,8 +349,10 @@ void on_line(Conn *c, std::string_view line) {
 		 * the settings' default (an agent can't pick its own). */
 		std::optional<Binding> bound = hs.token ? bindings_lookup(*hs.token) : std::nullopt;
 		const std::string profile = bound ? bound->profile : g_levels.preset();
-		if (bound)
+		if (bound) {
 			c->binding = bound->id;
+			c->binding_label = bound->label;
+		}
 		send(c, handshake_answer(hs, profile, "waybox-agent-hub " + g_agents->hub_version));
 		if (!hs.ok) {
 			say("{}: handshake refused: {}", c->who, hs.error);

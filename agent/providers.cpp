@@ -46,7 +46,18 @@ struct Provider {
 };
 
 std::unique_ptr<Provider> g_compositor;
-std::vector<OfferedTool> g_offered;
+std::vector<OfferedTool> g_offered;  /* the compositor's */
+std::vector<OfferedTool> g_all;      /* every provider's: rebuilt when either changes */
+
+void rebuild_all() {
+	g_all = g_offered;
+	const auto &mine = desktop_tools();
+	g_all.insert(g_all.end(), mine.begin(), mine.end());
+}
+
+/* Handles: the desktop's calls numbered apart from the compositor's
+ * (the high bit), so either is cancelled where it went. */
+constexpr unsigned kDesktopHandle = 1u << 31;
 std::function<void()> g_on_change;
 unsigned g_next_handle = 1;
 
@@ -184,9 +195,11 @@ Manifest find_manifest(const std::string &id) {
 
 }  // namespace
 
+void stop_compositor(const char *why);
+
 void providers_start_compositor(int fd, const std::string &id, const std::string &hub_version,
 		const Tunables &t) {
-	providers_stop();
+	stop_compositor("the hub is ending");
 	Manifest m = find_manifest(id);
 	if (!m.error.empty()) {
 		say("the compositor's tools: {}: none offered", m.error);
@@ -218,15 +231,29 @@ void providers_start_compositor(int fd, const std::string &id, const std::string
 	read_more(p);
 }
 
-void providers_stop() {
+/* The compositor's provider ended (the hub's own tools stay). */
+void stop_compositor(const char *why) {
 	/* (gone from the global before it's told: as it was) */
 	if (std::unique_ptr<Provider> p = std::move(g_compositor))
-		p->client->lost("the hub is ending");
+		p->client->lost(why);
 	g_offered.clear();
 }
 
+void providers_stop() {
+	stop_compositor("the hub is ending");
+	desktop_tools_stop();
+	g_all.clear();
+}
+
 const std::vector<OfferedTool> &offered_tools() {
-	return g_offered;
+	rebuild_all();  /* (a few tools: cheaper than keeping it current by hand) */
+	return g_all;
+}
+
+void providers_start_desktop(bool capture, bool indicator, const Tunables &t) {
+	desktop_tools_start(capture, indicator, t);
+	if (g_on_change)
+		g_on_change();
 }
 
 json::Array providers_state() {
@@ -250,6 +277,13 @@ json::Array providers_state() {
 		{"connected", p->sc != nullptr}, {"tools", static_cast<double>(tools)},
 		{"highest", tools > 0 ? order[highest] : ""},
 	});
+	/* (the hub's own: approved by being the hub's) */
+	if (!desktop_tools().empty())
+		out.push_back(json::Object{
+			{"id", std::string(kDesktopProvider)}, {"name", "The desktop"}, {"state", "approved"},
+			{"connected", true}, {"tools", static_cast<double>(desktop_tools().size())},
+			{"highest", "capture"},
+		});
 	return out;
 }
 
@@ -258,7 +292,11 @@ void providers_on_change(std::function<void()> f) {
 }
 
 unsigned providers_call(const OfferedTool &t, const json::Object &args, McpClient::Done done,
-		McpClient::Progress progress) {
+		McpClient::Progress progress, const std::string &who) {
+	if (t.provider == kDesktopProvider) {
+		unsigned h = desktop_call(t, args, who, std::move(done));
+		return h != 0 ? (h | kDesktopHandle) : 0;
+	}
 	Provider *p = g_compositor.get();
 	if (p == nullptr || t.provider != p->id) {
 		done(false, json::Object{{"code", -32603.0}, {"message", "its provider isn't connected"},
@@ -281,6 +319,10 @@ unsigned providers_call(const OfferedTool &t, const json::Object &args, McpClien
 }
 
 void providers_cancel(unsigned handle) {
+	if ((handle & kDesktopHandle) != 0) {
+		desktop_cancel(handle & ~kDesktopHandle);
+		return;
+	}
 	Provider *p = g_compositor.get();
 	if (p == nullptr)
 		return;

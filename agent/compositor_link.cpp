@@ -5,6 +5,7 @@
 #include "compositor_link.hpp"
 
 #include <gio/gio.h>
+#include <gio/gunixfdlist.h>
 
 #include <memory>
 
@@ -145,6 +146,44 @@ void compositor_close_question(uint32_t id) {
 		return;
 	g_dbus_connection_call(g_conn.get(), nullptr, kPath, kIface, "CloseQuestion", g_variant_new("(u)", id),
 			nullptr, G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, nullptr, nullptr);
+}
+
+void compositor_capture(const std::string &window, unsigned max_size, const std::string &who,
+		GCancellable *cancel, std::function<void(UniqueFd, std::string)> done) {
+	if (g_conn == nullptr) {
+		done(UniqueFd(), "the compositor isn't connected");
+		return;
+	}
+	json::Object target{{"window", window}};
+	json::Object options{{"max_size", static_cast<double>(max_size)}, {"label", who}};
+	using Done = std::function<void(UniqueFd, std::string)>;
+	g_dbus_connection_call_with_unix_fd_list(g_conn.get(), nullptr, kPath, kIface, "Capture",
+			g_variant_new("(@a{sv}@a{sv})", to_vardict(target), to_vardict(options)),
+			G_VARIANT_TYPE("(h)"), G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, cancel,
+			[](GObject *src, GAsyncResult *res, gpointer data) {
+				std::unique_ptr<Done> cb(static_cast<Done *>(data));
+				wb::GErrorPtr err;
+				GUnixFDList *raw_fds = nullptr;
+				wb::GVariantPtr r(g_dbus_connection_call_with_unix_fd_list_finish(G_DBUS_CONNECTION(src),
+						&raw_fds, res, wb::out_ptr(err)));
+				wb::GObjectPtr<GUnixFDList> fds(raw_fds);
+				if (g_error_matches(err.get(), G_IO_ERROR, G_IO_ERROR_CANCELLED))
+					return;
+				if (!r) {
+					wb::GCharPtr remote(g_dbus_error_get_remote_error(err.get()));
+					if (err)
+						g_dbus_error_strip_remote_error(err.get());
+					(*cb)(UniqueFd(), err ? err->message : "no answer");
+					return;
+				}
+				gint32 index = -1;
+				g_variant_get(r.get(), "(h)", &index);
+				UniqueFd fd(fds && index >= 0 ? g_unix_fd_list_get(fds.get(), index, nullptr) : -1);
+				if (!fd)
+					(*cb)(UniqueFd(), "the compositor sent no image");
+				else
+					(*cb)(std::move(fd), {});
+			}, new Done(std::move(done)));
 }
 
 void compositor_on_answered(

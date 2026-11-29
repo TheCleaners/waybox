@@ -143,8 +143,12 @@
     <!--
       Capture: an image drawn by the compositor, private windows and the
       lock screen left out. target: "window" (s) or "output" (s, its name).
-      options: "max_size" (u, the longer side in pixels). Returns a sealed
-      memfd holding a PNG. Refused while the screen is locked.
+      options: "max_size" (u, the longer side in pixels), "label" (s, the
+      caller's binding label, for the indicator: shown escaped; "" for an
+      unbound assistant). Returns a sealed memfd (sealed against writing,
+      growing and shrinking) holding a PNG. The indicator shows it before
+      it's returned. Refused while the screen is locked or assistants are
+      stopped (AccessDenied); a window that isn't there: UnknownObject.
     -->
     <method name="Capture">
       <arg name="target" type="a{sv}" direction="in"/>

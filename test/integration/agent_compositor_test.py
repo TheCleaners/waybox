@@ -5,11 +5,12 @@ A headless Waybox, agent tools on, starts a stand-in hub
 (agent_hub_standin.py) as WAYBOX_AGENT_HUB, handing it the compositor
 interface's socket:
 1. the hub connects (peer-to-peer D-Bus) and Hello answers version 1,
-   Waybox's name, nothing of capture or input yet, not locked;
+   Waybox's name, capture and the indicator (input not yet), not locked;
 2. the properties: version 1, Locked, Away and AssistantsStopped false;
-3. a member not implemented yet (Capture) answers NotSupported;
-4. the session locked (lock_client): Locked and Away change to true;
-   unlocked: back to false;
+3. Capture of a window that isn't there: UnknownObject;
+4. the session locked (lock_client): Locked and Away change to true, and
+   Capture is refused (AccessDenied: the compositor's own refusal, the
+   hub's aside); unlocked: back to false;
 5. SIGTERM: Waybox exits cleanly (0) with its D-Bus thread running, and
    the hub sees the connection close.
 
@@ -88,12 +89,13 @@ def main():
         got = lines()
         hello = next((x for x in got if x.startswith("hello ")), "")
         if not hello.startswith('hello 1 {') or '"name": "waybox"' not in hello or \
-                '"capture": false' not in hello or '"locked": false' not in hello or \
+                '"capture": true' not in hello or '"indicator": true' not in hello or \
+                '"input": false' not in hello or '"locked": false' not in hello or \
                 '"window_menu": true' not in hello:
             failures.append(f"Hello: {hello}")
         for want in ("prop version 1", "prop Locked False", "prop Away False",
                      "prop AssistantsStopped False",
-                     "capture-error org.freedesktop.DBus.Error.NotSupported"):
+                     "capture-error org.freedesktop.DBus.Error.UnknownObject"):
             if want not in got:
                 failures.append(f"missing: {want} ({got})")
         # 4
@@ -102,6 +104,8 @@ def main():
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         if not wait_for(lambda l: "changed Locked=True" in l and "changed Away=True" in l):
             failures.append(f"locking: {lines()}")
+        if not wait_for(lambda l: "capture-locked org.freedesktop.DBus.Error.AccessDenied" in l, 5):
+            failures.append(f"Capture while locked: {lines()}")
         locker.stdin.write("unlock\n")
         locker.stdin.flush()
         locker.wait(timeout=10)

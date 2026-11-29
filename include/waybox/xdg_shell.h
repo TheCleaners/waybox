@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "waybox/session_store.hpp"
 
@@ -175,6 +176,9 @@ bool view_ready(struct wb_toplevel *toplevel);
 /* The client's window geometry within its surface (xdg: excludes CSD
  * shadows); X11 windows have no offset. */
 struct wlr_box view_geometry(struct wb_toplevel *toplevel);
+/* A mapped window by its ext-foreign-toplevel-list identifier (the id
+ * agents and the hub name windows by), or none. */
+struct wb_toplevel *toplevel_by_id(struct wb_server *server, std::string_view id);
 /* Min/max size hints (0 = unset). */
 void view_size_hints(struct wb_toplevel *toplevel, int *min_w, int *min_h,
 		int *max_w, int *max_h);

@@ -57,12 +57,7 @@ void deliver_later();
 wb::agent::McpServer &provider_mcp();
 
 struct wb_toplevel *window_by_id(struct wb_server *server, const std::string &id) {
-	struct wb_toplevel *t;
-	wl_list_for_each(t, &server->toplevels, link)
-		if (t->mapped && t->foreign_toplevel_handle != nullptr &&
-				id == t->foreign_toplevel_handle->identifier)
-			return t;
-	return nullptr;
+	return toplevel_by_id(server, id);
 }
 
 /* CPU time at the last look, by process: use since then shows what it's

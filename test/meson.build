@@ -565,6 +565,18 @@ agent_catalog_test = executable(
   )
 test('agent_catalog', agent_catalog_test, suite: 'unit')
 
+# The hub's own tools: what's offered when, images as MCP content.
+desktop_tools_test = executable(
+  'desktop_tools_test',
+  ['desktop_tools_test.cpp', 'wb_test_main.cpp', json_src, ini_doc_src,
+   meson.project_source_root() / 'agent' / 'desktop_tools.cpp',
+   meson.project_source_root() / 'agent' / 'compositor_link.cpp',
+   meson.project_source_root() / 'agent' / 'catalog.cpp'],
+  include_directories: [inc_dir],
+  dependencies: [dependency('gio-unix-2.0')],
+  )
+test('desktop_tools', desktop_tools_test, suite: 'unit')
+
 # The hub's audit log: lines, modes, rotation, recovery, redaction.
 agent_audit_test = executable(
   'agent_audit_test',
@@ -1196,6 +1208,8 @@ if python.found() and not get_option('tests_only')
         meson.project_source_root()], 90],
     ['agent_act', 'agent_act_test.py', [agent_hub_exe, agent_shim_exe, activate_client,
         meson.project_source_root()], 90],
+    ['agent_capture', 'agent_capture_test.py', [agent_hub_exe, agent_shim_exe, activate_client,
+        lock_client, meson.project_source_root()], 90],
     ['menu_icon_cache', 'menu_icon_cache_test.py', [], 60],
     ['session_lock', 'session_lock_test.py', [lock_client], 60],
     ['session_lock_virtual_always', 'session_lock_test.py', [lock_client, 'always'], 60],

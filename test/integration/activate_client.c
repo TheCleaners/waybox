@@ -1,6 +1,7 @@
 /*
  * xdg-activation test client: a window with the app_id given on the command
- * line. Prints "configured" once shown. On stdin, "activate" gets a token
+ * line, filled with 0xff40a040 (or, with "noise" after it, pixels that
+ * don't compress: a capture larger than a small MaxResult). Prints "configured" once shown. On stdin, "activate" gets a token
  * with no input behind it (no serial: as a program on its own, a link handed
  * to an open browser), asks to be activated with it, then prints "asked".
  * "ignore-term" on stdin: SIGTERM ignored from then on ("ignoring").
@@ -22,6 +23,8 @@
 
 #include "xdg-activation-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
+
+static int noise;
 
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
@@ -57,8 +60,17 @@ static struct wl_buffer *buffer(int w, int h) {
 	if (fd < 0 || ftruncate(fd, size) < 0)
 		exit(1);
 	uint32_t *px = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-	for (int i = 0; i < w * h; i++)
-		px[i] = 0xff40a040;
+	uint32_t state = 2463534242u;  /* (xorshift: the same noise each run) */
+	for (int i = 0; i < w * h; i++) {
+		if (noise) {
+			state ^= state << 13;
+			state ^= state >> 17;
+			state ^= state << 5;
+			px[i] = 0xff000000u | (state & 0xffffffu);
+		} else {
+			px[i] = 0xff40a040;
+		}
+	}
 	munmap(px, size);
 	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
 	struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 0, w, h, stride,
@@ -100,6 +112,7 @@ static const struct xdg_toplevel_listener tl_listener = {.configure = tl_configu
 
 int main(int argc, char **argv) {
 	const char *app_id = argc > 1 ? argv[1] : "activate";
+	noise = argc > 2 && strcmp(argv[2], "noise") == 0;
 	struct wl_display *display = wl_display_connect(NULL);
 	if (display == NULL)
 		return 1;
