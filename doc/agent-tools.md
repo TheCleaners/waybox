@@ -169,7 +169,10 @@ state, one at a time, the first that applies:
 1. **stopped**, until the user resumes: kept through hub crashes and
    restarts;
 2. **unavailable**, while the hub is down or past its restart limit;
-3. **capture or input active**, while either runs;
+3. **capture or input active**, while either runs; a capture, quick as it
+   is, held for a few seconds after it so it's seen, naming the assistant
+   by its binding's label (the user's own name for it; "an unbound
+   assistant" without one), never by anything a window or agent says;
 4. **idle**, or hidden, otherwise.
 
 A hub crashing never makes it look as if assistants were resumed, or

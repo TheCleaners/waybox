@@ -47,6 +47,9 @@ namespace wb::agent {
 struct Caller {
 	unsigned conn = 0;
 	std::string profile, label, claim;
+	/* Its binding's label, as the user confirmed it ("": not bound): what
+	 * the compositor's indicator names it by (label is the shim's). */
+	std::string binding_label;
 };
 
 /* Where a call's end goes: the agent's endpoint (each checks the

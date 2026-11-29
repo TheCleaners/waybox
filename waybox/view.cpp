@@ -56,6 +56,15 @@ bool view_ready(struct wb_toplevel *t) {
 	return t->xdg_toplevel != nullptr && t->xdg_toplevel->base->initialized;
 }
 
+struct wb_toplevel *toplevel_by_id(struct wb_server *server, std::string_view id) {
+	struct wb_toplevel *t;
+	wl_list_for_each(t, &server->toplevels, link)
+		if (t->mapped && t->foreign_toplevel_handle != nullptr &&
+				id == t->foreign_toplevel_handle->identifier)
+			return t;
+	return nullptr;
+}
+
 struct wlr_box view_geometry(struct wb_toplevel *t) {
 #if WLR_HAS_XWAYLAND
 	if (is_x11(t))

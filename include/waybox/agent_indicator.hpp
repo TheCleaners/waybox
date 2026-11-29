@@ -11,7 +11,10 @@
  *   resume, as the stop key pressed again does;
  * - unavailable, while the hub is down or given up on (clicks go through
  *   it);
- * - otherwise nothing (capture and input, when they come, add theirs).
+ * - captured, for a few seconds after an assistant captured a window
+ *   (clicks go through it): which assistant (its binding's label, the
+ *   user's own name for it), and the stop key;
+ * - otherwise nothing (input, when it comes, adds its own).
  */
 #include <memory>
 #include <string>
@@ -28,15 +31,16 @@ namespace wb {
 
 class AgentIndicator {
 public:
-	enum class State { Hidden, Stopped, Unavailable };
+	enum class State { Hidden, Stopped, Unavailable, Captured };
 
 	AgentIndicator(struct wb_server *server, const SwitcherStyle &style);
 	~AgentIndicator();
 	AgentIndicator(const AgentIndicator &) = delete;
 	AgentIndicator &operator=(const AgentIndicator &) = delete;
 
-	/* Its state, and the stop key's name (in "… to resume"). */
-	void set(State state, const std::string &stop_key);
+	/* Its state, the stop key's name (in "… to resume"), and for a capture
+	 * who made it (shown as plain text; "" for an unbound assistant). */
+	void set(State state, const std::string &stop_key, const std::string &who = {});
 	State state() const { return state_; }
 	/* Monitors added, removed or moved: drawn again where they are. */
 	void relayout();
@@ -46,13 +50,13 @@ public:
 
 	/* Its two lines for a state (the compositor's words). */
 	static std::string title_of(State s);
-	static std::string hint_of(State s, const std::string &stop_key);
+	static std::string hint_of(State s, const std::string &stop_key, const std::string &who = {});
 
 private:
 	struct wb_server *server_;
 	SwitcherStyle style_;
 	State state_ = State::Hidden;
-	std::string stop_key_;
+	std::string stop_key_, who_;
 	struct wlr_scene_tree *tree_ = nullptr;
 	std::vector<std::unique_ptr<SceneCanvas>> canvases_;
 	std::vector<Rect> rects_;  /* each canvas's, in layout coordinates */

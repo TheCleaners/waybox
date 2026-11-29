@@ -6,7 +6,8 @@ Writes lines to the file STANDIN_OUT names:
   connected
   hello VERSION JSON          (Hello's answer)
   prop NAME VALUE             (version, Locked, Away, AssistantsStopped)
-  capture-error NAME          (Capture: not supported yet)
+  capture-error NAME          (Capture of a window that isn't there)
+  capture-locked NAME         (Capture while the screen is locked)
   changed NAME=VALUE          (PropertiesChanged)
   closed                      (the compositor closed the connection)
 """
@@ -36,10 +37,21 @@ def main():
     say("connected")
     loop = GLib.MainLoop()
 
+    def capture_error(window):
+        try:
+            conn.call_sync(None, PATH, IFACE, "Capture",
+                           GLib.Variant("(a{sv}a{sv})", ({"window": GLib.Variant("s", window)}, {})),
+                           None, Gio.DBusCallFlags.NONE, 5000, None)
+            return "none"
+        except GLib.Error as e:
+            return Gio.DBusError.get_remote_error(e)
+
     def changed(_c, _s, _p, _i, _sig, params):
         _iface, props, _inval = params.unpack()
         for k, v in sorted(props.items()):
             say(f"changed {k}={v}")
+            if k == "Locked" and v:
+                say(f"capture-locked {capture_error('x')}")
     conn.signal_subscribe(None, "org.freedesktop.DBus.Properties", "PropertiesChanged",
                           PATH, None, Gio.DBusSignalFlags.NONE, changed)
     conn.connect("closed", lambda *a: (say("closed"), loop.quit()))
@@ -54,13 +66,7 @@ def main():
                            GLib.Variant("(ss)", (IFACE, p)), None, Gio.DBusCallFlags.NONE,
                            5000, None)
         say(f"prop {p} {r.unpack()[0]}")
-    try:
-        conn.call_sync(None, PATH, IFACE, "Capture",
-                       GLib.Variant("(a{sv}a{sv})", ({"window": GLib.Variant("s", "x")}, {})),
-                       None, Gio.DBusCallFlags.NONE, 5000, None)
-        say("capture-error none")
-    except GLib.Error as e:
-        say(f"capture-error {Gio.DBusError.get_remote_error(e)}")
+    say(f"capture-error {capture_error('x')}")
     loop.run()
 
 

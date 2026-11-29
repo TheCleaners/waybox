@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "catalog.hpp"
+#include "desktop_tools.hpp"
 #include "mcp_client.hpp"
 #include "tunables.hpp"
 
@@ -23,7 +24,11 @@ void providers_start_compositor(int fd, const std::string &id, const std::string
 		const Tunables &t);
 void providers_stop();
 
-/* What's offered now (any level: agents filter by theirs). */
+/* The hub's own tools (the desktop provider): what the compositor
+ * supports, from Hello. */
+void providers_start_desktop(bool capture, bool indicator, const Tunables &t);
+
+/* What's offered now, every provider's (any level: agents filter by theirs). */
 const std::vector<OfferedTool> &offered_tools();
 /* The providers, for surfaces (AgentHub1's Providers). */
 json::Array providers_state();
@@ -33,7 +38,7 @@ void providers_on_change(std::function<void()> f);
 /* Calls an offered tool; `done` on the main loop. A handle for
  * providers_cancel (0: answered already, as failed). */
 unsigned providers_call(const OfferedTool &t, const json::Object &args, McpClient::Done done,
-		McpClient::Progress progress = {});
+		McpClient::Progress progress = {}, const std::string &who = {});
 /* Asks the provider to stop the call: its answer still comes to `done`. */
 void providers_cancel(unsigned handle);
 

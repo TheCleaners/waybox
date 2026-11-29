@@ -13,8 +13,10 @@
 #include <string>
 
 #include "waybox/json.hpp"
+#include "waybox/unique_fd.hpp"
 
 struct _GDBusConnection;
+struct _GCancellable;
 
 namespace wb::agent {
 
@@ -41,6 +43,12 @@ void compositor_stop_assistants();
 void compositor_confirm(const json::Object &change, std::function<void(uint32_t id)> asked);
 void compositor_on_confirmed(
 		std::function<void(uint32_t id, bool yes, const std::string &closed)> f);
+
+/* A window drawn by the compositor (Capture): `done` with the memfd it
+ * returned, or none and the compositor's reason. `who`: the caller's label
+ * for the indicator. Cancelled through `cancel` (then `done` isn't called). */
+void compositor_capture(const std::string &window, unsigned max_size, const std::string &who,
+		struct _GCancellable *cancel, std::function<void(UniqueFd fd, std::string error)> done);
 
 }  // namespace wb::agent
 

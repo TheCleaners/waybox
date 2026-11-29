@@ -36,6 +36,7 @@ extern char **environ;
 #include "waybox/async.hpp"
 #include "waybox/glib_thread.hpp"
 #include "waybox/threads.hpp"
+#include "waybox/agent_capture.hpp"
 #include "waybox/agent_indicator.hpp"
 #include "waybox/xdg_shell.h"
 
@@ -49,6 +50,11 @@ constexpr guint32 kVersion = 1;
 constexpr size_t kHubRestarts = 3;
 constexpr std::chrono::seconds kHubRestartWindow{60};
 constexpr std::chrono::milliseconds kHubRestartDelay{1000};
+/* A capture stays on the indicator this long: long enough to be seen,
+ * however quick the capture was. */
+constexpr std::chrono::seconds kCaptureShown{4};
+/* Capture's max_size: its default, and the bounds any request is held to. */
+constexpr unsigned kCaptureDefaultSize = 1568, kCaptureMinSize = 64, kCaptureMaxSize = 4096;
 
 /* What the hub may read at any time, from the D-Bus thread: kept by the
  * main thread. */
@@ -97,6 +103,11 @@ struct AgentCompositor {
 	bool resume_asked = false;
 	std::unique_ptr<wb::AgentIndicator> indicator;
 	wb::TaskScope restarts;  /* a restart waiting its delay (dropped with this) */
+	/* The last capture, shown for kCaptureShown: who made it (the user's
+	 * label for the assistant, escaped), and the hold's end. */
+	std::string captured_by;
+	std::chrono::steady_clock::time_point captured_until{};
+	wb::TaskScope capture_shown;
 	/* SetOffers' "asks": (id, label), in order. */
 	std::vector<std::pair<std::string, std::string>> asks;
 };
@@ -112,12 +123,13 @@ void refresh_indicator(AgentCompositor *ac) {
 		stopped = ac->snap->stopped;
 	}
 	using S = wb::AgentIndicator::State;
-	S s = stopped ? S::Stopped : (ac->hub <= 0 || ac->given_up) ? S::Unavailable : S::Hidden;
+	S s = stopped ? S::Stopped : (ac->hub <= 0 || ac->given_up) ? S::Unavailable
+			: std::chrono::steady_clock::now() < ac->captured_until ? S::Captured : S::Hidden;
 	if (s == S::Hidden && ac->indicator == nullptr)
 		return;
 	if (ac->indicator == nullptr)
 		ac->indicator = std::make_unique<wb::AgentIndicator>(ac->server, wb_osd_style(ac->server));
-	ac->indicator->set(s, ac->stop_name);
+	ac->indicator->set(s, ac->stop_name, s == S::Captured ? ac->captured_by : std::string());
 }
 
 GVariant *bool_prop(bool v) { return g_variant_new_boolean(v); }
@@ -135,6 +147,60 @@ std::vector<std::string> strings(GVariant *dict, const char *key) {
 	return out;
 }
 
+/* Capture works here: a sealed memfd to answer with. */
+bool capture_supported() {
+#if defined(__linux__) || defined(__FreeBSD__)
+	return true;
+#else
+	WB_PLATFORM_FALLBACK("Capture (no sealed memfd here)");
+	return false;
+#endif
+}
+
+/* Capture, on the main thread: refused while locked or stopped; the window
+ * drawn; the indicator shows it; answered with the memfd. */
+void capture_on_main(wb::GObjectPtr<GDBusMethodInvocation> inv, const std::string &window,
+		const std::string &who, unsigned max_size) {
+	auto refuse = [&](const char *name, const std::string &why) {
+		wlr_log(WLR_INFO, "wb-capture refused %s: %s", window.c_str(), why.c_str());
+		g_dbus_method_invocation_return_dbus_error(inv.release(), name, why.c_str());
+	};
+	AgentCompositor *ac = g_ac;
+	if (ac == nullptr)
+		return refuse("org.freedesktop.DBus.Error.Failed", "agent tools are off");
+	if (session_locked(ac->server))
+		return refuse("org.freedesktop.DBus.Error.AccessDenied", "the screen is locked");
+	{
+		std::lock_guard lock(ac->snap->mutex);
+		if (ac->snap->stopped)
+			return refuse("org.freedesktop.DBus.Error.AccessDenied", "assistants are stopped");
+	}
+	struct wb_toplevel *t = toplevel_by_id(ac->server, window);
+	if (t == nullptr)
+		return refuse("org.freedesktop.DBus.Error.UnknownObject", "no such window");
+	std::string why;
+	auto image = wb::capture_window(t, max_size, &why);
+	if (!image)
+		return refuse("org.freedesktop.DBus.Error.Failed", why);
+	/* Shown before it's answered: no capture unseen. */
+	ac->captured_by = wb::AskModel::escaped(who, 32);
+	ac->captured_until = std::chrono::steady_clock::now() + kCaptureShown;
+	refresh_indicator(ac);
+	ac->capture_shown.spawn([](AgentCompositor *ac) -> wb::Task<void> {
+		co_await wb::sleep_for(*ac->server->main_sched, kCaptureShown);
+		refresh_indicator(ac);  /* (only while `ac` lives: its scope's task) */
+	}(ac));
+	wlr_log(WLR_INFO, "wb-capture %s %dx%d %zu bytes", window.c_str(), image->width, image->height,
+			image->bytes);
+	wb::GObjectPtr<GUnixFDList> fds(g_unix_fd_list_new());
+	wb::GErrorPtr err;
+	gint index = g_unix_fd_list_append(fds.get(), image->fd.get(), wb::out_ptr(err));
+	if (index < 0)
+		return refuse("org.freedesktop.DBus.Error.Failed", err->message);
+	g_dbus_method_invocation_return_value_with_unix_fd_list(inv.release(),
+			g_variant_new("(h)", index), fds.get());
+}
+
 void on_method(GDBusConnection *, const char *, const char *, const char *,
 		const char *method, GVariant *params, GDBusMethodInvocation *invocation, gpointer data) {
 	auto *snap = static_cast<Snapshot *>(data);
@@ -148,12 +214,13 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
 		g_variant_builder_add(&b, "{sv}", "name", g_variant_new_string("waybox"));
 		/* What this version supports (doc/agent-tools.md, "What a
-		 * compositor provides"): not yet capture, input, the indicator,
-		 * processes or Agent UI (their steps bring them; absent is no). */
+		 * compositor provides"): capture (a window; outputs later) and the
+		 * indicator; not yet input, processes or Agent UI (their steps
+		 * bring them; absent is no). */
 		g_variant_builder_add(&b, "{sv}", "window_menu", bool_prop(true));
-		g_variant_builder_add(&b, "{sv}", "capture", bool_prop(false));
+		g_variant_builder_add(&b, "{sv}", "capture", bool_prop(capture_supported()));
 		g_variant_builder_add(&b, "{sv}", "input", bool_prop(false));
-		g_variant_builder_add(&b, "{sv}", "indicator", bool_prop(false));
+		g_variant_builder_add(&b, "{sv}", "indicator", bool_prop(true));
 		g_variant_builder_add(&b, "{sv}", "locked", bool_prop(locked));
 		/* The manifest of the compositor's own tools (AGENT_COMPOSITOR_TOOLS_FD). */
 		g_variant_builder_add(&b, "{sv}", "provider", g_variant_new_string(kCompositorProviderId));
@@ -280,6 +347,39 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 				}
 			});
 		g_dbus_method_invocation_return_value(invocation, nullptr);
+		return;
+	}
+	if (g_strcmp0(method, "Capture") == 0) {
+		/* Read here; drawn on the main thread, answered from there with the
+		 * memfd (GDBus answers from any thread). */
+		GVariant *target_raw = nullptr, *options_raw = nullptr;
+		g_variant_get(params, "(@a{sv}@a{sv})", &target_raw, &options_raw);
+		wb::GVariantPtr target(target_raw), options(options_raw);
+		const char *window = nullptr, *label = nullptr;
+		g_variant_lookup(target.get(), "window", "&s", &window);
+		g_variant_lookup(options.get(), "label", "&s", &label);
+		guint32 max_size = kCaptureDefaultSize;
+		g_variant_lookup(options.get(), "max_size", "u", &max_size);
+		max_size = std::clamp<guint32>(max_size, kCaptureMinSize, kCaptureMaxSize);
+		if (window == nullptr || *window == '\0') {
+			g_dbus_method_invocation_return_dbus_error(invocation,
+					"org.freedesktop.DBus.Error.InvalidArgs", "a window to capture (target \"window\")");
+			return;
+		}
+		auto queue = snap->queue.lock();
+		if (!queue) {
+			g_dbus_method_invocation_return_dbus_error(invocation,
+					"org.freedesktop.DBus.Error.Failed", "the compositor is going away");
+			return;
+		}
+		/* (the handler's own reference, which answering consumes: taken
+		 * over on the main thread; the queue's functions are copied, so a
+		 * raw pointer, not a move-only holder) */
+		GDBusMethodInvocation *held = invocation;
+		queue->post([held, id = std::string(window), who = std::string(label != nullptr ? label : ""),
+				max_size] {
+			capture_on_main(wb::GObjectPtr<GDBusMethodInvocation>(held), id, who, max_size);
+		});
 		return;
 	}
 	if (g_strcmp0(method, "StopAssistants") == 0) {
