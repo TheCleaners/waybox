@@ -148,6 +148,8 @@ change_list_src = files('waybox/change_list.cpp')
 setting_problems_src = files('waybox/setting_problems.cpp')
 page_protocol_src = files('waybox/page_protocol.cpp')
 ini_doc_src = files('waybox/ini_doc.cpp')
+# Agent integration files (the hub, wbconf): needs glib and ini_doc.
+agent_clients_src = files('waybox/agent_clients.cpp')
 jsonc_doc_src = files('waybox/jsonc_doc.cpp', 'waybox/numbers.cpp')
 toml_doc_src = files('waybox/toml_doc.cpp', 'waybox/numbers.cpp')
 name_list_src = files('waybox/name_list.cpp')
