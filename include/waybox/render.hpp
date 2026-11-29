@@ -1,7 +1,9 @@
 #ifndef WB_RENDER_HPP
 #define WB_RENDER_HPP
 
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include <cairo.h>
 
@@ -46,6 +48,10 @@ void paint_fill(cairo_t *cr, double x, double y, double w, double h,
  * inside, both with the corners rounded to panel.border.radius (outside
  * them left clear). Its opacity isn't applied here (the scene does that). */
 void paint_panel(cairo_t *cr, double w, double h, const Surface &panel);
+
+/* Text as lines that each fit `max_width` (logical px): broken at spaces,
+ * a word wider than that broken where it must; at least one line. */
+std::vector<std::string> wrap_text(std::string_view text, const FontSpec &font, int max_width);
 
 /* Draw one line of text with its top-left at (x, y). */
 /* max_width > 0: cut the text to that width with an ellipsis. */

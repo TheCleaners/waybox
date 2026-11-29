@@ -70,6 +70,8 @@ private:
 	void layout();
 	void render();
 	int button_at(double x, double y) const;
+	int paint_head(cairo_t *cr, int w) const;
+	std::vector<std::string> well_rows(int w, size_t *more) const;
 
 	struct wb_server *server_;
 	SwitcherStyle style_;

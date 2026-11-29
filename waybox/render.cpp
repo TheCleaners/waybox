@@ -65,6 +65,45 @@ TextExtents measure_text(std::string_view text, const FontSpec &font) {
 	return TextExtents{w, h};
 }
 
+std::vector<std::string> wrap_text(std::string_view text, const FontSpec &font, int max_width) {
+	std::vector<std::string> lines;
+	auto fits = [&](std::string_view t) { return max_width <= 0 || measure_text(t, font).width <= max_width; };
+	std::string line;
+	size_t at = 0;
+	while (at < text.size()) {
+		size_t space = text.find(' ', at);
+		std::string_view word = text.substr(at, space == std::string_view::npos ? std::string_view::npos : space - at);
+		at = space == std::string_view::npos ? text.size() : space + 1;
+		std::string tried = line.empty() ? std::string(word) : line + " " + std::string(word);
+		if (fits(tried)) {
+			line = std::move(tried);
+			continue;
+		}
+		if (!line.empty())
+			lines.push_back(std::move(line));
+		line.clear();
+		/* A word wider than the line: broken where it must, between
+		 * characters (UTF-8's, never inside one). */
+		std::string piece;
+		for (size_t i = 0; i < word.size();) {
+			size_t n = 1;
+			while (i + n < word.size() && (static_cast<unsigned char>(word[i + n]) & 0xC0) == 0x80)
+				++n;
+			std::string next = piece + std::string(word.substr(i, n));
+			if (!piece.empty() && !fits(next)) {
+				lines.push_back(std::move(piece));
+				next = std::string(word.substr(i, n));
+			}
+			piece = std::move(next);
+			i += n;
+		}
+		line = std::move(piece);
+	}
+	if (!line.empty() || lines.empty())
+		lines.push_back(std::move(line));
+	return lines;
+}
+
 void paint_rect(cairo_t *cr, double x, double y, double w, double h,
 		const Color &color) {
 	set_source(cr, color);
