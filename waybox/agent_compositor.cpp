@@ -19,6 +19,9 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <unordered_set>
+#include <ranges>
 #include <mutex>
 #include <string>
 #include <latch>
@@ -112,6 +115,14 @@ struct AgentCompositor {
 	wb::TaskScope capture_shown;
 	/* Around the window captured, while the hold lasts and it's shown. */
 	std::unique_ptr<wb::CycleOutline> capture_outline;
+	/* Asking about a private window: the click waiting on the user's
+	 * answer (one at a time), and the private windows they've shared,
+	 * which Capture then takes for an ask's grant (until the stop key). */
+	struct PendingAsk {
+		std::string window, ask, app_id;
+	};
+	std::optional<PendingAsk> pending_private;
+	std::unordered_set<std::string> shared_private;
 	/* SetOffers' "asks": (id, label), in order. */
 	std::vector<std::pair<std::string, std::string>> asks;
 };
@@ -164,7 +175,7 @@ bool capture_supported() {
 /* Capture, on the main thread: refused while locked or stopped; the window
  * drawn; the indicator shows it; answered with the memfd. */
 void capture_on_main(wb::GObjectPtr<GDBusMethodInvocation> inv, const std::string &window,
-		const std::string &who, unsigned max_size) {
+		const std::string &who, unsigned max_size, bool by_ask) {
 	auto refuse = [&](const char *name, const std::string &why) {
 		wlr_log(WLR_INFO, "wb-capture refused %s: %s", window.c_str(), why.c_str());
 		g_dbus_method_invocation_return_dbus_error(inv.release(), name, why.c_str());
@@ -182,7 +193,9 @@ void capture_on_main(wb::GObjectPtr<GDBusMethodInvocation> inv, const std::strin
 	struct wb_toplevel *t = toplevel_by_id(ac->server, window);
 	if (t == nullptr)
 		return refuse("org.freedesktop.DBus.Error.UnknownObject", "no such window");
-	if (wb::window_is_private(ac->server, t))
+	/* Private: only for an ask's grant, on a window the user chose to
+	 * share when asked (the hub alone can't open it). */
+	if (wb::window_is_private(ac->server, t) && !(by_ask && ac->shared_private.contains(window)))
 		return refuse("org.freedesktop.DBus.Error.AccessDenied",
 				"a private window (the user's rule, or the app's own wish): not captured");
 	std::string why;
@@ -384,6 +397,8 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		g_variant_lookup(options.get(), "label", "&s", &label);
 		guint32 max_size = kCaptureDefaultSize;
 		g_variant_lookup(options.get(), "max_size", "u", &max_size);
+		gboolean by_ask = FALSE;  /* (a call an ask's window grant covers) */
+		g_variant_lookup(options.get(), "by_ask", "b", &by_ask);
 		max_size = std::clamp<guint32>(max_size, kCaptureMinSize, kCaptureMaxSize);
 		if (window == nullptr || *window == '\0') {
 			g_dbus_method_invocation_return_dbus_error(invocation,
@@ -401,8 +416,8 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		 * raw pointer, not a move-only holder) */
 		GDBusMethodInvocation *held = invocation;
 		queue->post([held, id = std::string(window), who = std::string(label != nullptr ? label : ""),
-				max_size] {
-			capture_on_main(wb::GObjectPtr<GDBusMethodInvocation>(held), id, who, max_size);
+				max_size, by = static_cast<bool>(by_ask)] {
+			capture_on_main(wb::GObjectPtr<GDBusMethodInvocation>(held), id, who, max_size, by);
 		});
 		return;
 	}
@@ -928,6 +943,9 @@ void agent_compositor_stop(struct wb_server *server) {
 			return;
 		ac->snap->stopped = true;
 	}
+	/* (a private window shared for an ask: asked again after this) */
+	ac->shared_private.clear();
+	ac->pending_private.reset();
 	wlr_log(WLR_INFO, "wb-agents stopped");
 	emit_changed(ac->snap.get(), "AssistantsStopped", true);
 	/* (capture, input and commands run for agents end here too, once
@@ -969,19 +987,110 @@ std::vector<std::pair<std::string, std::string>> agent_compositor_asks(struct wb
 	return ac->asks;
 }
 
-void agent_compositor_ask_about(struct wb_server *, struct wb_toplevel *t, const std::string &ask) {
+namespace {
+
+void emit_ask_about(const std::string &window, const std::string &ask, const std::string &app_id) {
+	wlr_log(WLR_INFO, "wb-ask-about %s %s", window.c_str(), ask.c_str());
+	GVariantBuilder details;
+	g_variant_builder_init(&details, G_VARIANT_TYPE("a{sv}"));
+	/* (its own app id, untrusted: it names the window in the question) */
+	g_variant_builder_add(&details, "{sv}", "app_id", g_variant_new_string(app_id.c_str()));
+	emit_signal("AskAbout", g_variant_new("(ssa{sv})", window.c_str(), ask.c_str(), &details));
+}
+
+/* The agent settings' files, the user's first: AskPrivate= is read from
+ * the first that says it (app ids, ;-separated, or "any"). */
+std::string ask_private_setting() {
+	std::vector<std::string> dirs = {g_get_user_config_dir()};
+	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
+		dirs.emplace_back(*d);
+	for (const std::string &dir : dirs) {
+		wb::GKeyFilePtr kf(g_key_file_new());
+		std::string path = dir + "/agents/tools/settings.ini";
+		if (!g_key_file_load_from_file(kf.get(), path.c_str(), G_KEY_FILE_NONE, nullptr))
+			continue;
+		if (wb::GCharPtr v{g_key_file_get_string(kf.get(), "Agent Tools", "AskPrivate", nullptr)})
+			return v.get();
+	}
+	return {};
+}
+
+bool ask_private_allowed(const std::string &app_id) {
+	std::string list = ask_private_setting();
+	for (auto part : list | std::views::split(';')) {
+		std::string_view v(part.begin(), part.end());
+		if (v == "any" || (!app_id.empty() && v == app_id))
+			return true;
+	}
+	return false;
+}
+
+/* "Don't ask again": the user's file, its other keys, groups and comments
+ * kept (an app id the window gave: only an id's characters). */
+void remember_ask_private(const std::string &what) {
+	if (what.empty() || what.find_first_not_of(
+			"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != std::string::npos)
+		return;
+	std::string dir = std::string(g_get_user_config_dir()) + "/agents/tools";
+	g_mkdir_with_parents(dir.c_str(), 0700);
+	std::string path = dir + "/settings.ini";
+	wb::GKeyFilePtr kf(g_key_file_new());
+	g_key_file_load_from_file(kf.get(), path.c_str(), G_KEY_FILE_KEEP_COMMENTS, nullptr);
+	std::string now;
+	if (wb::GCharPtr v{g_key_file_get_string(kf.get(), "Agent Tools", "AskPrivate", nullptr)})
+		now = v.get();
+	if (what == "any")
+		now = "any";
+	else if (now != "any" && !ask_private_allowed(what))
+		now += (now.empty() ? "" : ";") + what;
+	g_key_file_set_string(kf.get(), "Agent Tools", "AskPrivate", now.c_str());
+	wb::GErrorPtr err;
+	if (!g_key_file_save_to_file(kf.get(), path.c_str(), wb::out_ptr(err)))
+		wlr_log(WLR_ERROR, "agent tools: %s: %s", path.c_str(), err->message);
+	else
+		wlr_log(WLR_INFO, "wb-ask-private remembered %s", what.c_str());
+}
+
+}  // namespace
+
+void agent_compositor_ask_about(struct wb_server *server, struct wb_toplevel *t, const std::string &ask) {
 	AgentCompositor *ac = g_ac;
 	if (ac == nullptr || t == nullptr || t->foreign_toplevel_handle == nullptr ||
 			std::ranges::none_of(ac->asks, [&](const auto &a) { return a.first == ask; }))
 		return;  /* (only an ask offered, for a window with an id) */
-	const char *window = t->foreign_toplevel_handle->identifier;
-	wlr_log(WLR_INFO, "wb-ask-about %s %s", window, ask.c_str());
-	GVariantBuilder details;
-	g_variant_builder_init(&details, G_VARIANT_TYPE("a{sv}"));
-	/* (its own app id, untrusted: it names the window in the question) */
-	const char *app_id = view_app_id(t);
-	g_variant_builder_add(&details, "{sv}", "app_id", g_variant_new_string(app_id ? app_id : ""));
-	emit_signal("AskAbout", g_variant_new("(ssa{sv})", window, ask.c_str(), &details));
+	std::string window = t->foreign_toplevel_handle->identifier;
+	const char *raw_app = view_app_id(t);
+	std::string app_id = raw_app ? raw_app : "";
+	wb::PrivateBy by = wb::window_private_by(server, t);
+	if (by == wb::PrivateBy::None || ac->shared_private.contains(window)) {
+		emit_ask_about(window, ask, app_id);
+		return;
+	}
+	if (ask_private_allowed(app_id)) {  /* (the user said not to ask again) */
+		ac->shared_private.insert(window);
+		emit_ask_about(window, ask, app_id);
+		return;
+	}
+	/* A private window: the user's informed choice first, on a card of the
+	 * compositor's own (one at a time). */
+	if (ac->pending_private)
+		return;
+	ac->pending_private = AgentCompositor::PendingAsk{window, ask, app_id};
+	std::string label;
+	for (const auto &[id, l] : ac->asks)
+		if (id == ask)
+			label = l;
+	wb::AskQuestion q;
+	q.local = true;
+	q.kind = "ask_private";
+	q.reason = by == wb::PrivateBy::Rule ? "Your window rule keeps this window from assistants."
+			: "The app asks to be kept from assistants (its desktop file).";
+	q.summary = {"Ask: " + label, "Window: " + (app_id.empty() ? std::string("(no app id)")
+			: "\"" + app_id + "\" (as the app calls itself)")};
+	q.arguments = q.summary[0] + "\n" + q.summary[1];
+	q.scopes = {"once", "session", "timed"};
+	wlr_log(WLR_INFO, "wb-ask-private shown %s %s", window.c_str(), ask.c_str());
+	ask_enqueue(server, q, 500);
 }
 
 void agent_compositor_propose_resume(struct wb_server *) {
@@ -1011,10 +1120,27 @@ void agent_compositor_outputs_changed(struct wb_server *) {
 		g_ac->indicator->relayout();
 }
 
-void agent_compositor_local_answer(struct wb_server *, const std::string &kind, bool yes) {
+void agent_compositor_local_answer(struct wb_server *, const std::string &kind,
+		const std::string &answer) {
 	AgentCompositor *ac = g_ac;
-	if (ac == nullptr || kind != "resume")
+	if (ac == nullptr)
 		return;
+	if (kind == "ask_private") {
+		auto pending = std::exchange(ac->pending_private, std::nullopt);
+		wlr_log(WLR_INFO, "wb-ask-private answered %s", answer.c_str());
+		if (!pending || (answer != "once" && answer != "session" && answer != "timed"))
+			return;
+		if (answer == "session")
+			remember_ask_private(pending->app_id);
+		else if (answer == "timed")
+			remember_ask_private("any");
+		ac->shared_private.insert(pending->window);
+		emit_ask_about(pending->window, pending->ask, pending->app_id);
+		return;
+	}
+	if (kind != "resume")
+		return;
+	bool yes = answer == "yes";
 	ac->resume_asked = false;
 	if (!yes)
 		return;

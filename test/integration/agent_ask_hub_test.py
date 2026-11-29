@@ -11,6 +11,10 @@ through XTEST), a binding "laptop" at "safe" (capture off), two windows.
 3. the ticket used again (a second connection with it): no grant;
 4. AskWith=shared (AskShared=true): no ticket; the binding's connections
    capture that window (an unbound one can't);
+4b. a private window (the user's rule): asking shows Waybox's card first;
+   Cancel starts nothing; Share It starts the assistant, which captures
+   it; a binding at "full" (no ask) still can't; "don't ask again for this
+   app" writes AskPrivate= and the app's next window asks without a card;
 5. the stop key: the grant is gone.
 
 Skips (exit 77) without Xvfb, python3-xlib, or a headless display.
@@ -33,6 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
 TOKEN = "wb-ask-hub-test-token-0123456789abcdefABCDEF"
+TOKEN_FULL = "wb-ask-hub-test-token-full-0123456789abcdef"
 
 
 def main():
@@ -57,14 +62,21 @@ def main():
     os.chmod(token_file, 0o600)
     state = os.path.join(work, "state", "agents", "tools")
     os.makedirs(state)
+    full_token_file = os.path.join(tools, "tokens", "desk.token")
+    with open(full_token_file, "w") as f:
+        f.write(TOKEN_FULL + "\n")
+    os.chmod(full_token_file, 0o600)
     with open(os.path.join(state, "bindings.ini"), "w") as f:
         f.write(f"[Binding sha256:{hashlib.sha256(TOKEN.encode()).hexdigest()}]\nProfile=safe\n"
-                f"Label=laptop\nTokenFile={token_file}\nRemote=false\nCreated=1\n")
+                f"Label=laptop\nTokenFile={token_file}\nRemote=false\nCreated=1\n\n"
+                f"[Binding sha256:{hashlib.sha256(TOKEN_FULL.encode()).hexdigest()}]\nProfile=full\n"
+                f"Label=desk\nTokenFile={full_token_file}\nRemote=false\nCreated=2\n")
     os.makedirs(os.path.join(work, "config", "waybox"))
     with open(os.path.join(work, "config", "waybox", "rc.xml"), "w") as f:
         f.write('<openbox_config xmlns="http://openbox.org/3.4/rc"><keyboard>'
                 '<keybind key="A-space"><action name="ShowMenu"><menu>client-menu</menu>'
-                '</action></keybind></keyboard></openbox_config>\n')
+                '</action></keybind></keyboard><applications><application class="secret">'
+                '<private>yes</private></application></applications></openbox_config>\n')
     started_out = os.path.join(work, "started.json")
     shared_mark = os.path.join(work, "shared-started")
     settings = os.path.join(tools, "settings.ini")
@@ -146,13 +158,13 @@ def main():
         d.sync()
         time.sleep(0.1)
 
-    def agent(requests, token=True, ticket=None):
+    def agent(requests, token=True, ticket=None, tok=None):
         lines = [{"jsonrpc": "2.0", "id": i, "method": m, "params": dict(p, _meta=META)}
                  for i, (m, p) in enumerate(requests)]
         e = dict(wenv)
         if ticket:
             e["AGENT_TOOLS_ASK"] = ticket
-        r = subprocess.run([shim] + (["--token-file", token_file] if token else []), env=e, timeout=20,
+        r = subprocess.run([shim] + (["--token-file", tok or token_file] if token else []), env=e, timeout=20,
                            capture_output=True, text=True, input="".join(json.dumps(l) + "\n" for l in lines))
         return {m["id"]: m for m in map(json.loads, r.stdout.splitlines()) if "id" in m}
 
@@ -230,6 +242,65 @@ def main():
                   token=False)
         if captured(r.get(0, {})):
             failures.append("shared: an unbound connection captured the window")
+        # 4b (a private window)
+        write_settings("started")
+        wait_for(lambda: text().count("wb-ask-offers 1") >= 3, 10)
+        secret = subprocess.Popen([dialog_client, "export", "secret"], env=wenv, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        procs.append(secret)
+        wait_for(lambda: text().count("wb-geom mapped") >= 3, 5)
+        time.sleep(0.6)
+        os.remove(started_out)
+        choose_the_ask()
+        if not wait_for(lambda: "wb-ask-private shown" in text(), 5):
+            failures.append("asking about a private window showed no card")
+        time.sleep(0.8)
+        key("Escape")
+        wait_for(lambda: "wb-ask-private answered deny" in text(), 5)
+        time.sleep(1.0)
+        if os.path.exists(started_out):
+            failures.append("Cancel still started the assistant")
+        choose_the_ask()
+        wait_for(lambda: text().count("wb-ask-private shown") >= 2, 5)
+        time.sleep(0.8)
+        key("Right")
+        key("Return")
+        if not wait_for(lambda: os.path.exists(started_out), 20):
+            failures.append(f"Share It didn't start the assistant: {text()[-1500:]}")
+        else:
+            got = json.load(open(started_out))
+            if not captured(got["asked"]):
+                failures.append(f"the shared private window wasn't captured: {str(got['asked'])[:300]}")
+            # (desk, at full, may capture unasked: but this window only for an ask)
+            r = agent([("tools/call", {"name": "desktop__capture_window",
+                                       "arguments": {"window": got["window"]}})], tok=full_token_file)
+            if captured(r.get(0, {})) or "private window" not in json.dumps(r):
+                failures.append(f"a private window captured outside an ask: {str(r)[:300]}")
+        secret2 = subprocess.Popen([dialog_client, "export", "secret"], env=wenv, stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        procs.append(secret2)
+        wait_for(lambda: text().count("wb-geom mapped") >= 4, 5)
+        time.sleep(0.6)
+        choose_the_ask()
+        wait_for(lambda: text().count("wb-ask-private shown") >= 3, 5)
+        time.sleep(0.8)
+        key("Right")
+        key("Right")
+        key("Return")
+        wait_for(lambda: "wb-ask-private remembered secret" in text(), 5)
+        if "AskPrivate=secret" not in open(settings).read():
+            failures.append(f"don't ask again for this app: {open(settings).read()}")
+        shown = text().count("wb-ask-private shown")
+        os.remove(started_out) if os.path.exists(started_out) else None
+        # (a window of that app not shared before: only the setting spares it)
+        secret3 = subprocess.Popen([dialog_client, "export", "secret"], env=wenv, stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        procs.append(secret3)
+        wait_for(lambda: text().count("wb-geom mapped") >= 5, 5)
+        time.sleep(0.6)
+        choose_the_ask()
+        if not wait_for(lambda: os.path.exists(started_out), 20) or text().count("wb-ask-private shown") != shown:
+            failures.append("the app's window still asked after don't ask again")
         # 5 (the stop key: grants gone)
         combo("Super_L", "Escape")
         wait_for(lambda: "changed AssistantsStopped=true" in text(), 5)

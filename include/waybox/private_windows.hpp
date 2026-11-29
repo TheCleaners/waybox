@@ -34,8 +34,13 @@ std::optional<bool> rules_say_private(const std::vector<AppRule> &rules, std::st
 /* What a desktop file's text says of its app (X-AgentTools-Sensitive). */
 bool desktop_file_says_private(std::string_view text);
 
-/* The decision, for a window now (its current app id and title). */
-bool window_is_private(struct wb_server *server, struct wb_toplevel *toplevel);
+/* Who made a window private, now (its current app id and title). */
+enum class PrivateBy { None, Rule, App };
+PrivateBy window_private_by(struct wb_server *server, struct wb_toplevel *toplevel);
+/* The decision. */
+inline bool window_is_private(struct wb_server *server, struct wb_toplevel *toplevel) {
+	return window_private_by(server, toplevel) != PrivateBy::None;
+}
 
 /* The apps' own wishes are read once each; dropped on reconfigure (a new
  * install, a changed desktop file). */

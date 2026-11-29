@@ -57,7 +57,7 @@ void compositor_on_ask_about(
  * returned, or none and the compositor's reason. `who`: the caller's label
  * for the indicator. Cancelled through `cancel` (then `done` isn't called). */
 void compositor_capture(const std::string &window, unsigned max_size, const std::string &who,
-		struct _GCancellable *cancel, std::function<void(UniqueFd fd, std::string error)> done);
+		bool by_ask, struct _GCancellable *cancel, std::function<void(UniqueFd fd, std::string error)> done);
 
 }  // namespace wb::agent
 

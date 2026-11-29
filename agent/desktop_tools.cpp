@@ -28,6 +28,7 @@ constexpr unsigned kSmallest = 256;
 
 struct Job {
 	std::string window, who;
+	bool by_ask = false;  /* (covered by an ask's window grant) */
 	unsigned size = kDefaultSize;
 	McpClient::Done done;
 	wb::GObjectPtr<GCancellable> cancel{g_cancellable_new()};
@@ -125,7 +126,7 @@ void finish(unsigned handle, bool ok, json::Object body) {
 
 void attempt(unsigned handle) {
 	Job &job = *g->jobs.at(handle);
-	compositor_capture(job.window, job.size, job.who, job.cancel.get(),
+	compositor_capture(job.window, job.size, job.who, job.by_ask, job.cancel.get(),
 			[handle](UniqueFd fd, std::string error) {
 		if (!g || !g->jobs.contains(handle))
 			return;
@@ -205,7 +206,7 @@ const std::vector<OfferedTool> &desktop_tools() {
 }
 
 unsigned desktop_call(const OfferedTool &t, const json::Object &args, const std::string &who,
-		McpClient::Done done) {
+		bool by_ask, McpClient::Done done) {
 	auto refuse = [&](const std::string &why) {
 		done(false, json::Object{{"code", -32602.0}, {"message", why}, {"not_sent", true}});
 		return 0u;
@@ -218,6 +219,7 @@ unsigned desktop_call(const OfferedTool &t, const json::Object &args, const std:
 	auto job = std::make_unique<Job>();
 	job->window = *w->second.string();
 	job->who = who;
+	job->by_ask = by_ask;
 	if (auto m = args.find("max_size"); m != args.end() && m->second.number() != nullptr)
 		job->size = static_cast<unsigned>(std::clamp<double>(*m->second.number(), kMinSize, kMaxSize));
 	job->done = std::move(done);

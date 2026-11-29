@@ -165,13 +165,14 @@ void compositor_close_question(uint32_t id) {
 }
 
 void compositor_capture(const std::string &window, unsigned max_size, const std::string &who,
-		GCancellable *cancel, std::function<void(UniqueFd, std::string)> done) {
+		bool by_ask, GCancellable *cancel, std::function<void(UniqueFd, std::string)> done) {
 	if (g_conn == nullptr) {
 		done(UniqueFd(), "the compositor isn't connected");
 		return;
 	}
 	json::Object target{{"window", window}};
-	json::Object options{{"max_size", static_cast<double>(max_size)}, {"label", who}};
+	json::Object options{{"max_size", static_cast<double>(max_size)}, {"label", who},
+			{"by_ask", by_ask}};
 	using Done = std::function<void(UniqueFd, std::string)>;
 	g_dbus_connection_call_with_unix_fd_list(g_conn.get(), nullptr, kPath, kIface, "Capture",
 			g_variant_new("(@a{sv}@a{sv})", to_vardict(target), to_vardict(options)),
