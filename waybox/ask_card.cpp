@@ -112,25 +112,16 @@ void AskCard::layout() {
 		if (i > 0)
 			answers_w += widths[i] + (i > 1 ? kButtonGap : 0);
 	}
-	int content_w = std::max(kWidth, answers_w);
+	/* Wide enough for the answers, and for 64 of the well's monospace
+	 * characters (a wide font gets a wider card), within 90% of the screen. */
+	int well_w = measure_text(std::string(64, 'n'), mono).width + 20;
+	int content_w = std::min(std::max({kWidth, answers_w, well_w}),
+			std::max(kWidth, output_.width * 9 / 10 - 2 * kPad));
 
-	int y = kPad + measure_text("Ag", title).height + kGap;
-	if (q.confirm || q.kind == "ask_private")
-		y += 2 * (line_h + 2);               /* what it is; what the answers do */
-	else
-		y += 4 * (line_h + 2);               /* the tool, assistant, provider, its id */
-	if (!q.agent_claim.empty())
-		y += line_h + 2;
-	if (!q.agent_purpose.empty())
-		y += line_h + 2;
-	if (!q.reason.empty() || q.remote)
-		y += line_h + 2;
-	if (!q.consequence.empty())
-		y += line_h + 2;
-	y += kGap;
-	size_t arg_rows = model_.expanded()
-			? std::min(kExpandedRows, std::max<size_t>(1, model_.argument_lines(64).size()))
-			: std::min(kSummaryRows, std::max<size_t>(1, q.summary.size()));
+	/* (wrapped as they're drawn: the top, and the well's rows) */
+	int y = paint_head(nullptr, content_w) + kGap;
+	size_t more = 0;
+	size_t arg_rows = std::max<size_t>(1, well_rows(content_w, &more).size());
 	well_y_ = y;
 	well_h_ = static_cast<int>(arg_rows) * (mono_h + 1) + 16 + line_h;  /* (a row for the link) */
 	y += well_h_ + kGap;
@@ -165,6 +156,145 @@ void AskCard::layout() {
 	render();
 }
 
+/* The card's top, above the well: drawn when `cr` is given, else only
+ * measured (layout() sizes the card by it); each text wrapped to `w` at
+ * its words, never cut. The bottom's y. */
+std::vector<std::string> AskCard::well_rows(int w, size_t *more) const {
+	FontSpec mono = style_.item_text.font;
+	mono.family = "monospace";
+	const AskQuestion &q = model_.question();
+	std::vector<std::string> all;
+	int inner = w - 20;  /* (the well's margins) */
+	if (model_.expanded()) {
+		for (const std::string &line : model_.argument_lines(static_cast<size_t>(-1)))
+			for (std::string &part : wrap_text(line, mono, inner))
+				all.push_back(std::move(part));
+	} else {
+		for (const std::string &line : q.summary)
+			for (std::string &part : wrap_text(AskModel::escaped(line, 400), mono, inner))
+				all.push_back(std::move(part));
+	}
+	size_t limit = model_.expanded() ? kExpandedRows : kSummaryRows;
+	size_t from = model_.expanded() ? std::min(model_.scroll(), all.empty() ? 0 : all.size() - 1) : 0;
+	std::vector<std::string> rows;
+	for (size_t i = from; i < all.size() && rows.size() < limit; ++i)
+		rows.push_back(all[i]);
+	*more = all.size() - from - rows.size();
+	return rows;
+}
+
+int AskCard::paint_head(cairo_t *cr, int w) const {
+	const FontSpec &font = style_.item_text.font;
+	FontSpec title = font;
+	title.size_pt = font.size_pt * 13 / 10;
+	title.weight = 700;
+	FontSpec small = font;
+	small.size_pt = std::max(7, font.size_pt * 9 / 10);
+	const StateStyle &normal = style_.item.for_state(WidgetState::Normal);
+	const AskQuestion &q = model_.question();
+	int y = kPad;
+	auto put = [&](const std::string &text, const Color &color, const FontSpec &f) {
+		int h = measure_text("Ag", f).height;
+		for (const std::string &line : wrap_text(text, f, w)) {
+			if (cr != nullptr)
+				paint_text(cr, kPad, y, line, color, f, w);
+			y += h + 2;
+		}
+	};
+
+	if (q.kind == "ask_private") {
+		/* Asking about a private window: who marked it (the compositor's
+		 * words), what sharing does; the ask and the window in the well. */
+		put("Share a private window?", normal.fg, title);
+		y += kGap - 2;
+		put(AskModel::escaped(q.reason, 120), normal.fg, font);
+		put("Sharing lets this ask's assistant see it, for this ask only.",
+				dimmed(normal.fg, 0.8), small);
+	} else if (q.confirm) {
+		/* A confirmation: all of it the compositor's words, but the lines
+		 * (the settings' keys and values, in the well). */
+		bool resume = q.kind == "resume", binding = q.kind == "binding", provider = q.kind == "provider";
+		put(resume ? "Resume assistants?" : binding ? "Bind an assistant?"
+				: provider ? "Approve a tool provider?" : "Allow assistants more?", normal.fg, title);
+		y += kGap - 2;
+		if (resume) {
+			/* First what to watch for (a card a program asked for says so, in
+			 * the compositor's words: it may be the stopped assistant), then
+			 * the line that leads into the list. */
+			bool proposed = !q.reason.empty();
+			put(proposed ? q.reason : "Until you resume, they may only read.",
+					proposed ? normal.fg : dimmed(normal.fg, 0.8), proposed ? font : small);
+			put("Resuming gives back:", normal.fg, font);
+		} else if (provider) {
+			/* (its tools will be offered to assistants, at their levels) */
+			put("Approve only a program you installed and trust: it runs as you.",
+					dimmed(normal.fg, 0.8), small);
+			put("Assistants may then use its tools, at their levels:", normal.fg, font);
+		} else if (binding) {
+			/* (asked for by a program: a settings tool, or an agent itself) */
+			put("Bind only an assistant you're setting up yourself.",
+					dimmed(normal.fg, 0.8), small);
+			put("It gets a token file of its own, and with it:", normal.fg, font);
+		} else {
+			put("The agent tools settings now allow more:", normal.fg, font);
+			/* (it can't know who edited the file: an assistant with a shell
+			 * can too; the user's own judgment is the check) */
+			put("Allow only a change you made yourself. Otherwise, keep it as is.",
+					dimmed(normal.fg, 0.8), small);
+		}
+	} else {
+		/* What it is, in words (the manifest's title, in the user's
+		 * language); then the compositor's words and the tool's name, an
+		 * identifier, in monospace: always shown, so a title can't hide
+		 * which tool it is. */
+		put(AskModel::heading_for(q), normal.fg, title);
+		y += kGap - 2;
+		FontSpec small_mono = small;
+		small_mono.family = "monospace";
+		const std::string lead = "An assistant asks to use ";
+		/* (two fonts on one line: the tool's name cut, never wrapped) */
+		if (cr != nullptr) {
+			paint_text(cr, kPad, y, lead, dimmed(normal.fg, 0.75), small);
+			int lw = measure_text(lead, small).width;
+			paint_text(cr, kPad + lw, y, AskModel::escaped(q.tool, 48), dimmed(normal.fg, 0.75), small_mono,
+					w - lw);
+		}
+		y += measure_text("Ag", small).height + 2;
+		/* The facts (the user's settings, the approved manifest). */
+		std::string who = q.label.empty() ? "An assistant" : "Assistant: " + AskModel::escaped(q.label, 40);
+		who += " \xc2\xb7 profile: " + AskModel::escaped(q.profile, 24);
+		put(who, normal.fg, font);
+		put("Provider: " + AskModel::escaped(q.provider, 48) + " \xc2\xb7 sensitivity: " +
+				AskModel::escaped(q.sensitivity, 16), normal.fg, font);
+		put(AskModel::escaped(q.provider_id, 80), dimmed(normal.fg, 0.6), small);
+		/* What the agent says of itself: a claim, set apart. */
+		if (!q.agent_claim.empty()) {
+			put("It calls itself \xe2\x80\x9c" + AskModel::escaped(q.agent_claim, 40) +
+					"\xe2\x80\x9d (its own word, not checked)", dimmed(normal.fg, 0.65), small);
+		}
+		/* What it says the call is for: its words too, set apart the same way. */
+		if (!q.agent_purpose.empty()) {
+			put("It says this is for: \xe2\x80\x9c" +
+					AskModel::escaped(q.agent_purpose, 120) + "\xe2\x80\x9d", dimmed(normal.fg, 0.65),
+					small);
+		}
+		if (!q.reason.empty() || q.remote) {
+			std::string extra = q.remote ? "Connected from another device. " : "";
+			extra += AskModel::escaped(q.reason, 120);
+			put(extra, normal.fg, font);
+		}
+		/* What it takes with it (the compositor's own words; app ids
+		 * escaped). */
+		if (!q.consequence.empty()) {
+			FontSpec bold = font;
+			bold.weight = 700;
+			put(AskModel::escaped(q.consequence, 200), normal.fg, bold);
+		}
+	}
+
+	return y;
+}
+
 void AskCard::render() {
 	if (canvas_ == nullptr)
 		return;
@@ -184,126 +314,11 @@ void AskCard::render() {
 	int line_h = measure_text("Ag", font).height;
 	int mono_h = measure_text("Ag", mono).height;
 	int w = rect_.width - 2 * kPad;
-	int y = kPad;
-
-	if (q.kind == "ask_private") {
-		/* Asking about a private window: who marked it (the compositor's
-		 * words), what sharing does; the ask and the window in the well. */
-		paint_text(cr, kPad, y, "Share a private window?", normal.fg, title);
-		y += measure_text("Ag", title).height + kGap;
-		paint_text(cr, kPad, y, AskModel::escaped(q.reason, 120), normal.fg, font, w);
-		y += line_h + 2;
-		paint_text(cr, kPad, y, "Sharing lets this ask's assistant see it, for this ask only.",
-				dimmed(normal.fg, 0.8), small, w);
-		y += line_h + 2;
-	} else if (q.confirm) {
-		/* A confirmation: all of it the compositor's words, but the lines
-		 * (the settings' keys and values, in the well). */
-		bool resume = q.kind == "resume", binding = q.kind == "binding", provider = q.kind == "provider";
-		paint_text(cr, kPad, y, resume ? "Resume assistants?" : binding ? "Bind an assistant?"
-				: provider ? "Approve a tool provider?" : "Allow assistants more?", normal.fg, title);
-		y += measure_text("Ag", title).height + kGap;
-		if (resume) {
-			/* First what to watch for (a card a program asked for says so, in
-			 * the compositor's words: it may be the stopped assistant), then
-			 * the line that leads into the list. */
-			bool proposed = !q.reason.empty();
-			paint_text(cr, kPad, y, proposed ? q.reason : "Until you resume, they may only read.",
-					proposed ? normal.fg : dimmed(normal.fg, 0.8), proposed ? font : small, w);
-			y += line_h + 2;
-			paint_text(cr, kPad, y, "Resuming gives back:", normal.fg, font, w);
-			y += line_h + 2;
-		} else if (provider) {
-			/* (its tools will be offered to assistants, at their levels) */
-			paint_text(cr, kPad, y, "Approve only a program you installed and trust: it runs as you.",
-					dimmed(normal.fg, 0.8), small, w);
-			y += line_h + 2;
-			paint_text(cr, kPad, y, "Assistants may then use its tools, at their levels:", normal.fg, font, w);
-			y += line_h + 2;
-		} else if (binding) {
-			/* (asked for by a program: a settings tool, or an agent itself) */
-			paint_text(cr, kPad, y, "Bind only an assistant you're setting up yourself.",
-					dimmed(normal.fg, 0.8), small, w);
-			y += line_h + 2;
-			paint_text(cr, kPad, y, "It gets a token file of its own, and with it:", normal.fg, font, w);
-			y += line_h + 2;
-		} else {
-			paint_text(cr, kPad, y, "The agent tools settings now allow more:", normal.fg, font, w);
-			y += line_h + 2;
-			/* (it can't know who edited the file: an assistant with a shell
-			 * can too; the user's own judgment is the check) */
-			paint_text(cr, kPad, y, "Allow only a change you made yourself. Otherwise, keep it as is.",
-					dimmed(normal.fg, 0.8), small, w);
-			y += line_h + 2;
-		}
-	} else {
-		/* What it is, in words (the manifest's title, in the user's
-		 * language); then the compositor's words and the tool's name, an
-		 * identifier, in monospace: always shown, so a title can't hide
-		 * which tool it is. */
-		paint_text(cr, kPad, y, AskModel::heading_for(q), normal.fg, title, w);
-		y += measure_text("Ag", title).height + kGap;
-		FontSpec small_mono = small;
-		small_mono.family = "monospace";
-		const std::string lead = "An assistant asks to use ";
-		paint_text(cr, kPad, y, lead, dimmed(normal.fg, 0.75), small);
-		int lw = measure_text(lead, small).width;
-		paint_text(cr, kPad + lw, y, AskModel::escaped(q.tool, 48), dimmed(normal.fg, 0.75), small_mono,
-				w - lw);
-		y += line_h + 2;
-		/* The facts (the user's settings, the approved manifest). */
-		std::string who = q.label.empty() ? "An assistant" : "Assistant: " + AskModel::escaped(q.label, 40);
-		who += " \xc2\xb7 profile: " + AskModel::escaped(q.profile, 24);
-		paint_text(cr, kPad, y, who, normal.fg, font, w);
-		y += line_h + 2;
-		paint_text(cr, kPad, y, "Provider: " + AskModel::escaped(q.provider, 48) + " \xc2\xb7 sensitivity: " +
-				AskModel::escaped(q.sensitivity, 16), normal.fg, font, w);
-		y += line_h + 2;
-		paint_text(cr, kPad, y, AskModel::escaped(q.provider_id, 80), dimmed(normal.fg, 0.6), small, w);
-		y += line_h + 2;
-		/* What the agent says of itself: a claim, set apart. */
-		if (!q.agent_claim.empty()) {
-			paint_text(cr, kPad, y, "It calls itself \xe2\x80\x9c" + AskModel::escaped(q.agent_claim, 40) +
-					"\xe2\x80\x9d (its own word, not checked)", dimmed(normal.fg, 0.65), small, w);
-			y += line_h + 2;
-		}
-		/* What it says the call is for: its words too, set apart the same way. */
-		if (!q.agent_purpose.empty()) {
-			paint_text(cr, kPad, y, "It says this is for: \xe2\x80\x9c" +
-					AskModel::escaped(q.agent_purpose, 120) + "\xe2\x80\x9d", dimmed(normal.fg, 0.65),
-					small, w);
-			y += line_h + 2;
-		}
-		if (!q.reason.empty() || q.remote) {
-			std::string extra = q.remote ? "Connected from another device. " : "";
-			extra += AskModel::escaped(q.reason, 120);
-			paint_text(cr, kPad, y, extra, normal.fg, font, w);
-			y += line_h + 2;
-		}
-		/* What it takes with it (the compositor's own words; app ids
-		 * escaped). */
-		if (!q.consequence.empty()) {
-			FontSpec bold = font;
-			bold.weight = 700;
-			paint_text(cr, kPad, y, AskModel::escaped(q.consequence, 200), normal.fg, bold, w);
-			y += line_h + 2;
-		}
-	}
+	paint_head(cr, w);  /* (where layout() measured it: the well below) */
 
 	/* The arguments: monospace, in a well of their own, never silently cut. */
-	std::vector<std::string> rows;
 	size_t more = 0;
-	if (model_.expanded()) {
-		auto all = model_.argument_lines(64);
-		size_t from = std::min(model_.scroll(), all.size() > 0 ? all.size() - 1 : 0);
-		for (size_t i = from; i < all.size() && rows.size() < kExpandedRows; ++i)
-			rows.push_back(all[i]);
-		more = all.size() > from + rows.size() ? all.size() - from - rows.size() : 0;
-	} else {
-		for (size_t i = 0; i < q.summary.size() && rows.size() < kSummaryRows; ++i)
-			rows.push_back(AskModel::escaped(q.summary[i], 80));
-		more = q.summary.size() > rows.size() ? q.summary.size() - rows.size() : 0;
-	}
+	std::vector<std::string> rows = well_rows(w, &more);
 	if (rows.empty())
 		rows.push_back("(no arguments)");
 	paint_rect(cr, kPad, well_y_, w, well_h_, dimmed(normal.fg, 0.08));

@@ -1,5 +1,7 @@
 #include "wb_test.hpp"
 
+#include <glib.h>
+
 #include "waybox/render.hpp"
 
 #include <cairo.h>
@@ -75,6 +77,41 @@ WB_TEST(measure_text_is_positive_for_nonempty) {
 	/* a longer string is wider */
 	wb::TextExtents longer = wb::measure_text("Waybox Waybox", wb::FontSpec{});
 	WB_CHECK(longer.width > e.width);
+}
+
+WB_TEST(wrap_text_fits_and_keeps_every_character) {
+	wb::FontSpec f;
+	std::string text = "Approve to run it; its arguments are shown next, before any is offered: "
+			"/home/someone/a/very/long/path/without/any/spaces/in/it/at/all/echo_provider.py";
+	int width = wb::measure_text("Approve to run it; its", f).width;
+	auto lines = wb::wrap_text(text, f, width);
+	WB_CHECK(lines.size() > 3);
+	std::string joined;
+	for (const std::string &l : lines) {
+		WB_CHECK(wb::measure_text(l, f).width <= width);  /* (each fits) */
+		joined += l;
+	}
+	/* Nothing lost but the spaces it broke at. */
+	std::string no_spaces;
+	for (char c : text)
+		if (c != ' ')
+			no_spaces += c;
+	std::string joined_no_spaces;
+	for (char c : joined)
+		if (c != ' ')
+			joined_no_spaces += c;
+	WB_CHECK(joined_no_spaces == no_spaces);
+	/* Broken at words where it can: the first line ends a word. */
+	WB_CHECK(lines[0] == "Approve to run it; its");
+	/* Short text, empty text: one line. */
+	WB_CHECK(wb::wrap_text("Waybox", f, 1000) == std::vector<std::string>{"Waybox"});
+	WB_CHECK(wb::wrap_text("", f, 100) == std::vector<std::string>{""});
+	/* Multibyte characters are never split. */
+	auto accents = wb::wrap_text("\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9", f,
+			wb::measure_text("\u00e9\u00e9", f).width);
+	WB_CHECK(accents.size() > 1);
+	for (const std::string &l : accents)
+		WB_CHECK(!l.empty() && g_utf8_validate(l.data(), static_cast<gssize>(l.size()), nullptr));
 }
 
 WB_TEST(paint_text_puts_ink_on_the_surface) {
