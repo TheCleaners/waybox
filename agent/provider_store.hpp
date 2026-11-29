@@ -41,12 +41,18 @@ public:
 	State state(const std::string &id, const std::string &digest) const;
 	void approve(const std::string &id, const std::string &digest);
 	void refuse(const std::string &id, const std::string &digest);
+	/* Nothing said any more (pending again: its tools changed). */
+	void forget(const std::string &id);
+	/* Its tools' definitions as first listed after the approval (their
+	 * digest): "" until then; dropped by approve and forget. */
+	std::string definitions(const std::string &id) const;
+	void pin_definitions(const std::string &id, const std::string &digest);
 	static const char *name(State s);
 
 private:
 	struct Said {
 		bool approved = false;
-		std::string digest;
+		std::string digest, definitions;
 	};
 	std::string path_;
 	std::map<std::string, Said> by_id_;

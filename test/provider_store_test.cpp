@@ -76,4 +76,15 @@ WB_TEST(provider_approvals_pinned_to_the_manifest) {
 	WB_CHECK(b.state("org.example.A", "sha256:changed") == S::Pending);
 	WB_CHECK(b.state("org.example.B", "sha256:changed") == S::Pending);
 	WB_CHECK((fs::status(path).permissions() & fs::perms::others_read) == fs::perms::none);
+	/* The tools' definitions pinned with the approval, kept, and dropped
+	 * by an approval anew or a withdrawal. */
+	b.pin_definitions("org.example.A", "sha256:defs");
+	b.save();
+	Approvals c;
+	c.load(path);
+	WB_CHECK(c.definitions("org.example.A") == "sha256:defs");
+	c.approve("org.example.A", "sha256:1");
+	WB_CHECK(c.definitions("org.example.A").empty());
+	c.forget("org.example.A");
+	WB_CHECK(c.state("org.example.A", "sha256:1") == S::Pending);
 }

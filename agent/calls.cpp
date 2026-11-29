@@ -16,6 +16,7 @@
 #include <ctime>
 
 #include "asks.hpp"
+#include "json_schema.hpp"
 #include "hub_state.hpp"
 #include "providers.hpp"
 
@@ -749,9 +750,9 @@ std::string calls_begin(const Caller &who, const OfferedTool &tool, const json::
 	c->purpose = purpose;
 	std::string id = c->id;
 	/* Refused before anything's sent: while locked, past CallRate. */
-	auto refuse = [&](const char *why, const std::string &text) {
+	auto refuse = [&](const char *why, const std::string &text, int code = -32603) {
 		if (c->sink.fail)
-			c->sink.fail(-32603, text);
+			c->sink.fail(code, text);
 		c->sink = {};
 		end(*c, "refused", why);
 	};
@@ -782,6 +783,15 @@ std::string calls_begin(const Caller &who, const OfferedTool &tool, const json::
 		return id;
 	}
 	recent.push_back(now);
+	/* The arguments against the tool's input schema (the pinned one, for
+	 * another program's provider): a call that doesn't fit is refused,
+	 * never sent. */
+	if (auto schema = tool.definition.find("inputSchema"); schema != tool.definition.end())
+		if (auto why = schema_mismatch(schema->second, json::Value(args))) {
+			refuse("schema", "The arguments don't fit the tool's input schema (" + *why +
+					"); nothing was done.", -32602);  /* (JSON-RPC's invalid params) */
+			return id;
+		}
 	Call &ref = *c;
 	g->calls[id] = std::move(c);
 	ref.flow = flow_reason(ref);

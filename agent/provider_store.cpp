@@ -75,6 +75,7 @@ void Approvals::load(const std::string &path) {
 		Said s;
 		s.approved = doc.get(sec, "State").value_or("") == "approved";
 		s.digest = doc.get(sec, "Digest").value_or("");
+		s.definitions = doc.get(sec, "Definitions").value_or("");
 		by_id_[sec.substr(kSection.size())] = s;
 	}
 }
@@ -86,6 +87,8 @@ bool Approvals::save() const {
 		std::string sec = std::string(kSection) + id;
 		doc.set(sec, "State", s.approved ? "approved" : "refused");
 		doc.set(sec, "Digest", s.digest);
+		if (!s.definitions.empty())
+			doc.set(sec, "Definitions", s.definitions);
 	}
 	wb::GCharPtr dir(g_path_get_dirname(path_.c_str()));
 	g_mkdir_with_parents(dir.get(), 0700);
@@ -102,11 +105,25 @@ Approvals::State Approvals::state(const std::string &id, const std::string &dige
 }
 
 void Approvals::approve(const std::string &id, const std::string &digest) {
-	by_id_[id] = Said{true, digest};
+	by_id_[id] = Said{true, digest, {}};
 }
 
 void Approvals::refuse(const std::string &id, const std::string &digest) {
-	by_id_[id] = Said{false, digest};
+	by_id_[id] = Said{false, digest, {}};
+}
+
+void Approvals::forget(const std::string &id) {
+	by_id_.erase(id);
+}
+
+std::string Approvals::definitions(const std::string &id) const {
+	auto it = by_id_.find(id);
+	return it != by_id_.end() ? it->second.definitions : std::string();
+}
+
+void Approvals::pin_definitions(const std::string &id, const std::string &digest) {
+	if (auto it = by_id_.find(id); it != by_id_.end())
+		it->second.definitions = digest;
 }
 
 const char *Approvals::name(State s) {

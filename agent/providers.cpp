@@ -75,6 +75,7 @@ struct Known {
 	Approvals::State state = Approvals::State::Pending;
 	std::deque<std::chrono::steady_clock::time_point> restarts;
 	guint restart = 0;
+	bool tools_changed = false;  /* (its approval withdrawn for it: the card says so) */
 };
 
 struct State {
@@ -148,6 +149,8 @@ void send_lines(Provider *p, std::vector<std::string> lines) {
 		write_next(p);
 }
 
+bool definitions_pinned(Provider *p);
+
 /* The client's state may have moved on: a new tool list is merged with
  * the manifest and offered. */
 void settle(Provider *p) {
@@ -161,6 +164,8 @@ void settle(Provider *p) {
 	}
 	if (!p->client->take_tools_changed())
 		return;
+	if (!p->compositor && !definitions_pinned(p))
+		return;  /* (changed since approved: stopped, pending again) */
 	std::vector<std::string> notes;
 	p->offered = merge_tools(p->manifest, p->client->tools(), notes, p->compositor);
 	for (const std::string &n : notes)
@@ -172,6 +177,52 @@ void settle(Provider *p) {
 
 void read_more(const std::shared_ptr<Provider> &p);
 void start_activated(const std::string &id);
+void stop_one(const std::string &id, const char *why);
+
+/* Every model-facing part of the manifest's tools as the provider lists
+ * them (their schemas with every text in them; the description is the
+ * manifest's, so it's left out), as one canonical text's digest. */
+std::string definitions_digest(const Provider &p) {
+	json::Object all;
+	for (const json::Value &def : p.client->tools()) {
+		std::string name = def.str("name");
+		if (!p.manifest.tools.contains(name) || def.object() == nullptr)
+			continue;
+		json::Object d = *def.object();
+		d.erase("description");
+		all[name] = std::move(d);
+	}
+	return manifest_digest(json::dump(json::Value(all)));
+}
+
+/* The first list after the approval is pinned; a later one that differs
+ * withdraws it: the provider stopped, pending until approved again (the
+ * user shown that its tools changed). True if it's offered. */
+bool definitions_pinned(Provider *p) {
+	std::string now = definitions_digest(*p);
+	std::string pinned = g.approvals.definitions(p->id);
+	if (pinned.empty()) {
+		g.approvals.pin_definitions(p->id, now);
+		g.approvals.save();
+		return true;
+	}
+	if (pinned == now)
+		return true;
+	say("{}: its tools' definitions changed since the user approved it: pending again", p->id);
+	g.approvals.forget(p->id);
+	g.approvals.save();
+	if (auto k = g.known.find(p->id); k != g.known.end()) {
+		k->second.state = Approvals::State::Pending;
+		k->second.tools_changed = true;
+	}
+	std::string id = p->id;
+	g_idle_add_full(G_PRIORITY_DEFAULT, [](gpointer d) -> gboolean {
+		stop_one(*static_cast<std::string *>(d), "its tools changed since approved");
+		changed();
+		return G_SOURCE_REMOVE;
+	}, new std::string(id), [](gpointer d) { delete static_cast<std::string *>(d); });
+	return false;
+}
 
 /* The provider's connection is over: its calls end, its tools go; an
  * activated one is started again (if still approved), a growing delay
@@ -417,8 +468,10 @@ void providers_rescan() {
 		k.state = g.approvals.state(m.id, f.digest);
 		std::string id = m.id;
 		k.file = std::move(f);
-		if (auto old = g.known.find(id); old != g.known.end() && old->second.file.digest == k.file.digest)
+		if (auto old = g.known.find(id); old != g.known.end() && old->second.file.digest == k.file.digest) {
 			k.restarts = old->second.restarts;
+			k.tools_changed = old->second.tools_changed && k.state == Approvals::State::Pending;
+		}
 		next[id] = std::move(k);
 	}
 	/* Gone, changed (pending again) or refused: stopped. */
@@ -447,6 +500,8 @@ std::optional<ProviderReview> providers_review(const std::string &id) {
 	ProviderReview r;
 	r.name = m.name;
 	r.digest = k->second.file.digest;
+	if (k->second.tools_changed)
+		r.lines.push_back("Its tools changed since you approved it (their arguments or texts).");
 	r.lines.push_back("Provider: " + m.name + " (" + m.id + ")");
 	r.lines.push_back("Program: " + m.exec);
 	if (!m.description.empty())
@@ -466,6 +521,7 @@ bool providers_approve(const std::string &id, const std::string &digest) {
 	g.approvals.save();
 	k->second.state = Approvals::State::Approved;
 	k->second.restarts.clear();
+	k->second.tools_changed = false;
 	say("{}: approved", id);
 	start_activated(id);
 	changed();
