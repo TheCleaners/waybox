@@ -101,6 +101,9 @@ numbers_test = executable(
   )
 test('numbers', numbers_test, suite: 'unit')
 
+test('unique_fd', executable('unique_fd_test', ['unique_fd_test.cpp', 'wb_test_main.cpp'],
+    include_directories: [inc_dir]), suite: 'unit')
+
 gobject_for_tests = dependency('gobject-2.0', required: false)
 if gobject_for_tests.found()
   test('glib_ptr', executable('glib_ptr_test', ['glib_ptr_test.cpp', 'wb_test_main.cpp'],

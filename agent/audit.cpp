@@ -1,6 +1,7 @@
 /*
  * The hub's audit log (audit.hpp).
  */
+#include "waybox/unique_fd.hpp"
 #include "audit.hpp"
 
 #include <errno.h>
@@ -64,28 +65,22 @@ Audit::Audit(std::string dir, const Tunables &t) : dir_(std::move(dir)), t_(t) {
 		open_file();
 }
 
-Audit::~Audit() {
-	if (fd_ >= 0)
-		close(fd_);
-}
+Audit::~Audit() = default;
 
 void Audit::open_file() {
-	if (fd_ >= 0)
-		close(fd_);
-	fd_ = open(path_.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
-	if (fd_ < 0) {
+	fd_.reset(open(path_.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
+	if (!fd_) {
 		error_ = path_ + ": " + strerror(errno);
 		return;
 	}
 	struct stat st;
-	if (fstat(fd_, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != getuid()) {
+	if (fstat(fd_.get(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != getuid()) {
 		error_ = path_ + ": not a file of this user's";
-		close(fd_);
-		fd_ = -1;
+		fd_.reset();
 		return;
 	}
 	if ((st.st_mode & 077) != 0)
-		fchmod(fd_, 0600);
+		fchmod(fd_.get(), 0600);
 	size_ = static_cast<size_t>(st.st_size);
 }
 
@@ -113,23 +108,23 @@ std::string Audit::now_iso() {
 }
 
 bool Audit::write(json::Object line, bool important) {
-	if (fd_ < 0)
+	if (!fd_)
 		return false;
 	line["v"] = 1.0;
 	line["time"] = now_iso();
 	std::string text = json::dump(line) + "\n";
 	if (size_ + text.size() > t_.audit_rotate && size_ > 0)
 		rotate();
-	if (fd_ < 0)
+	if (!fd_)
 		return false;
 	/* One line, one write: lines never interleave. */
-	if (!write_all(fd_, text)) {
+	if (!write_all(fd_.get(), text)) {
 		error_ = path_ + ": " + strerror(errno);
 		return false;
 	}
 	size_ += text.size();
 	bool sync = t_.audit_sync == "all" || (t_.audit_sync == "important" && important);
-	if (sync && fdatasync(fd_) != 0) {
+	if (sync && fdatasync(fd_.get()) != 0) {
 		error_ = path_ + ": not synced: " + strerror(errno);
 		return false;
 	}

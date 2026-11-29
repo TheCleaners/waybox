@@ -45,6 +45,13 @@ struct wb_ipc_state;
 struct wb_workspace_state;
 
 struct wb_input_method_relay;
+/* (deleters for the two above, defined where they're complete) */
+struct wb_shortcuts_inhibit_state_free {
+	void operator()(wb_shortcuts_inhibit_state *s) const;
+};
+struct wb_input_method_relay_free {
+	void operator()(wb_input_method_relay *r) const;
+};
 
 struct wb_server {
 	struct wl_display *wl_display;
@@ -62,7 +69,7 @@ struct wb_server {
 	struct wlr_tearing_control_manager_v1 *tearing_control = nullptr;
 	/* keyboard-shortcuts-inhibit-v1 (shortcuts_inhibit.cpp) */
 	struct wlr_keyboard_shortcuts_inhibit_manager_v1 *shortcuts_inhibit = nullptr;
-	struct wb_shortcuts_inhibit_state *shortcuts_inhibit_state = nullptr;
+	std::unique_ptr<wb_shortcuts_inhibit_state, wb_shortcuts_inhibit_state_free> shortcuts_inhibit_state;
 	wb::Listener new_shortcuts_inhibitor;
 	wb::Listener keyboard_focus_change;
 	struct wb_ipc_state *ipc = nullptr;  /* the scripting socket (ipc.cpp) */
@@ -78,7 +85,7 @@ struct wb_server {
 	 * off; turned on again, it takes the current one). Freed at exit. */
 	std::vector<std::pair<struct wlr_renderer *, struct wlr_allocator *>> old_renderers;
 	/* text-input-v3 / input-method-v2 (see input_method.h). */
-	struct wb_input_method_relay *input_method_relay = nullptr;
+	std::unique_ptr<wb_input_method_relay, wb_input_method_relay_free> input_method_relay;
 	/* xdg-toplevel-icon: icons clients set for their windows. */
 	struct wlr_xdg_toplevel_icon_manager_v1 *toplevel_icon_manager = nullptr;
 	wb::Listener set_toplevel_icon;
