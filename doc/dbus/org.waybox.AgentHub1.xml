@@ -91,7 +91,10 @@
       Agents bound to profiles (no secrets):
         id (s, "b-" and its token hash's start: Revoke takes it), profile
         (s), label (s), token_file (s, its path; "" for a sandboxed app),
-        app_id (s), remote (b), created (x)
+        app_id (s, a sandboxed app's, verified by the portal), integration
+        (s, the app id of the agent integration file it was set up for, as
+        the settings said: unverified, used only to find that agent's
+        description; "" if none), remote (b), created (x)
     -->
     <property name="Bindings" type="aa{sv}" access="read"/>
 
@@ -156,7 +159,9 @@
       grants nothing. Rate-limited (ProposeRate) and logged. Returns at once;
       the outcome shows in the state (and in the audit).
       change: "kind" (s: "provider" with "id"; "binding" with "profile",
-      "label", or "connection" (s, an agent's id) to bind that one; "level"
+      "label", optionally "integration" (s, the agent integration it's for:
+      shown on the confirmation, kept with the binding), or "connection"
+      (s, an agent's id) to bind that one; "level"
       to ask again for values the user's file raised; "resume" after a
       stop).
     -->

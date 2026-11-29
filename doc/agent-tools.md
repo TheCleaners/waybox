@@ -624,7 +624,8 @@ AuditInput=off
 # itself; several: a submenu), each a binding's label or an [Ask …] below
 AskWith=laptop;pi-local;pi-opus
 
-# An ask of the user's own: a binding, with its own way to start it
+# An ask of the user's own: a binding, with its own way to start it (its
+# Label= and Ask= over the binding's; AskShared= too, if given)
 [Ask pi-local]
 Label=pi (local)
 Binding=pi
@@ -994,7 +995,9 @@ the session bus (`doc/dbus/org.waybox.AgentHub1.xml` until renamed; see
 
 **Properties:**
 - `Bindings`: agents bound to profiles: id, profile, label, the token
-  file's path (never the token), remote, an app id for a sandboxed one.
+  file's path (never the token), remote, an app id for a sandboxed one
+  (verified by the portal), and the agent integration it was set up for
+  (`integration`: unverified, a pointer to its description).
 - `Unconfirmed`: values the settings file raises that the user hasn't
   confirmed: key, the file's value, the confirmed value in force.
 - `Agents`: connected agents, with profile, self-declared name, the user's
@@ -1375,13 +1378,55 @@ Ask=example-assistant://new?q=%u
 AskShared=true
 ```
 
-- **A sandboxed agent connects through the Agent portal,** not the shim, so
-  it needs no `McpAdd=` or `McpConfig=`: the settings show it as an
-  assistant that asks to connect.
-- **Its commands run in its sandbox:** the desktop runs a command from
-  the group as the app (for Flatpak, `flatpak run --command=…` with its app
-  id), never on the host; a URL is opened as the desktop opens links.
+- **Sandboxed is what the desktop file says:** one Flatpak exported (its
+  `X-Flatpak=` key) or Snap's (`X-SnapInstanceName=`). An app installed on
+  the host may describe itself in its desktop file too, and is then read
+  as its package's `.ini` would be.
+- **A sandboxed agent connects through the Agent portal,** not the shim:
+  its `McpAdd=`, `McpRemove=` and `McpConfig=` mean nothing and are
+  ignored, and the settings show it as an assistant that asks to connect.
+- **Its commands run in its sandbox:** its `ShellOff=` and a command
+  `Ask=` run as the app (for Flatpak, `flatpak run --command=…` with its
+  app id), never on the host; a URL is opened as the desktop opens links.
 - **Its icon** is the desktop entry's own (`Icon=`), as exported.
+- **It may implement the interface too** ("The agent's own interface"),
+  under the same name, on its app id's bus name, which Flatpak lets an app
+  own.
+
+### The agent's own interface
+
+An agent app may also offer the desktop an interface of its own on the
+session bus, `org.freedesktop.AgentClient1`
+(`doc/dbus/org.freedesktop.AgentClient1.xml`): on its own name, its app id,
+at the object path its app id makes, as DBusActivatable apps are. It's the
+interface its desktop file's `Implements=` already names, the use that
+key is for. Optional: an agent without it works through the generic paths.
+- **`Conversations`:** the ones the app lets the desktop list for "Share
+  with": id, title, whether the desktop started it, when it was last
+  active. The app chooses which: none, the ones the desktop started (the
+  default suggested here), the ones the user chose in the app, or all. It's
+  readable by any program on the session bus, so the app lists only what
+  the user would have.
+- **`Share(conversation, window, details)`:** the user shared a window
+  with that conversation; the app adds it there for the user to see and
+  ask about.
+- **`Ask(question, details)`,** optional: a conversation started with a
+  question, prefilled, in place of an `Ask=` command or URL. The hub calls
+  it for an ask without an `Ask=` of its own; such an app is shared, as
+  `AskShared=true` says.
+- **Nothing in it carries power.** The grant is the hub's, made after the
+  user's click in the compositor's menu; a `Share` or `Ask` from anyone
+  else names a window the assistant gets no access to through it. An app
+  that can tell (one not sandboxed) still accepts these calls only from the
+  owner of the hub's name.
+- **The window goes by its id and app id, never its title:** the assistant
+  reads it through the tools, marked untrusted. Conversation titles are
+  the app's text: the desktop shows them as plain text and trusts nothing
+  in them.
+- **Which app:** the binding's `integration` names it. The hub reads
+  `Conversations` only from an app already running (it doesn't start an
+  app to fill a menu), following its changes; a sandboxed app owns its app
+  id's name as Flatpak lets it.
 
 ### Asking about a window
 
@@ -1392,8 +1437,25 @@ user's own (a binding with its own `Ask=`, for one model or another). One
 ask: the entry itself; several: a submenu of their labels, the user's
 names for them, never what agents call themselves. The hub tells the
 compositor what to show (`SetOffers`, `asks`).
+- **What an `AskWith=` name is:** the `[Ask NAME]` section if there is
+  one; else the binding labeled NAME; else nothing (not offered).
+- **An ask's parts,** each the section's if it gives it, else its
+  binding's:
+  - its binding: the section's `Binding=` (a label), or the binding itself;
+  - its label in the menu: the section's `Label=`, or the binding's label;
+  - how to start it: the section's `Ask=` and `AskShared=`, or those of the
+    description its binding's `integration` names ("Agent integrations");
+    `AskShared=` false where neither says. With no `Ask=` from either, the
+    app's own `Ask` method, where it implements one ("The agent's own
+    interface"), and then it's shared.
+- **Not offered,** and the settings say why: a name nothing matches, a
+  binding revoked or never made, or no way to start it (no `Ask=`, and no
+  `Ask` method).
 - **Only the click chooses.** No window, app or agent picks the
   assistant, and nothing is sent until the user chooses one.
+- **Not while stopped or locked:** while assistants are stopped (the stop
+  key) or the screen is locked, the window menu offers no asks and no
+  shares.
 - **The click is the consent,** for that one window and that one ask:
   it's physical input in a menu the compositor draws, which is what the
   spec trusts. The compositor tells the hub (`AskAbout`, with the
@@ -1418,6 +1480,46 @@ compositor what to show (`SetOffers`, `asks`).
   its accessibility tree, a capture of it); nothing else is raised (Kill
   and the rest follow the profile, at `ask` where they are). Recorded in
   the audit as a grant made by the menu, with the ask's name.
+
+### Sharing a window with a conversation
+
+Next to "Ask AI about this window", the window menu offers "Share with ▸":
+the window goes to a conversation the user already has, and nothing new
+starts.
+- **What's listed,** for each bound assistant connected now (by its
+  binding's label, the user's name for it):
+  - **The assistant itself, always:** the generic entry, whatever its app
+    lists, and the only one for an agent without the interface.
+  - **Its app's conversations,** where its binding's `integration` names an
+    app that implements `org.freedesktop.AgentClient1` on the session bus
+    ("The agent's own interface"): those it lists in `Conversations`, by
+    their titles, as a submenu under the assistant.
+- **The app decides what it lists:** nothing, the conversations the
+  desktop started (the default the interface suggests), the ones the user
+  chose in the app, or every one. Its titles are its own text: shown as
+  plain text, never acted on or trusted.
+- **Not while stopped or locked,** as for an ask.
+- **Only the click chooses, and it's the consent,** as for an ask:
+  physical input in a menu the compositor draws. The hub tells the
+  compositor what to list (`SetOffers`, `shares`); the compositor tells the
+  hub what was chosen (`ShareWith`: the window, the binding, the
+  conversation or none).
+- **What it grants:** what a shared ask's does: `content` and `capture`
+  for that window, to the binding's connections, for `AskGrant` or until
+  the window closes, whichever is first. The grant is the connection's,
+  not the conversation's: the app's other conversations share it, and the
+  settings say so beside such an assistant (see "Open questions").
+- **What the assistant is told:**
+  - **A conversation chosen:** the hub calls the app's `Share` with the
+    conversation and the window (its id and app id, never its title); the
+    app adds it to that conversation, for the user to see and ask about.
+  - **The assistant itself:** nothing is sent into a chat; the user tells
+    the conversation ("look at the window I shared"), and the assistant
+    reads it through the tools. The hub may also send the binding's
+    connections an MCP log message saying a window was shared, which a
+    client may show.
+- **Recorded in the audit** (`share`): the window, the binding, and the
+  conversation's id (not its title).
 
 ### Unattended agents
 
@@ -1864,10 +1966,18 @@ for those that don't, the hub's instructions say so.
   and gives it a private connection. Shims find the hub through the
   environment, in a directory only the user can enter, and check the hub's
   executable. The consent backend is reached through the private
-  connection. Nothing can be impersonated by claiming a name first.
+  connection. Nothing can be impersonated by claiming a name first. (The
+  hub does call an agent app by its well-known name, its
+  `org.freedesktop.AgentClient1`; nothing in that interface carries power,
+  so a name claimed first gains nothing: "The agent's own interface".)
 - **Raising power needs a compositor-drawn confirmation, answered with
   physical input.** Editing the settings file alone does nothing until
   confirmed.
+- **Asking and sharing take a physical click in the compositor's menu.**
+  The hub lists the asks and shares (`SetOffers`); only the user's click
+  chooses one, for that window. No agent, app or window can choose or
+  trigger one, and none is offered while assistants are stopped or the
+  screen is locked.
 - **Approved manifests are the only source of tool names and
   descriptions.**
 - **D-Bus shows and takes away:** no arguments, nothing that grants.
@@ -1888,8 +1998,9 @@ for those that don't, the hub's instructions say so.
   - the JSON parser's depth limit;
   - `RecentCalls` capped.
 - **Nothing an agent or provider sends is drawn as trusted UI's own:** no
-  markup interpreted, no image shown, in a question or a confirmation; an
-  agent's icon is the one its user installed. Rich and multimodal content
+  markup interpreted, no image shown, in a question, a confirmation or the
+  window menu's asks and shares (an app's conversation titles are plain
+  text there); an agent's icon is the one its user installed. Rich and multimodal content
   from agents belongs to Agent UI, marked as theirs.
 - **Activated providers' `Exec`** is parsed with the same quoting rules as
   `.desktop` files, and run without a shell.
@@ -1937,7 +2048,7 @@ interoperability, not taste.
 | `HandshakeWait` | 10 s | how long a connection to the hub may take to send its handshake before it's closed |
 | `MaxFrame` | 4 MiB | the largest MCP message the hub reads from an agent or a provider; a longer one, or a line not ended within it, closes that connection |
 | `AskTicket` | 1 min | how long a started assistant has to connect with its ask ticket: longer suits slow starts, but a ticket waits that long to be used |
-| `AskGrant` | 15 min | how long a shared assistant's grant for a window lasts (it ends sooner when the window closes): longer suits long conversations, but the app's other conversations share it that long |
+| `AskGrant` | 15 min | how long a shared assistant's grant for a window lasts, from a shared ask or a share (it ends sooner when the window closes): longer suits long conversations, but the app's other conversations share it that long |
 | `AuditSync` | important lines | which lines are synced to disk as written (`important`, `all`, `none`): more is safer evidence, at a write's cost each |
 | `AuditRotate` | 10 MiB, 3 kept | when the audit file rotates, and how many are kept |
 
@@ -2060,13 +2171,24 @@ log; "state" means the hub's D-Bus state (`PropertiesChanged`).
 ### Binding an agent to a profile
 
 - **Ahead of time:** in the settings, "Add assistant": a profile and a
-  label. `Propose` (kind `binding`); the compositor's confirmation shows the
-  profile and the label. Yes: the hub mints a token, writes it to a file
+  label, and the agent it's for when the settings know it (`integration`:
+  the app id of its agent integration file). `Propose` (kind `binding`);
+  the compositor's confirmation shows the profile, the label and that
+  agent's name. Yes: the hub mints a token, writes it to a file
   (mode 0600, in a folder only the user's) under
   `$XDG_CONFIG_HOME/agents/tools/tokens/`, records its hash in its state,
   and lists the binding in `Bindings` (its token file's path, never the
-  token); the settings take the path from there and write the agent's
-  configuration naming it.
+  token; its `integration`); the settings take the path from there and
+  write the agent's configuration naming it.
+- **A binding's label is its own:** one binding per label. Proposing a
+  label already bound is refused (the settings say so): the confirmation,
+  `[Ask …]`'s `Binding=` and `AskWith=` all name bindings by label.
+- **A binding's `integration` is a pointer, not an identity:** it says
+  which description to read for that agent (its `Ask=`, its `AskShared=`,
+  its `org.freedesktop.AgentClient1` interface), nothing more. Nothing
+  checks it and it grants nothing: who connects with the binding is shown
+  by its token, as always. (A sandboxed agent's `app_id` is the other kind:
+  the portal verifies it, and its profile is bound to it.)
 - **From an agent connected with the default:** "Bind this assistant" on its row.
   The confirmation also shows its executable and script (shown, not
   trusted). Yes: as above; the agent uses its binding from its next start.
@@ -2172,7 +2294,7 @@ log; "state" means the hub's D-Bus state (`PropertiesChanged`).
    AI about this window", or a submenu of the asks (the hub's `SetOffers`).
 2. The user clicks one: the compositor sends `AskAbout(window, ask)`.
 3. The hub starts that ask's `Ask=` with a question naming the window by
-   id and app id; audit (`ask`).
+   id and app id (the app id from `AskAbout`'s details); audit (`ask`).
    - **Started for the question:** a one-time ticket in its environment.
      Its shim connects, presenting its token file and the ticket; the hub
      grants that connection `content` and `capture` for that window, while
@@ -2183,6 +2305,21 @@ log; "state" means the hub's D-Bus state (`PropertiesChanged`).
 4. The assistant looks (`window_titles`, `window_process`, a capture of
    that window): allowed by the grant, no question. Anything else follows
    its profile (killing the window asks, as `destroy` does).
+
+### Sharing a window
+
+1. The user opens the window menu; the compositor shows "Share with ▸",
+   each connected bound assistant, and under it the conversations its app
+   lists (the hub's `SetOffers`, `shares`); none while assistants are
+   stopped or the screen is locked.
+2. The user clicks one: the compositor sends `ShareWith(window, binding,
+   conversation)`.
+3. The hub grants the binding's connections `content` and `capture` for
+   that window, for `AskGrant` or until it closes; audit (`share`).
+   - **A conversation:** the hub calls the app's `Share(conversation,
+     window, details)`; the app adds the window to it.
+   - **The assistant itself:** nothing more; the user tells the chat.
+4. The assistant looks, as for an ask: allowed by the grant, no question.
 
 ## Future-proofing
 
@@ -2214,9 +2351,12 @@ The spec uses the names proposed for sharing: `org.freedesktop.AgentHub1`,
 - **The peer-to-peer interface** (`AgentCompositor1`) has no bus name and
   ships under its proposed name from the start.
 - **The desktop-file interfaces** (`org.freedesktop.AgentClient1`,
-  `org.freedesktop.AgentProvider1`, in `Implements=`) name no bus or
-  object either, and ship under their proposed names from the start: apps
-  write them into their desktop files, which a rename would leave behind.
+  `org.freedesktop.AgentProvider1`, in `Implements=`) ship under their
+  proposed names from the start: apps write them into their desktop files,
+  which a rename would leave behind. `AgentProvider1` names no bus or
+  object; `AgentClient1` is also the interface an agent app may implement
+  on its own name ("The agent's own interface"), which apps implement too,
+  so it keeps its name for the same reason.
 - **On the session bus,** the hub ships its state as `org.waybox.AgentHub1`
   until the names are agreed. Agent UI has no bus name (it runs over each
   provider's registration socket), so only its interface name changes: the
@@ -2262,6 +2402,12 @@ exact name. So when the shared names are agreed:
   prompts, its tasks extension, and remote MCP servers as providers are
   left for a later version, each once it can be held to the same levels,
   consent and call states as tools.
+- **Grants per conversation:** an ask's or a share's grant is a
+  connection's, so an app serving many conversations over one connection
+  (`AskShared=true`, a share) has them all share it, and the settings say
+  so. A grant for one conversation would need the app to say, with each
+  call, which conversation makes it, and the hub to trust that; MCP has no
+  way to say it now. Open until it does, or the interface carries it.
 - **Classifying tools:** a provider declares its own sensitivity, and
   approving it is where the user decides whether to believe that. Whether
   the hub should also recognize well-known kinds of tools itself is open.
