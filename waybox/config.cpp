@@ -18,6 +18,7 @@
 #include <libxml/xpath.h>
 #include <libxml/xpathInternals.h>
 
+#include "waybox/parse.hpp"
 #include "waybox/xml_ptr.hpp"
 #include "waybox/numbers.hpp"
 #include "waybox/geometry.hpp"
@@ -324,19 +325,6 @@ static xmlNode *child_node(xmlNode *parent, const char *name) {
 	return nullptr;
 }
 
-static std::optional<bool> parse_bool(const char *s) {
-	if (s == nullptr)
-		return std::nullopt;
-	/* string_view, not strcmp: GCC -O3 flags strcmp against the 1-byte
-	 * empty attribute string it can inline here (-Wstring-compare). */
-	std::string_view v(s);
-	if (v == "yes" || v == "true" || v == "1")
-		return true;
-	if (v == "no" || v == "false" || v == "0")
-		return false;
-	return std::nullopt;
-}
-
 /* Parse <applications><application class= name= title=> with per-app override
  * children (maximized/fullscreen/iconic/focus/position/size). */
 static void parse_app_rules(struct wb_config *config, xmlXPathContextPtr ctxt) {
@@ -404,9 +392,9 @@ static void parse_menu_behavior(struct wb_config *config,
 			if (const char *v = get_attribute(node, "hoverDelay"))
 				if (auto n = wb::leading_number<int>(v); n && *n >= 0)
 					config->menu_behavior.submenu_delay_ms = *n;
-			if (auto w = parse_bool(get_attribute(node, "wrap")))
+			if (auto w = wb::parse<bool>(get_attribute(node, "wrap")))
 				config->menu_behavior.wrap = *w;
-			if (auto si = parse_bool(get_attribute(node, "icons")))
+			if (auto si = wb::parse<bool>(get_attribute(node, "icons")))
 				config->menu_behavior.show_icons = *si;
 			config->menu_source = wb::menu_source_from_config(
 					get_attribute(node, "source"));
@@ -427,13 +415,13 @@ static void parse_switcher_behavior(struct wb_config *config,
 			if (const char *v = get_attribute(node, "order"))
 				if (auto o = wb::switcher_order_from_name(v))
 					config->switcher_behavior.order = *o;
-			if (auto osd = parse_bool(get_attribute(node, "osd")))
+			if (auto osd = wb::parse<bool>(get_attribute(node, "osd")))
 				config->switcher_behavior.show_on_hold = *osd;
-			if (auto w = parse_bool(get_attribute(node, "wrap")))
+			if (auto w = wb::parse<bool>(get_attribute(node, "wrap")))
 				config->switcher_behavior.wrap = *w;
-			if (auto i = parse_bool(get_attribute(node, "icons")))
+			if (auto i = wb::parse<bool>(get_attribute(node, "icons")))
 				config->switcher_behavior.show_icons = *i;
-			if (auto c = parse_bool(get_attribute(node, "close")))
+			if (auto c = wb::parse<bool>(get_attribute(node, "close")))
 				config->switcher_behavior.close = *c;
 			if (const char *k = get_attribute(node, "closeKey"))
 				config->switcher_behavior.close_key = k;
@@ -471,7 +459,7 @@ static void parse_xwayland(struct wb_config *config, xmlXPathContextPtr ctxt) {
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *node = object->nodesetval->nodeTab[0];
 		if (node != nullptr) {
-			if (auto v = parse_bool(get_attribute(node, "enabled")))
+			if (auto v = wb::parse<bool>(get_attribute(node, "enabled")))
 				config->xwayland = *v;
 		}
 	}
@@ -513,7 +501,7 @@ static void parse_outputs(struct wb_config *config, xmlXPathContextPtr ctxt) {
 		wb::OutputRule rule;
 		rule.match = {attr("name"), attr("make"), attr("model"), attr("serial")};
 		if (std::string v = attr("enabled"); !v.empty()) {
-			if (auto b = parse_bool(v.c_str())) rule.enabled = *b; else bad("enabled", v);
+			if (auto b = wb::parse<bool>(v.c_str())) rule.enabled = *b; else bad("enabled", v);
 		}
 		if (std::string v = attr("mode"); !v.empty() &&
 				!wb::parse_mode(v, rule.width, rule.height, rule.refresh))
@@ -531,7 +519,7 @@ static void parse_outputs(struct wb_config *config, xmlXPathContextPtr ctxt) {
 			if (auto t = wb::parse_transform(v)) rule.transform = *t; else bad("transform", v);
 		}
 		if (std::string v = attr("adaptiveSync"); !v.empty()) {
-			if (auto b = parse_bool(v.c_str())) rule.adaptive_sync = *b; else bad("adaptiveSync", v);
+			if (auto b = wb::parse<bool>(v.c_str())) rule.adaptive_sync = *b; else bad("adaptiveSync", v);
 		}
 		const wb::OutputIdentity &m = rule.match;
 		if (m.name.empty() && m.make.empty() && m.model.empty() && m.serial.empty())
@@ -549,7 +537,7 @@ static void parse_edge_tiling(struct wb_config *config, xmlXPathContextPtr ctxt)
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *node = object->nodesetval->nodeTab[0];
 		if (node != nullptr) {
-			if (auto v = parse_bool(get_attribute(node, "enabled")))
+			if (auto v = wb::parse<bool>(get_attribute(node, "enabled")))
 				config->edge_tiling.enabled = *v;
 			if (auto r = wb::leading_number<int>(get_attribute(node, "range")); r && *r >= 0)
 				config->edge_tiling.range = *r;
@@ -565,7 +553,7 @@ static void parse_session_restore(struct wb_config *config, xmlXPathContextPtr c
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
 		xmlNode *node = object->nodesetval->nodeTab[0];
 		if (node != nullptr)
-			if (auto v = parse_bool(get_attribute(node, "enabled")))
+			if (auto v = wb::parse<bool>(get_attribute(node, "enabled")))
 				config->session_restore = *v;
 	}
 }
@@ -584,9 +572,9 @@ static void parse_startup(struct wb_config *config, xmlXPathContextPtr ctxt) {
 		wb::StartupProgram p;
 		p.command = command;
 		p.name = wb::startup_name(get_attribute(node, "name"), command);
-		if (auto v = parse_bool(get_attribute(node, "enabled")))
+		if (auto v = wb::parse<bool>(get_attribute(node, "enabled")))
 			p.enabled = *v;
-		if (auto v = parse_bool(get_attribute(node, "restart")))
+		if (auto v = wb::parse<bool>(get_attribute(node, "restart")))
 			p.restart = *v;
 		if (p.command.empty()) {
 			wlr_log(WLR_ERROR, "%s", _("Ignoring a startup program with no command"));
@@ -644,7 +632,7 @@ static void parse_ipc(struct wb_config *config, xmlXPathContextPtr ctxt) {
 	if (!object)
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
-		if (auto v = parse_bool(get_attribute(
+		if (auto v = wb::parse<bool>(get_attribute(
 				object->nodesetval->nodeTab[0], "enabled")))
 			config->ipc_enabled = *v;
 	}
@@ -656,7 +644,7 @@ static void parse_shortcuts_inhibit(struct wb_config *config, xmlXPathContextPtr
 	if (!object)
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
-		if (auto v = parse_bool(get_attribute(
+		if (auto v = wb::parse<bool>(get_attribute(
 				object->nodesetval->nodeTab[0], "allow")))
 			config->allow_shortcuts_inhibit = *v;
 	}
@@ -750,7 +738,7 @@ static void parse_tearing(struct wb_config *config, xmlXPathContextPtr ctxt) {
 	if (!object)
 		return;
 	if (object->nodesetval && object->nodesetval->nodeNr > 0) {
-		if (auto v = parse_bool(get_attribute(
+		if (auto v = wb::parse<bool>(get_attribute(
 				object->nodesetval->nodeTab[0], "allow")))
 			config->allow_tearing = *v;
 	}

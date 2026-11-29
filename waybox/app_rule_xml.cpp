@@ -1,3 +1,4 @@
+#include "waybox/parse.hpp"
 #include "waybox/xml_ptr.hpp"
 #include "waybox/numbers.hpp"
 #include "waybox/app_rule_xml.hpp"
@@ -11,6 +12,11 @@ namespace wb {
 
 namespace {
 
+/* (rc.xml's yes/no: wb::parse; nothing when there's no text) */
+std::optional<bool> parse_bool(const std::optional<std::string> &s) {
+	return s ? wb::parse<bool>(*s) : std::nullopt;
+}
+
 using xml::child;
 using xml::is_element;
 using xml::xc;
@@ -23,16 +29,6 @@ std::optional<std::string> text_of(xmlNode *parent, const char *name) {
 	std::string s = xml::text(c).value_or("");
 	size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
 	return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
-}
-
-std::optional<bool> parse_bool(const std::optional<std::string> &s) {
-	if (!s)
-		return std::nullopt;
-	if (*s == "yes" || *s == "true" || *s == "1")
-		return true;
-	if (*s == "no" || *s == "false" || *s == "0")
-		return false;
-	return std::nullopt;
 }
 
 /* A plain number ("40"): from the area's start. ("-12" is Openbox's

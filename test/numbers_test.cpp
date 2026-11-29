@@ -1,5 +1,8 @@
 #include "wb_test.hpp"
 
+#include "waybox/parse.hpp"
+#include "waybox/style.hpp"
+
 #include <clocale>
 #include <cstdlib>
 
@@ -60,4 +63,19 @@ WB_TEST(numbers_the_locale_in_force) {
 	char buf[16];
 	std::snprintf(buf, sizeof buf, "%.1f", 1.5);
 	WB_CHECK(std::string(buf) == "1,5");  /* (printf does follow it: the bug's cause) */
+}
+
+WB_TEST(parse_reads_each_type_one_way) {
+	using wb::parse;
+	/* Openbox's words for a yes and a no, in any case, and Waybox's 1/0. */
+	for (const char *yes : {"yes", "True", "ON", " on ", "1"})
+		WB_CHECK(parse<bool>(yes) == true);
+	for (const char *no : {"no", "FALSE", "Off", "0"})
+		WB_CHECK(parse<bool>(no) == false);
+	for (const char *neither : {"", "maybe", "2", "y", "enabled"})
+		WB_CHECK(!parse<bool>(neither));
+	WB_CHECK(parse<int>(" 12 ") == 12 && !parse<int>("12px"));
+	WB_CHECK(parse<double>("1.5") == 1.5);
+	WB_CHECK(parse<wb::SwitcherOrder>("stacking") == wb::SwitcherOrder::Stacking &&
+			!parse<wb::SwitcherOrder>("stack"));
 }

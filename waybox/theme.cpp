@@ -5,6 +5,7 @@
  */
 #include <cerrno>
 #include <climits>
+#include "waybox/parse.hpp"
 #include "waybox/numbers.hpp"
 #include "waybox/theme.hpp"
 
@@ -181,14 +182,6 @@ void apply_texture_type(std::string_view value, Texture &out) {
 			: TextureType::Solid;
 }
 
-std::optional<int> parse_int(std::string_view value) {
-	return wb::parse_number<int>(value);
-}
-
-std::optional<double> parse_double(std::string_view value) {
-	return wb::parse_number<double>(value);
-}
-
 /* Pointer to the Color a color-valued key targets, or nullptr. Centralising
  * this lets the ".alpha" extension key reuse the same routing. */
 Color *color_field_for(Theme &t, std::string_view key) {
@@ -275,7 +268,7 @@ void apply_key(Theme &t, std::string_view key, std::string_view value) {
 	/* Sizes are kept to sane bounds: a bad theme mustn't make negative or
 	 * gigantic frames and buffers. */
 	auto set_int = [&](int &dst, int lo = 0, int hi = 100) {
-		if (auto v = parse_int(value))
+		if (auto v = wb::parse<int>(value))
 			dst = *v < lo ? lo : (*v > hi ? hi : *v);
 	};
 
@@ -300,7 +293,7 @@ void apply_key(Theme &t, std::string_view key, std::string_view value) {
 	if (key == "waybox.menu.item.spacing") { set_int(t.menu_item_spacing); return; }
 	if (key == "waybox.window.corner.radius") { set_int(t.window_corner_radius); return; }
 	if (key == "waybox.menu.opacity") {
-		if (auto v = parse_double(value)) {
+		if (auto v = wb::parse<double>(value)) {
 			double clamped = *v < 0.0 ? 0.0 : (*v > 1.0 ? 1.0 : *v);
 			t.menu_opacity = clamped;
 		}
@@ -378,7 +371,7 @@ void apply_key(Theme &t, std::string_view key, std::string_view value) {
 	if (ends_with(key, ".alpha")) {
 		std::string_view base = key.substr(0, key.size() - 6 /* ".alpha" */);
 		if (Color *c = color_field_for(t, base)) {
-			if (auto a = parse_int(value)) {
+			if (auto a = wb::parse<int>(value)) {
 				int clamped = *a < 0 ? 0 : (*a > 255 ? 255 : *a);
 				c->a = static_cast<uint8_t>(clamped);
 			}

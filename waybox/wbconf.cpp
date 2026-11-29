@@ -5,6 +5,7 @@
  * plain WayboxSettings struct; this file is the XML glue and is unit-tested via
  * in-memory round-trips (test/wbconf_test.cpp).
  */
+#include "waybox/parse.hpp"
 #include "waybox/numbers.hpp"
 #include "waybox/atomic_file.hpp"
 #include "waybox/xml_edit.hpp"
@@ -111,16 +112,7 @@ std::optional<int> to_int(const std::optional<std::string> &s) {
 }
 
 std::optional<bool> to_bool(const std::optional<std::string> &s) {
-	if (!s)
-		return std::nullopt;
-	std::string v = *s;
-	std::transform(v.begin(), v.end(), v.begin(),
-			[](unsigned char c) { return std::tolower(c); });
-	if (v == "yes" || v == "true" || v == "1" || v == "on")
-		return true;
-	if (v == "no" || v == "false" || v == "0" || v == "off")
-		return false;
-	return std::nullopt;
+	return s ? wb::parse<bool>(*s) : std::nullopt;  /* (as Waybox reads it) */
 }
 
 const char *bool_str(bool b) { return b ? "yes" : "no"; }
