@@ -11,6 +11,7 @@
  */
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "catalog.hpp"
@@ -47,16 +48,30 @@ public:
 	 * digest): "" until then; dropped by approve and forget. */
 	std::string definitions(const std::string &id) const;
 	void pin_definitions(const std::string &id, const std::string &digest);
+	/* A registering provider's token (its hash), minted at its approval. */
+	std::string token_hash(const std::string &id) const;
+	void set_token_hash(const std::string &id, const std::string &hash);
 	static const char *name(State s);
 
 private:
 	struct Said {
 		bool approved = false;
-		std::string digest, definitions;
+		std::string digest, definitions, token;
 	};
 	std::string path_;
 	std::map<std::string, Said> by_id_;
 };
+
+/* Whether a program is an interpreter (python3, sh, node...): any script
+ * would match it, so it's no identity of its own. */
+bool interpreter_program(std::string_view path);
+
+/* How a registering provider is known (doc/agent-tools.md, "Identity"): by
+ * the token minted at its approval, or by its program being the manifest's
+ * Exec program (resolved), when that isn't an interpreter; else refused. */
+enum class RegisterAs { Refused, ByExecutable, ByToken };
+RegisterAs registration_identity(std::string_view exec_program, std::string_view peer_exe,
+		bool token_ok);
 
 }  // namespace wb::agent
 

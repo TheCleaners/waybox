@@ -32,6 +32,10 @@ void providers_stop();
  * and output), restarted if they end. `state_dir` holds providers.ini. */
 void providers_start_external(const std::string &state_dir, const std::string &hub_version,
 		const Tunables &t);
+/* The registration socket: programs that run anyway (a panel) connect,
+ * name their manifest's Id, and are known by their program or the token
+ * their approval made (doc/agent-tools.md, "Identity"). */
+bool providers_listen(const std::string &path);
 /* The manifests read again (installed, changed, removed): a changed one
  * pending again, its provider stopped. */
 void providers_rescan();

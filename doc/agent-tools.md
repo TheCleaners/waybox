@@ -339,9 +339,22 @@ establishes a provider's identity in one of two ways:
   but sound against a confused assistant, which is the threat that matters.
   **Interpreted providers register with a token.** For an interpreted
   provider the executable is the interpreter (`/usr/bin/python3`), which any
-  script would match. So approving one mints a token, which it presents when
-  registering, as agents do (see "Agent profiles"). Activated providers need
-  none: the hub started them itself.
+  script would match. So approving a registering provider mints a token
+  (256 random bits, the hub keeping its hash), in a file only the user's,
+  `$XDG_CONFIG_HOME/agents/tools/tokens/providers/<Id>.token`, which it
+  reads and presents when registering, as agents do (see "Agent
+  profiles"). An interpreter is never an identity: such a provider
+  registers with its token or not at all. Activated providers need none:
+  the hub started them itself.
+- **The registration:** one line, then MCP, the hub its client:
+  `{"agent-tools-provider": 1, "id": "org.waybar.Waybar", "token": "…"}`
+  (the token when it has one), answered `{"ok": true, "state": "approved"}`
+  (or `"pending"`) or `{"ok": false, "error": …}` and closed: an `Id` no
+  `Mode=registers` manifest has, one refused, one registered already, or
+  an identity that doesn't hold. One registering while pending is held,
+  nothing offered, until the user approves it, then offered on that
+  connection; one that goes isn't started again (it runs on its own, and
+  registers again when it's back).
 
 **Sandboxed providers** (Flatpak, Snap): register through the Agent portal
 (below), identified by their app id, which the portal knows for certain.
