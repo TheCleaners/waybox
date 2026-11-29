@@ -943,7 +943,7 @@ json::Array providers_state() {
 	json::Array out;
 	static const char *order[] = {"read", "content", "ui", "act", "destroy", "capture", "input", "exec"};
 	auto entry = [&](const std::string &id, const std::string &name, const char *state, bool connected,
-			const auto &tools, const std::vector<std::string> &new_languages = {}) {
+			const auto &tools, const std::vector<std::string> &new_languages = {}, bool builtin = false) {
 		size_t n = 0, highest = 0;
 		for (const auto &s : tools) {
 			++n;
@@ -962,6 +962,8 @@ json::Array providers_state() {
 				langs.push_back(l);
 			o["new_languages"] = std::move(langs);
 		}
+		if (builtin)
+			o["builtin"] = true;  /* (the compositor's or the hub's own: nothing to approve) */
 		out.push_back(std::move(o));
 	};
 	/* (the compositor's own: approved by being the compositor's) */
@@ -970,7 +972,7 @@ json::Array providers_state() {
 			std::vector<std::string> s;
 			for (const OfferedTool &t : p->offered)
 				s.push_back(t.manifest.sensitivity);
-			entry(id, p->manifest.name, "approved", p->sc != nullptr, s);
+			entry(id, p->manifest.name, "approved", p->sc != nullptr, s, {}, true);
 		}
 	for (const auto &[id, k] : g.known) {
 		std::vector<std::string> s;
@@ -984,7 +986,7 @@ json::Array providers_state() {
 	/* (the hub's own: approved by being the hub's) */
 	if (!desktop_tools().empty())
 		entry(std::string(kDesktopProvider), "The desktop", "approved", true,
-				std::vector<std::string>{"capture"});
+				std::vector<std::string>{"capture"}, {}, true);
 	return out;
 }
 

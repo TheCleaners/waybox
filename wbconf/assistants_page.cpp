@@ -71,6 +71,17 @@ std::vector<Record> records(GVariant *v) {
 				r[key] = g_variant_get_boolean(value) ? "true" : "";
 			else if (g_variant_is_of_type(value, G_VARIANT_TYPE_INT64))
 				r[key] = std::to_string(g_variant_get_int64(value));
+			else if (g_variant_is_of_type(value, G_VARIANT_TYPE_UINT32))
+				r[key] = std::to_string(g_variant_get_uint32(value));
+			else if (g_variant_is_of_type(value, G_VARIANT_TYPE_STRING_ARRAY)) {
+				std::string joined;  /* (", " between) */
+				GVariantIter strs;
+				g_variant_iter_init(&strs, value);
+				const char *one = nullptr;
+				while (g_variant_iter_next(&strs, "&s", &one))
+					joined += (joined.empty() ? "" : ", ") + std::string(one);
+				r[key] = joined;
+			}
 		}
 		out.push_back(std::move(r));
 	}
@@ -107,6 +118,8 @@ struct Page {
 	std::vector<Record> bindings, agents;
 	std::vector<Record> shared;  /* windows shared by "Ask AI about this window" */
 	GtkWidget *shared_heading = nullptr, *shared_box = nullptr;
+	std::vector<Record> providers;  /* programs offering tools (the hub's Providers) */
+	GtkWidget *providers_box = nullptr;
 	/* What each binding was added for (its id -> app id): to remove it from
 	 * the agent's configuration when it's revoked. */
 	std::unordered_map<std::string, std::string> added_for;
@@ -396,6 +409,53 @@ void bind_connected(Page *p, const std::string &connection, const std::string &l
 			"its card. It uses its binding from its next start."), label.c_str(), profile.c_str()));
 }
 
+/* A provider's card asked for (Propose, kind provider): its manifest, its
+ * tools or its translations, whichever it waits on; the compositor's
+ * confirmation, answered by the user, approves it. */
+void review_provider(Page *p, const std::string &id) {
+	GVariantBuilder b;
+	g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
+	g_variant_builder_add(&b, "{sv}", "kind", g_variant_new_string("provider"));
+	g_variant_builder_add(&b, "{sv}", "id", g_variant_new_string(id.c_str()));
+	propose(p, g_variant_builder_end(&b));
+	set_status(p, _("Waybox shows what it offers: answer there."));
+}
+
+void refuse_provider(Page *p, const std::string &id) {
+	if (p->hub)
+		g_dbus_proxy_call(p->hub.get(), "RefuseProvider", g_variant_new("(s)", id.c_str()),
+				G_DBUS_CALL_FLAGS_NONE, 5000, nullptr, nullptr, nullptr);
+}
+
+/* What a provider's row says of it, and what it offers to do. */
+struct ProviderRow {
+	std::string status;
+	std::vector<std::pair<std::string, bool>> buttons;  /* label, refuse (else review) */
+};
+
+ProviderRow provider_row(const Record &r) {
+	auto get = [&](const char *k) { return r.contains(k) ? r.at(k) : std::string(); };
+	std::string state = get("state"), tools = get("tools"), highest = get("highest");
+	std::string offers = tools.empty() || tools == "0" ? std::string()
+			: std::format(" \u00b7 {} {}, up to {}", tools, tools == "1" ? _("tool") : _("tools"), highest);
+	if (!get("builtin").empty())
+		return {_("Built in") + offers, {}};
+	if (state == "pending")
+		return {_("New or changed: offered to no assistant until you review it") + offers,
+				{{_("Review…"), false}}};
+	if (state == "review")
+		return {_("Running: its tools wait for your review") + offers, {{_("Review Its Tools…"), false}, {_("Refuse"), true}}};
+	if (state == "refused")
+		return {_("Refused: offered to no assistant"), {{_("Review…"), false}}};
+	ProviderRow row{(get("connected").empty() ? _("Approved (not running now)") : _("Approved")) + offers, {}};
+	if (std::string langs = get("new_languages"); !langs.empty()) {
+		row.status += " \u00b7 " + std::vformat(_("shown untranslated in {}"), std::make_format_args(langs));
+		row.buttons.push_back({_("Review Translations…"), false});
+	}
+	row.buttons.push_back({_("Refuse"), true});
+	return row;
+}
+
 /* Stop all: what the stop key does (the hub asks the compositor). */
 void stop_all(Page *p) {
 	if (!p->hub)
@@ -565,6 +625,39 @@ void fill_lists(Page *p) {
 	/* (only while there's one: most of the time, nothing to say) */
 	gtk_widget_set_visible(p->shared_heading, !p->shared.empty());
 	gtk_widget_set_visible(p->shared_box, !p->shared.empty());
+	clear(p->providers_box);
+	for (const Record &r : p->providers) {
+		std::string id = r.contains("id") ? r.at("id") : "";
+		ProviderRow pr = provider_row(r);
+		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+		GtkWidget *texts = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+		gtk_widget_set_hexpand(texts, TRUE);
+		gtk_box_append(GTK_BOX(texts), row_label((r.contains("name") ? r.at("name") : id) + "  (" + id + ")"));
+		gtk_box_append(GTK_BOX(texts), row_label(pr.status, true));
+		gtk_box_append(GTK_BOX(row), texts);
+		for (const auto &[label, refuse] : pr.buttons) {
+			GtkWidget *button = gtk_button_new_with_label(label.c_str());
+			gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
+			if (!refuse)
+				gtk_widget_add_css_class(button, "suggested-action");
+			gtk_widget_set_tooltip_text(button, refuse ? _("Its tools are offered to no assistant until you approve it again")
+					: _("Waybox shows its program and its tools as assistants read them, to approve"));
+			g_object_set_data_full(G_OBJECT(button), "wb-id", g_strdup(id.c_str()), g_free);
+			g_signal_connect(button, "clicked", refuse
+					? G_CALLBACK(+[](GtkButton *b, gpointer data) {
+						refuse_provider(static_cast<Page *>(data),
+								static_cast<const char *>(g_object_get_data(G_OBJECT(b), "wb-id")));
+					})
+					: G_CALLBACK(+[](GtkButton *b, gpointer data) {
+						review_provider(static_cast<Page *>(data),
+								static_cast<const char *>(g_object_get_data(G_OBJECT(b), "wb-id")));
+					}), p);
+			gtk_box_append(GTK_BOX(row), button);
+		}
+		gtk_box_append(GTK_BOX(p->providers_box), row);
+	}
+	if (p->providers.empty())
+		gtk_box_append(GTK_BOX(p->providers_box), row_label(_("None installed."), true));
 }
 
 void refresh(Page *p) {
@@ -586,6 +679,8 @@ void refresh(Page *p) {
 				p->hub.get(), "Grants")).get()))
 			if (g.contains("window"))
 				p->shared.push_back(std::move(g));
+	p->providers = running ? records(wb::GVariantPtr(g_dbus_proxy_get_cached_property(
+			p->hub.get(), "Providers")).get()) : std::vector<Record>{};
 	fill_lists(p);
 	gtk_widget_set_sensitive(p->add, running);
 	gtk_widget_set_sensitive(p->stop, running);
@@ -676,6 +771,9 @@ GtkWidget *build_assistants_block(Ui *ui) {
 	gtk_box_append(GTK_BOX(p->box), p->shared_heading);
 	p->shared_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
 	gtk_box_append(GTK_BOX(p->box), p->shared_box);
+	gtk_box_append(GTK_BOX(p->box), heading(_("Tool providers")));
+	p->providers_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+	gtk_box_append(GTK_BOX(p->box), p->providers_box);
 
 	/* Add assistant */
 	gtk_box_append(GTK_BOX(p->box), heading(_("Add assistant")));
@@ -770,6 +868,10 @@ std::string assistants_test(const std::string &step) {
 			bind_connected(p, f[0], f[1], f[2]);
 	} else if (step.starts_with("unshare=")) {
 		revoke(p, step.substr(8));  /* (as its Stop Sharing does) */
+	} else if (step.starts_with("provider_review=")) {
+		review_provider(p, step.substr(16));
+	} else if (step.starts_with("provider_refuse=")) {
+		refuse_provider(p, step.substr(16));
 	} else if (step == "stop") {
 		stop_all(p);
 	} else if (step.starts_with("enable=")) {
@@ -793,9 +895,18 @@ std::string assistants_test(const std::string &step) {
 	if (gtk_widget_get_visible(p->shared_box))
 		for (const Record &w : p->shared)
 			shared += (shared.empty() ? "" : ";") + shared_name(p, w);
-	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}|rows={}|shared={}",
+	std::string providers;  /* ID:STATUS:BUTTON/BUTTON;... */
+	for (const Record &r : p->providers) {
+		ProviderRow pr = provider_row(r);
+		std::string buttons;
+		for (const auto &[label, refuse] : pr.buttons)
+			buttons += (buttons.empty() ? "" : "/") + label;
+		providers += (providers.empty() ? "" : ";") + (r.contains("id") ? r.at("id") : "") + ":" +
+				pr.status + ":" + buttons;
+	}
+	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}|rows={}|shared={}|providers={}",
 			gtk_switch_get_active(p->enabled) ? "on" : "off", clients, list(p->agents),
-			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)), rows, shared);
+			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)), rows, shared, providers);
 }
 
 }  // namespace wbconf
