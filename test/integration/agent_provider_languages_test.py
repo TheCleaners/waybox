@@ -131,6 +131,8 @@ def main():
         # 1
         shown = propose([True, True])
         lines = shown[0].get("lines", []) if shown else []
+        if shown and shown[0].get("name") != "Echo auf Deutsch":
+            failures.append(f"the card's fields, in German: {shown[0].get('name')}")
         if "Provider: Echo auf Deutsch (org.example.Echo)" not in lines or \
                 f"Tool echo (read): {texts['de']}" not in lines or \
                 "  (assistants read: Says the text back)" not in lines or \

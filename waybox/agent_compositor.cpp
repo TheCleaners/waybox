@@ -172,6 +172,10 @@ wb::ProviderFacts provider_facts(GVariant *c) {
 	f.icon = text_of(c, "icon");
 	f.description = text_of(c, "description");
 	f.note = text_of(c, "note");
+	f.description_plain = text_of(c, "description_plain");
+	gboolean changed = FALSE;
+	g_variant_lookup(c, "tools_changed", "b", &changed);
+	f.tools_changed = changed;
 	gboolean known = FALSE;
 	g_variant_lookup(c, "arguments_known", "b", &known);
 	f.arguments_known = known;

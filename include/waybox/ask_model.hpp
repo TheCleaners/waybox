@@ -40,7 +40,9 @@ struct ProviderTool {
 struct ProviderFacts {
 	bool given = false;
 	std::string id, name, exec, icon, description, note;
+	std::string description_plain;  /* what assistants read, where a translation differs */
 	bool arguments_known = false;
+	bool tools_changed = false;  /* since the user approved it: why it asks again */
 	std::vector<ProviderTool> tools;
 	/* Its riskiest tool's sensitivity ("" without tools). */
 	std::string highest() const;
