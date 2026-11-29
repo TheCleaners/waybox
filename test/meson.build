@@ -719,6 +719,14 @@ integration_env = {
   # GTK programs under test (wbconf) abort on any critical: a test fails
   # on one rather than letting it scroll by.
   'G_DEBUG': 'fatal-criticals',
+  # Nor the session's accessibility bus: GTK asking a test's private bus
+  # for it starts the system's at-spi-bus-launcher there, which takes the
+  # session's own socket path ($XDG_RUNTIME_DIR/at-spi/bus) and removes
+  # it on exit: tests running side by side raced on it (a card's critical
+  # "can't connect to the accessibility bus"), and the session's was left
+  # gone. GTK 4 (GTK_A11Y) and GTK 3's bridge (NO_AT_BRIDGE) stay off it.
+  'GTK_A11Y': 'none',
+  'NO_AT_BRIDGE': '1',
 }
 # (a comma-decimal locale for Waybox in the tests that ask for it, where the
 # build made one: output_rules)
