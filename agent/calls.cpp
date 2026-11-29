@@ -8,7 +8,6 @@
 #include <chrono>
 #include <deque>
 #include <map>
-#include <set>
 #include <memory>
 #include <unordered_set>
 #include <unordered_map>
@@ -84,7 +83,7 @@ struct Calls {
 	/* What each agent connection has had data from (the flow guard's
 	 * record, kept whether or not a rule uses it). */
 	struct Flow {
-		std::set<std::string> seen, providers;
+		std::unordered_set<std::string> seen, providers;
 		bool untrusted = false;
 		bool lifted = false;  /* "this session" answered to the guard */
 	};
@@ -971,9 +970,12 @@ json::Array calls_flow_seen(unsigned conn) {
 	if (g == nullptr)
 		return out;
 	auto it = g->flow.find(conn);
-	if (it != g->flow.end())
-		for (const std::string &s : it->second.seen)
-			out.push_back(s);
+	if (it == g->flow.end())
+		return out;
+	/* (sorted: it's output) */
+	std::vector<std::string> seen(it->second.seen.begin(), it->second.seen.end());
+	std::ranges::sort(seen);
+	std::ranges::copy(seen, std::back_inserter(out));
 	return out;
 }
 

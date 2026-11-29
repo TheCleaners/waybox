@@ -28,6 +28,7 @@
 
 #include "mcp_agent.hpp"
 #include "calls.hpp"
+#include "bindings.hpp"
 #include "hub_state.hpp"
 #include "levels.hpp"
 #include "providers.hpp"
@@ -68,6 +69,7 @@ struct Conn {
 	std::unique_ptr<HubTools> tools;  /* (before the endpoint, which uses it) */
 	std::unique_ptr<McpServer> endpoint;
 	std::string profile = "safe";
+	std::string binding;  /* its binding's id ("": none: the settings' default) */
 	std::string label;
 	gint64 since = 0;  /* when it connected (Unix seconds) */
 	std::string who;  /* for the log: "agent 3" */
@@ -140,7 +142,7 @@ void flush_endpoint(Conn *c) {
  * through the providers. */
 class HubTools : public ToolSource {
 public:
-	explicit HubTools(Conn *c) : conn_id_(c->id), profile_(c->profile) {}
+	explicit HubTools(Conn *c) : conn_id_(c->id), profile_(c->profile), bound_(!c->binding.empty()) {}
 	json::Array list_tools() override {
 		json::Array out;
 		for (const OfferedTool &t : offered_tools()) {
@@ -240,9 +242,11 @@ private:
 	/* Offered at allow and at ask (asked when called); off isn't offered:
 	 * the model never sees what it's denied. */
 	bool allowed(const OfferedTool &t) const { return level(t) != Level::Off; }
-	Level level(const OfferedTool &t) const { return g_levels.level_for(t); }
+	/* (a bound connection: its profile in place of the preset) */
+	Level level(const OfferedTool &t) const { return g_levels.level_for(t, bound_ ? profile_ : ""); }
 	unsigned conn_id_;
 	std::string profile_;
+	bool bound_ = false;
 };
 
 /* What the agent is told: after the handshake, or MCP. */
@@ -419,8 +423,12 @@ void on_line(Conn *c, std::string_view line) {
 			c->deadline = 0;
 		}
 		Handshake hs = read_handshake(line);
-		/* (no bindings yet: every agent gets the settings' preset) */
-		const std::string profile = g_levels.preset();
+		/* A token a binding has: its profile; none, or one no binding has:
+		 * the settings' default (an agent can't pick its own). */
+		std::optional<Binding> bound = hs.token ? bindings_lookup(*hs.token) : std::nullopt;
+		const std::string profile = bound ? bound->profile : g_levels.preset();
+		if (bound)
+			c->binding = bound->id;
 		send(c, handshake_answer(hs, profile, "waybox-agent-hub " + g_agents->hub_version));
 		if (!hs.ok) {
 			say("%s: handshake refused: %s", c->who.c_str(), hs.error.c_str());
@@ -439,13 +447,16 @@ void on_line(Conn *c, std::string_view line) {
 			c->who += " (" + display_name(hs.label) + ")";
 		if (g_audit != nullptr) {
 			json::Object agent{{"conn", static_cast<double>(c->id)}, {"profile", profile}};
+			if (bound)
+				agent["binding"] = bound->id;
 			if (!hs.label.empty())
 				agent["label"] = hs.label;
 			g_audit->write(json::Object{{"event", "connect"}, {"agent", std::move(agent)},
 					{"peer", c->peer}});
 		}
 		say("%s: profile %s%s", c->who.c_str(), profile.c_str(),
-				hs.token ? " (a token no binding has)" : "");
+				bound ? (" (bound: " + bound->id + ")").c_str()
+				: hs.token ? " (a token no binding has: the default)" : "");
 		return;
 	}
 	auto era = c->endpoint->era();
@@ -609,6 +620,23 @@ void agents_set_audit(Audit *audit) {
 
 void agents_set_levels(const LevelSettings &levels) {
 	g_levels = levels;
+}
+
+void agents_drop_binding(const std::string &binding) {
+	if (g_agents == nullptr)
+		return;
+	std::vector<unsigned> ids;
+	for (const auto &[id, c] : g_agents->conns)
+		if (c->binding == binding)
+			ids.push_back(id);
+	/* (closed: it reconnects with the default levels, its token refused) */
+	for (unsigned id : ids)
+		close_conn(id, "its binding was removed");  /* (its calls end with it) */
+}
+
+std::string agents_shown(unsigned conn) {
+	Conn *c = find(conn);
+	return c != nullptr ? c->peer : std::string();
 }
 
 json::Array agents_state() {

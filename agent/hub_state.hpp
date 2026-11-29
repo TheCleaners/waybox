@@ -21,6 +21,8 @@
  * at most 3 a minute. Propose's other kinds and RefuseProvider answer "not
  * supported" until the steps that bring them.
  */
+#include <cstdint>
+
 #include "waybox/json.hpp"
 
 namespace wb::agent {
@@ -37,6 +39,9 @@ void hub_state_changed();
  * arguments are taken from these). */
 void hub_state_call_started(const json::Object &call);
 void hub_state_call_ended(const json::Object &call);
+/* The compositor's answer to a binding's confirmation: yes, the binding
+ * made (exactly the profile and label shown). */
+void hub_state_confirmed(uint32_t id, bool yes);
 /* CallEnded's message: the hub's own words for an outcome. */
 std::string hub_state_message(const std::string &outcome, const std::string &why);
 

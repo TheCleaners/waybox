@@ -6,14 +6,18 @@
 #include <gio/gio.h>
 
 #include <cstdio>
+#include <array>
+#include <string_view>
+#include <unordered_map>
 #include <deque>
-#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "agent_hub_xml.h"
 #include "agents.hpp"
 #include "audit.hpp"
+#include "bindings.hpp"
 #include "calls.hpp"
 #include "compositor_link.hpp"
 #include "providers.hpp"
@@ -26,6 +30,12 @@ namespace {
 constexpr const char *kName = "org.waybox.AgentHub1";
 constexpr const char *kPath = "/org/waybox/AgentHub1";
 constexpr const char *kIface = "org.waybox.AgentHub1";
+
+/* GVariants held: each unreferenced as it goes. */
+struct VariantUnref {
+	void operator()(GVariant *v) const { g_variant_unref(v); }
+};
+using VariantPtr = std::unique_ptr<GVariant, VariantUnref>;
 constexpr size_t kProposeRate = 3;  /* a minute (the ProposeRate tunable's suggestion) */
 
 struct State {
@@ -34,12 +44,19 @@ struct State {
 	guint owner = 0, registration = 0, idle = 0;
 	GDBusConnection *conn = nullptr;
 	GDBusNodeInfo *node = nullptr;
-	std::map<std::string, GVariant *> last;  /* each property as last sent */
+	std::unordered_map<std::string, VariantPtr> last;  /* each property as last sent */
 	std::deque<json::Object> recent;          /* CallEnded's, newest last */
 	std::deque<gint64> proposed;              /* Propose calls shown (ProposeRate) */
+	/* Bindings asked to be confirmed: the compositor's id → what was shown. */
+	struct Asked {
+		std::string profile, label, shown;
+		bool remote = false;
+	};
+	std::unordered_map<uint32_t, Asked> binding_asked;
+	~State();
 };
 
-State *g = nullptr;
+std::unique_ptr<State> g;
 
 /* A record as a{sv}: strings s, booleans b, lists of strings as, numbers
  * x (a count, "tools", u). */
@@ -78,34 +95,33 @@ GVariant *records(const json::Array &list) {
 	return g_variant_builder_end(&b);
 }
 
-/* A property's value now (floating), or nullptr for one unknown. */
-GVariant *property(const char *name) {
-	std::string n = name;
-	if (n == "Version")
-		return g_variant_new_uint32(1);
-	if (n == "Deprecated")
-		return g_variant_new_boolean(FALSE);
-	if (n == "Agents")
-		return records(agents_state());
-	if (n == "Providers")
-		return records(providers_state());
-	if (n == "Grants")
-		return records(calls_grants_state());
-	if (n == "Active")
-		return records(calls_active_state());
-	if (n == "Pending")
-		return records(calls_pending_state());
-	if (n == "Unconfirmed")
-		return records(settings_unconfirmed_state());
-	if (n == "Bindings")
-		return records(json::Array{});  /* (bindings come with their step) */
-	if (n == "Watching")
-		return g_variant_new_boolean(FALSE);  /* (capture and input come with theirs) */
-	return nullptr;
+/* Each property's value now (floating), by name; those that change are
+ * watched for changes (the first two never do). */
+using Getter = GVariant *(*)();
+const std::unordered_map<std::string_view, Getter> &properties() {
+	static const std::unordered_map<std::string_view, Getter> table{
+		{"Version", [] { return g_variant_new_uint32(1); }},
+		{"Deprecated", [] { return g_variant_new_boolean(FALSE); }},
+		{"Agents", [] { return records(agents_state()); }},
+		{"Providers", [] { return records(providers_state()); }},
+		{"Grants", [] { return records(calls_grants_state()); }},
+		{"Active", [] { return records(calls_active_state()); }},
+		{"Pending", [] { return records(calls_pending_state()); }},
+		{"Unconfirmed", [] { return records(settings_unconfirmed_state()); }},
+		{"Bindings", [] { return records(bindings_state()); }},
+		/* (capture and input come with theirs) */
+		{"Watching", [] { return g_variant_new_boolean(FALSE); }},
+	};
+	return table;
 }
 
-const char *kProperties[] = {"Agents", "Providers", "Grants", "Active", "Pending", "Unconfirmed",
-		"Bindings", "Watching"};
+GVariant *property(std::string_view name) {
+	auto it = properties().find(name);
+	return it != properties().end() ? it->second() : nullptr;
+}
+
+constexpr std::array<std::string_view, 8> kChanging{"Agents", "Providers", "Grants", "Active",
+		"Pending", "Unconfirmed", "Bindings", "Watching"};
 
 gboolean send_changes(gpointer) {
 	g->idle = 0;
@@ -114,17 +130,13 @@ gboolean send_changes(gpointer) {
 	GVariantBuilder changed;
 	g_variant_builder_init(&changed, G_VARIANT_TYPE("a{sv}"));
 	bool any = false;
-	for (const char *name : kProperties) {
-		GVariant *v = g_variant_ref_sink(property(name));
-		auto it = g->last.find(name);
-		if (it != g->last.end() && g_variant_equal(it->second, v)) {
-			g_variant_unref(v);
+	for (std::string_view name : kChanging) {
+		VariantPtr v(g_variant_ref_sink(property(name)));
+		std::string key(name);
+		if (auto it = g->last.find(key); it != g->last.end() && g_variant_equal(it->second.get(), v.get()))
 			continue;
-		}
-		if (it != g->last.end())
-			g_variant_unref(it->second);
-		g->last[name] = v;
-		g_variant_builder_add(&changed, "{sv}", name, v);
+		g_variant_builder_add(&changed, "{sv}", key.c_str(), v.get());
+		g->last[key] = std::move(v);
 		any = true;
 	}
 	GVariant *body = g_variant_new("(sa{sv}as)", kIface, &changed, nullptr);
@@ -144,6 +156,11 @@ void say(const char *fmt, ...) {
 	va_end(ap);
 	g_printerr("waybox-agent-hub: %s\n", text);
 	g_free(text);
+}
+
+std::string str(GVariant *dict, const char *key) {
+	const char *v = nullptr;
+	return g_variant_lookup(dict, key, "&s", &v) && v != nullptr ? v : "";
 }
 
 void on_method(GDBusConnection *, const char *sender, const char *, const char *, const char *method,
@@ -170,8 +187,14 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 	if (m == "Revoke") {
 		const char *id = nullptr;
 		g_variant_get(params, "(&s)", &id);
-		bool found = calls_revoke(id != nullptr ? id : "");
-		note("revoke", json::Object{{"grant", std::string(id != nullptr ? id : "")}, {"found", found}});
+		std::string what = id != nullptr ? id : "";
+		/* A binding's id: removed (its token works no more), its connections
+		 * closed; else a grant's. */
+		bool binding = what.starts_with("b-");
+		bool found = binding ? bindings_remove(what) : calls_revoke(what);
+		if (binding && found)
+			agents_drop_binding(what);
+		note("revoke", json::Object{{binding ? "binding" : "grant", what}, {"found", found}});
 		hub_state_changed();
 		g_dbus_method_invocation_return_value(inv, nullptr);
 		return;
@@ -191,11 +214,11 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 		return;
 	}
 	if (m == "Propose") {
-		GVariant *change = nullptr;
-		g_variant_get(params, "(@a{sv})", &change);
-		const char *k = nullptr;
-		std::string kind = g_variant_lookup(change, "kind", "&s", &k) && k != nullptr ? k : "";
-		g_variant_unref(change);
+		GVariant *params_change = nullptr;
+		g_variant_get(params, "(@a{sv})", &params_change);
+		std::string kind = str(params_change, "kind");
+		/* (dropped when this call returns) */
+		std::unique_ptr<GVariant, decltype(&g_variant_unref)> keep(params_change, g_variant_unref);
 		/* ProposeRate: what's past it is refused (each would show the user
 		 * a question). */
 		gint64 now = g_get_monotonic_time();
@@ -208,7 +231,35 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 			return;
 		}
 		bool shown = false;
-		if (kind == "level") {
+		if (kind == "binding") {
+			/* Ahead of time (a profile, a label), or for an agent connected
+			 * now ("connection": its id; its program shown, not trusted). */
+			std::string profile = str(params_change, "profile"), label = str(params_change, "label");
+			std::string conn = str(params_change, "connection");
+			if (!bindings_known_profile(profile)) {
+				g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.InvalidArgs",
+						"a binding's profile: safe, trusted or full");
+				return;
+			}
+			State::Asked asked{profile, label.substr(0, 64),
+					conn.empty() ? std::string() : agents_shown(static_cast<unsigned>(std::strtoul(conn.c_str(), nullptr, 10))), false};
+			json::Array lines{std::string("Profile: ") + profile,
+					std::string("Label: ") + (asked.label.empty() ? "(none)" : asked.label)};
+			if (!asked.shown.empty())
+				lines.push_back("Program: " + asked.shown);
+			std::string all;
+			for (const json::Value &l : lines)
+				all += *l.string() + "\n";
+			gchar *d = g_compute_checksum_for_string(G_CHECKSUM_SHA256, all.c_str(), -1);
+			json::Object change{{"kind", "binding"}, {"lines", lines}, {"profile", profile},
+					{"digest", std::string("sha256:") + d}, {"input_pause_ms", 500.0}};
+			g_free(d);
+			compositor_confirm(change, [asked](uint32_t id) {
+				if (g && id != 0)
+					g->binding_asked[id] = asked;
+			});
+			shown = true;
+		} else if (kind == "level") {
 			shown = settings_propose();
 		} else if (kind == "resume") {
 			compositor_confirm(json::Object{{"kind", "resume"}}, [](uint32_t) {});
@@ -270,13 +321,13 @@ std::string hub_state_message(const std::string &outcome, const std::string &why
 
 void hub_state_start(Audit *audit, size_t recent_max) {
 	hub_state_stop();
-	g = new State;
+	g = std::make_unique<State>();
 	g->audit = audit;
 	g->recent_max = recent_max;
 	g->node = g_dbus_node_info_new_for_xml(kAgentHubXml, nullptr);
 	g->owner = g_bus_own_name(G_BUS_TYPE_SESSION, kName, G_BUS_NAME_OWNER_FLAGS_NONE,
 			[](GDBusConnection *conn, const char *, gpointer) {
-				if (g == nullptr)
+				if (!g)
 					return;
 				GError *err = nullptr;
 				g->registration = g_dbus_connection_register_object(conn, kPath,
@@ -296,31 +347,59 @@ void hub_state_start(Audit *audit, size_t recent_max) {
 			nullptr, nullptr);
 }
 
+/* (what it holds let go, in order: the object, the name, the connection) */
+State::~State() {
+	if (idle != 0)
+		g_source_remove(idle);
+	if (conn != nullptr && registration != 0)
+		g_dbus_connection_unregister_object(conn, registration);
+	if (owner != 0)
+		g_bus_unown_name(owner);
+	g_clear_object(&conn);
+	if (node != nullptr)
+		g_dbus_node_info_unref(node);
+}
+
 void hub_state_stop() {
-	if (g == nullptr)
+	g.reset();
+}
+
+void hub_state_confirmed(uint32_t id, bool yes) {
+	if (!g)
 		return;
-	if (g->idle != 0)
-		g_source_remove(g->idle);
-	if (g->conn != nullptr && g->registration != 0)
-		g_dbus_connection_unregister_object(g->conn, g->registration);
-	g_bus_unown_name(g->owner);
-	g_clear_object(&g->conn);
-	for (auto &[k, v] : g->last)
-		g_variant_unref(v);
-	if (g->node != nullptr)
-		g_dbus_node_info_unref(g->node);
-	delete g;
-	g = nullptr;
+	auto it = g->binding_asked.find(id);
+	if (it == g->binding_asked.end())
+		return;
+	State::Asked a = it->second;
+	g->binding_asked.erase(it);
+	if (!yes) {
+		if (g->audit != nullptr)
+			g->audit->write(json::Object{{"event", "binding"}, {"what", "refused"},
+					{"profile", a.profile}}, true);
+		return;
+	}
+	/* Exactly what was shown: that profile, that label. */
+	std::string error;
+	auto b = bindings_create(a.profile, a.label, a.shown, a.remote, &error);
+	if (!b) {
+		say("a binding couldn't be made: %s", error.c_str());
+		return;
+	}
+	say("bound %s: profile %s, token in %s", b->id.c_str(), b->profile.c_str(), b->token_file.c_str());
+	if (g->audit != nullptr)
+		g->audit->write(json::Object{{"event", "binding"}, {"what", "created"}, {"binding", b->id},
+				{"profile", b->profile}, {"label", b->label}}, true);
+	hub_state_changed();
 }
 
 void hub_state_changed() {
-	if (g != nullptr && g->idle == 0)
+	if (g && g->idle == 0)
 		g->idle = g_idle_add(send_changes, nullptr);
 }
 
 void hub_state_call_started(const json::Object &call) {
 	hub_state_changed();
-	if (g == nullptr || g->conn == nullptr)
+	if (!g || g->conn == nullptr)
 		return;
 	g_dbus_connection_emit_signal(g->conn, nullptr, kPath, kIface, "CallStarted",
 			g_variant_new("(@a{sv})", record(call)), nullptr);
@@ -328,7 +407,7 @@ void hub_state_call_started(const json::Object &call) {
 
 void hub_state_call_ended(const json::Object &call) {
 	hub_state_changed();
-	if (g == nullptr)
+	if (!g)
 		return;
 	g->recent.push_back(call);
 	while (g->recent.size() > g->recent_max)

@@ -171,15 +171,17 @@ Level LevelSettings::in_layer(const Layer &l, const OfferedTool &t, Level start)
 
 /* The preset (the user's, else the system's), the system's values over it,
  * then the user's. */
-Level LevelSettings::level_with(const Layer &user, const OfferedTool &t) const {
+Level LevelSettings::level_with(const Layer &user, const OfferedTool &t,
+		const std::string &profile) const {
 	if (!known_sensitivity(t.manifest.sensitivity))
 		return Level::Off;  /* the most guarded */
-	std::string preset = user.preset.value_or(system_.preset.value_or("safe"));
+	std::string preset = known_preset(profile) ? profile
+			: user.preset.value_or(system_.preset.value_or("safe"));
 	return in_layer(user, t, in_layer(system_, t, preset_level(preset, t)));
 }
 
-Level LevelSettings::level_for(const OfferedTool &t) const {
-	return level_with(user_in_force_, t);
+Level LevelSettings::level_for(const OfferedTool &t, const std::string &profile) const {
+	return level_with(user_in_force_, t, profile);
 }
 
 /* Whether going from one set of the user's values to another raises any

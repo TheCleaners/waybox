@@ -345,13 +345,13 @@ class Harness:
             pass
 
     # -- an agent, on the hub's socket ---------------------------------
-    def agent(self):
+    def agent(self, token=None):
         path = os.path.join(self.run_dir, "agents", "tools", "agent")
         for _ in range(200):
             if os.path.exists(path):
                 break
             time.sleep(0.02)
-        return Agent(path)
+        return Agent(path, token)
 
     def audit(self):
         path = os.path.join(self.state_dir, "agents", "tools", "audit.log")
@@ -383,11 +383,14 @@ META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
 class Agent:
     """A stateless agent speaking straight to the hub's socket."""
 
-    def __init__(self, path):
+    def __init__(self, path, token=None):
         self.s = socket.socket(socket.AF_UNIX)
         self.s.connect(path)
         self.f = self.s.makefile("rb")
-        self.s.sendall(b'{"agent-tools": 1, "label": "harness-agent"}\n')
+        hs = {"agent-tools": 1, "label": "harness-agent"}
+        if token is not None:
+            hs["token"] = token
+        self.s.sendall((json.dumps(hs) + "\n").encode())
         self.handshake = json.loads(self.f.readline())
         self.messages = []
         self.cond = threading.Condition()

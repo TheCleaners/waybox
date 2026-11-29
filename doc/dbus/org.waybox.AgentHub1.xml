@@ -89,8 +89,9 @@
 
     <!--
       Agents bound to profiles (no secrets):
-        id (s), profile (s), label (s), token_file (s, its path; "" for a
-        sandboxed app), app_id (s), remote (b), created (x)
+        id (s, "b-" and its token hash's start: Revoke takes it), profile
+        (s), label (s), token_file (s, its path; "" for a sandboxed app),
+        app_id (s), remote (b), created (x)
     -->
     <property name="Bindings" type="aa{sv}" access="read"/>
 
@@ -133,7 +134,8 @@
       <arg name="calls" type="aa{sv}" direction="out"/>
     </method>
 
-    <!-- End one grant, or all of them. Rate-limited and logged (fail-safe). -->
+    <!-- End one grant (or a binding, by its id: its token stops working and
+         its connections close), or all the grants. Logged (fail-safe). -->
     <method name="Revoke">
       <arg name="grant" type="s" direction="in"/>
     </method>

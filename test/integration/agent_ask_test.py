@@ -13,8 +13,8 @@ reach it as a real keyboard's; a stand-in hub (agent_ask_standin.py) asks.
 6. busy (a fullscreen window focused): questions wait (Busy true), and
    show when it ends (Busy false);
 7. confirmations (Confirm, kind "level"): Keep As Is is the default
-   (Enter: no); Right then Enter: yes; a kind this version doesn't draw:
-   refused;
+   (Enter: no); Right then Enter: yes; a binding's (kind "binding"),
+   Escape: no; a kind this version doesn't draw: refused;
 7b. the stop key (Super+Escape): AssistantsStopped, Stopped; the
    question up closed with no answer; pressed again: the resume card
    (Stay Stopped the default: still stopped); the indicator shows the
@@ -309,6 +309,15 @@ def main():
             failures.append(f"a confirmation allowed: {confirmed_of(c)}")
         if confirm(kind="provider") is not None:
             failures.append("a kind this version doesn't draw wasn't refused")
+        # (a binding's: drawn as one; Escape keeps it unmade)
+        bc = confirm(kind="binding", lines=["Profile: trusted", "Label: laptop"])
+        if bc is None or not wait_for(lambda: f"wb-ask open {bc} confirm binding" in text()):
+            failures.append(f"a binding's confirmation wasn't shown: {bc}")
+        time.sleep(0.45)
+        key("Escape")
+        if confirmed_of(bc)[0] != "no":
+            failures.append(f"a binding's confirmation, Escape: {confirmed_of(bc)}")
+        wait_for(lambda: f"wb-ask done {bc}" in text(), 5)
         # 7b
         wait_for(lambda: f"wb-ask done {c}" in text(), 5)
         q = ask()

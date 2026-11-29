@@ -27,6 +27,7 @@
 #include "compositor_link.hpp"
 #include "levels.hpp"
 #include "settings.hpp"
+#include "bindings.hpp"
 #include "hub_state.hpp"
 #include "providers.hpp"
 #include "tunables.hpp"
@@ -279,6 +280,10 @@ int main() {
 	/* The levels: read now; watched, and raises confirmed, once the
 	 * compositor link is up. */
 	wb::agent::settings_start(tunables, &audit, false);
+	/* Agents bound to profiles: the hub's state; their tokens' files in the
+	 * user's config. */
+	wb::agent::bindings_load(std::string(g_get_user_state_dir()) + "/agents/tools",
+			std::string(g_get_user_config_dir()) + "/agents/tools");
 	if (start(hub, fd) && wb::agent::agents_listen(dir + "/agent", WB_HUB_VERSION, tunables)) {
 		wb::agent::agents_set_locked(hub.locked);
 		wb::agent::calls_set_away(hub.away);
@@ -289,6 +294,7 @@ int main() {
 				const wb::agent::AnswerDetails &d) { wb::agent::calls_answered(id, answer, d); });
 		wb::agent::compositor_on_confirmed([](uint32_t id, bool yes, const std::string &closed) {
 			wb::agent::settings_confirmed(id, yes, closed);
+			wb::agent::hub_state_confirmed(id, yes && closed.empty());
 		});
 		wb::agent::settings_start(tunables, &audit, true);
 		/* The state for surfaces, on the session bus (if there's one). */
