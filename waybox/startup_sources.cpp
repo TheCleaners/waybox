@@ -382,7 +382,7 @@ std::vector<ScriptEntry> script_entries(std::string_view script) {
 						: trim(lines[n]));
 				e.line = static_cast<int>(n);
 				e.enabled = !is_comment;
-				e.function = std::find(functions.begin(), functions.end(), prog) !=
+				e.function = std::ranges::find(functions, prog) !=
 						functions.end();
 				out.push_back(std::move(e));
 			}
@@ -510,7 +510,7 @@ ScriptStarters script_starters(std::string_view script, const std::string &progr
 		if (!e.enabled)
 			continue;
 		bool direct = !e.function && (e.program == program ||
-				std::find(e.alternatives.begin(), e.alternatives.end(), program) !=
+				std::ranges::find(e.alternatives, program) !=
 						e.alternatives.end());
 		bool via = e.function && runs.contains(e.program) && runs[e.program];
 		if (direct || via) {
@@ -530,7 +530,7 @@ ScriptStarters script_starters(std::string_view script, const std::string &progr
 	}
 	/* Run by a function, but no line we can switch calls it. */
 	for (const auto &[name, yes] : runs)
-		if (yes && std::find(out.functions.begin(), out.functions.end(), name) ==
+		if (yes && std::ranges::find(out.functions, name) ==
 				out.functions.end()) {
 			bool called = false;
 			for (size_t n = 0; n < lines.size(); ++n) {
@@ -547,8 +547,7 @@ ScriptStarters script_starters(std::string_view script, const std::string &progr
 
 std::string script_set_enabled(std::string_view script, int line, bool on) {
 	std::vector<ScriptEntry> entries = script_entries(script);
-	auto it = std::find_if(entries.begin(), entries.end(),
-			[line](const ScriptEntry &e) { return e.line == line; });
+	auto it = std::ranges::find_if(entries, [line](const ScriptEntry &e) { return e.line == line; });
 	if (it == entries.end() || it->enabled == on)
 		return std::string(script);
 	/* Rebuild with only that line changed. */
@@ -658,7 +657,7 @@ bool parse_autostart(std::string_view text, const std::vector<std::string> &desk
 	e.program = startup_name("", e.exec);
 	auto here = [&desktops](const std::vector<std::string> &list) {
 		for (const std::string &d : list)
-			if (std::find(desktops.begin(), desktops.end(), d) != desktops.end())
+			if (std::ranges::find(desktops, d) != desktops.end())
 				return true;
 		return false;
 	};
@@ -726,7 +725,7 @@ std::string autostart_set_enabled(std::string_view text, bool on, const std::str
 	size_t entry_end = std::string::npos;  /* where to add NotShowIn */
 	auto edit_list = [&](const std::string &key, std::string_view value) {
 		std::vector<std::string> l = desktop_list(value);
-		auto it = std::find(l.begin(), l.end(), desktop);
+		auto it = std::ranges::find(l, desktop);
 		if (key == "NotShowIn") {
 			if (on && it != l.end())
 				l.erase(it);

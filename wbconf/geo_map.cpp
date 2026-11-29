@@ -141,7 +141,7 @@ void draw_geo_map(cairo_t *cr, GtkWidget *w, double x0, double y0, double mw, do
 			int lw = 0, lh = 0;
 			pango_layout_get_pixel_size(layout, &lw, &lh);
 			std::array<double, 4> box = {x + 4, y - lh / 2.0, x + 4 + lw, y + lh / 2.0};
-			bool clear = std::none_of(taken.begin(), taken.end(), [&box](const auto &t) {
+			bool clear = std::ranges::none_of(taken, [&box](const auto &t) {
 				return box[0] < t[2] + 4 && t[0] < box[2] + 4 && box[1] < t[3] && t[1] < box[3];
 			});
 			if (!clear)

@@ -234,7 +234,7 @@ static void start(Program *p) {
 static int kill_later(void *data) {
 	auto *later = static_cast<KillLater *>(data);
 	struct wb_startup_state *st = later->server->startup;
-	auto it = st != nullptr ? std::find(st->stopping.begin(), st->stopping.end(), later->pid)
+	auto it = st != nullptr ? std::ranges::find(st->stopping, later->pid)
 			: std::vector<pid_t>::iterator();
 	bool waiting = st != nullptr && it != st->stopping.end();
 	if (waiting && !later->killed) {
@@ -258,8 +258,7 @@ static int kill_later(void *data) {
 		st->stopping.erase(it);
 	}
 	if (st != nullptr)
-		st->kills.erase(std::remove(st->kills.begin(), st->kills.end(), later),
-				st->kills.end());
+		std::erase(st->kills, later);
 	wl_event_source_remove(later->timer);
 	delete later;
 	return 0;
@@ -298,8 +297,7 @@ static int check_held(void *data) {
 	auto *st = static_cast<struct wb_startup_state *>(data);
 	bool any = false;
 	for (auto &p : st->programs) {
-		p->held.erase(std::remove_if(p->held.begin(), p->held.end(), release_if_done),
-				p->held.end());
+		std::erase_if(p->held, release_if_done);
 		any = any || !p->held.empty();
 	}
 	wl_event_source_timer_update(st->held_timer, any ? 5000 : 0);
@@ -356,8 +354,7 @@ void startup_reap(struct wb_server *server) {
 		return;
 	/* Only our own children: Xwayland and others are reaped by their
 	 * owners. */
-	st->stopping.erase(std::remove_if(st->stopping.begin(), st->stopping.end(),
-			release_if_done), st->stopping.end());
+	std::erase_if(st->stopping, release_if_done);
 	for (auto &p : st->programs) {
 		if (p->pid <= 0)
 			continue;
@@ -403,7 +400,7 @@ static int relaunch_check(void *data) {
 	/* Still stopping: unreaped, till its group has ended. */
 	bool gone = true;
 	if (st != nullptr) {
-		auto it = std::find(st->stopping.begin(), st->stopping.end(), old);
+		auto it = std::ranges::find(st->stopping, old);
 		if (it != st->stopping.end() && release_if_done(old))
 			st->stopping.erase(it);
 		else
@@ -479,8 +476,7 @@ void startup_finish(struct wb_server *server) {
 		if (kill(-l, SIGTERM) != 0)
 			kill(l, SIGTERM);
 	for (int64_t until = now_ms() + 1500; !leaders.empty() && now_ms() < until;) {
-		leaders.erase(std::remove_if(leaders.begin(), leaders.end(), release_if_done),
-				leaders.end());
+		std::erase_if(leaders, release_if_done);
 		if (!leaders.empty())
 			usleep(20 * 1000);
 	}
@@ -492,12 +488,12 @@ void startup_finish(struct wb_server *server) {
 	/* Reaped once exited (killed, at once unless stuck in the kernel; not
 	 * waited on past 0.5 s more). */
 	for (int64_t until = now_ms() + 500; !leaders.empty() && now_ms() < until;) {
-		leaders.erase(std::remove_if(leaders.begin(), leaders.end(), [](pid_t l) {
+		std::erase_if(leaders, [](pid_t l) {
 			if (!exited(l))
 				return false;
 			reap(l);
 			return true;
-		}), leaders.end());
+		});
 		if (!leaders.empty())
 			usleep(20 * 1000);
 	}

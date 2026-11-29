@@ -10,6 +10,7 @@
  * so and can fill the gap with a stand-in falling back to a complete
  * theme (#192).
  */
+#include <algorithm>
 #include "waybox/numbers.hpp"
 #include "wbconf_ui.hpp"
 
@@ -193,7 +194,7 @@ void refresh_health(Ui *ui) {
 		return;
 	std::string id = selected_value(ui->gtk.icons, ui->gtk.icon_values);
 	std::vector<std::string> missing = wb::missing_fallbacks(id, ui->gtk.icon_themes);
-	missing.erase(std::remove(missing.begin(), missing.end(), id), missing.end());
+	std::erase(missing, id);
 	std::string target = wb::complete_icon_theme(ui->gtk.icon_themes);
 	std::vector<std::string> made = stand_ins_for(ui, id);
 	std::string text;
@@ -302,7 +303,7 @@ void on_look_changed(GObject *, GParamSpec *, gpointer data) {
 
 GtkDropDown *names_dropdown(std::vector<std::string> names, std::vector<std::string> &values,
 		const std::string &current) {
-	std::sort(names.begin(), names.end(), [](const std::string &a, const std::string &b) {
+	std::ranges::sort(names, [](const std::string &a, const std::string &b) {
 		return g_ascii_strcasecmp(a.c_str(), b.c_str()) < 0;
 	});
 	std::vector<std::pair<std::string, std::string>> items;
@@ -342,7 +343,7 @@ GtkWidget *build_gtk_block(Ui *ui) {
 	const char *dd = getenv("XDG_DATA_DIRS");
 	std::vector<std::string> gtk_names = wb::find_gtk_themes(
 			wb::gtk_theme_dirs(home_dir(), data_home(), dd ? dd : ""));
-	if (std::find(gtk_names.begin(), gtk_names.end(), "Adwaita") == gtk_names.end())
+	if (std::ranges::find(gtk_names, "Adwaita") == gtk_names.end())
 		gtk_names.push_back("Adwaita");  /* built into GTK */
 
 	GtkWidget *grid = gtk_grid_new();

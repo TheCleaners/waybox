@@ -5,6 +5,7 @@
  * left out (the page's main settings apply). Add… as a list's: a name
  * typed, or one of the suggestions.
  */
+#include <algorithm>
 #include "wbconf_ui.hpp"
 
 namespace wbconf {
@@ -271,8 +272,7 @@ void on_popover_show(GtkWidget *, gpointer data) {
 	 * a whole one, while not there yet. */
 	int shown = 0;
 	for (const std::string &name : c->suggestions) {
-		bool there = std::any_of(c->items.begin(), c->items.end(),
-				[&name](const page::Section &s) { return s.name == name; });
+		bool there = std::ranges::any_of(c->items, [&name](const page::Section &s) { return s.name == name; });
 		if (there && (name.empty() || name.back() != '='))
 			continue;
 		GtkWidget *b = gtk_button_new();

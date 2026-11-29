@@ -42,7 +42,7 @@ std::string to_text(const List &list) {
 bool add(List &list, std::string_view name) {
 	std::string_view t = trim(name);
 	if (t.empty() || t.find('\n') != std::string_view::npos ||
-			std::find(list.begin(), list.end(), t) != list.end())
+			std::ranges::find(list, t) != list.end())
 		return false;
 	list.emplace_back(t);
 	return true;
@@ -70,8 +70,8 @@ bool remove(List &list, size_t at) {
 List not_in(const List &suggestions, const List &list) {
 	List out;
 	for (const std::string &s : suggestions)
-		if (std::find(list.begin(), list.end(), s) == list.end() &&
-				std::find(out.begin(), out.end(), s) == out.end())
+		if (std::ranges::find(list, s) == list.end() &&
+				std::ranges::find(out, s) == out.end())
 			out.push_back(s);
 	return out;
 }

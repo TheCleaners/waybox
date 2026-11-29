@@ -131,12 +131,16 @@ WB_TEST(integrations_load_user_first_sorted) {
 			"[Integration]\nName=Waybar\nCategory=Panel\nExec=waybar\n");
 	write(root / "sys" / "mako.integration",
 			"[Integration]\nName=mako\nCategory=Notifications\nExec=mako\n");
+	/* (read before the system's mako, as the user's folder comes first:
+	 * sorted after it, Wallpaper after Notifications) */
+	write(root / "user" / "swaybg.integration",
+			"[Integration]\nName=swaybg\nCategory=Wallpaper\nExec=swaybg\n");
 	write(root / "sys" / "notes.txt", "ignored");
 	auto all = wb::load_integrations({(root / "user").string(), (root / "sys").string(),
 			(root / "missing").string()});
-	WB_CHECK(all.size() == 2);
-	WB_CHECK(all[0].name == "Waybar (mine)");  /* Panel before Notifications */
-	WB_CHECK(all[1].id == "mako");
+	WB_CHECK(all.size() == 3);
+	if (all.size() == 3)  /* Panel, Notifications, Wallpaper */
+		WB_CHECK(all[0].name == "Waybar (mine)" && all[1].id == "mako" && all[2].id == "swaybg");
 	std::filesystem::remove_all(root);
 	auto dirs = wb::integration_dirs("/h", "", "/a:/b", "/inst");
 	WB_CHECK(dirs.size() == 4 && dirs[0] == "/h/.config/waybox/integrations" &&

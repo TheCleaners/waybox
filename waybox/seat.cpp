@@ -172,7 +172,7 @@ void wb_switcher_forget(struct wb_server *server, struct wb_toplevel *toplevel) 
 	auto &wins = server->switcher_windows;
 	if (server->switcher->asked_to_close == toplevel)
 		server->switcher->asked_to_close = nullptr;
-	auto it = std::find(wins.begin(), wins.end(), toplevel);
+	auto it = std::ranges::find(wins, toplevel);
 	if (it == wins.end())
 		return;
 	int i = static_cast<int>(it - wins.begin());
@@ -211,7 +211,7 @@ void wb_switcher_note(struct wb_server *server, struct wb_toplevel *toplevel) {
 	if (server->switcher == nullptr)
 		return;
 	auto &wins = server->switcher_windows;
-	auto it = std::find(wins.begin(), wins.end(), toplevel);
+	auto it = std::ranges::find(wins, toplevel);
 	if (it == wins.end())
 		return;
 	server->switcher->set_note(static_cast<int>(it - wins.begin()),
@@ -344,7 +344,7 @@ static void switcher_invoke(struct wb_server *server, bool reverse) {
 	 * first Tab selects the one after it in the list, Shift+Tab the one
 	 * before (with MRU, the next and the least recently used). */
 	int n = static_cast<int>(ordered.size());
-	int current = static_cast<int>(std::find(ordered.begin(), ordered.end(), wins[0]) -
+	int current = static_cast<int>(std::ranges::find(ordered, wins[0]) -
 			ordered.begin());
 	int sel = reverse ? (current - 1 + n) % n : (current + 1) % n;
 	/* Another monitor's windows (the focused one isn't among them): the
@@ -1690,7 +1690,7 @@ static void handle_new_pointer(struct wb_server *server, struct wlr_input_device
 	pointer->device = device;
 	pointer->destroy.connect(&device->events.destroy, [server, pointer](void *) {
 		auto &list = server->seat->pointers;
-		list.erase(std::remove(list.begin(), list.end(), pointer), list.end());
+		std::erase(list, pointer);
 		delete pointer;
 	});
 	server->seat->pointers.push_back(pointer);

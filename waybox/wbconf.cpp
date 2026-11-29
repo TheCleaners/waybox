@@ -956,7 +956,7 @@ std::vector<std::string> installed_theme_names() {
 				names.push_back(e.path().filename().string());
 		}
 	}
-	std::sort(names.begin(), names.end());
+	std::ranges::sort(names);
 	names.erase(std::unique(names.begin(), names.end()), names.end());
 	return names;
 }
@@ -1339,7 +1339,7 @@ bool RcDocument::set_keybinding(const std::vector<std::string> &was,
 	if (old != nullptr && any_advanced(read_actions(old)))
 		return false;  /* only rc.xml edits those */
 	/* key="W-a W-b" (Openbox's alternatives): rc.xml's too. */
-	if (std::any_of(was.begin(), was.end(), [](const std::string &k) {
+	if (std::ranges::any_of(was, [](const std::string &k) {
 			return k.find(' ') != std::string::npos; }))
 		return false;
 	if (!was.empty() && old == nullptr)

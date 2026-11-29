@@ -127,8 +127,7 @@ std::span<const ActionSpec> action_registry() {
 }
 
 const ActionSpec *action_spec_from_name(std::string_view name) {
-	auto it = std::find_if(kRegistry.begin(), kRegistry.end(),
-			[name](const ActionSpec &spec) { return spec.name == name; });
+	auto it = std::ranges::find_if(kRegistry, [name](const ActionSpec &spec) { return spec.name == name; });
 	return it != kRegistry.end() ? &*it : nullptr;
 }
 

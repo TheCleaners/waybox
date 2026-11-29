@@ -346,7 +346,7 @@ static bool apply_output_config(struct wb_server *server,
 	wl_list_for_each(head, &config->heads, link) {
 		struct wlr_output *wlr_output = head->state.output;
 		auto *output = static_cast<wb_output *>(wlr_output->data);
-		if (output != nullptr && std::find(changed.begin(), changed.end(), wlr_output) !=
+		if (output != nullptr && std::ranges::find(changed, wlr_output) !=
 				changed.end()) {
 			output->client_configured = true;
 			output->powered_off = false;  /* committed on or off just now */

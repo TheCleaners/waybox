@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "wbconf_ui.hpp"
 
 namespace wbconf {
@@ -11,7 +12,7 @@ void populate(Ui *ui, const wb::WayboxSettings &s, const wb::RcDocument *doc) {
 	ui->theme_names = wb::installed_theme_names();
 	std::string current = s.theme_name.value_or("");
 	if (!current.empty() &&
-			std::find(ui->theme_names.begin(), ui->theme_names.end(), current) ==
+			std::ranges::find(ui->theme_names, current) ==
 					ui->theme_names.end())
 		ui->theme_names.insert(ui->theme_names.begin(), current);
 	if (ui->theme_names.empty() && !current.empty())
@@ -114,7 +115,7 @@ void populate_hdr(Ui *ui, const std::optional<std::string> &hdr_outputs) {
 			ui->hdr_others.push_back(n);
 	for (auto &[name, check] : ui->hdr)
 		gtk_check_button_set_active(check,
-				std::find(hdr.begin(), hdr.end(), name) != hdr.end());
+				std::ranges::find(hdr, name) != hdr.end());
 }
 
 wb::WayboxSettings shown_settings(Ui *ui) {
@@ -161,8 +162,8 @@ wb::WayboxSettings collect(Ui *ui) {
 		hdr.push_back(n);
 	std::vector<std::string> loaded = split_names(ui->hdr_loaded.value_or(""));
 	std::vector<std::string> a = hdr, b = loaded;
-	std::sort(a.begin(), a.end());
-	std::sort(b.begin(), b.end());
+	std::ranges::sort(a);
+	std::ranges::sort(b);
 	if (a == b) {
 		s.hdr_outputs = ui->hdr_loaded;  /* unchanged: as written */
 	} else if (!hdr.empty()) {

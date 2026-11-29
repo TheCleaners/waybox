@@ -53,7 +53,7 @@ std::string option_value(const wb::BoundAction &a, const std::string &name) {
 
 void set_option(ActionEditor *e, const std::string &name, const std::string &value) {
 	auto &opts = e->action.options;
-	auto it = std::find_if(opts.begin(), opts.end(), [&](const auto &kv) {
+	auto it = std::ranges::find_if(opts, [&](const auto &kv) {
 		return kv.first == name || (name == "command" && kv.first == "execute");
 	});
 	if (value.empty()) {

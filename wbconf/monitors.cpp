@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <format>
 
 #include "waybox/glib_ptr.hpp"
@@ -83,7 +84,7 @@ std::optional<std::vector<MonitorInfo>> query_monitors(std::string *why) {
 					double hz = json_object_get_double_member(md, "refresh");
 					if (hz > 0)
 						v += "@" + format_hz(hz);
-					if (std::find(m.modes.begin(), m.modes.end(), v) == m.modes.end())
+					if (std::ranges::find(m.modes, v) == m.modes.end())
 						m.modes.push_back(v);
 				}
 			}

@@ -33,7 +33,7 @@ bool fits(const Rect &area, int x, int y, int width, int height) {
 }
 
 std::vector<int> sorted_unique(std::vector<int> values) {
-	std::sort(values.begin(), values.end());
+	std::ranges::sort(values);
 	values.erase(std::unique(values.begin(), values.end()), values.end());
 	return values;
 }

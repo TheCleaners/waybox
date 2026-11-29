@@ -162,7 +162,7 @@ void detach_handle(struct wb_toplevel_session *h) {
 	h->toplevel = nullptr;
 	if (h->session != nullptr) {
 		auto &list = h->session->toplevels;
-		list.erase(std::remove(list.begin(), list.end(), h), list.end());
+		std::erase(list, h);
 		h->session = nullptr;
 	}
 }
@@ -174,7 +174,7 @@ void make_inert(struct wb_session *s) {
 	for (struct wb_toplevel_session *h : std::vector<struct wb_toplevel_session *>(s->toplevels))
 		detach_handle(h);
 	auto &list = s->state->sessions;
-	list.erase(std::remove(list.begin(), list.end(), s), list.end());
+	std::erase(list, s);
 }
 
 /* ---- xdg_toplevel_session_v1 ---- */

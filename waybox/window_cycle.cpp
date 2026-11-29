@@ -50,11 +50,10 @@ std::vector<std::size_t> switcher_order(const std::vector<SwitcherEntry> &entrie
 	case SwitcherOrder::MRU:
 		break;
 	case SwitcherOrder::Stacking:
-		std::stable_sort(idx.begin(), idx.end(),
-				by([](const SwitcherEntry &e) { return e.stack; }));
+		std::ranges::stable_sort(idx, by([](const SwitcherEntry &e) { return e.stack; }));
 		break;
 	case SwitcherOrder::Spatial:
-		std::stable_sort(idx.begin(), idx.end(), by([](const SwitcherEntry &e) {
+		std::ranges::stable_sort(idx, by([](const SwitcherEntry &e) {
 			return std::tuple(e.output_x, e.output_y, e.x, e.y);
 		}));
 		break;

@@ -477,8 +477,7 @@ void refresh_empty(Ui *ui) {
 void forget(RuleEdit *e) {
 	Ui *ui = e->ui;
 	gtk_box_remove(GTK_BOX(ui->rules_box), e->outer);
-	auto it = std::find_if(ui->rule_edits.begin(), ui->rule_edits.end(),
-			[e](const auto &p) { return p.get() == e; });
+	auto it = std::ranges::find_if(ui->rule_edits, [e](const auto &p) { return p.get() == e; });
 	if (it != ui->rule_edits.end())
 		ui->rule_edits.erase(it);  /* e is gone from here on */
 	refresh_numbers(ui);
@@ -513,7 +512,7 @@ void on_undo(GtkButton *, gpointer data) {
 void move(RuleEdit *e, int by) {
 	Ui *ui = e->ui;
 	auto &v = ui->rule_edits;
-	auto it = std::find_if(v.begin(), v.end(), [e](const auto &p) { return p.get() == e; });
+	auto it = std::ranges::find_if(v, [e](const auto &p) { return p.get() == e; });
 	if (it == v.end())
 		return;
 	long i = it - v.begin(), j = i + by;
@@ -731,8 +730,7 @@ GtkWidget *build_editor(RuleEdit *e) {
 		for (int i = 1; i <= 4; ++i)
 			add_mon((std::string(_("Monitor ")) + std::to_string(i)).c_str(), std::to_string(i));
 	/* What the rule has, if not among those (a number; one not connected). */
-	if (e->now && !e->now->monitor.empty() && std::find(e->monitor_values.begin(),
-			e->monitor_values.end(), e->now->monitor) == e->monitor_values.end()) {
+	if (e->now && !e->now->monitor.empty() && std::ranges::find(e->monitor_values, e->now->monitor) == e->monitor_values.end()) {
 		const std::string &m = e->now->monitor;
 		std::string label = m == "primary" ? std::string(_("The first (primary)"))
 				: m.find_first_not_of("0123456789") == std::string::npos
@@ -922,7 +920,7 @@ bool order_changed(Ui *ui) {
 			return true;
 		origs.push_back(*e->orig);
 	}
-	return !std::is_sorted(origs.begin(), origs.end());
+	return !std::ranges::is_sorted(origs);
 }
 
 RuleEdit *nth(Ui *ui, const std::string &n) {
@@ -1011,7 +1009,7 @@ void apply_rules(Ui *ui, wb::RcDocument &doc) {
 	for (auto &e : v)
 		if (e->orig && e->now)
 			in_doc.push_back(e.get());
-	std::sort(in_doc.begin(), in_doc.end(), [](RuleEdit *a, RuleEdit *b) {
+	std::ranges::sort(in_doc, [](RuleEdit *a, RuleEdit *b) {
 		return *a->orig < *b->orig;
 	});
 	for (auto &e : v)
@@ -1033,7 +1031,7 @@ void apply_rules(Ui *ui, wb::RcDocument &doc) {
 		if (e->now && !incomplete(e.get()))
 			want.push_back(e.get());
 	for (size_t t = 0; t < want.size() && t < in_doc.size(); ++t) {
-		size_t at = static_cast<size_t>(std::find(in_doc.begin(), in_doc.end(), want[t]) -
+		size_t at = static_cast<size_t>(std::ranges::find(in_doc, want[t]) -
 				in_doc.begin());
 		if (at == t || at >= in_doc.size())
 			continue;
@@ -1057,7 +1055,7 @@ void rule_changes(Ui *ui, const std::string &where, GtkWidget *target,
 		for (auto &e : ui->rule_edits)
 			if (e->orig)
 				saved.push_back(e.get());
-		std::sort(saved.begin(), saved.end(), [](RuleEdit *a, RuleEdit *b) {
+		std::ranges::sort(saved, [](RuleEdit *a, RuleEdit *b) {
 			return *a->orig < *b->orig;
 		});
 		for (RuleEdit *e : saved)

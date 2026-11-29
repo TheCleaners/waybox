@@ -144,7 +144,7 @@ std::optional<size_t> rule_monitor(const std::vector<MonitorPlace> &monitors,
 	std::vector<size_t> order(monitors.size());
 	for (size_t i = 0; i < order.size(); ++i)
 		order[i] = i;
-	std::stable_sort(order.begin(), order.end(), [&monitors](size_t a, size_t b) {
+	std::ranges::stable_sort(order, [&monitors](size_t a, size_t b) {
 		return monitors[a].x != monitors[b].x ? monitors[a].x < monitors[b].x
 				: monitors[a].y < monitors[b].y;
 	});

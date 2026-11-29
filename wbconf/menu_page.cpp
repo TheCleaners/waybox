@@ -255,7 +255,7 @@ std::vector<wb::DesktopEntry> installed_apps() {
 	const char *loc = setlocale(LC_MESSAGES, nullptr);
 	auto apps = wb::scan_applications(wb::application_dirs(getenv("XDG_DATA_HOME"),
 			getenv("HOME"), getenv("XDG_DATA_DIRS")), wb::locale_names(loc ? loc : ""), desktops);
-	std::sort(apps.begin(), apps.end(), [](const wb::DesktopEntry &a, const wb::DesktopEntry &b) {
+	std::ranges::sort(apps, [](const wb::DesktopEntry &a, const wb::DesktopEntry &b) {
 		return g_utf8_collate(a.name.c_str(), b.name.c_str()) < 0;
 	});
 	return apps;
@@ -357,7 +357,7 @@ std::vector<std::string> theme_icons(const std::string &query, size_t limit) {
 		if (!g_str_has_suffix(*n, "-symbolic") && (query.empty() || strstr(*n, query.c_str())))
 			all.emplace_back(*n);
 	g_strfreev(names);
-	std::sort(all.begin(), all.end());
+	std::ranges::sort(all);
 	if (all.size() > limit)
 		all.resize(limit);
 	return all;

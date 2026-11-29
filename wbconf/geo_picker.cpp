@@ -157,7 +157,7 @@ void start_locate(Picker *p) {
 	static int count = 0;
 	++count;
 	std::string sender = g_dbus_connection_get_unique_name(p->bus) + 1;  /* without ':' */
-	std::replace(sender.begin(), sender.end(), '.', '_');
+	std::ranges::replace(sender, '.', '_');
 	std::string token = "wbconf_" + std::to_string(getpid()) + "_" + std::to_string(count);
 	p->session = std::string(kPortalPath) + "/session/" + sender + "/" + token;
 	std::string request = std::string(kPortalPath) + "/request/" + sender + "/" + token;

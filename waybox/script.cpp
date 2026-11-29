@@ -283,7 +283,7 @@ void forget(int ref) {
 	for (auto it = g->policies.begin(); it != g->policies.end();)
 		it = it->second == ref ? g->policies.erase(it) : std::next(it);
 	for (auto &[name, refs] : g->handlers)
-		refs.erase(std::remove(refs.begin(), refs.end(), ref), refs.end());
+		std::erase(refs, ref);
 	for (auto it = g->menu_providers.begin(); it != g->menu_providers.end();) {
 		if (it->second == ref) {
 			g->menu_labels.erase(it->first);
@@ -294,8 +294,7 @@ void forget(int ref) {
 	}
 	for (auto it = g->menu_callbacks.begin(); it != g->menu_callbacks.end();)
 		it = it->second == ref ? g->menu_callbacks.erase(it) : std::next(it);
-	g->bindings.erase(std::remove_if(g->bindings.begin(), g->bindings.end(),
-			[ref](const Binding &b) { return b.ref == ref; }), g->bindings.end());
+	std::erase_if(g->bindings, [ref](const Binding &b) { return b.ref == ref; });
 	for (auto it = g->timers.begin(); it != g->timers.end(); ++it)
 		if ((*it)->ref == ref) {
 			wl_event_source_remove((*it)->source);
@@ -1234,7 +1233,7 @@ bool leader_exited(pid_t pid) {
 void reap_leader(pid_t pid) {
 	while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
 	}
-	unreaped.erase(std::remove(unreaped.begin(), unreaped.end(), pid), unreaped.end());
+	std::erase(unreaped, pid);
 }
 
 void stop_spawned(pid_t pid) {
@@ -1365,8 +1364,7 @@ void init_scripts(struct wb_server *server) {
 void finish_scripts(struct wb_server *) {
 	/* Exiting: what scripts started, still running, ends with Waybox. */
 	for (pid_t pid : unreaped)
-		if (std::none_of(stopping.begin(), stopping.end(),
-				[pid](const Stopping &st) { return st.pid == pid; }))
+		if (std::ranges::none_of(stopping, [pid](const Stopping &st) { return st.pid == pid; }))
 			stop_spawned(pid);
 	close_state();
 	/* Exiting: no timer runs now. Up to 0.5 s for what was sent SIGTERM,
@@ -1381,12 +1379,12 @@ void finish_scripts(struct wb_server *) {
 		if (kill(-st.pid, SIGKILL) != 0)
 			kill(st.pid, SIGKILL);
 	for (int i = 0; i < 25 && !stopping.empty(); ++i) {
-		stopping.erase(std::remove_if(stopping.begin(), stopping.end(), [](const Stopping &st) {
+		std::erase_if(stopping, [](const Stopping &st) {
 			if (!leader_exited(st.pid))
 				return false;
 			reap_leader(st.pid);
 			return true;
-		}), stopping.end());
+		});
 		if (!stopping.empty())
 			usleep(20 * 1000);
 	}
@@ -1634,7 +1632,7 @@ void run_layout(struct wb_server *server) {
 				continue;
 			windows.push_back(t);
 		}
-		std::reverse(windows.begin(), windows.end());  /* oldest on top of the stack last */
+		std::ranges::reverse(windows);  /* oldest on top of the stack last */
 		struct wlr_box ob;
 		wlr_output_layout_get_box(server->output_layout, o->wlr_output, &ob);
 		wb::Rect area{ob.x + o->usable_area.x, ob.y + o->usable_area.y,
@@ -1712,8 +1710,7 @@ void scripts_reap(struct wb_server *) {
 		}
 	}
 	for (auto it = unreaped.begin(); it != unreaped.end();) {
-		if (std::any_of(stopping.begin(), stopping.end(),
-				[&](const Stopping &st) { return st.pid == *it; })) {
+		if (std::ranges::any_of(stopping, [&](const Stopping &st) { return st.pid == *it; })) {
 			++it;
 			continue;
 		}

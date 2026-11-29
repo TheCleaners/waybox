@@ -91,7 +91,7 @@ void output_ref_destroyed(struct wl_listener *listener, void *) {
 	WsOutput *o = wl_container_of(listener, o, destroy);
 	if (o->group != nullptr) {
 		auto &v = o->group->outputs;
-		v.erase(std::remove(v.begin(), v.end(), o), v.end());
+		std::erase(v, o);
 	}
 	wl_list_remove(&o->destroy.link);
 	delete o;
@@ -105,7 +105,7 @@ void handle_resource_destroy(struct wl_resource *resource) {
 		return;
 	if (h->group != nullptr) {
 		auto &v = h->group->workspaces;
-		std::replace(v.begin(), v.end(), h, static_cast<WsHandle *>(nullptr));
+		std::ranges::replace(v, h, static_cast<WsHandle *>(nullptr));
 	}
 	delete h;
 }
@@ -183,7 +183,7 @@ void free_group(WsGroup *g, bool tell) {
 
 void free_client(WsClient *c) {
 	auto &v = c->state->clients;
-	v.erase(std::remove(v.begin(), v.end(), c), v.end());
+	std::erase(v, c);
 	for (WsGroup *g : c->groups)
 		free_group(g, false);
 	delete c;
@@ -256,7 +256,7 @@ bool sync_group(WsClient *c, WsGroup *g) {
 	}
 	for (auto it = g->outputs.begin(); it != g->outputs.end();) {
 		WsOutput *o = *it;
-		if (std::find(current.begin(), current.end(), o->resource) == current.end()) {
+		if (std::ranges::find(current, o->resource) == current.end()) {
 			if (g->resource != nullptr)
 				ext_workspace_group_handle_v1_send_output_leave(g->resource, o->resource);
 			wl_list_remove(&o->destroy.link);
@@ -268,8 +268,7 @@ bool sync_group(WsClient *c, WsGroup *g) {
 		}
 	}
 	for (struct wl_resource *r : current) {
-		bool known = std::any_of(g->outputs.begin(), g->outputs.end(),
-				[r](WsOutput *o) { return o->resource == r; });
+		bool known = std::ranges::any_of(g->outputs, [r](WsOutput *o) { return o->resource == r; });
 		if (known)
 			continue;
 		auto *o = new WsOutput{};
@@ -383,7 +382,7 @@ void sync_client(WsClient *c) {
 		want.push_back("");
 	}
 	for (auto it = c->groups.begin(); it != c->groups.end();) {
-		if (std::find(want.begin(), want.end(), (*it)->output) == want.end()) {
+		if (std::ranges::find(want, (*it)->output) == want.end()) {
 			free_group(*it, true);
 			it = c->groups.erase(it);
 			changed = true;
@@ -392,8 +391,7 @@ void sync_client(WsClient *c) {
 		}
 	}
 	for (const std::string &name : want) {
-		if (std::any_of(c->groups.begin(), c->groups.end(),
-				[&name](WsGroup *g) { return g->output == name; }))
+		if (std::ranges::any_of(c->groups, [&name](WsGroup *g) { return g->output == name; }))
 			continue;
 		struct wl_resource *r = wl_resource_create(client,
 				&ext_workspace_group_handle_v1_interface, version, 0);

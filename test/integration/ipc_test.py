@@ -237,14 +237,15 @@ def main():
         # Limits and framing.
         def connect():
             # (The listen queue holds 16: while Waybox catches up, a
-            # connection is refused for a moment; tried again.)
+            # connection is refused for a moment; tried again. Linux says
+            # so with EAGAIN, FreeBSD with ECONNREFUSED.)
             for _ in range(100):
                 k = socket.socket(socket.AF_UNIX)
                 try:
                     k.connect(path)
                     k.settimeout(5)
                     return k
-                except BlockingIOError:
+                except (BlockingIOError, ConnectionRefusedError):
                     k.close()
                     time.sleep(0.02)
             raise RuntimeError("couldn't connect to the socket")

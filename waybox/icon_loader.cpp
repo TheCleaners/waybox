@@ -250,7 +250,7 @@ void IconCache::preload(const std::vector<std::string> &names, const std::string
 	std::vector<std::string> todo;
 	for (const std::string &n : names)
 		if (!n.empty() && !icons_.contains(key(n, theme, size)) &&
-				std::find(todo.begin(), todo.end(), n) == todo.end())
+				std::ranges::find(todo, n) == todo.end())
 			todo.push_back(n);
 	if (todo.empty()) {
 		if (done)

@@ -239,8 +239,7 @@ std::vector<std::string> icon_theme_dirs_for_size(const IconThemeIndex &index,
 	std::vector<const IconThemeDir *> order;
 	for (const IconThemeDir &d : index.dirs)
 		order.push_back(&d);
-	std::stable_sort(order.begin(), order.end(),
-			[size](const IconThemeDir *a, const IconThemeDir *b) {
+	std::ranges::stable_sort(order, [size](const IconThemeDir *a, const IconThemeDir *b) {
 		if ((a->scale == 1) != (b->scale == 1))
 			return a->scale == 1;
 		bool ma = dir_matches(*a, size), mb = dir_matches(*b, size);
@@ -273,7 +272,7 @@ std::vector<std::string> icon_search_paths(std::string_view name,
 	std::vector<std::string> chain;
 	std::function<void(const std::string &)> add = [&](const std::string &t) {
 		if (t.empty() || t == "hicolor" ||
-				std::find(chain.begin(), chain.end(), t) != chain.end())
+				std::ranges::find(chain, t) != chain.end())
 			return;
 		chain.push_back(t);
 		if (index_of) {
