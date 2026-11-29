@@ -888,14 +888,14 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 		return;
 	}
 
-	/* A consent question up (ask.hpp): a physical pointer's press on a
-	 * button answers it; elsewhere, or a virtual pointer's, nothing; the
-	 * windows below get nothing meanwhile. */
-	if (ask_showing()) {
-		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+	/* A consent question up (ask.hpp): a press on the card is its (a
+	 * physical pointer's on a button answers it; a virtual one's, nothing);
+	 * elsewhere, the windows get it as ever (and a physical one gives the
+	 * keyboard back to the desktop). */
+	if (ask_pointer(server, &event->pointer->base, event->state == WL_POINTER_BUTTON_STATE_PRESSED,
+			cursor->x, cursor->y)) {
+		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
 			release_owed();
-			ask_pointer(server, &event->pointer->base, true, cursor->x, cursor->y);
-		}
 		idle_activity(server, seat);
 		return;
 	}

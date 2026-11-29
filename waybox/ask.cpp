@@ -3,8 +3,10 @@
  */
 #include "waybox/ask.hpp"
 
+#include <algorithm>
 #include <deque>
 #include <memory>
+#include <string_view>
 
 #include <xkbcommon/xkbcommon.h>
 
@@ -22,6 +24,7 @@ struct Asks {
 	std::deque<wb::AskModel> waiting;
 	std::unique_ptr<wb::AskCard> card;
 	bool busy = false;  /* as last told to the hub */
+	bool press_taken = false;  /* the last press was the card's (its release too) */
 };
 
 Asks &asks() {
@@ -162,18 +165,33 @@ void ask_close_all(struct wb_server *server, const char *why) {
 
 bool ask_key(struct wb_server *server, struct wlr_input_device *device, uint32_t keysym) {
 	Asks &s = asks();
-	if (!asking())
+	if (!asking() || !s.card->has_keys())
 		return false;
-	/* Taken either way: a virtual keyboard's keys go nowhere while it's up. */
+	/* (a virtual keyboard's keys go nowhere while the card has the keys) */
 	if (is_virtual(device))
 		return true;
 	char name[64];
 	if (xkb_keysym_get_name(keysym, name, sizeof(name)) <= 0)
-		return true;
+		return false;
+	static constexpr std::string_view kCards[] = {"Escape", "Tab", "ISO_Left_Tab", "Left", "Right",
+			"Up", "Down", "Return", "KP_Enter", "space"};
+	if (std::ranges::find(kCards, std::string_view(name)) == std::end(kCards))
+		return false;
 	wb::AskModel::Answer a = s.card->on_key(name);
 	if (a.given)
 		answered(server, a);
 	return true;
+}
+
+bool ask_has_keys() {
+	return asking() && asks().card->has_keys();
+}
+
+void ask_release_keys() {
+	if (asking() && asks().card->has_keys()) {
+		asks().card->set_has_keys(false);
+		wlr_log(WLR_INFO, "wb-ask keys %u desktop", asks().card->id());
+	}
 }
 
 bool ask_pointer(struct wb_server *server, struct wlr_input_device *device, bool pressed,
@@ -181,8 +199,23 @@ bool ask_pointer(struct wb_server *server, struct wlr_input_device *device, bool
 	Asks &s = asks();
 	if (!asking())
 		return false;
-	if (is_virtual(device) || !pressed)
+	if (!pressed) {
+		bool taken = s.press_taken;
+		s.press_taken = false;
+		return taken;
+	}
+	s.press_taken = s.card->contains(x, y);
+	if (!s.press_taken) {
+		if (!is_virtual(device))
+			ask_release_keys();
+		return false;
+	}
+	if (is_virtual(device))
 		return true;
+	if (!s.card->has_keys()) {
+		s.card->set_has_keys(true);
+		wlr_log(WLR_INFO, "wb-ask keys %u card", s.card->id());
+	}
 	wb::AskModel::Answer a = s.card->on_press(x, y);
 	if (a.given)
 		answered(server, a);

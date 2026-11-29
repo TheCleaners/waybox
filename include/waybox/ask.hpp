@@ -11,9 +11,11 @@
  * card appears; questions wait, the newest behind, and show when it ends.
  * The hub learns of Busy, and closes questions it no longer wants.
  *
- * While a card is up, physical input answers it and nothing else gets it;
- * virtual keyboards and pointers are dropped (an agent with input tools
- * can't answer its own question). The screen locking closes every
+ * While a card is up, only physical input answers it (an agent with input
+ * tools can't answer its own question): its buttons clicked, or its keys
+ * while it has the keyboard. The rest of the desktop works meanwhile:
+ * clicks elsewhere reach the windows and give the keyboard back to the
+ * desktop, and shortcuts still run (and do the same). The screen locking closes every
  * question as denied.
  */
 #include <cstdint>
@@ -38,9 +40,19 @@ void ask_drop_hubs(struct wb_server *server, const char *why);
  * window gone): the card shown or held back, Busy told to the hub. */
 void ask_update(struct wb_server *server);
 bool ask_user_busy(struct wb_server *server);
-/* While a card is up: a key or a press is its, from a physical device;
- * true if it was taken (nothing else gets it). */
+/* While a card is up and has the keyboard: true if the key is one the
+ * card answers with (Return, Escape, Tab, the arrows, space), from a
+ * physical keyboard, taken; a virtual keyboard's keys are all taken
+ * (dropped). Other physical keys run the user's shortcuts. */
 bool ask_key(struct wb_server *server, struct wlr_input_device *device, uint32_t keysym);
+/* The card has the keyboard (it does when it appears). */
+bool ask_has_keys();
+/* The desktop's again (a shortcut ran, a click elsewhere). */
+void ask_release_keys();
+/* A button pressed or released while a card is up: on the card, it's the
+ * card's (a physical press answers, and gives it the keyboard; a virtual
+ * one's nothing), true; elsewhere, false: the windows get it, and a
+ * physical press gives the keyboard back to the desktop. */
 bool ask_pointer(struct wb_server *server, struct wlr_input_device *device, bool pressed,
 		double x, double y);
 void ask_motion(struct wb_server *server, double x, double y);

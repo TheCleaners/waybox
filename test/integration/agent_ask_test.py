@@ -27,9 +27,10 @@ reach it as a real keyboard's; a stand-in hub (agent_ask_standin.py) asks.
 
 Skips (exit 77) without Xvfb, python3-xlib or the Python GObject bindings.
 
-Usage: agent_ask_test.py <waybox> <lock_client> <dialog_client>
+Usage: agent_ask_test.py <waybox> <lock_client> <dialog_client> <vpointer_client>
 """
 import json
+import re
 import os
 import shutil
 import signal
@@ -51,7 +52,7 @@ CHANGE = {"kind": "level", "title": "Allow assistants more?",
 
 
 def main():
-    waybox, lock_client, dialog_client = sys.argv[1:4]
+    waybox, lock_client, dialog_client, vpointer_client = sys.argv[1:5]
     if shutil.which("Xvfb") is None:
         print("SKIP: Xvfb not found", file=sys.stderr)
         return SKIP
@@ -73,7 +74,12 @@ def main():
     with open(os.path.join(work, "config", "waybox", "rc.xml"), "w") as f:
         f.write('<openbox_config xmlns="http://openbox.org/3.4/rc"><keyboard>'
                 '<keybind key="A-space"><action name="ShowMenu"><menu>client-menu</menu>'
-                '</action></keybind></keyboard></openbox_config>\n')
+                '</action></keybind>'
+                f'<keybind key="F9"><action name="Execute"><command>touch {work}/shortcut-ran</command>'
+                '</action></keybind></keyboard><mouse><context name="Root">'
+                '<mousebind button="Left" action="Press"><action name="Execute">'
+                f'<command>touch {work}/desktop-clicked</command></action></mousebind>'
+                '</context></mouse></openbox_config>\n')
     with open(os.path.join(tools, "settings.ini"), "w") as f:
         f.write("[Agent Tools]\nEnabled=true\n")
     cmd = os.path.join(work, "cmd")
@@ -336,6 +342,67 @@ def main():
         if confirmed_of(pc)[0] != "no":
             failures.append(f"a provider's confirmation, Escape: {confirmed_of(pc)}")
         wait_for(lambda: f"wb-ask done {pc}" in text(), 5)
+        # (the rest of the desktop meanwhile: a shortcut runs, and the
+        # keyboard is the desktop's again; a click on the card gives it back;
+        # a click elsewhere is the windows', the keyboard the desktop's)
+        if wins:
+            g = wins[-1].get_geometry()
+
+            def click(x, y):
+                xtest.fake_input(d, X.MotionNotify, x=g.x + x, y=g.y + y)
+                d.sync()
+                time.sleep(0.05)
+                xtest.fake_input(d, X.ButtonPress, 1)
+                xtest.fake_input(d, X.ButtonRelease, 1)
+                d.sync()
+                time.sleep(0.15)
+            nq = ask()
+            shown(nq)
+            time.sleep(0.6)
+            key("F9")
+            if not wait_for(lambda: os.path.exists(os.path.join(work, "shortcut-ran"))):
+                failures.append("a shortcut didn't run while a card was up")
+            if not wait_for(lambda: f"wb-ask keys {nq} desktop" in text()):
+                failures.append("a shortcut didn't give the keyboard back to the desktop")
+            key("Return")
+            time.sleep(0.3)
+            if answer_of(nq, 0.1)[0] is not None:
+                failures.append("a card without the keyboard answered a key")
+            m = re.findall(rf"wb-ask rect {nq} (-?\d+) (-?\d+) (\d+) (\d+)", text())
+            if not m:
+                failures.append("the card's place wasn't logged")
+            else:
+                rx, ry, rw, rh = map(int, m[-1])
+                # (a virtual pointer's press on the card: nothing, not even the keyboard)
+                xtest.fake_input(d, X.MotionNotify, x=g.x + rx + 10, y=g.y + ry + 10)
+                d.sync()
+                time.sleep(0.1)
+                vp = subprocess.Popen([vpointer_client], env=wenv, stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, text=True)
+                procs.append(vp)
+                vp.stdin.write("press\nrelease\n")
+                vp.stdin.flush()
+                vp.stdout.readline()
+                vp.stdout.readline()
+                time.sleep(0.2)
+                if f"wb-ask keys {nq} card" in text():
+                    failures.append("a virtual pointer's press on the card gave it the keyboard")
+                vp.stdin.close()
+                click(rx + 10, ry + 10)
+                if not wait_for(lambda: f"wb-ask keys {nq} card" in text()):
+                    failures.append("a click on the card didn't give it the keyboard")
+                if answer_of(nq, 0.1)[0] is not None:
+                    failures.append("a click on the card, not on a button, answered it")
+                click(max(rx - 40, 5), max(ry - 40, 5))
+                if not wait_for(lambda: os.path.exists(os.path.join(work, "desktop-clicked"))):
+                    failures.append("a click beside the card didn't reach the desktop")
+                if text().count(f"wb-ask keys {nq} desktop") < 2:
+                    failures.append("a click beside the card didn't give the keyboard back")
+                click(rx + 10, ry + 10)
+                key("Escape")
+                if answer_of(nq)[0] != "deny":
+                    failures.append(f"the card's keys again, Escape: {answer_of(nq)}")
+            wait_for(lambda: f"wb-ask done {nq}" in text(), 5)
         # 7b
         wait_for(lambda: f"wb-ask done {c}" in text(), 5)
         q = ask()

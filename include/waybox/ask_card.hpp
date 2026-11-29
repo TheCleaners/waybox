@@ -47,6 +47,12 @@ public:
 	const AskQuestion &question() const { return model_.question(); }
 	/* A key, by its xkb name ("Return", "Left"…). */
 	AskModel::Answer on_key(const std::string &name);
+	/* Whether (x, y), in layout coordinates, is on the card. */
+	bool contains(double x, double y) const;
+	/* Whether it has the keyboard (its focused button drawn so); a click
+	 * elsewhere or a shortcut gives it back to the desktop. */
+	void set_has_keys(bool on);
+	bool has_keys() const { return has_keys_; }
 	void on_motion(double x, double y);
 	/* A press at layout (x, y): a button's answer; elsewhere, nothing (a
 	 * stray click doesn't decide). */
@@ -77,6 +83,7 @@ private:
 	std::vector<Rect> buttons_;  /* card-local, AskModel's order (Show All: a link in the well) */
 	int well_y_ = 0, well_h_ = 0, footer_y_ = 0;
 	int hover_ = -1;
+	bool has_keys_ = true;
 	size_t waiting_ = 0;
 	AskModel::Outcome ack_;
 	std::function<void()> done_;
