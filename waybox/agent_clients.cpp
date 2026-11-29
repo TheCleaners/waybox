@@ -94,6 +94,19 @@ std::optional<AgentClient> parse_agent_client(std::string_view app_id, std::stri
 	for (const auto &[key, value] : doc.entries(section))
 		if (!kKeys.contains(key))
 			c.problems.push_back(key + "=: not a key of " + section + "; ignored");
+	if (desktop) {
+		/* A sandboxed app's commands may only run in its sandbox (flatpak
+		 * run --command=...), never on the host; and it connects through
+		 * the Agent portal, needing no server added. None are kept. */
+		for (auto [key, field] : {std::pair{"McpAdd", &c.mcp_add}, {"McpRemove", &c.mcp_remove},
+				{"McpConfig", &c.mcp_config}, {"ShellOff", &c.shell_off}})
+			if (!field->empty()) {
+				c.problems.push_back(std::string(key) +
+						"=: a sandboxed app's command isn't run outside its sandbox; ignored");
+				field->clear();
+			}
+		c.mcp_key.clear();
+	}
 	if (!c.mcp_add.empty() && !c.mcp_config.empty())
 		c.problems.push_back("McpAdd= and McpConfig= both: the command is used");
 	if (!c.mcp_config.empty() && c.mcp_key.empty()) {

@@ -106,6 +106,9 @@ test('unique_fd', executable('unique_fd_test', ['unique_fd_test.cpp', 'wb_test_m
 
 gobject_for_tests = dependency('gobject-2.0', required: false)
 if gobject_for_tests.found()
+  test('assistant_setup', executable('assistant_setup_test',
+      ['assistant_setup_test.cpp', 'wb_test_main.cpp', assistant_setup_src, jsonc_doc_src],
+      include_directories: [inc_dir], dependencies: [gobject_for_tests]), suite: 'unit')
   test('agent_clients', executable('agent_clients_test',
       ['agent_clients_test.cpp', 'wb_test_main.cpp', agent_clients_src, ini_doc_src],
       include_directories: [inc_dir], dependencies: [gobject_for_tests]), suite: 'unit')
@@ -1281,6 +1284,8 @@ if python.found() and not get_option('tests_only')
     integration_tests += [['wbconf_geo', 'wbconf_geo_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf',
          meson.project_source_root()], 60]]
+    integration_tests += [['wbconf_assistants', 'wbconf_assistants_test.py',
+        [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 60]]
     integration_tests += [['wbconf_location', 'wbconf_location_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf',
          meson.project_source_root()], 60]]

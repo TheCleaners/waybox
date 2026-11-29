@@ -631,6 +631,9 @@ GtkWidget *build_wallpaper_page(Ui *ui, Ui::ProgramRow *row);
  * each forgotten; for the tests, a step ("dump", "forget:APP",
  * "forget-all") on the page showing, "dump" giving what it lists. */
 GtkWidget *build_location_page(Ui *ui, Ui::ProgramRow *row);
+/* The Assistants page (agent tools); for tests, assistants_test. */
+GtkWidget *build_assistants_block(Ui *ui);
+std::string assistants_test(const std::string &step);
 std::string location_page_test(const std::string &step);
 /* Page=NAME.lua (lua_page.cpp): run by wbconf-lua, drawn here; its
  * changes listed and saved with the rest. */

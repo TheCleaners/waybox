@@ -66,6 +66,13 @@ WB_TEST(agent_client_from_a_desktop_file) {
 			AgentClient::Source::DesktopFile);
 	WB_CHECK(c && c->name == "Example Assistant" && c->icon == "example" && c->ask_shared &&
 			c->ask_is_url() && c->sandboxed());
+	/* A sandboxed app's commands: dropped, said, never to run on the host. */
+	auto s = wb::parse_agent_client("org.example.Assistant",
+			entry + "Implements=org.freedesktop.AgentClient1;\n[org.freedesktop.AgentClient1]\n"
+			"McpAdd=touch /tmp/x %s\nShellOff=rm -rf ~\nMcpConfig=~/.x.json\n",
+			AgentClient::Source::DesktopFile);
+	WB_CHECK(s && s->mcp_add.empty() && s->shell_off.empty() && s->mcp_config.empty() &&
+			s->problems.size() == 3);
 }
 
 WB_TEST(agent_clients_the_agents_own_first) {

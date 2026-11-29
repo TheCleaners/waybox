@@ -1,0 +1,220 @@
+"""Integration test: wbconf's Assistants page (agent tools).
+
+A private session bus with a stand-in hub (wbconf_hub_standin.py): one
+agent connected, no bindings; a binding proposed is taken as confirmed,
+with a token file. Two agents described by agent integration files:
+- fakeagent: McpAdd=/McpRemove=/ShellOff= commands (a script that
+  records how it was run);
+- jsonagent: McpConfig= (its JSON file, holding another server already);
+and notinstalled, whose Binary= isn't on PATH: not offered.
+
+Steps: the page shows the connected agent and none bound; "Add" fakeagent
+(trusted, shell off): Propose binding, then its McpAdd= run with the
+shim's words and the token file, and ShellOff= run; jsonagent: its file
+gets the server, the other kept, the old one backed up; "Another
+assistant": the command shown to add by hand; Revoke fakeagent's: Revoke
+called, McpRemove= run.
+
+Skips (exit 77) without dbus-daemon, the Python GObject bindings, or a
+headless display.
+
+Usage: wbconf_assistants_test.py <waybox> <wbconf> <schema-dir>
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import wbtest
+
+SKIP = 77
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def main():
+    if len(sys.argv) != 4:
+        print(__doc__)
+        sys.exit(2)
+    waybox, wbconf, schema = sys.argv[1:]
+    try:
+        import gi
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio  # noqa: F401
+    except (ImportError, ValueError):
+        print("SKIP: no Python GObject bindings", file=sys.stderr)
+        sys.exit(SKIP)
+    if shutil.which("dbus-daemon") is None:
+        print("SKIP: dbus-daemon missing", file=sys.stderr)
+        sys.exit(SKIP)
+    workdir = tempfile.mkdtemp(prefix="waybox-assistants-", dir="/tmp")
+    procs = []
+    home = os.path.join(workdir, "home")
+    cfg = os.path.join(home, ".config")
+    os.makedirs(os.path.join(cfg, "waybox"))
+    with open(os.path.join(cfg, "waybox", "rc.xml"), "w") as f:
+        f.write('<openbox_config xmlns="http://openbox.org/3.4/rc"/>\n')
+    os.makedirs(os.path.join(cfg, "agents", "tools"))
+    with open(os.path.join(cfg, "agents", "tools", "settings.ini"), "w") as f:
+        f.write("[Agent Tools]\nEnabled=true\n")
+    bindir = os.path.join(workdir, "bin")
+    os.makedirs(bindir)
+    runs = os.path.join(workdir, "runs.txt")
+    for name in ("fakeagent", "jsonagent"):
+        path = os.path.join(bindir, name)
+        with open(path, "w") as f:
+            f.write(f'#!/bin/sh\nprintf "%s|" {name} "$@" >> {runs}\necho >> {runs}\n')
+        os.chmod(path, 0o755)
+    share = os.path.join(workdir, "share")
+    clients = os.path.join(share, "agents", "clients")
+    os.makedirs(clients)
+    with open(os.path.join(clients, "org.example.FakeAgent.ini"), "w") as f:
+        f.write("[Agent]\nVersion=1\nName=Fake Agent\nBinary=fakeagent\n"
+                "McpAdd=fakeagent mcp add desktop -- %s\nMcpRemove=fakeagent mcp remove desktop\n"
+                "ShellOff=fakeagent shell off\n")
+    jsonfile = os.path.join(home, ".jsonagent", "mcp.json")
+    os.makedirs(os.path.dirname(jsonfile))
+    with open(jsonfile, "w") as f:
+        f.write('{\n  "mcpServers": {\n    "files": {"command": "fs-mcp"}\n  }\n}\n')
+    with open(os.path.join(clients, "org.example.JsonAgent.ini"), "w") as f:
+        f.write("[Agent]\nVersion=1\nName=Json Agent\nBinary=jsonagent\n"
+                "McpConfig=~/.jsonagent/mcp.json\nMcpKey=mcpServers\n")
+    # A sandboxed app (its desktop file's group) whose McpAdd= would make a
+    # marker on the host: never run.
+    marker = os.path.join(workdir, "escaped")
+    apps = os.path.join(share, "applications")
+    os.makedirs(apps)
+    with open(os.path.join(apps, "org.example.Boxed.desktop"), "w") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=Boxed\nExec=true\n"
+                "Implements=org.freedesktop.AgentClient1;\n\n[org.freedesktop.AgentClient1]\n"
+                f"Version=1\nMcpAdd=touch {marker} %s\nShellOff=touch {marker}\n")
+    with open(os.path.join(clients, "org.example.Absent.ini"), "w") as f:
+        f.write("[Agent]\nVersion=1\nName=Absent\nBinary=notinstalled\nMcpAdd=x %s\n")
+
+    bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address"],
+                           stdout=subprocess.PIPE, text=True)
+    procs.append(bus)
+    address = bus.stdout.readline().strip()
+    tokens = os.path.join(workdir, "tokens")
+    os.makedirs(tokens)
+    calls = os.path.join(workdir, "calls.jsonl")
+    hub = subprocess.Popen([sys.executable, os.path.join(HERE, "wbconf_hub_standin.py"), calls,
+                            tokens], env=dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address),
+                           stdout=subprocess.PIPE, text=True)
+    procs.append(hub)
+    hub.stdout.readline()  # ready
+
+    runtime = os.path.join(workdir, "run")
+    os.makedirs(runtime, 0o700)
+    env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman", HOME=home,
+               XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
+               XDG_STATE_HOME=os.path.join(home, ".local", "state"),
+               ASAN_OPTIONS="detect_leaks=0", PATH=bindir + ":" + os.environ.get("PATH", ""))
+    env.pop("WAYLAND_DISPLAY", None)
+    env.pop("DISPLAY", None)
+    log = open(os.path.join(workdir, "waybox.log"), "w")
+    proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
+    wbtest.reap_on_exit(proc)
+    procs.append(proc)
+    sock = None
+    for _ in range(50):
+        time.sleep(0.1)
+        socks = [n for n in os.listdir(runtime)
+                 if n.startswith("wayland-") and not n.endswith(".lock")]
+        if socks:
+            sock = socks[0]
+            break
+    failures = []
+    try:
+        if sock is None:
+            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
+            return SKIP
+        steps = ["assistants:dump",
+                 "assistants:add=org.example.FakeAgent,laptop,trusted,shelloff", "x",
+                 "assistants:dump",
+                 "assistants:add=org.example.JsonAgent,local,safe", "x",
+                 "assistants:dump",
+                 "assistants:add=org.example.Boxed,boxed,safe,shelloff", "x",
+                 "assistants:add=,elsewhere,full", "x",
+                 "assistants:dump",
+                 "assistants:revoke=laptop", "x",
+                 "assistants:dump"]
+        wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
+                    DBUS_SESSION_BUS_ADDRESS=address, GSETTINGS_BACKEND="memory",
+                    GIO_USE_VFS="local", WBCONF_SCHEMA_DIR=schema,
+                    XDG_DATA_DIRS=share + ":" + wbtest.image_data_dir(workdir),
+                    WAYBOX_PID=str(proc.pid), WBCONF_TEST_TOC=";".join(steps))
+        app = subprocess.Popen([wbconf], env=wenv, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.PIPE, text=True)
+        wbtest.reap_on_exit(app)
+        time.sleep(0.8 * len(steps) + 3)
+        app.kill()
+        err = app.communicate()[1]
+        dumps = [l[len("assistants-dump:"):] for l in err.splitlines()
+                 if l.startswith("assistants-dump:")]
+        if len(dumps) != 5:
+            raise RuntimeError(f"{len(dumps)} dumps: {err[-1500:]}")
+
+        def field(dump, name):
+            for part in dump.split("|"):
+                if part.startswith(name + "="):
+                    return part[len(name) + 1:]
+            return None
+
+        # The page as opened.
+        if field(dumps[0], "tools") != "on" or field(dumps[0], "connected") != "phone:safe" \
+                or field(dumps[0], "bound") != "":
+            failures.append(f"as opened: {dumps[0]}")
+        if field(dumps[0], "clients") != "org.example.Boxed,org.example.FakeAgent,org.example.JsonAgent":
+            failures.append(f"offered (not the one not installed): {field(dumps[0], 'clients')}")
+        # Fake Agent: proposed, bound, its commands run.
+        proposed = [json.loads(l) for l in open(calls)] if os.path.exists(calls) else []
+        kinds = [c.get("Propose", {}) for c in proposed if "Propose" in c]
+        if not kinds or kinds[0] != {"kind": "binding", "profile": "trusted", "label": "laptop"}:
+            failures.append(f"proposed: {kinds}")
+        ran = open(runs).read().splitlines() if os.path.exists(runs) else []
+        token = os.path.join(tokens, "laptop.token")
+        want_add = f"fakeagent|mcp|add|desktop|--|waybox-mcp|--token-file|{token}|"
+        if want_add not in ran or "fakeagent|shell|off|" not in ran:
+            failures.append(f"Fake Agent's commands: {ran}")
+        if "Fake Agent is set up" not in (field(dumps[1], "status") or ""):
+            failures.append(f"after adding Fake Agent: {dumps[1]}")
+        # Json Agent: its file has the server, the other kept, a backup.
+        text = open(jsonfile).read()
+        if '"desktop"' not in text or '"fs-mcp"' not in text or \
+                os.path.join(tokens, "local.token") not in text or \
+                not os.path.exists(jsonfile + ".bak"):
+            failures.append(f"Json Agent's file: {text}")
+        # The sandboxed one: bound, nothing of its run on the host.
+        if os.path.exists(marker):
+            failures.append("a sandboxed app's command ran outside its sandbox")
+        # Another assistant: the command to add by hand, shown.
+        if "waybox-mcp" not in (field(dumps[3], "status") or "") or \
+                "elsewhere.token" not in (field(dumps[3], "status") or ""):
+            failures.append(f"another assistant: {dumps[3]}")
+        # Revoked: Revoke called, McpRemove= run, the list follows.
+        revoked = [c["Revoke"] for c in (json.loads(l) for l in open(calls)) if "Revoke" in c]
+        if revoked != ["b-1"] or "fakeagent|mcp|remove|desktop|" not in \
+                open(runs).read().splitlines():
+            failures.append(f"revoking: {revoked}, {open(runs).read()}")
+        if "laptop" in (field(dumps[4], "bound") or ""):
+            failures.append(f"after revoking: {dumps[4]}")
+    except (RuntimeError, OSError) as e:
+        failures.append(str(e))
+    finally:
+        for p in reversed(procs):
+            if p.poll() is None:
+                p.kill()
+        log.close()
+    if failures:
+        for f in failures:
+            print(f"FAIL: {f}", file=sys.stderr)
+        return 1
+    shutil.rmtree(workdir, ignore_errors=True)
+    print("integration wbconf assistants: OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
