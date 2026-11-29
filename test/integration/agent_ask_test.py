@@ -442,7 +442,7 @@ def main():
             failures.append(f"choosing the ask sent no AskAbout: {text()[-800:]}")
         else:
             got = [e for e in events() if e.startswith("askabout ")][0].split()
-            if len(got) != 3 or got[2] != "laptop" or not got[1]:
+            if len(got) != 4 or got[2] != "laptop" or not got[1] or got[3] != "askme":
                 failures.append(f"AskAbout: {got}")
         # 9 (one showing its answer, then two waiting, then the lock)
         wait_for(lambda: f"wb-ask done {q2}" in text(), 5)

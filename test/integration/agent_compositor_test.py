@@ -88,7 +88,8 @@ def main():
         got = lines()
         hello = next((x for x in got if x.startswith("hello ")), "")
         if not hello.startswith('hello 1 {') or '"name": "waybox"' not in hello or \
-                '"capture": false' not in hello or '"locked": false' not in hello:
+                '"capture": false' not in hello or '"locked": false' not in hello or \
+                '"window_menu": true' not in hello:
             failures.append(f"Hello: {hello}")
         for want in ("prop version 1", "prop Locked False", "prop Away False",
                      "prop AssistantsStopped False",

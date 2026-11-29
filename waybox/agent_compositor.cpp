@@ -147,8 +147,10 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		GVariantBuilder b;
 		g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
 		g_variant_builder_add(&b, "{sv}", "name", g_variant_new_string("waybox"));
-		/* What this version supports: not yet capture, input or the
-		 * indicator (their steps bring them). */
+		/* What this version supports (doc/agent-tools.md, "What a
+		 * compositor provides"): not yet capture, input, the indicator,
+		 * processes or Agent UI (their steps bring them; absent is no). */
+		g_variant_builder_add(&b, "{sv}", "window_menu", bool_prop(true));
 		g_variant_builder_add(&b, "{sv}", "capture", bool_prop(false));
 		g_variant_builder_add(&b, "{sv}", "input", bool_prop(false));
 		g_variant_builder_add(&b, "{sv}", "indicator", bool_prop(false));
@@ -852,6 +854,9 @@ void agent_compositor_ask_about(struct wb_server *, struct wb_toplevel *t, const
 	wlr_log(WLR_INFO, "wb-ask-about %s %s", window, ask.c_str());
 	GVariantBuilder details;
 	g_variant_builder_init(&details, G_VARIANT_TYPE("a{sv}"));
+	/* (its own app id, untrusted: it names the window in the question) */
+	const char *app_id = view_app_id(t);
+	g_variant_builder_add(&details, "{sv}", "app_id", g_variant_new_string(app_id ? app_id : ""));
 	emit_signal("AskAbout", g_variant_new("(ssa{sv})", window, ask.c_str(), &details));
 }
 

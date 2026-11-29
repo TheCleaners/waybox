@@ -7,7 +7,7 @@ it through files:
     {"ask": {QUESTION}}   Ask; its id written as "asked N"
     {"close": N}          CloseQuestion
     {"offers": [[ID, LABEL], ...]}  SetOffers (the asks); AskAbout written as
-                          "askabout WINDOW ASK"
+                          "askabout WINDOW ASK APP_ID"
     {"confirm": {CHANGE}} Confirm; "asked N", or "refused" (an error)
 - STANDIN_OUT: what happened, one line each:
     ready
@@ -51,7 +51,8 @@ def main():
     conn.connect("closed", lambda *a: loop.quit())
     conn.signal_subscribe(None, IFACE, "AskAbout", PATH, None, Gio.DBusSignalFlags.NONE,
                           lambda _c, _s, _p, _i, _sig, params, *_data: say(
-                              "askabout {} {}".format(*params.unpack()[:2])))
+                              "askabout {} {} {}".format(*params.unpack()[:2],
+                                                         params.unpack()[2].get("app_id", "-"))))
 
     def changed(_c, _s, _p, _i, _sig, params):
         _iface, props, _inval = params.unpack()
