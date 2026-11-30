@@ -109,9 +109,10 @@ void AskCard::layout() {
 	std::vector<int> widths;
 	int answers_w = 0;
 	for (size_t i = 0; i < bs.size(); ++i) {
-		widths.push_back(measure_text(AskModel::label_for(bs[i], q.timed_for, q.confirm, q.kind), i == 0 ? small : font).width +
-				(i == 0 ? 8 : 28));
-		if (i > 0)
+		bool link = i == 0 || AskModel::lasting(bs[i]);  /* (Show all, the lasting no's: links) */
+		widths.push_back(measure_text(AskModel::label_for(bs[i], q.timed_for, q.confirm, q.kind), link ? small : font).width +
+				(link ? 8 : 28));
+		if (i > 0 && !AskModel::lasting(bs[i]))
 			answers_w += widths[i] + (i > 1 ? kButtonGap : 0);
 	}
 	/* Wide enough for the answers, and for 64 of the well's monospace
@@ -156,7 +157,13 @@ void AskCard::layout() {
 	int bh = line_h + 14;
 	y += kGap;
 	int by = y;
-	y += bh + kPad;
+	y += bh;
+	/* The lasting no's: a row of links under the answers. */
+	std::string lead = model_.lasting_lead();
+	int ly = y + 8;
+	if (!lead.empty())
+		y += 8 + measure_text("Ag", small).height + 2;
+	y += kPad;
 
 	rect_.width = content_w + 2 * kPad;
 	rect_.height = std::min(y, output_.height * 9 / 10);
@@ -168,10 +175,24 @@ void AskCard::layout() {
 	buttons_.assign(bs.size(), Rect{0, 0, 0, 0});
 	int x = rect_.width - kPad;
 	for (size_t i = bs.size(); i-- > 1;) {
+		if (AskModel::lasting(bs[i]))
+			continue;
 		x -= widths[i];
 		buttons_[i] = {x, by, widths[i], bh};
 		x -= kButtonGap;
 	}
+	/* (right-aligned too, the lead before them) */
+	int lx = rect_.width - kPad;
+	int small_h = measure_text("Ag", small).height;
+	for (size_t i = bs.size(); i-- > 1;) {
+		if (!AskModel::lasting(bs[i]))
+			continue;
+		lx -= widths[i];
+		buttons_[i] = {lx, ly - 2, widths[i], small_h + 4};
+		lx -= measure_text(" \u00b7 ", small).width;
+	}
+	lead_x_ = lx - measure_text(lead, small).width + measure_text(" \u00b7 ", small).width - 6;
+	lead_y_ = ly;
 	/* Show All: a link at the well's bottom-right (a provider's card has
 	 * none: its rows unfold instead). */
 	int lw = widths[0];
@@ -745,6 +766,22 @@ void AskCard::render() {
 	for (size_t i = 0; i < bs.size(); ++i) {
 		const Rect &r = buttons_[i];
 		bool focus = has_keys_ && i == model_.focus();  /* (not when the desktop has the keys) */
+		if (AskModel::lasting(bs[i])) {
+			/* A link: dimmed, underlined when focused or under the pointer;
+			 * "·" between them, the lead before the first. */
+			std::string label = AskModel::label_for(bs[i], q.timed_for, q.confirm, q.kind);
+			Color fg = dimmed(normal.fg, live ? 0.85 : 0.4);
+			paint_text(cr, r.x + 4, r.y + 2, label, fg, small);
+			if (live && (focus || static_cast<int>(i) == hover_)) {
+				TextExtents t = measure_text(label, small);
+				paint_rect(cr, r.x + 4, r.y + 2 + t.height, t.width, 1, fg);
+			}
+			if (i + 1 < bs.size() && AskModel::lasting(bs[i + 1]))
+				paint_text(cr, r.x + r.width, r.y + 2, " \u00b7 ", dimmed(normal.fg, 0.5), small);
+			if (i == 0 || !AskModel::lasting(bs[i - 1]))
+				paint_text(cr, lead_x_, lead_y_, model_.lasting_lead(), dimmed(normal.fg, 0.7), small);
+			continue;
+		}
 		if (bs[i] == AskModel::Button::ShowAll) {
 			if (r.width == 0)
 				continue;  /* (none on this card) */

@@ -40,6 +40,9 @@ void hub_state_changed();
 void hub_state_review_provider(const std::string &id);
 /* The assistants stopped: the compositor's cards for the hub dropped. */
 void hub_state_stopped();
+/* The user's "don't ask again" on a program's card: its Propose refused
+ * until then. */
+void hub_state_mute(const std::string &program, int64_t until);
 /* ProposeRate (the tunables'). */
 void hub_state_set_propose_rate(size_t per_minute);
 /* A call about to run, and one that ended (as the audit has them: no

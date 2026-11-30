@@ -69,16 +69,30 @@ struct AskQuestion {
 	 * itself, not the hub; id 0. */
 	bool local = false;
 	ProviderFacts provider_card;  /* (a provider's confirmation, as fields) */
+	bool by_program = false;  /* a program asked for this confirmation on its own */
 };
 
 class AskModel {
 public:
-	enum class Button { ShowAll, Deny, Once, Session, Timed, Confirm };
+	/* The lasting no's after the answers: a tool's (keep denying it for 15
+	 * minutes, or this session) and a program's card's (don't ask again for
+	 * 5 minutes, an hour, until tomorrow); a row of their own on the card,
+	 * reached by a click or Tab, never Return's default. */
+	enum class Button { ShowAll, Deny, Once, Session, Timed, Confirm,
+		KeepDenying, KeepDenyingSession, Mute5m, Mute1h, MuteTomorrow };
+	static bool lasting(Button b) { return b >= Button::KeepDenying; }
 	struct Answer {
 		bool given = false;
 		std::string answer;   /* "deny", "once", "session", "timed"; "yes" (a confirmation) */
 		uint32_t timed_for = 0;
+		/* With "deny": keep denying, for these seconds (0: the session); -1: no */
+		int64_t keep_for = -1;
+		/* With a confirmation's no: don't ask again, for these seconds (0: no) */
+		int64_t mute_for = 0;
 	};
+	/* "Keep denying:", "Don't ask again for:": what the row of lasting no's
+	 * is ("" if the card has none). */
+	std::string lasting_lead() const;
 
 	AskModel(AskQuestion q, double now_ms, double input_pause_ms);
 

@@ -103,6 +103,7 @@ private:
 	int well_y_ = 0, well_h_ = 0, footer_y_ = 0;
 	int hover_ = -1;
 	bool has_keys_ = true;
+	int lead_x_ = 0, lead_y_ = 0;  /* the lasting no's lead ("Keep denying:") */
 	size_t waiting_ = 0;
 	AskModel::Outcome ack_;
 	std::function<void()> done_;

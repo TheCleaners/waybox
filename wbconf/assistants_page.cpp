@@ -119,6 +119,8 @@ struct Page {
 	std::vector<Record> bindings, agents;
 	std::vector<Record> shared;  /* windows shared by "Ask AI about this window" */
 	GtkWidget *shared_heading = nullptr, *shared_box = nullptr;
+	std::vector<Record> mutes;  /* programs the user said not to be asked by, a while */
+	GtkWidget *mutes_heading = nullptr, *mutes_box = nullptr;
 	std::vector<Record> providers;  /* programs offering tools (the hub's Providers) */
 	GtkWidget *providers_box = nullptr;  /* a list box, framed */
 	std::unordered_set<std::string> open_providers;  /* unfolded rows, kept across refreshes */
@@ -420,6 +422,26 @@ void bind_connected(Page *p, const std::string &connection, const std::string &l
 	propose(p, binding_change(profile, label, connection));
 	set_status(p, wb::printf_string(_("Waybox asks you to confirm binding \"%s\" (%s): answer "
 			"its card. It uses its binding from its next start."), label.c_str(), profile.c_str()));
+}
+
+/* A muted program as its row names it: its program's name, and until when. */
+std::string mute_name(const Record &m) {
+	std::string program = m.contains("program") ? m.at("program") : "";
+	wb::GCharPtr base(g_path_get_basename(program.c_str()));
+	std::string text = base.get();
+	if (m.contains("until"))
+		if (auto until = wb::parse_number<int64_t>(m.at("until"))) {
+			wb::GDateTimePtr t(g_date_time_new_from_unix_local(*until));
+			wb::GCharPtr at(g_date_time_format(t.get(), "%H:%M"));
+			text += std::string("  (") + wb::printf_string(_("until %s"), at.get()) + ")";
+		}
+	return text;
+}
+
+void unmute(Page *p, const std::string &program) {
+	if (p->hub)
+		g_dbus_proxy_call(p->hub.get(), "Unmute", g_variant_new("(s)", program.c_str()),
+				G_DBUS_CALL_FLAGS_NONE, 5000, nullptr, nullptr, nullptr);
 }
 
 /* A provider's card asked for (Propose, kind provider): its manifest, its
@@ -813,6 +835,26 @@ void fill_lists(Page *p) {
 	/* (only while there's one: most of the time, nothing to say) */
 	gtk_widget_set_visible(p->shared_heading, !p->shared.empty());
 	gtk_widget_set_visible(p->shared_box, !p->shared.empty());
+	clear(p->mutes_box);
+	for (const Record &m : p->mutes) {
+		std::string program = m.contains("program") ? m.at("program") : "";
+		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+		GtkWidget *name = row_label(mute_name(m));
+		gtk_widget_set_tooltip_text(name, program.c_str());
+		gtk_widget_set_hexpand(name, TRUE);
+		gtk_box_append(GTK_BOX(row), name);
+		GtkWidget *button = gtk_button_new_with_label(_("Unmute"));
+		gtk_widget_set_tooltip_text(button, _("It may ask you again"));
+		g_object_set_data_full(G_OBJECT(button), "wb-program", g_strdup(program.c_str()), g_free);
+		g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer data) {
+			unmute(static_cast<Page *>(data), static_cast<const char *>(g_object_get_data(G_OBJECT(b), "wb-program")));
+		}), p);
+		gtk_box_append(GTK_BOX(row), button);
+		gtk_box_append(GTK_BOX(p->mutes_box), row);
+	}
+	/* (only while there's one) */
+	gtk_widget_set_visible(p->mutes_heading, !p->mutes.empty());
+	gtk_widget_set_visible(p->mutes_box, !p->mutes.empty());
 	clear(p->providers_box);
 	p->tools_boxes.clear();
 	for (const Record &r : p->providers)
@@ -846,6 +888,8 @@ void refresh(Page *p) {
 				p->shared.push_back(std::move(g));
 	p->providers = running ? records(wb::GVariantPtr(g_dbus_proxy_get_cached_property(
 			p->hub.get(), "Providers")).get()) : std::vector<Record>{};
+	p->mutes = running ? records(wb::GVariantPtr(g_dbus_proxy_get_cached_property(
+			p->hub.get(), "Mutes")).get()) : std::vector<Record>{};
 	fill_lists(p);
 	gtk_widget_set_sensitive(p->add, running);
 	gtk_widget_set_sensitive(p->stop, running);
@@ -936,6 +980,10 @@ GtkWidget *build_assistants_block(Ui *ui) {
 	gtk_box_append(GTK_BOX(p->box), p->shared_heading);
 	p->shared_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
 	gtk_box_append(GTK_BOX(p->box), p->shared_box);
+	p->mutes_heading = heading(_("Programs you asked not to ask again"));
+	gtk_box_append(GTK_BOX(p->box), p->mutes_heading);
+	p->mutes_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+	gtk_box_append(GTK_BOX(p->box), p->mutes_box);
 	gtk_box_append(GTK_BOX(p->box), heading(_("Tool providers")));
 	p->providers_box = gtk_list_box_new();
 	gtk_list_box_set_selection_mode(GTK_LIST_BOX(p->providers_box), GTK_SELECTION_NONE);
@@ -1040,6 +1088,8 @@ std::string assistants_test(const std::string &step) {
 	} else if (step.starts_with("provider_open=")) {
 		toggle_provider(p, step.substr(14), nullptr, nullptr);
 		refresh(p);
+	} else if (step.starts_with("unmute=")) {
+		unmute(p, step.substr(7));
 	} else if (step.starts_with("provider_refuse=")) {
 		refuse_provider(p, step.substr(16));
 	} else if (step == "stop") {
@@ -1084,10 +1134,15 @@ std::string assistants_test(const std::string &step) {
 						(t.contains("sensitivity") ? t.at("sensitivity") : "");
 			tools += (tools.empty() ? "" : ";") + id + ":" + one;
 		}
+	std::string mutes;
+	if (gtk_widget_get_visible(p->mutes_box))
+		for (const Record &m : p->mutes)
+			mutes += (mutes.empty() ? "" : ";") + mute_name(m);
 	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}|rows={}|shared={}|providers={}"
-			"|provider_tools={}",
+			"|provider_tools={}|mutes={}",
 			gtk_switch_get_active(p->enabled) ? "on" : "off", clients, list(p->agents),
-			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)), rows, shared, providers, tools);
+			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)), rows, shared, providers, tools,
+			mutes);
 }
 
 }  // namespace wbconf

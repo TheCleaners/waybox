@@ -26,6 +26,7 @@
 #include "bindings.hpp"
 #include "calls.hpp"
 #include "compositor_link.hpp"
+#include "peer.hpp"
 #include "providers.hpp"
 #include "settings.hpp"
 
@@ -41,6 +42,9 @@ size_t g_propose_rate = 3;  /* a minute (ProposeRate) */
 
 struct State {
 	Audit *audit = nullptr;
+	/* Programs the user asked not to be asked by again (their executable),
+	 * until when (unix seconds): their Propose refused meanwhile. */
+	std::unordered_map<std::string, int64_t> mutes;
 	size_t recent_max = 100;
 	guint owner = 0, registration = 0, idle = 0;
 	wb::GObjectPtr<GDBusConnection> conn;
@@ -155,6 +159,14 @@ const std::unordered_map<std::string_view, Getter> &properties() {
 		{"Deprecated", [] { return g_variant_new_boolean(FALSE); }},
 		{"Agents", [] { return records(agents_state()); }},
 		{"Providers", [] { return records(providers_state()); }},
+		{"Mutes", [] {
+			json::Array list;
+			if (g)
+				for (const auto &[program, until] : g->mutes)
+					if (until > static_cast<int64_t>(time(nullptr)))
+						list.push_back(json::Object{{"program", program}, {"until", static_cast<double>(until)}});
+			return records(list);
+		}},
 		{"Grants", [] { return records(calls_grants_state()); }},
 		{"Active", [] { return records(calls_active_state()); }},
 		{"Pending", [] { return records(calls_pending_state()); }},
@@ -171,8 +183,8 @@ GVariant *property(std::string_view name) {
 	return it != properties().end() ? it->second() : nullptr;
 }
 
-constexpr std::array<std::string_view, 8> kChanging{"Agents", "Providers", "Grants", "Active",
-		"Pending", "Unconfirmed", "Bindings", "Watching"};
+constexpr std::array<std::string_view, 9> kChanging{"Agents", "Providers", "Grants", "Active",
+		"Pending", "Unconfirmed", "Bindings", "Watching", "Mutes"};
 
 gboolean send_changes(gpointer) {
 	ask_hub_refresh();  /* (bindings may have come or gone) */
@@ -206,6 +218,19 @@ std::string str(GVariant *dict, const char *key) {
 	return g_variant_lookup(dict, key, "&s", &v) && v != nullptr ? v : "";
 }
 
+/* Until when the user muted this program (0: not muted; past mutes
+ * forgotten). */
+int64_t muted_until(const std::string &program) {
+	auto it = g->mutes.find(program);
+	if (it == g->mutes.end())
+		return 0;
+	if (it->second <= static_cast<int64_t>(time(nullptr))) {
+		g->mutes.erase(it);
+		return 0;
+	}
+	return it->second;
+}
+
 /* A surface's call, in the audit (who asked, and what). */
 void surface_note(const std::string &sender, const char *what, json::Object extra = {}) {
 	if (!g || g->audit == nullptr)
@@ -218,7 +243,13 @@ void surface_note(const std::string &sender, const char *what, json::Object extr
 
 /* A proposal past the rate check: shown (the compositor's confirmation),
  * counted unless it's the user's own act (RecentInput). */
-void propose_now(GDBusMethodInvocation *inv, GVariant *params_change, bool counted) {
+void propose_now(GDBusMethodInvocation *inv, GVariant *params_change, bool counted,
+		const std::string &asker) {
+	/* (the cards it sends: marked a program's when it is one) */
+	compositor_confirm_asked_by(asker);
+	struct Reset {
+		~Reset() { compositor_confirm_asked_by({}); }
+	} reset;
 	std::string sender = g_dbus_method_invocation_get_sender(inv) ? g_dbus_method_invocation_get_sender(inv) : "";
 	auto note = [&](const char *what, json::Object extra = {}) { surface_note(sender, what, std::move(extra)); };
 	std::string kind = str(params_change, "kind");
@@ -311,6 +342,15 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 		g_dbus_method_invocation_return_value(inv, g_variant_new("(@a{sv})", to_vardict(*d)));
 		return;
 	}
+	if (m == "Unmute") {
+		const char *program = nullptr;
+		g_variant_get(params, "(&s)", &program);
+		bool found = g->mutes.erase(program != nullptr ? program : "") > 0;
+		note("unmute", json::Object{{"program", program != nullptr ? program : ""}, {"found", found}});
+		g_dbus_method_invocation_return_value(inv, nullptr);
+		hub_state_changed();
+		return;
+	}
 	if (m == "RefuseProvider") {
 		const char *id = nullptr;
 		g_variant_get(params, "(&s)", &id);
@@ -360,9 +400,6 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 		wb::GVariantPtr keep(params_change);
 		/* ProposeRate: what's past it is refused (each would show the user
 		 * a question). */
-		gint64 now = g_get_monotonic_time();
-		while (!g->proposed.empty() && now - g->proposed.front() > G_USEC_PER_SEC * 60)
-			g->proposed.pop_front();
 		/* A provider whose card is up, or waiting to be: nothing new asked,
 		 * so not counted (a second click on Review…). */
 		if (std::string id = str(params_change, "id"); kind == "provider" && g->provider_up.contains(id)) {
@@ -370,42 +407,59 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 			g_dbus_method_invocation_return_value(inv, nullptr);
 			return;
 		}
-		if (g->proposed.size() >= g_propose_rate) {
-			/* Past it: shown anyway, and not counted, when it's the user's own
-			 * act (a physical click or key just went to the caller's window:
-			 * Review… in the settings); refused otherwise (a program asking
-			 * on its own). */
-			struct Ctx {
-				GDBusMethodInvocation *inv;
-				wb::GVariantPtr change;
-				std::string kind;
-			};
-			auto *ctx = new Ctx{inv, wb::GVariantPtr(g_variant_ref(params_change)), kind};
-			g_dbus_connection_call(g_dbus_method_invocation_get_connection(inv), "org.freedesktop.DBus",
-					"/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID",
-					g_variant_new("(s)", sender), G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 3000,
-					nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
-				wb::GVariantPtr r(g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, nullptr));
-				guint32 pid = 0;
-				if (r)
-					g_variant_get(r.get(), "(u)", &pid);
-				compositor_recent_input(pid, [ctx = static_cast<Ctx *>(d)](bool users) {
-					std::unique_ptr<Ctx> c(ctx);
-					if (g && users) {
-						say("propose {}: past ProposeRate, but the user's own click: shown, not counted", c->kind);
-						propose_now(c->inv, c->change.get(), false);
+		/* Who asked (the bus's process id, its executable) and whether it's
+		 * the user's own act (a physical click just went to its window:
+		 * RecentInput): the user's is shown, never counted nor muted; a
+		 * program's is refused while the user muted it, or past
+		 * ProposeRate, and its card may mute it ("don't ask again"). */
+		struct Ctx {
+			GDBusMethodInvocation *inv;
+			wb::GVariantPtr change;
+			std::string kind;
+			std::string program;
+		};
+		auto *ctx = new Ctx{inv, wb::GVariantPtr(g_variant_ref(params_change)), kind, {}};
+		g_dbus_connection_call(g_dbus_method_invocation_get_connection(inv), "org.freedesktop.DBus",
+				"/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+				g_variant_new("(s)", sender), G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 3000,
+				nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
+			wb::GVariantPtr r(g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, nullptr));
+			guint32 pid = 0;
+			if (r)
+				g_variant_get(r.get(), "(u)", &pid);
+			auto *c0 = static_cast<Ctx *>(d);
+			c0->program = pid > 0 ? executable_of(static_cast<pid_t>(pid)) : std::string();
+			compositor_recent_input(pid, [c0](bool users) {
+				std::unique_ptr<Ctx> c(c0);
+				if (!g)
+					return;
+				std::string who = g_dbus_method_invocation_get_sender(c->inv) ? g_dbus_method_invocation_get_sender(c->inv) : "";
+				if (!users) {
+					if (int64_t until = muted_until(c->program); until > 0) {
+						say("propose {}: refused, {} muted by the user", c->kind, c->program);
+						surface_note(who, "propose", json::Object{{"kind", c->kind}, {"refused", "muted"}});
+						wb::GCharPtr at(g_date_time_format(wb::GDateTimePtr(
+								g_date_time_new_from_unix_local(until)).get(), "%H:%M"));
+						g_dbus_method_invocation_return_dbus_error(c->inv, "org.freedesktop.DBus.Error.AccessDenied",
+								std::format("muted by the user until {}: they asked not to be asked again", at.get()).c_str());
 						return;
 					}
-					say("propose {}: refused, more than {} a minute (ProposeRate)", c->kind, g_propose_rate);
-					surface_note(g_dbus_method_invocation_get_sender(c->inv) ? g_dbus_method_invocation_get_sender(c->inv) : "",
-							"propose", json::Object{{"kind", c->kind}, {"refused", "rate"}});
-					g_dbus_method_invocation_return_dbus_error(c->inv, "org.freedesktop.DBus.Error.LimitsExceeded",
-							std::format("too many proposals: at most {} a minute (ProposeRate)", g_propose_rate).c_str());
-				});
-			}, ctx);
-			return;
-		}
-		propose_now(inv, params_change, true);
+					gint64 now = g_get_monotonic_time();
+					while (!g->proposed.empty() && now - g->proposed.front() > G_USEC_PER_SEC * 60)
+						g->proposed.pop_front();
+					if (g->proposed.size() >= g_propose_rate) {
+						say("propose {}: refused, more than {} a minute (ProposeRate)", c->kind, g_propose_rate);
+						surface_note(who, "propose", json::Object{{"kind", c->kind}, {"refused", "rate"}});
+						g_dbus_method_invocation_return_dbus_error(c->inv, "org.freedesktop.DBus.Error.LimitsExceeded",
+								std::format("too many proposals: at most {} a minute (ProposeRate)", g_propose_rate).c_str());
+						return;
+					}
+				} else {
+					say("propose {}: the user's own click: shown, not counted", c->kind);
+				}
+				propose_now(c->inv, c->change.get(), !users, users ? std::string() : c->program);
+			});
+		}, ctx);
 		return;
 	}
 	g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.NotSupported",
@@ -547,6 +601,19 @@ void hub_state_confirmed(uint32_t id, bool yes) {
 			line["integration"] = b->integration;
 		g->audit->write(std::move(line), true);
 	}
+	hub_state_changed();
+}
+
+void hub_state_mute(const std::string &program, int64_t until) {
+	if (!g || program.empty())
+		return;
+	/* (a week at most: "until tomorrow" is the longest the card offers) */
+	int64_t now = time(nullptr);
+	g->mutes[program] = std::min(until, now + 7 * 24 * 3600);
+	say("{} muted by the user, for {} s", program, g->mutes[program] - now);
+	if (g->audit != nullptr)
+		g->audit->write(json::Object{{"event", "mute"}, {"program", program},
+				{"until", static_cast<double>(g->mutes[program])}}, true);
 	hub_state_changed();
 }
 

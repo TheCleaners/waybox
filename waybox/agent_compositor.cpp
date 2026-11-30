@@ -413,6 +413,9 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		}
 		if (question.kind == "provider")
 			question.provider_card = provider_facts(c);
+		gboolean by_program = FALSE;
+		g_variant_lookup(c, "by_program", "b", &by_program);
+		question.by_program = by_program;
 		guint32 pause = 500;
 		g_variant_lookup(c, "input_pause_ms", "u", &pause);
 		double pause_ms = std::clamp<double>(pause, 100, 5000);
@@ -974,9 +977,16 @@ static void emit_signal(const char *name, GVariant *args) {
 }
 
 void agent_compositor_answered(struct wb_server *, uint32_t id, const std::string &answer,
-		uint32_t timed_for, const char *closed) {
+		uint32_t timed_for, const char *closed, int64_t keep_for) {
 	GVariantBuilder d;
 	g_variant_builder_init(&d, G_VARIANT_TYPE("a{sv}"));
+	/* (deny, and keep denying: that long, or the session) */
+	if (answer == "deny" && keep_for >= 0) {
+		g_variant_builder_add(&d, "{sv}", "stop_asking", g_variant_new_boolean(TRUE));
+		if (keep_for > 0)
+			g_variant_builder_add(&d, "{sv}", "stop_until",
+					g_variant_new_int64(static_cast<gint64>(time(nullptr)) + keep_for));
+	}
 	if (answer == "timed")
 		g_variant_builder_add(&d, "{sv}", "until",
 				g_variant_new_int64(static_cast<gint64>(time(nullptr)) + timed_for));
@@ -985,9 +995,13 @@ void agent_compositor_answered(struct wb_server *, uint32_t id, const std::strin
 	emit_signal("Answered", g_variant_new("(usa{sv})", id, answer.c_str(), &d));
 }
 
-void agent_compositor_confirmed(struct wb_server *, uint32_t id, bool yes, const char *closed) {
+void agent_compositor_confirmed(struct wb_server *, uint32_t id, bool yes, const char *closed,
+		int64_t mute_for) {
 	GVariantBuilder d;
 	g_variant_builder_init(&d, G_VARIANT_TYPE("a{sv}"));
+	if (!yes && mute_for > 0)
+		g_variant_builder_add(&d, "{sv}", "mute_until",
+				g_variant_new_int64(static_cast<gint64>(time(nullptr)) + mute_for));
 	if (closed != nullptr)
 		g_variant_builder_add(&d, "{sv}", "closed", g_variant_new_string(closed));
 	emit_signal("Confirmed", g_variant_new("(uba{sv})", id, yes, &d));

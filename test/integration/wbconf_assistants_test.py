@@ -149,6 +149,7 @@ def main():
                  "assistants:provider_review=org.example.New", "x",
                  "assistants:provider_open=org.example.New", "x",
                  "assistants:provider_review=org.example.Bad", "x",
+                 "assistants:unmute=/usr/bin/pushy-agent", "x",
                  "assistants:dump",
                  "assistants:provider_refuse=org.example.Old", "x",
                  "assistants:dump"]
@@ -209,6 +210,12 @@ def main():
             failures.append(f"a provider unfolded, its tools: {field(dumps[-1], 'provider_tools')}")
         if field(dumps[0], "provider_tools") != "":
             failures.append(f"tools before any row unfolded: {field(dumps[0], 'provider_tools')}")
+        muted_at = time.strftime("%H:%M", time.localtime(1795503600))
+        if field(dumps[0], "mutes") != f"pushy-agent  (until {muted_at})":
+            failures.append(f"a muted program's row: {field(dumps[0], 'mutes')}")
+        if field(dumps[-1], "mutes") != "" or \
+                {"Unmute": "/usr/bin/pushy-agent"} not in [json.loads(l) for l in open(calls)]:
+            failures.append(f"Unmute: {field(dumps[-1], 'mutes')}")
         if "Waybox didn't ask: too many proposals" not in (field(dumps[-2], "status") or ""):
             failures.append(f"a refused review, shown: {field(dumps[-2], 'status')}")
         late = dict(r.split(":", 1) for r in (field(dumps[-1], "providers") or "").split(";") if r)

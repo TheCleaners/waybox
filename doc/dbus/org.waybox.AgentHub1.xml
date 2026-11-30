@@ -184,6 +184,19 @@
       <arg name="change" type="a{sv}" direction="in"/>
     </method>
 
+    <!-- Programs the user muted: on a card a program asked for (Propose
+         from a program, not the user's own click), "Not now, and don't ask
+         again" for a while; their Propose is refused meanwhile, with the
+         time it ends:
+         program (s)   its executable
+         until (x)     when the mute ends, unix seconds -->
+    <property name="Mutes" type="aa{sv}" access="read"/>
+
+    <!-- A mute undone (the settings' Unmute): the program may ask again. -->
+    <method name="Unmute">
+      <arg name="program" type="s" direction="in"/>
+    </method>
+
     <!-- Refuse a provider (pending or approved): offered to no agent until
          approved again. Approving isn't here: it takes the compositor's
          confirmation. -->

@@ -317,6 +317,35 @@ def main():
         time.sleep(0.6)
         if echo_state().get("state") != "pending" or '"changed-meanwhile"' not in json.dumps(h.audit()):
             failures.append(f"approved a manifest other than the one shown: {echo_state()}")
+        # 6c: a program's own Propose (no click of the user's: RecentInput no):
+        # its card says so; "don't ask again" for a minute: it's refused
+        # meanwhile, listed in Mutes; Unmute: it may ask again
+        n = len([c for c in h.confirms if c.get("kind") == "provider"])
+        h.confirm_answers = [(False, 60)]
+        propose(kind="provider", id="org.example.Echo")
+        wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) > n)
+        if not [c for c in h.confirms if c.get("kind") == "provider"][-1].get("by_program"):
+            failures.append("a program's own Propose: its card not marked so")
+        me = os.path.realpath(sys.executable)
+        if not wait(lambda: any(m.get("program") == me for m in prop("Mutes"))):
+            failures.append(f"don't ask again: not in Mutes: {prop('Mutes')}")
+        if "muted by the user" not in propose(kind="provider", id="org.example.Echo"):
+            failures.append("a muted program's Propose wasn't refused")
+        call("Unmute", GLib.Variant("(s)", (me,)))
+        h.confirm_answers = [False]
+        if propose(kind="provider", id="org.example.Echo") != "ok" or prop("Mutes"):
+            failures.append("Unmute: the program still refused")
+        time.sleep(0.4)
+        # (the user's own click: not marked a program's)
+        h.recent_input = {os.getpid()}
+        h.confirm_answers = [False]
+        n = len([c for c in h.confirms if c.get("kind") == "provider"])
+        propose(kind="provider", id="org.example.Echo")
+        wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) > n)
+        if [c for c in h.confirms if c.get("kind") == "provider"][-1].get("by_program"):
+            failures.append("the user's own click: its card marked a program's")
+        h.recent_input = set()
+        time.sleep(0.4)
         # 7
         call("RefuseProvider", GLib.Variant("(s)", ("org.example.Echo",)))
         if not wait(lambda: echo_state().get("state") == "refused"):

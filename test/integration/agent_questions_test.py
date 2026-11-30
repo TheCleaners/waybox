@@ -194,6 +194,22 @@ def main():
         r12 = a.answer(12)
         if "not to be asked" not in result_text(r12) or len(h.questions) != n:
             failures.append(f"stop asking: {r12}")
+        # 10b: keep denying for a while (stop_until): denied unasked, then asked again
+        h.answers = [("deny", {"stop_asking": True, "stop_until": int(time.time()) + 2}), "deny"]
+        a.call(13, "harness__zap", {"window": "w-13"})
+        a.answer(13)
+        n = len(h.questions)
+        a.call(14, "harness__zap", {"window": "w-14"})
+        r14 = a.answer(14)
+        if "for a while" not in result_text(r14) or len(h.questions) != n:
+            failures.append(f"keep denying for a while: {r14}")
+        time.sleep(2.2)
+        a.call(15, "harness__zap", {"window": "w-15"})
+        r15 = a.answer(15)
+        # (past it: asked, or refused by the question budget this test spent; not
+        # denied unasked)
+        if "for a while" in result_text(r15) or "not to be asked" in result_text(r15):
+            failures.append(f"keep denying for a while: still denied once it ended: {result_text(r15)}")
         # 11 (a new agent: its own count)
         b = h.agent()
         h.answers = ["deny"] * 20

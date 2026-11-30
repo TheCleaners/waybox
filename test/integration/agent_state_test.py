@@ -230,6 +230,10 @@ def main():
         h.recent_input = set()
         if "ProposeRate" not in propose("level"):
             failures.append("past ProposeRate, a program's own Propose wasn't refused")
+        # (the user's own click's card isn't a program's: no "don't ask again")
+        if h.confirms[-1].get("by_program"):
+            failures.append("the user's own click's card was marked a program's")
+
         if "can't propose" not in propose("binding") and "ProposeRate" not in propose("binding"):
             failures.append("an unsupported kind wasn't refused")
         if not any(l.get("event") == "propose" and l.get("refused") == "rate" for l in h.audit()):
