@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "waybox/unique_fd.hpp"
+
 namespace wb {
 
 struct ProcChild {
@@ -30,11 +32,24 @@ struct ProcInfo {
 	std::string state;
 	std::string waiting_on;  /* the kernel's name for it, where there is one */
 	double cpu_seconds = 0;
+	double started = 0;  /* when it started, on proc_clock()'s clock (seconds); 0 if unknown */
 	long threads = 0;
 	std::vector<ProcChild> children;
 };
 
 ProcInfo proc_info(pid_t pid);
+/* Now, on the clock a process's start goes by (Linux's since boot,
+ * FreeBSD's the wall clock), in seconds. */
+double proc_clock();
+/* Whether it started by `when` (proc_clock()), so it can be what began
+ * then (a window's process); false if its start isn't known. */
+bool proc_started_by(const ProcInfo &p, double when);
+/* A handle on that process (Linux's pidfd): a signal through it goes to
+ * that one, never to whatever has its pid later. None where the system
+ * has no such handle, or it's gone. */
+UniqueFd proc_handle(pid_t pid);
+/* `sig` sent through it: false if it couldn't be (it ended). */
+bool proc_handle_kill(int handle, int sig);
 
 }  // namespace wb
 

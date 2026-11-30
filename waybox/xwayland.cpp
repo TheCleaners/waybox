@@ -264,6 +264,7 @@ void new_managed(struct wb_server *server, struct wlr_xwayland_surface *xs) {
 	t->server = server;
 	t->kind = wb_view_kind::Xwayland;
 	t->xsurface = xs;
+	t->appeared = wb::proc_clock();
 	xs->data = t;
 	if (!register_toplevel(t)) {
 		xs->data = nullptr;
@@ -468,9 +469,20 @@ bool x11_kill_client(struct wb_toplevel *t) {
 		/* (the X server didn't say: FreeBSD's gives no process for a
 		 * connection) */
 		wlr_log(WLR_INFO, "%s", "wb-kill x11: its process isn't known");
-	} else if (wb::ProcInfo p = wb::proc_info(pid); p.found && p.uid == getuid() && p.state == "stopped") {
-		kill(pid, SIGKILL);
-		wlr_log(WLR_INFO, "wb-kill x11 %d KILL (paused)", static_cast<int>(pid));
+	} else {
+		/* (its process held first, where the system can: the signal goes
+		 * to that one, whatever has the pid by then) */
+		wb::UniqueFd handle = wb::proc_handle(pid);
+		wb::ProcInfo p = wb::proc_info(pid);
+		/* Started after the window appeared: not its process (it ended,
+		 * its pid another's now): left alone. */
+		bool same = wb::proc_started_by(p, t->appeared);
+		if (p.found && p.uid == getuid() && p.state == "stopped" && same) {
+			if (handle ? wb::proc_handle_kill(handle.get(), SIGKILL) : kill(pid, SIGKILL) == 0)
+				wlr_log(WLR_INFO, "wb-kill x11 %d KILL (paused)", static_cast<int>(pid));
+		} else if (p.found && !same) {
+			wlr_log(WLR_INFO, "wb-kill x11 %d: started after its window, not its process", static_cast<int>(pid));
+		}
 	}
 	return true;
 }

@@ -45,6 +45,9 @@ struct wb_toplevel {
 	wb_view_kind kind = wb_view_kind::Xdg;
 	struct wlr_xdg_toplevel *xdg_toplevel = nullptr;      /* Xdg only */
 	struct wlr_xwayland_surface *xsurface = nullptr;      /* Xwayland only */
+	/* When its window appeared (proc_clock()): its process started before,
+	 * or the pid it names is another's now (End Program's kill checks). */
+	double appeared = 0;
 	/* scene_tree is the per-window frame container (positioned, raised/lowered
 	 * and z-ordered as the window). surface_tree holds the client's xdg surface
 	 * inside it, offset by the decoration insets (zero for client-side

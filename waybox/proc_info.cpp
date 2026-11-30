@@ -7,8 +7,10 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 
 #if defined(__linux__)
+#include <sys/syscall.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -79,6 +81,45 @@ std::string state_of(int s) {
 
 }  // namespace
 
+double proc_clock() {
+	struct timespec ts {};
+#if defined(__linux__)
+	clock_gettime(CLOCK_BOOTTIME, &ts);  /* (a process's start: since boot) */
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
+	clock_gettime(CLOCK_REALTIME, &ts);  /* (ki_start: the wall clock) */
+#else
+	WB_PLATFORM_FALLBACK("a process's start time (End Program's paused kill: none)");
+	clock_gettime(CLOCK_REALTIME, &ts);
+#endif
+	return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) / 1e9;
+}
+
+bool proc_started_by(const ProcInfo &p, double when) {
+	return p.found && p.started > 0 && p.started <= when;
+}
+
+UniqueFd proc_handle(pid_t pid) {
+#if defined(__linux__) && defined(SYS_pidfd_open)
+	if (pid > 0)
+		return UniqueFd{static_cast<int>(syscall(SYS_pidfd_open, pid, 0))};
+#else
+	WB_PLATFORM_FALLBACK("a handle on a process (signals by its pid, checked by its start)");
+	(void) pid;
+#endif
+	return UniqueFd{};
+}
+
+bool proc_handle_kill(int handle, int sig) {
+#if defined(__linux__) && defined(SYS_pidfd_send_signal)
+	return handle >= 0 && syscall(SYS_pidfd_send_signal, handle, sig, nullptr, 0) == 0;
+#else
+	WB_PLATFORM_FALLBACK("a signal through a process's handle");
+	(void) handle;
+	(void) sig;
+	return false;
+#endif
+}
+
 ProcInfo proc_info(pid_t pid) {
 	ProcInfo info;
 	info.pid = pid;
@@ -99,6 +140,9 @@ ProcInfo proc_info(pid_t pid) {
 		info.cpu_seconds = (std::strtod(f[11].c_str(), nullptr) + std::strtod(f[12].c_str(), nullptr)) /
 				static_cast<double>(ticks);
 	info.threads = std::strtol(f[17].c_str(), nullptr, 10);
+	/* ([19] its start, in ticks since boot) */
+	if (ticks > 0)
+		info.started = std::strtod(f[19].c_str(), nullptr) / static_cast<double>(ticks);
 	std::string wchan = read_file("/proc/" + std::to_string(pid) + "/wchan");
 	if (!wchan.empty() && wchan != "0")
 		info.waiting_on = wchan;
@@ -131,6 +175,7 @@ ProcInfo proc_info(pid_t pid) {
 		info.waiting_on = kp.ki_wmesg;
 	info.cpu_seconds = static_cast<double>(kp.ki_runtime) / 1e6;
 	info.threads = kp.ki_numthreads;
+	info.started = static_cast<double>(kp.ki_start.tv_sec) + static_cast<double>(kp.ki_start.tv_usec) / 1e6;
 	/* Its children: every process, by parent. */
 	int all[3] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC};
 	std::vector<char> buf;
