@@ -545,6 +545,17 @@ def main():
                     failures.append("a click beside the card didn't reach the desktop")
                 if text().count(f"wb-ask keys {nq} desktop") < 2:
                     failures.append("a click beside the card didn't give the keyboard back")
+                # (a tap on the card, from a physical touchscreen: the card's, as a
+                # click is; a touch comes as a press with no pointer behind it)
+                outs = ipc(run, sock, {"request": "get_outputs"}).get("outputs", [])
+                ow = outs[0].get("width", 1) if outs else 1
+                oh = outs[0].get("height", 1) if outs else 1
+                taken = text().count(f"wb-ask keys {nq} card")
+                for event in ("down", "frame", "up", "frame"):
+                    ipc(run, sock, {"request": "test_touch", "event": event, "id": 0,
+                                    "x": (rx + 10) / ow, "y": (ry + 10) / oh})
+                if not wait_for(lambda: text().count(f"wb-ask keys {nq} card") > taken):
+                    failures.append("a tap on the card didn't give it the keyboard")
                 click(rx + 10, ry + 10)
                 key("Escape")
                 if answer_of(nq)[0] != "deny":

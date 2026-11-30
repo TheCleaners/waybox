@@ -905,7 +905,9 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 	 * physical pointer's on a button answers it; a virtual one's, nothing);
 	 * elsewhere, the windows get it as ever (and a physical one gives the
 	 * keyboard back to the desktop). */
-	if (ask_pointer(server, &event->pointer->base, event->state == WL_POINTER_BUTTON_STATE_PRESSED,
+	/* (a touch comes as a press with no pointer: whether it's physical is
+	 * the device's that sent it, as dispatch set it) */
+	if (ask_pointer(server, !server->input_virtual, event->state == WL_POINTER_BUTTON_STATE_PRESSED,
 			cursor->x, cursor->y)) {
 		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
 			release_owed();
