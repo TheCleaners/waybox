@@ -32,7 +32,8 @@ wbconf_exe = executable(
    agent_clients_src, assistant_setup_src, ini_doc_src, jsonc_doc_src],
   include_directories: [inc_dir],
   dependencies: [gtk4, dependency('gio-unix-2.0'), json_glib, libxml2, cairo, pango, pangocairo],
-  cpp_args: wbconf_args + ['-DWB_PAGE_RUNNER="' + get_option('prefix') / get_option('libexecdir') / 'wbconf-lua' + '"'],
+  cpp_args: wbconf_args + ['-DWB_PAGE_RUNNER="' + get_option('prefix') / get_option('libexecdir') / 'wbconf-lua' + '"',
+                           '-DWB_DBUS_TOOLS="' + get_option('prefix') / get_option('libexecdir') / 'waybox-dbus-tools' + '"'],
   install: true,
 )
 

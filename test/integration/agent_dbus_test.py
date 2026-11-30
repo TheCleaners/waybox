@@ -48,7 +48,7 @@ def main():
     work = tempfile.mkdtemp(prefix="waybox-agentdbus-", dir="/tmp")
     bus, address = wbtest.private_bus(work)
     benv = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address, XDG_CONFIG_HOME=os.path.join(work, "config"),
-                XDG_DATA_HOME=os.path.join(work, "data"))
+                XDG_DATA_HOME=os.path.join(work, "data"), XDG_STATE_HOME=os.path.join(work, "state"))
     log = os.path.join(work, "player-calls")
     players = []
     for args in (("fakeplayer", "Fake Player", "Playing", "A Song", "1"),
@@ -138,6 +138,23 @@ def main():
         called = open(log).read() if os.path.exists(log) else ""
         if r.get("result", {}).get("isError") or "fakeplayer PlayPause" not in called:
             failures.append(f"a method on one: {json.dumps(r)[:300]} {called!r}")
+        # 2b: the players closed, the hub started again: still approved, its
+        # tools still offered (made from the descriptions saved with the
+        # manifest); list_ finds none now
+        for p in players:
+            p.kill()
+            p.wait()
+        players.clear()
+        a.close()
+        published = h.hub_log().count("published as org.waybox.AgentHub1")
+        h.restart()
+        wait(lambda: h.hub_log().count("published as org.waybox.AgentHub1") > published, 10)
+        if not wait(lambda: state().get("state") == "approved" and state().get("connected"), 15):
+            failures.append(f"after a restart with the players closed: {state()}")
+        a = h.agent()
+        r = call(a, "dbus__list_media_player2_player", {})
+        if r.get("result", {}).get("structuredContent", {}).get("programs") != []:
+            failures.append(f"list with the players closed: {json.dumps(r)[:300]}")
         a.close()
         # 3
         with open(os.path.join(conf, "dbus.ini"), "w") as f:

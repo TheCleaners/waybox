@@ -359,9 +359,18 @@ default):
   `org.freedesktop.AgentTools.Description`, else generated from the names.
 - **Shown before offered:** the program writes its own manifest from what
   runs now (`waybox-dbus-tools --write-manifest`, when the interfaces
-  turned on change); a changed manifest is a provider pending again, and
-  its approval card lists every tool, with its sensitivity, before any is
-  offered. An interface no program provides now isn't in it.
+  turned on change: the settings' switches do it), saving each
+  interface's description as it was then
+  (`$XDG_STATE_HOME/agents/tools/dbus-interfaces/`); a changed manifest is
+  a provider pending again, and its approval card lists every tool, with
+  its sensitivity, before any is offered. Its tools are made from the
+  saved descriptions, so a program closed when the hub starts doesn't
+  change them nor withdraw their approval; its calls find no program
+  until it's back. An interface no program provides when the manifest is
+  written isn't in it.
+- **The settings** list the interfaces the programs running now publish
+  (`--list-interfaces`, on request: walking every program takes a moment;
+  the bus's generic ones left out), each with a switch.
 - **Found by walking:** each program's objects, from `/`, a few levels and
   a few dozen objects deep, short timeouts (well-known bus names only).
 
