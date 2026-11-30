@@ -1406,6 +1406,7 @@ private, once they've confirmed it.
 (drawn and answered as any, Cancel the default): the window is private, and
 who said so (the user's rule, or the app's own hint). The answers:
 - **Share it:** the ask goes ahead, that window captured for its grant;
+  that ask alone: the next ask about it (whichever assistant) asks again;
 - **Share it, and don't ask again for this app;**
 - **Share it, and don't ask again for any app;**
 - **Cancel:** nothing is started.
@@ -1648,7 +1649,8 @@ key is for. Optional: an agent without it works through the generic paths.
   it for an ask without an `Ask=` of its own; such an app is shared, as
   `AskShared=true` says.
 - **Nothing in it carries power.** The grant is the hub's, made after the
-  user's click in the compositor's menu; a `Share` or `Ask` from anyone
+  user's click in the compositor's menu, for what that click started: a
+  command or URL that can't be started takes it back at once; a `Share` or `Ask` from anyone
   else names a window the assistant gets no access to through it. An app
   that can tell (one not sandboxed) still accepts these calls only from the
   owner of the hub's name.

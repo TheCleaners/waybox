@@ -125,7 +125,9 @@ struct AgentCompositor {
 	std::unique_ptr<wb::CycleOutline> capture_outline;
 	/* Asking about a private window: the click waiting on the user's
 	 * answer (one at a time), and the private windows they've shared,
-	 * which Capture then takes for an ask's grant (until the stop key). */
+	 * which Capture then takes for an ask's grant (until the stop key).
+	 * Each ask asks again ("Share It": that one ask); only "Don't Ask"
+	 * spares the card. */
 	struct PendingAsk {
 		std::string window, ask, app_id;
 	};
@@ -1161,7 +1163,7 @@ void agent_compositor_ask_about(struct wb_server *server, struct wb_toplevel *t,
 	const char *raw_app = view_app_id(t);
 	std::string app_id = raw_app ? raw_app : "";
 	wb::PrivateBy by = wb::window_private_by(server, t);
-	if (by == wb::PrivateBy::None || ac->shared_private.contains(window)) {
+	if (by == wb::PrivateBy::None) {
 		emit_ask_about(window, ask, app_id);
 		return;
 	}

@@ -141,9 +141,11 @@ void ask_hub_about(const std::string &window, const std::string &ask, const std:
 	/* A URL's app is already running (or opened by the desktop): no
 	 * environment of the hub's to give it a ticket, so it's shared. */
 	bool shared = a.shared || a.is_url();
-	std::string ticket;
+	std::string ticket, grant;
+	/* (made before the start, so the assistant finds it at once; taken back
+	 * if nothing started: the grant is for what the click started) */
 	if (shared) {
-		calls_grant_window(window, app_id, a.id, 0, a.binding_id, g->t.ask_grant);
+		grant = calls_grant_window(window, app_id, a.id, 0, a.binding_id, g->t.ask_grant);
 	} else {
 		g->tickets.expire(std::chrono::steady_clock::now(), g->t.ask_ticket);
 		ticket = g->tickets.mint({a.binding_id, window, a.id, std::chrono::steady_clock::now(), app_id});
@@ -159,6 +161,8 @@ void ask_hub_about(const std::string &window, const std::string &ask, const std:
 			{"how", a.is_url() ? "url" : shared ? "shared" : "started"}, {"started", ok}};
 	if (!ok)
 		line["why"] = why;
+	if (!ok && !grant.empty())
+		calls_revoke(grant);
 	audit(std::move(line));
 	if (!ok)
 		say("asks: {} couldn't be started: {}", a.id, why);
