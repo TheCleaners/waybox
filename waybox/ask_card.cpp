@@ -479,6 +479,9 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 				put_at(ix, iw, "Assistants read: " + esc(t.description_plain, 400), dimmed(normal.fg, 0.65), small);
 			if (t.reach == "outside")
 				put_at(ix, iw, "Reaches outside this computer.", dimmed(normal.fg, 0.8), small);
+			if (!t.unchecked.empty())
+				put_at(ix, iw, "Waybox doesn't check these parts of its arguments: " + esc(t.unchecked, 200) +
+						" (left to the program).", dimmed(normal.fg, 0.7), small);
 			if (!pf.arguments_known) {
 				put_at(ix, iw, "Its arguments are shown once it has run.", dimmed(normal.fg, 0.6), small);
 			} else if (t.args.empty()) {

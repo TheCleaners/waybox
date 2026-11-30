@@ -2,6 +2,7 @@
  * Manifests and the user's answers about them (provider_store.hpp).
  */
 #include "provider_store.hpp"
+#include "json_schema.hpp"
 #include "peer.hpp"
 
 #include <glib.h>
@@ -240,7 +241,23 @@ void Approvals::set_token_hash(const std::string &id, const std::string &hash) {
 
 namespace {
 
-void argument_fields_of(const json::Value &schema, int depth, json::Array &out, size_t &more, size_t max) {
+/* A schema as it's meant: a local $ref followed (Pydantic's are), a few
+ * deep at most. */
+const json::Value &followed(const json::Value &root, const json::Value &schema) {
+	const json::Value *at = &schema;
+	for (int i = 0; i < 8; ++i) {
+		const json::Value *r = at->get("$ref");
+		const json::Value *target = r && r->string() ? schema_resolve(root, *r->string()) : nullptr;
+		if (target == nullptr || target == at)
+			break;
+		at = target;
+	}
+	return *at;
+}
+
+void argument_fields_of(const json::Value &root, const json::Value &raw, int depth, json::Array &out,
+		size_t &more, size_t max) {
+	const json::Value &schema = followed(root, raw);
 	const json::Value *props = schema.get("properties");
 	if (props == nullptr || props->object() == nullptr || depth > 6)
 		return;
@@ -249,11 +266,13 @@ void argument_fields_of(const json::Value &schema, int depth, json::Array &out, 
 		for (const json::Value &v : *r->array())
 			if (v.string())
 				required.push_back(*v.string());
-	for (const auto &[name, p] : *props->object()) {
+	for (const auto &[name, given] : *props->object()) {
 		if (out.size() >= max) {
 			++more;
 			continue;
 		}
+		/* (its own description first: what it says of it here) */
+		const json::Value &p = followed(root, given);
 		std::string type = p.str("type");
 		if (const json::Value *t = p.get("type"); t && t->array()) {
 			type.clear();
@@ -264,7 +283,7 @@ void argument_fields_of(const json::Value &schema, int depth, json::Array &out, 
 		json::Object f{{"name", name}, {"depth", static_cast<double>(depth)},
 				{"type", type.empty() ? "any" : type},
 				{"required", std::ranges::find(required, name) != required.end()}};
-		if (std::string d = p.str("description"); !d.empty())
+		if (std::string d = given.str("description", p.str("description")); !d.empty())
 			f["description"] = d;
 		if (const json::Value *e = p.get("enum"); e && e->array()) {
 			json::Array values;
@@ -273,9 +292,9 @@ void argument_fields_of(const json::Value &schema, int depth, json::Array &out, 
 			f["values"] = std::move(values);
 		}
 		out.push_back(std::move(f));
-		argument_fields_of(p, depth + 1, out, more, max);
+		argument_fields_of(root, p, depth + 1, out, more, max);
 		if (const json::Value *items = p.get("items"))
-			argument_fields_of(*items, depth + 1, out, more, max);
+			argument_fields_of(root, *items, depth + 1, out, more, max);
 	}
 }
 
@@ -284,7 +303,7 @@ void argument_fields_of(const json::Value &schema, int depth, json::Array &out, 
 json::Array argument_fields(const json::Value &input_schema, size_t max, size_t *more) {
 	json::Array out;
 	size_t left = 0;
-	argument_fields_of(input_schema, 0, out, left, max);
+	argument_fields_of(input_schema, input_schema, 0, out, left, max);
 	if (more != nullptr)
 		*more = left;
 	return out;

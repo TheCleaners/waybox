@@ -36,6 +36,8 @@ struct ProviderArg {
 struct ProviderTool {
 	std::string name, title, sensitivity, reach, description, description_plain;
 	std::vector<ProviderArg> args;
+	/* Keywords of its input schema the hub doesn't check (", " between). */
+	std::string unchecked;
 };
 struct ProviderFacts {
 	bool given = false;

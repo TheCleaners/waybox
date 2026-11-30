@@ -34,7 +34,8 @@ def main():
                 "protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
                 "serverInfo": {"name": "echo", "version": "1"}}})
         elif method == "tools/list":
-            schema = {"type": "object", "properties": {"text": {"type": "string", "description": "what to say back"}}}
+            schema = {"type": "object", "properties": {"text": {"type": "string", "description": "what to say back",
+                                                                 "pattern": "^[^!]*$"}}}
             variant = os.environ.get("ECHO_VARIANT")
             which = open(variant).read().strip() if variant and os.path.exists(variant) else ""
             if which == "2":
@@ -42,7 +43,10 @@ def main():
             live = "another live text, never shown" if which == "3" else "live text, never shown"
             send({"jsonrpc": "2.0", "id": rid, "result": {"tools": [
                 {"name": "echo", "description": live, "inputSchema": schema},
-                {"name": "quit", "description": "ends", "inputSchema": {"type": "object"}},
+                # (its argument by reference, as Pydantic writes them; a format: a hint)
+                {"name": "quit", "description": "ends", "inputSchema": {
+                    "type": "object", "properties": {"when": {"$ref": "#/$defs/When"}},
+                    "$defs": {"When": {"type": "string", "format": "date-time", "description": "when to end"}}}},
                 {"name": "extra", "description": "not in the manifest", "inputSchema": {"type": "object"}}]}})
         elif method == "tools/call":
             name = msg.get("params", {}).get("name")

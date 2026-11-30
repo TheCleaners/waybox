@@ -3,6 +3,7 @@
 #include "../agent/json_schema.hpp"
 
 using wb::agent::schema_mismatch;
+using wb::agent::schema_unchecked;
 namespace json = wb::json;
 
 namespace {
@@ -35,8 +36,9 @@ WB_TEST(schema_fits) {
 	/* An empty or missing schema, or true: anything. */
 	WB_CHECK(fits("{}", R"({"anything":[1,2]})"));
 	WB_CHECK(fits("true", "42"));
-	/* Keywords not checked here are ignored, never refused for. */
-	WB_CHECK(fits(R"({"type":"string","format":"email","pattern":"^x"})", R"("y")"));
+	/* Keywords not checked here are ignored, never refused for (format: a
+	 * hint, in JSON Schema too). */
+	WB_CHECK(fits(R"({"type":"string","format":"email"})", R"("not an address")"));
 	WB_CHECK(fits(R"({"type":["string","null"]})", "null"));
 }
 
@@ -75,4 +77,55 @@ WB_TEST(schema_mismatches_said) {
 		deep_value += "]";
 	}
 	WB_CHECK(schema_mismatch(*json::parse(deep_schema), *json::parse(deep_value)).has_value());
+}
+
+WB_TEST(schema_more_keywords) {
+	WB_CHECK(!fits(R"({"multipleOf":0.5})", "1.25") && fits(R"({"multipleOf":0.5})", "1.5"));
+	WB_CHECK(fits(R"({"multipleOf":0.1})", "0.3"));  /* (not refused for rounding) */
+	WB_CHECK(why(R"({"uniqueItems":true})", R"([1,{"a":2},1.0])") == "the arguments: each item once");
+	WB_CHECK(fits(R"({"uniqueItems":true})", R"([1,"1",[1]])"));
+	/* prefixItems: each its own; items: the rest. */
+	const char *pair = R"({"prefixItems":[{"type":"string"},{"type":"integer"}],"items":false})";
+	WB_CHECK(fits(pair, R"(["x",1])") && !fits(pair, R"([1,1])") && !fits(pair, R"(["x",1,2])"));
+	WB_CHECK(!fits(R"({"contains":{"type":"string"}})", "[1,2]"));
+	WB_CHECK(!fits(R"({"contains":{"type":"string"},"maxContains":1})", R"(["a","b"])"));
+	WB_CHECK(!fits(R"({"minProperties":1})", "{}") && !fits(R"({"maxProperties":1})", R"({"a":1,"b":2})"));
+	WB_CHECK(why(R"({"dependentRequired":{"to":["from"]}})", R"({"to":1})") == "the arguments: from goes with to");
+	WB_CHECK(!fits(R"({"propertyNames":{"maxLength":2}})", R"({"long":1})"));
+	WB_CHECK(!fits(R"({"not":{"type":"string"}})", R"("x")") && fits(R"({"not":{"type":"string"}})", "1"));
+	const char *cond = R"({"if":{"properties":{"kind":{"const":"file"}}},"then":{"required":["path"]},
+		"else":{"required":["url"]}})";
+	WB_CHECK(fits(cond, R"({"kind":"file","path":"/x"})") && !fits(cond, R"({"kind":"file"})"));
+	WB_CHECK(!fits(cond, R"({"kind":"link"})") && fits(cond, R"({"kind":"link","url":"u"})"));
+	/* Local references, as Pydantic-made schemas have them. */
+	const char *refs = R"({"type":"object","properties":{"at":{"$ref":"#/$defs/Point"}},
+		"$defs":{"Point":{"type":"object","properties":{"x":{"type":"integer"}},"required":["x"]}}})";
+	WB_CHECK(fits(refs, R"({"at":{"x":1}})"));
+	WB_CHECK(why(refs, R"({"at":{"x":"1"}})") == "at.x: a whole number, not a string");
+	WB_CHECK(why(refs, R"({"at":{}})") == "at: x is required");
+	WB_CHECK(why(R"({"$ref":"#/$defs/Nothing"})", "1") ==
+			"the arguments: its schema refers to #/$defs/Nothing, which isn't in it");
+	WB_CHECK(fits(R"({"$defs":{"a~b":{"type":"string"}},"$ref":"#/$defs/a~0b"})", R"("s")"));
+}
+
+#ifdef WB_SCHEMA_GREGEX
+WB_TEST(schema_patterns) {
+	WB_CHECK(why(R"({"type":"string","pattern":"^x"})", R"("y")") == "the arguments: not in the form it takes (^x)");
+	WB_CHECK(fits(R"({"pattern":"b"})", R"("abc")"));  /* (unanchored) */
+	WB_CHECK(why(R"({"pattern":"("})", R"("a")") == "the arguments: can't be checked against its pattern");
+	const char *pp = R"({"patternProperties":{"^n_":{"type":"integer"}},"additionalProperties":false})";
+	WB_CHECK(fits(pp, R"({"n_a":1})") && !fits(pp, R"({"n_a":"1"})") && !fits(pp, R"({"other":1})"));
+	/* A match too costly (catastrophic backtracking): refused, quickly. */
+	std::string text(40, 'a');
+	text += "!";
+	WB_CHECK(!fits(R"({"pattern":"^(a+)+$"})", ("\"" + text + "\"").c_str()));
+}
+#endif
+
+WB_TEST(schema_unchecked_named) {
+	WB_CHECK(schema_unchecked(*json::parse(kWindow)).empty());
+	auto u = schema_unchecked(*json::parse(R"({"properties":{"mail":{"type":"string","format":"email"},
+		"format":{"type":"string"}},"$defs":{"X":{"unevaluatedProperties":false}},
+		"items":{"$ref":"https://example.com/s.json"}})"));
+	WB_CHECK((u == std::vector<std::string>{"$ref", "format", "unevaluatedProperties"}));
 }

@@ -23,6 +23,7 @@
 #include <span>
 #include <unordered_map>
 
+#include "json_schema.hpp"
 #include "peer.hpp"
 #include "provider_store.hpp"
 #include "save_retry.hpp"
@@ -794,6 +795,13 @@ json::Object tool_details(const std::string &name, const ManifestTool &t, const 
 		o["arguments"] = argument_fields(*schema, 40, &more);
 		if (more > 0)
 			o["arguments_more"] = static_cast<double>(more);
+		/* (what of its schema the hub doesn't hold calls to: said, so the
+		 * card doesn't seem to promise it) */
+		std::string unchecked;
+		for (const std::string &k : schema_unchecked(*schema))
+			unchecked += (unchecked.empty() ? "" : ", ") + k;
+		if (!unchecked.empty())
+			o["unchecked"] = unchecked;
 	}
 	return o;
 }

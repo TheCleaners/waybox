@@ -192,7 +192,8 @@ wb::ProviderFacts provider_facts(GVariant *c) {
 	for (size_t i = 0; i < g_variant_n_children(tools.get()) && f.tools.size() < 200; ++i) {
 		wb::GVariantPtr t{g_variant_get_child_value(tools.get(), i)};
 		wb::ProviderTool tool{text_of(t.get(), "name"), text_of(t.get(), "title"), text_of(t.get(), "sensitivity"),
-				text_of(t.get(), "reach"), text_of(t.get(), "description"), text_of(t.get(), "description_plain"), {}};
+				text_of(t.get(), "reach"), text_of(t.get(), "description"), text_of(t.get(), "description_plain"), {},
+				text_of(t.get(), "unchecked")};
 		wb::GVariantPtr args{g_variant_lookup_value(t.get(), "arguments", G_VARIANT_TYPE("aa{sv}"))};
 		for (size_t j = 0; args && j < g_variant_n_children(args.get()) && tool.args.size() < 64; ++j) {
 			wb::GVariantPtr a{g_variant_get_child_value(args.get(), j)};
