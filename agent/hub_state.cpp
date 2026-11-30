@@ -206,15 +206,87 @@ std::string str(GVariant *dict, const char *key) {
 	return g_variant_lookup(dict, key, "&s", &v) && v != nullptr ? v : "";
 }
 
+/* A surface's call, in the audit (who asked, and what). */
+void surface_note(const std::string &sender, const char *what, json::Object extra = {}) {
+	if (!g || g->audit == nullptr)
+		return;
+	json::Object line{{"event", what}, {"by", "surface"}, {"sender", sender}};
+	for (auto &[k, v] : extra)
+		line[k] = std::move(v);
+	g->audit->write(std::move(line), true);
+}
+
+/* A proposal past the rate check: shown (the compositor's confirmation),
+ * counted unless it's the user's own act (RecentInput). */
+void propose_now(GDBusMethodInvocation *inv, GVariant *params_change, bool counted) {
+	std::string sender = g_dbus_method_invocation_get_sender(inv) ? g_dbus_method_invocation_get_sender(inv) : "";
+	auto note = [&](const char *what, json::Object extra = {}) { surface_note(sender, what, std::move(extra)); };
+	std::string kind = str(params_change, "kind");
+	bool shown = false;
+	if (kind == "binding") {
+		/* Ahead of time (a profile, a label), or for an agent connected
+		 * now ("connection": its id; its program shown, not trusted). */
+		std::string profile = str(params_change, "profile"), label = str(params_change, "label");
+		std::string conn = str(params_change, "connection"), integration = str(params_change, "integration");
+		auto invalid = [&](const std::string &why) {
+			g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.InvalidArgs",
+					why.c_str());
+		};
+		if (!bindings_known_profile(profile))
+			return invalid("a binding's profile: safe, trusted or full");
+		label = label.substr(0, 64);
+		if (bindings_label_taken(label))
+			return invalid("a binding labeled \"" + label + "\" exists: labels name bindings, one each");
+		if (!integration.empty() && !bindings_valid_integration(integration))
+			return invalid("integration: not an app id");
+		State::Asked asked{profile, label,
+				conn.empty() ? std::string() : agents_shown(wb::parse_number<unsigned>(conn).value_or(0)),
+				integration, false};
+		json::Array lines{std::string("Profile: ") + profile,
+				std::string("Label: ") + (asked.label.empty() ? "(none)" : asked.label)};
+		if (!integration.empty())
+			lines.push_back("For: " + integration_shown(integration));
+		if (!asked.shown.empty())
+			lines.push_back("Program: " + asked.shown);
+		std::string all;
+		for (const json::Value &l : lines)
+			all += *l.string() + "\n";
+		wb::GCharPtr d(g_compute_checksum_for_string(G_CHECKSUM_SHA256, all.c_str(), -1));
+		json::Object change{{"kind", "binding"}, {"lines", lines}, {"profile", profile},
+				{"digest", std::string("sha256:") + d.get()}, {"input_pause_ms", 500.0}};
+		compositor_confirm(change, [asked](uint32_t id) {
+			if (g && id != 0)
+				g->binding_asked[id] = asked;
+		});
+		shown = true;
+	} else if (kind == "provider") {
+		std::string id = str(params_change, "id");
+		if (!confirm_provider(id)) {
+			g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.InvalidArgs",
+					("no provider " + id + " (no usable manifest of that Id)").c_str());
+			return;
+		}
+		shown = true;
+	} else if (kind == "level") {
+		shown = settings_propose();
+	} else if (kind == "resume") {
+		compositor_confirm(json::Object{{"kind", "resume"}}, [](uint32_t) {});
+		shown = true;
+	} else {
+		g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.NotSupported",
+				("this version of the hub can't propose \"" + kind + "\"").c_str());
+		return;
+	}
+	if (counted)
+		g->proposed.push_back(g_get_monotonic_time());
+	note("propose", json::Object{{"kind", kind}, {"shown", shown}, {"counted", counted}});
+	g_dbus_method_invocation_return_value(inv, nullptr);
+}
+
 void on_method(GDBusConnection *, const char *sender, const char *, const char *, const char *method,
 		GVariant *params, GDBusMethodInvocation *inv, gpointer) {
 	auto note = [&](const char *what, json::Object extra = {}) {
-		if (g->audit == nullptr)
-			return;
-		json::Object line{{"event", what}, {"by", "surface"}, {"sender", sender ? sender : ""}};
-		for (auto &[k, v] : extra)
-			line[k] = std::move(v);
-		g->audit->write(std::move(line), true);
+		surface_note(sender ? sender : "", what, std::move(extra));
 	};
 	std::string m = method;
 	if (m == "RecentCalls") {
@@ -299,70 +371,41 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 			return;
 		}
 		if (g->proposed.size() >= g_propose_rate) {
-			say("propose {}: refused, more than {} a minute (ProposeRate)", kind, g_propose_rate);
-			note("propose", json::Object{{"kind", kind}, {"refused", "rate"}});
-			g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.LimitsExceeded",
-					std::format("too many proposals: at most {} a minute (ProposeRate)", g_propose_rate).c_str());
-			return;
-		}
-		bool shown = false;
-		if (kind == "binding") {
-			/* Ahead of time (a profile, a label), or for an agent connected
-			 * now ("connection": its id; its program shown, not trusted). */
-			std::string profile = str(params_change, "profile"), label = str(params_change, "label");
-			std::string conn = str(params_change, "connection"), integration = str(params_change, "integration");
-			auto invalid = [&](const std::string &why) {
-				g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.InvalidArgs",
-						why.c_str());
+			/* Past it: shown anyway, and not counted, when it's the user's own
+			 * act (a physical click or key just went to the caller's window:
+			 * Review… in the settings); refused otherwise (a program asking
+			 * on its own). */
+			struct Ctx {
+				GDBusMethodInvocation *inv;
+				wb::GVariantPtr change;
+				std::string kind;
 			};
-			if (!bindings_known_profile(profile))
-				return invalid("a binding's profile: safe, trusted or full");
-			label = label.substr(0, 64);
-			if (bindings_label_taken(label))
-				return invalid("a binding labeled \"" + label + "\" exists: labels name bindings, one each");
-			if (!integration.empty() && !bindings_valid_integration(integration))
-				return invalid("integration: not an app id");
-			State::Asked asked{profile, label,
-					conn.empty() ? std::string() : agents_shown(wb::parse_number<unsigned>(conn).value_or(0)),
-					integration, false};
-			json::Array lines{std::string("Profile: ") + profile,
-					std::string("Label: ") + (asked.label.empty() ? "(none)" : asked.label)};
-			if (!integration.empty())
-				lines.push_back("For: " + integration_shown(integration));
-			if (!asked.shown.empty())
-				lines.push_back("Program: " + asked.shown);
-			std::string all;
-			for (const json::Value &l : lines)
-				all += *l.string() + "\n";
-			wb::GCharPtr d(g_compute_checksum_for_string(G_CHECKSUM_SHA256, all.c_str(), -1));
-			json::Object change{{"kind", "binding"}, {"lines", lines}, {"profile", profile},
-					{"digest", std::string("sha256:") + d.get()}, {"input_pause_ms", 500.0}};
-			compositor_confirm(change, [asked](uint32_t id) {
-				if (g && id != 0)
-					g->binding_asked[id] = asked;
-			});
-			shown = true;
-		} else if (kind == "provider") {
-			std::string id = str(params_change, "id");
-			if (!confirm_provider(id)) {
-				g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.InvalidArgs",
-						("no provider " + id + " (no usable manifest of that Id)").c_str());
-				return;
-			}
-			shown = true;
-		} else if (kind == "level") {
-			shown = settings_propose();
-		} else if (kind == "resume") {
-			compositor_confirm(json::Object{{"kind", "resume"}}, [](uint32_t) {});
-			shown = true;
-		} else {
-			g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.NotSupported",
-					("this version of the hub can't propose \"" + kind + "\"").c_str());
+			auto *ctx = new Ctx{inv, wb::GVariantPtr(g_variant_ref(params_change)), kind};
+			g_dbus_connection_call(g_dbus_method_invocation_get_connection(inv), "org.freedesktop.DBus",
+					"/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+					g_variant_new("(s)", sender), G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 3000,
+					nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
+				wb::GVariantPtr r(g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, nullptr));
+				guint32 pid = 0;
+				if (r)
+					g_variant_get(r.get(), "(u)", &pid);
+				compositor_recent_input(pid, [ctx = static_cast<Ctx *>(d)](bool users) {
+					std::unique_ptr<Ctx> c(ctx);
+					if (g && users) {
+						say("propose {}: past ProposeRate, but the user's own click: shown, not counted", c->kind);
+						propose_now(c->inv, c->change.get(), false);
+						return;
+					}
+					say("propose {}: refused, more than {} a minute (ProposeRate)", c->kind, g_propose_rate);
+					surface_note(g_dbus_method_invocation_get_sender(c->inv) ? g_dbus_method_invocation_get_sender(c->inv) : "",
+							"propose", json::Object{{"kind", c->kind}, {"refused", "rate"}});
+					g_dbus_method_invocation_return_dbus_error(c->inv, "org.freedesktop.DBus.Error.LimitsExceeded",
+							std::format("too many proposals: at most {} a minute (ProposeRate)", g_propose_rate).c_str());
+				});
+			}, ctx);
 			return;
 		}
-		g->proposed.push_back(now);
-		note("propose", json::Object{{"kind", kind}, {"shown", shown}});
-		g_dbus_method_invocation_return_value(inv, nullptr);
+		propose_now(inv, params_change, true);
 		return;
 	}
 	g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.NotSupported",

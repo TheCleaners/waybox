@@ -4,6 +4,7 @@
  */
 #include "waybox/glib_ptr.hpp"
 #include "waybox/agent_compositor.hpp"
+#include "waybox/ask_card.hpp"
 
 #include <gio/gio.h>
 #include <xkbcommon/xkbcommon.h>
@@ -63,9 +64,16 @@ constexpr unsigned kCaptureDefaultSize = 1568, kCaptureMinSize = 64, kCaptureMax
 
 /* What the hub may read at any time, from the D-Bus thread: kept by the
  * main thread. */
+/* How recent a physical press counts as the user's act (RecentInput). */
+constexpr double kRecentInputMs = 2000;
+
 struct Snapshot {
 	std::mutex mutex;
 	bool locked = false, away = false, stopped = false, busy = false;
+	/* The last click from a physical pointer (ask_now_ms's clock), and the
+	 * process whose window it went to (RecentInput: one yes per click). */
+	double physical_ms = -1e12;
+	pid_t physical_pid = -1;
 	wb::GObjectPtr<GDBusConnection> conn;  /* set once connected */
 	std::atomic<uint32_t> next_question{1};
 	std::weak_ptr<wb::MainQueue> queue;  /* where Ask's questions go */
@@ -415,6 +423,25 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 					ask_enqueue(g_ac->server, question, pause_ms);
 			});
 		g_dbus_method_invocation_return_value(invocation, g_variant_new("(u)", id));
+		return;
+	}
+	if (g_strcmp0(method, "RecentInput") == 0) {
+		/* Whether a physical click just went to a window of this process
+		 * (the hub's ProposeRate: the user's own click on a settings page's
+		 * Review… isn't counted). Never while locked; one yes per click (a
+		 * click on an app's own button buys it one card, never a run of
+		 * them). */
+		guint32 pid = 0;
+		g_variant_get(params, "(u)", &pid);
+		bool recent = false;
+		{
+			std::lock_guard lock(snap->mutex);
+			recent = !snap->locked && pid > 0 && snap->physical_pid == static_cast<pid_t>(pid) &&
+					wb::ask_now_ms() - snap->physical_ms < kRecentInputMs;
+			if (recent)
+				snap->physical_pid = -1;  /* (spent) */
+		}
+		g_dbus_method_invocation_return_value(invocation, g_variant_new("(b)", recent));
 		return;
 	}
 	if (g_strcmp0(method, "SetOffers") == 0) {
@@ -1208,6 +1235,17 @@ void agent_compositor_local_answer(struct wb_server *, const std::string &kind,
 	emit_changed(ac->snap.get(), "AssistantsStopped", false);
 	emit_signal("Resumed", nullptr);
 	refresh_indicator(ac);
+}
+
+void agent_compositor_physical_press(struct wb_server *, struct wb_toplevel *to) {
+	AgentCompositor *ac = g_ac;
+	if (ac == nullptr)
+		return;
+	uid_t uid = 0;
+	pid_t pid = to != nullptr ? view_pid(to, &uid) : -1;
+	std::lock_guard lock(ac->snap->mutex);
+	ac->snap->physical_ms = wb::ask_now_ms();
+	ac->snap->physical_pid = pid;
 }
 
 void agent_compositor_busy_changed(struct wb_server *, bool busy) {

@@ -229,6 +229,25 @@ void compositor_set_offers(const std::vector<std::pair<std::string, std::string>
 			nullptr, nullptr, nullptr);
 }
 
+void compositor_recent_input(uint32_t pid, std::function<void(bool)> done) {
+	if (g_conn == nullptr || pid == 0) {
+		done(false);
+		return;
+	}
+	using Done = std::function<void(bool)>;
+	g_dbus_connection_call(g_conn.get(), nullptr, kPath, kIface, "RecentInput", g_variant_new("(u)", pid),
+			G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr,
+			[](GObject *src, GAsyncResult *res, gpointer d) {
+		std::unique_ptr<Done> cb(static_cast<Done *>(d));
+		/* (an error, a compositor without it: no) */
+		wb::GVariantPtr r(g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, nullptr));
+		gboolean yes = FALSE;
+		if (r)
+			g_variant_get(r.get(), "(b)", &yes);
+		(*cb)(yes);
+	}, new Done(std::move(done)));
+}
+
 void compositor_on_ask_about(
 		std::function<void(const std::string &, const std::string &, const std::string &)> f) {
 	g_ask_about = std::move(f);
