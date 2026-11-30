@@ -892,7 +892,9 @@ tools that reach out.
   and app ids yes, a battery level no), and results carrying it are marked
   (`_meta` `org.freedesktop.agent/untrusted`).
 - **The hub remembers, per agent connection,** which sensitivities and
-  providers it has had data from, and whether it has had untrusted text.
+  providers it has had data from, and whether it has had untrusted text:
+  whatever of a provider's own text reaches the agent counts (a result,
+  an error's message, a progress note), each recorded before it's sent.
 - **The flow guard:** once a connection has had untrusted text, or `content`
   or `capture` data,
   its calls to tools that reach out (`Reach=outside`, which `exec` and
