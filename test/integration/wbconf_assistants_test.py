@@ -170,6 +170,16 @@ def main():
                  "assistants:dbus_on=org.mpris.MediaPlayer2.Player", "x", "x",
                  "assistants:dump",
                  "assistants:provider_refuse=org.example.Old", "x",
+                 "assistants:dump",
+                 # (a Bind form being typed in: kept through the hub's changes)
+                 "assistants:bind_open=7,my phone", "x",
+                 "assistants:hub_changed=Agents", "x",
+                 "assistants:dump",
+                 "assistants:bind_close", "x", "x",
+                 "assistants:dump",
+                 "assistants:hub_changed=Active", "x",
+                 "assistants:dump",
+                 "assistants:hub_changed=Agents", "x",
                  "assistants:dump"]
         wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                     DBUS_SESSION_BUS_ADDRESS=address, GSETTINGS_BACKEND="memory",
@@ -184,7 +194,7 @@ def main():
         err = app.communicate()[1]
         dumps = [l[len("assistants-dump:"):] for l in err.splitlines()
                  if l.startswith("assistants-dump:")]
-        if len(dumps) != 11:
+        if len(dumps) != 15:
             raise RuntimeError(f"{len(dumps)} dumps: {err[-1500:]}")
 
         def field(dump, name):
@@ -197,8 +207,8 @@ def main():
         shared_at = time.strftime("%H:%M", time.localtime(1795500300))
         if field(dumps[0], "shared") != f"claude-code: org.keepassxc.KeePassXC  (since {shared_at})":
             failures.append(f"the shared window's row: {field(dumps[0], 'shared')}")
-        if field(dumps[-1], "shared") != "":
-            failures.append(f"Stop Sharing left it listed: {field(dumps[-1], 'shared')}")
+        if field(dumps[10], "shared") != "":
+            failures.append(f"Stop Sharing left it listed: {field(dumps[10], 'shared')}")
         if not any(json.loads(l).get("Revoke") == "w-9" for l in open(calls)):
             failures.append("Stop Sharing didn't revoke the window's grant")
         since = time.strftime("%H:%M", time.localtime(1795500000))
@@ -224,18 +234,18 @@ def main():
                 failures.append(f"provider {pid}'s row: {got!r}")
         if "2 tools, up to act" not in rows.get("org.example.New", ""):
             failures.append(f"a provider's tools: {rows.get('org.example.New')}")
-        if field(dumps[-1], "provider_tools") != "org.example.New:play/read,wipe/act,capture_window/capture":
-            failures.append(f"a provider unfolded, its tools: {field(dumps[-1], 'provider_tools')}")
+        if field(dumps[10], "provider_tools") != "org.example.New:play/read,wipe/act,capture_window/capture":
+            failures.append(f"a provider unfolded, its tools: {field(dumps[10], 'provider_tools')}")
         if field(dumps[0], "provider_tools") != "":
             failures.append(f"tools before any row unfolded: {field(dumps[0], 'provider_tools')}")
         muted_at = time.strftime("%H:%M", time.localtime(1795503600))
         # Programs' D-Bus interfaces: found on the bus, turned on: dbus.ini,
         # the manifest written, its card asked for.
-        if "org.mpris.MediaPlayer2.Player:on:fakeplayer" not in (field(dumps[-1], "interfaces") or ""):
-            failures.append(f"interfaces: {field(dumps[-1], 'interfaces')}")
+        if "org.mpris.MediaPlayer2.Player:on:fakeplayer" not in (field(dumps[10], "interfaces") or ""):
+            failures.append(f"interfaces: {field(dumps[10], 'interfaces')}")
         # (the bus's generic interfaces, on every object, aren't listed)
-        if "org.freedesktop.DBus.Properties" in (field(dumps[-1], "interfaces") or ""):
-            failures.append(f"a generic interface listed: {field(dumps[-1], 'interfaces')}")
+        if "org.freedesktop.DBus.Properties" in (field(dumps[10], "interfaces") or ""):
+            failures.append(f"a generic interface listed: {field(dumps[10], 'interfaces')}")
         dbus_ini = open(os.path.join(cfg, "agents", "tools", "dbus.ini")).read() \
             if os.path.exists(os.path.join(cfg, "agents", "tools", "dbus.ini")) else ""
         if "[Interface org.mpris.MediaPlayer2.Player]" not in dbus_ini:
@@ -247,12 +257,12 @@ def main():
             failures.append("turned on: its card wasn't asked for")
         if field(dumps[0], "mutes") != f"pushy-agent  (until {muted_at})":
             failures.append(f"a muted program's row: {field(dumps[0], 'mutes')}")
-        if field(dumps[-1], "mutes") != "" or \
+        if field(dumps[10], "mutes") != "" or \
                 {"Unmute": "/usr/bin/pushy-agent"} not in [json.loads(l) for l in open(calls)]:
-            failures.append(f"Unmute: {field(dumps[-1], 'mutes')}")
+            failures.append(f"Unmute: {field(dumps[10], 'mutes')}")
         if not any("Waybox didn't ask: too many proposals" in (field(d, "status") or "") for d in dumps):
             failures.append(f"a refused review, shown: {[field(d, 'status') for d in dumps]}")
-        late = dict(r.split(":", 1) for r in (field(dumps[-1], "providers") or "").split(";") if r)
+        late = dict(r.split(":", 1) for r in (field(dumps[10], "providers") or "").split(";") if r)
         if not late.get("org.example.Old", "").startswith("Refused"):
             failures.append(f"Refuse: {late.get('org.example.Old')}")
         provider_calls = [json.loads(l) for l in open(calls)]
@@ -304,6 +314,14 @@ def main():
         if revoked[:1] != ["b-1"] or "fakeagent|mcp|remove|desktop|" not in \
                 open(runs).read().splitlines():
             failures.append(f"revoking: {revoked}, {open(runs).read()}")
+        # A Bind form open while the hub's Agents changed (a call's flow record,
+        # say): still open, the text typed kept; rebuilt once it closed; a
+        # change the page doesn't show (Active) rebuilds nothing.
+        if field(dumps[11], "bind_form") != "open:my phone":
+            failures.append(f"the Bind form, the hub's Agents changed: {field(dumps[11], 'bind_form')}")
+        fills = [int(field(d, "fills") or 0) for d in dumps[11:15]]
+        if not (fills[1] == fills[0] + 1 and fills[2] == fills[1] and fills[3] == fills[2] + 1):
+            failures.append(f"the connected list's rebuilds: {fills}")
         # (Stop all: said done once the hub's Stopped says so, not before)
         if field(dumps[4], "status") != "Stopping assistants…":
             failures.append(f"Stop all, before the hub's Stopped: {field(dumps[4], 'status')}")
