@@ -32,6 +32,19 @@ media_tools_exe = executable(
   install_dir: get_option('prefix') / get_option('libexecdir'),
 )
 
+# waybox-dbus-tools: tools generated from the D-Bus interfaces the user
+# turned on, an activated provider writing its own manifest; GIO only.
+dbus_tools_exe = executable(
+  'waybox-dbus-tools',
+  ['dbus_main.cpp', 'dbus_tools.cpp', 'provider_stdio.cpp', 'mcp_agent.cpp', json_src, ini_doc_src],
+  include_directories: [inc_dir],
+  dependencies: [dependency('gio-unix-2.0')],
+  cpp_args: ['-DWB_DBUS_TOOLS_VERSION="' + meson.project_version() + '"',
+             '-DWB_DBUS_TOOLS_EXEC="' + get_option('prefix') / get_option('libexecdir') / 'waybox-dbus-tools' + '"'],
+  install: true,
+  install_dir: get_option('prefix') / get_option('libexecdir'),
+)
+
 # waybox-mcp: the shim an agent starts as its MCP server (stdio), passing
 # MCP to the hub. Plain C++: every assistant starts one.
 agent_shim_exe = executable(
