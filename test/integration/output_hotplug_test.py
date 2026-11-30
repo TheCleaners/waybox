@@ -136,6 +136,21 @@ def main():
             failures.append(f"expected 2 output windows, found {len(windows)}")
             return report(failures, log, log_path, workdir)
         victim = windows[-1]
+
+        def names():
+            """Each output window, its id and the name wlroots gave it."""
+            out = []
+            for w in root.query_tree().children:
+                try:
+                    if w.get_attributes().map_state != X.IsViewable:
+                        continue
+                    prop = w.get_full_property(d.intern_atom("_NET_WM_NAME"), d.intern_atom("UTF8_STRING"))
+                    name = prop.value.decode(errors="replace") if prop is not None else w.get_wm_name()
+                except Exception:  # (gone meanwhile)
+                    continue
+                out.append(f"{w.id:#x} {name}")
+            return out
+        before = names()
         proto = d.intern_atom("WM_PROTOCOLS")
         delete = d.intern_atom("WM_DELETE_WINDOW")
         victim.send_event(protocol.event.ClientMessage(
@@ -155,7 +170,11 @@ def main():
         if len(bars) < 2:
             failures.append(f"the panel was not configured on both outputs ({out})")
         if count("closed") != 1:
-            failures.append(f"expected exactly one bar closed, got {count('closed')} ({out})")
+            # (which window was closed, and which were there before and after:
+            # wlroots names each after its output)
+            failures.append(f"expected exactly one bar closed, got {count('closed')} ({out}); "
+                            f"sent WM_DELETE_WINDOW to {victim.id:#x} only; windows before: {before}, "
+                            f"after: {names()}")
     finally:
         if client is not None and client.poll() is None:
             client.kill()
