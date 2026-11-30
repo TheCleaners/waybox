@@ -81,14 +81,14 @@ def main():
     shared_mark = os.path.join(work, "shared-started")
     settings = os.path.join(tools, "settings.ini")
 
-    def write_settings(ask_with):
+    def write_settings(ask_with, shared_ask=f"touch {shared_mark} %q"):
         with open(settings + ".new", "w") as f:
             f.write("[Agent Tools]\nEnabled=true\nPreset=safe\n"
                     f"AskWith={ask_with}\n\n"
                     f"[Ask started]\nBinding=laptop\n"
                     f"Ask={sys.executable} {os.path.join(HERE, 'ask_assistant.py')} {started_out} "
                     f"{shim} {token_file} %q\n\n"
-                    f"[Ask shared]\nBinding=laptop\nAskShared=true\nAsk=touch {shared_mark} %q\n")
+                    f"[Ask shared]\nBinding=laptop\nAskShared=true\nAsk={shared_ask}\n")
         os.replace(settings + ".new", settings)
     write_settings("started")
 
@@ -226,15 +226,27 @@ def main():
         if "desktop__capture_window" in names or \
                 len([l for l in text().splitlines() if "an ask ticket that isn't good" in l]) <= len(tickets):
             failures.append(f"a ticket not good still granted: {names}")
+        # 4a (shared, its command not there: nothing started, so no grant)
+        window = got["window"]
+        offers = text().count("wb-ask-offers 1")
+        write_settings("shared", os.path.join(work, "no-such-assistant") + " %q")
+        wait_for(lambda: text().count("wb-ask-offers 1") > offers, 10)
+        time.sleep(0.3)
+        choose_the_ask()
+        if not wait_for(lambda: "asks: shared couldn't be started" in text(), 5):
+            failures.append(f"a shared ask that can't start: {text()[-800:]}")
+        r = agent([("tools/call", {"name": "desktop__capture_window", "arguments": {"window": window}})])
+        if captured(r.get(0, {})):
+            failures.append("a shared ask that didn't start still granted the window")
         # 4 (shared: the binding's connections, not an unbound one)
+        offers = text().count("wb-ask-offers 1")
         write_settings("shared")
-        wait_for(lambda: text().count("wb-ask-offers 1") >= 2, 10)
+        wait_for(lambda: text().count("wb-ask-offers 1") > offers, 10)
         time.sleep(0.3)
         choose_the_ask()
         if not wait_for(lambda: os.path.exists(shared_mark), 10):
             failures.append("the shared ask's command didn't run")
         wait_for(lambda: "asks: shared for window" in text(), 5)
-        window = got["window"]
         r = agent([("tools/call", {"name": "desktop__capture_window", "arguments": {"window": window}})])
         if not captured(r.get(0, {})):
             failures.append(f"shared: the binding couldn't capture the window: {str(r)[:300]}")
@@ -243,8 +255,9 @@ def main():
         if captured(r.get(0, {})):
             failures.append("shared: an unbound connection captured the window")
         # 4b (a private window)
+        offers = text().count("wb-ask-offers 1")
         write_settings("started")
-        wait_for(lambda: text().count("wb-ask-offers 1") >= 3, 10)
+        wait_for(lambda: text().count("wb-ask-offers 1") > offers, 10)
         secret = subprocess.Popen([dialog_client, "export", "secret"], env=wenv, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         procs.append(secret)
@@ -276,13 +289,22 @@ def main():
                                        "arguments": {"window": got["window"]}})], tok=full_token_file)
             if captured(r.get(0, {})) or "private window" not in json.dumps(r):
                 failures.append(f"a private window captured outside an ask: {str(r)[:300]}")
+        # (asked again about it: Share It was for that ask alone, so its card again)
+        n = text().count("wb-ask-private shown")
+        choose_the_ask()
+        if not wait_for(lambda: text().count("wb-ask-private shown") > n, 5):
+            failures.append("Share It spared the next ask its card")
+        time.sleep(1.8)  # (shown after the "Shared" notice, then its input pause)
+        key("Escape")
+        wait_for(lambda: text().count("wb-ask-private answered deny") >= 2, 5)
+        time.sleep(1.0)
         secret2 = subprocess.Popen([dialog_client, "export", "secret"], env=wenv, stdin=subprocess.PIPE,
                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         procs.append(secret2)
         wait_for(lambda: text().count("wb-geom mapped") >= 4, 5)
         time.sleep(0.6)
         choose_the_ask()
-        wait_for(lambda: text().count("wb-ask-private shown") >= 3, 5)
+        wait_for(lambda: text().count("wb-ask-private shown") >= 4, 5)
         time.sleep(0.8)
         key("Right")
         key("Right")
