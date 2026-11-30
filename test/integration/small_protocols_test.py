@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Integration test for small protocols. wl_fixes: offered at version 2; destroy_registry
+"""Integration test for small protocols. wl_fixes: offered at version 2 (1 where libwayland predates 1.26); destroy_registry
 frees a registry with the connection still fine; ack_global_remove goes
 through to libwayland (acknowledging a global that wasn't removed is the
 protocol's invalid_ack_remove error).
@@ -58,11 +58,13 @@ def main():
     failures = []
     out = subprocess.run([client], env=dict(env, WAYLAND_DISPLAY=sock), capture_output=True,
                          text=True, timeout=10).stdout.split("\n")
-    if "version 2" not in out:
-        failures.append(f"wl_fixes isn't offered at version 2: {out}")
+    # (version 2, ack_global_remove, where libwayland has it: 1.26; else 1)
+    want = 2 if "libwayland-fixes 2" in out else 1
+    if f"version {want}" not in out:
+        failures.append(f"wl_fixes isn't offered at version {want}: {out}")
     if "registry-destroyed" not in out:
         failures.append(f"destroy_registry failed: {out}")
-    if "ack-error wl_fixes 0" not in out:
+    if want == 2 and "ack-error wl_fixes 0" not in out:
         failures.append(f"ack_global_remove didn't reach libwayland: {out}")
     if gestures:
         out = subprocess.run([gestures], env=dict(env, WAYLAND_DISPLAY=sock),

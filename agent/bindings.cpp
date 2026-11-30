@@ -3,10 +3,12 @@
  */
 #include "waybox/glib_ptr.hpp"
 #include "bindings.hpp"
+#include "waybox/platform.hpp"
 #include "save_retry.hpp"
 
 #include <glib.h>
 #include <glib/gstdio.h>
+#include <string.h>   /* explicit_memset (NetBSD) */
 #include <strings.h>  /* explicit_bzero (FreeBSD's is here; glibc's in string.h too) */
 #include <unistd.h>   /* getentropy */
 
@@ -227,7 +229,15 @@ std::optional<Binding> bindings_create(const std::string &profile, const std::st
 		return std::nullopt;
 	}
 	std::string token = base64url(raw);
+	/* (NetBSD's is explicit_memset; the others', explicit_bzero) */
+#if defined(__NetBSD__)
+	explicit_memset(raw.data(), 0, raw.size());
+#elif defined(__linux__) || defined(__FreeBSD__) || defined(__DragonFly__)
 	explicit_bzero(raw.data(), raw.size());
+#else
+	WB_PLATFORM_FALLBACK("explicit_bzero assumed (a token's random bytes wiped)");
+	explicit_bzero(raw.data(), raw.size());
+#endif
 	std::string hash = sha256_hex(token);
 	Binding b{
 		.id = "b-" + hash.substr(0, 12),

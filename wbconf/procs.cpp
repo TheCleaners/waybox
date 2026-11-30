@@ -23,6 +23,11 @@
 #include <sys/sysctl.h>
 #include <cerrno>
 #include <sys/user.h>
+#elif defined(__NetBSD__)
+#include <sys/param.h>
+#include <sys/proc.h>
+#include <sys/sysctl.h>
+#include <cerrno>
 #endif
 
 namespace wbconf {
@@ -63,6 +68,36 @@ std::vector<ProcessInfo> list_processes() {
 		out.push_back({kp->ki_pid, kp->ki_uid, cut(kp->ki_comm), kp->ki_ppid,
 				static_cast<unsigned long long>(kp->ki_start.tv_sec) * 1000000ull +
 						static_cast<unsigned long long>(kp->ki_start.tv_usec)});
+	}
+#elif defined(__NetBSD__)
+	/* KERN_PROC2: fixed-size entries (kinfo_proc2), their size and count
+	 * asked for in the mib; room for processes started meanwhile. */
+	int mib[6] = {CTL_KERN, KERN_PROC2, KERN_PROC_ALL, 0,
+			static_cast<int>(sizeof(struct kinfo_proc2)), 0};
+	std::vector<struct kinfo_proc2> procs;
+	size_t len = 0;
+	bool read = false;
+	for (int attempt = 0; attempt < 8 && !read; ++attempt) {
+		if (sysctl(mib, 6, nullptr, &len, nullptr, 0) != 0)
+			return out;
+		len += len / 4 + static_cast<size_t>(attempt) * len / 2;
+		procs.resize(len / sizeof(struct kinfo_proc2) + 1);
+		len = procs.size() * sizeof(struct kinfo_proc2);
+		mib[5] = static_cast<int>(procs.size());
+		if (sysctl(mib, 6, procs.data(), &len, nullptr, 0) == 0)
+			read = true;
+		else if (errno != ENOMEM)
+			return out;
+	}
+	if (!read)
+		return out;
+	for (size_t i = 0; i < len / sizeof(struct kinfo_proc2); ++i) {
+		const struct kinfo_proc2 &kp = procs[i];
+		if (kp.p_stat == SZOMB || kp.p_stat == SDEAD)
+			continue;  /* exited (Waybox may hold a startup program's leader) */
+		out.push_back({kp.p_pid, kp.p_uid, cut(kp.p_comm), kp.p_ppid,
+				static_cast<unsigned long long>(kp.p_ustart_sec) * 1000000ull +
+						static_cast<unsigned long long>(kp.p_ustart_usec)});
 	}
 #elif defined(__linux__)
 	DIR *d = opendir("/proc");

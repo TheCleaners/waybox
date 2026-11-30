@@ -5,6 +5,7 @@
 #include "waybox/glib_ptr.hpp"
 #include "waybox/agent_compositor.hpp"
 #include "waybox/ask_card.hpp"
+#include "waybox/platform.hpp"
 
 #include <gio/gio.h>
 #include <xkbcommon/xkbcommon.h>
