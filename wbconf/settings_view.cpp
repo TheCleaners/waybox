@@ -92,10 +92,10 @@ const char *kCss = R"(
 .wb-providers > row:not(:last-child) { border-bottom: 1px solid alpha(currentColor, 0.10); }
 .wb-tools { margin: 6px 0 2px 40px; padding: 6px 10px; border-radius: 6px;
             background: alpha(currentColor, 0.04); }
-.wb-badge { border: 1px solid alpha(currentColor, 0.45); border-radius: 6px; padding: 0 6px;
-            font-size: smaller; }
-.wb-badge.warning { color: @warning_color; background: alpha(@warning_color, 0.10); }
-.wb-badge.error { color: @error_color; background: alpha(@error_color, 0.10); }
+.wb-badge { border: 1px solid alpha(currentColor, 0.45); border-radius: 6px; padding: 1px 7px;
+            font-size: smaller; font-weight: bold; }
+.wb-badge.warning { color: #1e1e1e; background: @warning_color; border-color: transparent; }
+.wb-badge.error { color: white; background: @error_color; border-color: transparent; }
 )";
 
 /* The title in bold (with `crumb`, after its section or category, dimmed:

@@ -290,8 +290,17 @@ void unconfigure(const wb::AgentClient &c) {
 void refresh(Page *p);
 
 void propose(Page *p, GVariant *change) {
+	/* (refused: the hub's reason shown, not a card that never comes) */
 	g_dbus_proxy_call(p->hub.get(), "Propose", g_variant_new("(@a{sv})", change),
-			G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, nullptr, nullptr);
+			G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
+		wb::GErrorPtr err;
+		wb::GVariantPtr r{g_dbus_proxy_call_finish(G_DBUS_PROXY(src), res, wb::out_ptr(err))};
+		auto *p = static_cast<Page *>(d);
+		if (!r && current == p) {
+			g_dbus_error_strip_remote_error(err.get());
+			set_status(p, wb::printf_string(_("Waybox didn't ask: %s"), err->message), true);
+		}
+	}, p);
 }
 
 GVariant *binding_change(const std::string &profile, const std::string &label,
@@ -581,7 +590,7 @@ GtkWidget *sensitivity_badge(const std::string &s) {
 		gtk_widget_add_css_class(badge, "error");
 	else
 		gtk_widget_add_css_class(badge, "dim-label");
-	gtk_widget_set_valign(badge, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(badge, GTK_ALIGN_START);  /* (beside the tool's name, not its description) */
 	return badge;
 }
 

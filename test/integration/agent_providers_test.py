@@ -60,7 +60,7 @@ def main():
     sysdir = os.path.join(work, "etc", "agents", "tools")
     os.makedirs(sysdir)
     with open(os.path.join(sysdir, "settings.ini"), "w") as f:
-        f.write("[Agent Tools]\nPreset=trusted\n")
+        f.write("[Agent Tools]\nPreset=trusted\n\n[Tunables]\nProposeRate=60\n")  # (the limit itself: agent_state_test)
     tools = os.path.join(work, "data", "agents", "tools")
     os.makedirs(tools)
     manifest = os.path.join(tools, "org.example.Echo.ini")
@@ -158,6 +158,23 @@ def main():
         time.sleep(0.4)
         if echo_state().get("state") != "pending" or started() != 0:
             failures.append(f"not approved, yet: {echo_state()}")
+        # 2b: Review… clicked again while its card is up: not refused, nothing
+        # new shown; the stop key drops the card: asked again, shown anew
+        h.confirm_answers = [None]
+        cards = len([c for c in h.confirms if c.get("kind") == "provider"])
+        replies = [propose(kind="provider", id="org.example.Echo") for _ in range(5)]
+        if replies != ["ok"] * 5 or len([c for c in h.confirms if c.get("kind") == "provider"]) != cards + 1:
+            failures.append(f"repeated Review… with its card up: {replies}")
+        if h.hub_log().count("propose provider org.example.Echo: its card is up already") < 4:
+            failures.append("repeated Review… with its card up was counted against ProposeRate")
+        h.set_stopped(True)
+        wait(lambda: "changed AssistantsStopped=true" in h.hub_log())
+        h.set_stopped(False)
+        h.confirm_answers = [False]
+        propose(kind="provider", id="org.example.Echo")
+        if not wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) == cards + 2):
+            failures.append("after the stop key dropped its card, Review… showed nothing")
+        time.sleep(0.4)  # (its "Not Now" in: the card gone before the next Review…)
         # 3: approved to run; its tools shown (their arguments) before any is offered
         h.confirm_answers = [True, None]
         n = len([c for c in h.confirms if c.get("kind") == "provider"])

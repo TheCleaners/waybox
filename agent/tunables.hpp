@@ -35,6 +35,7 @@ struct Tunables {
 	std::chrono::milliseconds question_timeout{120000};
 	std::chrono::milliseconds progress_interval{10000};
 	size_t question_rate = 6;                         /* questions a minute per agent */
+	size_t propose_rate = 3;                          /* Propose calls shown a minute */
 	size_t max_shown_args = 64 * 1024;
 	size_t max_result = 1024 * 1024;                  /* a provider's answer to a call */
 	std::chrono::milliseconds timed_grant{900000};

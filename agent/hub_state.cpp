@@ -37,7 +37,7 @@ constexpr const char *kName = "org.waybox.AgentHub1";
 constexpr const char *kPath = "/org/waybox/AgentHub1";
 constexpr const char *kIface = "org.waybox.AgentHub1";
 
-constexpr size_t kProposeRate = 3;  /* a minute (the ProposeRate tunable's suggestion) */
+size_t g_propose_rate = 3;  /* a minute (ProposeRate) */
 
 struct State {
 	Audit *audit = nullptr;
@@ -291,10 +291,18 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 		gint64 now = g_get_monotonic_time();
 		while (!g->proposed.empty() && now - g->proposed.front() > G_USEC_PER_SEC * 60)
 			g->proposed.pop_front();
-		if (g->proposed.size() >= kProposeRate) {
+		/* A provider whose card is up, or waiting to be: nothing new asked,
+		 * so not counted (a second click on Review…). */
+		if (std::string id = str(params_change, "id"); kind == "provider" && g->provider_up.contains(id)) {
+			say("propose provider {}: its card is up already", id);
+			g_dbus_method_invocation_return_value(inv, nullptr);
+			return;
+		}
+		if (g->proposed.size() >= g_propose_rate) {
+			say("propose {}: refused, more than {} a minute (ProposeRate)", kind, g_propose_rate);
 			note("propose", json::Object{{"kind", kind}, {"refused", "rate"}});
 			g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.LimitsExceeded",
-					"too many proposals: at most 3 a minute (ProposeRate)");
+					std::format("too many proposals: at most {} a minute (ProposeRate)", g_propose_rate).c_str());
 			return;
 		}
 		bool shown = false;
@@ -497,6 +505,19 @@ void hub_state_confirmed(uint32_t id, bool yes) {
 		g->audit->write(std::move(line), true);
 	}
 	hub_state_changed();
+}
+
+void hub_state_set_propose_rate(size_t per_minute) {
+	g_propose_rate = per_minute;
+}
+
+void hub_state_stopped() {
+	/* (the compositor dropped its cards, unanswered: a provider's card
+	 * asked for again is shown anew, not taken to be up) */
+	if (g) {
+		g->provider_asked.clear();
+		g->provider_up.clear();
+	}
 }
 
 void hub_state_review_provider(const std::string &id) {

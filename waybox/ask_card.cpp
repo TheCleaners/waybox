@@ -219,7 +219,7 @@ Color badge_color(const std::string &s, const Color &fg) {
 		return Color{0xE0, 0x9A, 0x2B, 0xFF};
 	if (s == "destroy" || s == "capture" || s == "input" || s == "exec")
 		return Color{0xE5, 0x55, 0x55, 0xFF};
-	return dimmed(fg, 0.75);
+	return dimmed(fg, 0.9);
 }
 
 }  // namespace
@@ -394,13 +394,23 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 		std::string sens = t.sensitivity.empty() ? "?" : t.sensitivity;
 		int bw = measure_text(sens, small).width + 12;
 		if (cr != nullptr) {
+			/* The riskier ones solid, their text in contrast (colored text on
+			 * a tint of itself is hard to read); the rest outlined. */
 			Color c = badge_color(t.sensitivity, normal.fg);
-			paint_rect(cr, x, y, bw, line_h, dimmed(c, 0.14));
-			cairo_rectangle(cr, x + 0.5, y + 0.5, bw - 1.0, line_h - 1.0);
-			cairo_set_source_rgba(cr, c.r / 255.0, c.g / 255.0, c.b / 255.0, c.a / 255.0 * 0.8);
-			cairo_set_line_width(cr, 1.0);
-			cairo_stroke(cr);
-			paint_text(cr, x + 6, y + (line_h - small_h) / 2, sens, c, small);
+			bool loud = t.sensitivity == "act" || c.r == 0xE5;
+			FontSpec badge_font = small;
+			badge_font.weight = 700;
+			if (loud) {
+				paint_rect(cr, x, y, bw, line_h, c);
+			} else {
+				cairo_rectangle(cr, x + 0.5, y + 0.5, bw - 1.0, line_h - 1.0);
+				cairo_set_source_rgba(cr, c.r / 255.0, c.g / 255.0, c.b / 255.0, c.a / 255.0 * 0.8);
+				cairo_set_line_width(cr, 1.0);
+				cairo_stroke(cr);
+			}
+			Color text = !loud ? c : t.sensitivity == "act" ? Color{0x1E, 0x1E, 0x1E, 0xFF}
+					: Color{0xFF, 0xFF, 0xFF, 0xFF};
+			paint_text(cr, x + 6, y + (line_h - small_h) / 2, sens, text, badge_font);
 		}
 		x += badge_col + 8;
 		/* Reaching outside the computer: said on its row too. */
