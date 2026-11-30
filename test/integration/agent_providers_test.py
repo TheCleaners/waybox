@@ -196,6 +196,13 @@ def main():
                     [(a.get("name"), a.get("type"), a.get("description")) for a in echo_tool.get("arguments", [])] \
                     != [("text", "string", "what to say back")]:
                 failures.append(f"the review card's fields: {review}")
+            # (an argument by reference: shown as what it refers to; what the hub
+            # doesn't check, named)
+            quit_tool = next((t for t in review.get("tools", []) if t.get("name") == "quit"), {})
+            if [(a.get("name"), a.get("type"), a.get("description")) for a in quit_tool.get("arguments", [])] \
+                    != [("when", "string", "when to end")] or quit_tool.get("unchecked") != "format" or \
+                    "unchecked" in echo_tool:
+                failures.append(f"a referenced argument, the unchecked: {quit_tool} {echo_tool}")
             try:
                 d = conn.call_sync(NAME, PATH, IFACE, "ProviderDetails", GLib.Variant("(s)", ("org.example.Echo",)),
                                    None, Gio.DBusCallFlags.NONE, 3000, None).unpack()[0]
@@ -256,6 +263,15 @@ def main():
         r = a.answer(30) or {}
         if r.get("error", {}).get("code") != -32602 or "text: a string" not in json.dumps(r):
             failures.append(f"arguments not fitting the schema: {r}")
+        # (its pattern held too)
+        a.call(31, "echo__echo", {"text": "hello!"})
+        r = a.answer(31) or {}
+        if r.get("error", {}).get("code") != -32602 or "not in the form it takes" not in json.dumps(r):
+            failures.append(f"arguments not fitting the schema's pattern: {r}")
+        a.call(32, "echo__quit", {"when": 5})
+        r = a.answer(32) or {}
+        if r.get("error", {}).get("code") != -32602 or "when: a string" not in json.dumps(r):
+            failures.append(f"an argument by reference not held to it: {r}")
         # 4
         a.call(4, "echo__quit", {})
         a.answer(4)

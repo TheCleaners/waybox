@@ -613,9 +613,11 @@ if glib_for_tests.found()
     ['provider_store_test.cpp', 'wb_test_main.cpp', json_src, ini_doc_src,
      meson.project_source_root() / 'agent' / 'provider_store.cpp',
      meson.project_source_root() / 'agent' / 'peer.cpp',
-     meson.project_source_root() / 'agent' / 'catalog.cpp'],
+     meson.project_source_root() / 'agent' / 'catalog.cpp',
+     meson.project_source_root() / 'agent' / 'json_schema.cpp'],
     include_directories: [inc_dir],
     dependencies: [glib_for_tests],
+    cpp_args: ['-DWB_SCHEMA_GREGEX'],
     )
   test('provider_store', provider_store_test, suite: 'unit')
 endif
@@ -651,11 +653,14 @@ if gio_for_tests.found()
 endif
 
 # A call's arguments against its tool's input schema (pure).
+# (patterns by GLib's regular expressions, as the hub's, where it's found)
 json_schema_test = executable(
   'json_schema_test',
   ['json_schema_test.cpp', 'wb_test_main.cpp', json_src,
    meson.project_source_root() / 'agent' / 'json_schema.cpp'],
   include_directories: [inc_dir],
+  dependencies: glib_for_tests.found() ? [glib_for_tests] : [],
+  cpp_args: glib_for_tests.found() ? ['-DWB_SCHEMA_GREGEX'] : [],
   )
 test('json_schema', json_schema_test, suite: 'unit')
 

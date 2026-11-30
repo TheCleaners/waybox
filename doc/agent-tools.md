@@ -312,6 +312,14 @@ Description=Play or pause the current media player
   before a call is dispatched (every provider's, the compositor's and the
   hub's own too), and a call that doesn't fit is refused (JSON-RPC's
   invalid params), never sent.
+  - **What's checked:** JSON Schema's validation keywords (2020-12),
+    `pattern` and local `$ref` (`#/$defs/…`) among them. A pattern match
+    too costly, or a reference that leads nowhere, is refused, not let
+    through.
+  - **What isn't:** `format` (a hint in JSON Schema itself), remote
+    references, and keywords newer than these. They're left to the
+    program, and the tool's review says which, so a pinned schema doesn't
+    seem to promise more than the hub holds calls to.
 - **Trust in code, not labels.** A third-party provider runs as the user, so
   a tool declared `read` can do anything inside the provider's own process.
   Sensitivities protect the user from an agent misusing a *trusted*

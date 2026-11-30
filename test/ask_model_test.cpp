@@ -177,8 +177,8 @@ WB_TEST(ask_model_provider_rows) {
 	q.confirm = true;
 	q.kind = "provider";
 	q.provider_card.given = true;
-	q.provider_card.tools = {{"a", "", "read", "local", "", "", {}}, {"b", "", "act", "local", "", "", {}},
-			{"c", "", "content", "local", "", "", {}}};
+	q.provider_card.tools = {{"a", "", "read", "local", "", "", {}, ""}, {"b", "", "act", "local", "", "", {}, ""},
+			{"c", "", "content", "local", "", "", {}, ""}};
 	WB_CHECK(q.provider_card.highest() == "act");
 	wb::AskModel m(q, 0, 500);
 	/* Up and Down move along the tools, held at the ends; never an answer,
