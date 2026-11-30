@@ -65,6 +65,25 @@ TextExtents measure_text(std::string_view text, const FontSpec &font) {
 	return TextExtents{w, h};
 }
 
+Color mix(Color a, Color b, double t) {
+	auto m = [t](uint8_t x, uint8_t y) {
+		return static_cast<uint8_t>(x + (y - x) * t);
+	};
+	return {m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), m(a.a, b.a)};
+}
+
+Color color_of(const Paint &p) {
+	if (const auto *s = std::get_if<SolidPaint>(&p))
+		return s->color;
+	if (const auto *g = std::get_if<GradientPaint>(&p))
+		return mix(g->from, g->to, 0.5);
+	return {128, 128, 128, 255};
+}
+
+double lightness(Color c) {
+	return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255.0;
+}
+
 std::vector<std::string> wrap_text(std::string_view text, const FontSpec &font, int max_width) {
 	std::vector<std::string> lines;
 	auto fits = [&](std::string_view t) { return max_width <= 0 || measure_text(t, font).width <= max_width; };

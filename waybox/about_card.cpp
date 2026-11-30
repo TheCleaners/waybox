@@ -29,26 +29,7 @@ constexpr int kLogo = 72;   /* the icon's edge, in layout pixels */
 constexpr int kPad = 24;    /* around everything */
 constexpr int kGap = 16;    /* between a row's name and its value */
 
-Color mix(Color a, Color b, double t) {
-	auto m = [t](uint8_t x, uint8_t y) {
-		return static_cast<uint8_t>(x + (y - x) * t);
-	};
-	return {m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), m(a.a, b.a)};
-}
 
-/* A paint's main color: a solid's, a gradient's middle, else gray. */
-Color color_of(const Paint &p) {
-	if (const auto *s = std::get_if<SolidPaint>(&p))
-		return s->color;
-	if (const auto *g = std::get_if<GradientPaint>(&p))
-		return mix(g->from, g->to, 0.5);
-	return {128, 128, 128, 255};
-}
-
-/* How light a color is, 0..1. */
-double lightness(Color c) {
-	return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255.0;
-}
 
 /* The theme's text color, or black or white where it barely stands out
  * from the panel (some themes' OSD text is a faint gray on light gray). */
