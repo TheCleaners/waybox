@@ -150,6 +150,7 @@ double ms_since(std::chrono::steady_clock::time_point t) {
 
 void release(Call &c);
 void dispatch_waiting();
+void record_flow(const Call &c);
 
 /* The call's end, in the audit; the agent told (if it's still waiting to
  * be). */
@@ -330,22 +331,19 @@ void dispatch(Call &c) {
 					extra["result"] = json::Object{{"bytes", static_cast<double>(json::dump(body).size())}};
 					if (c.sink.complete) {
 						c.sink.complete(body);
-						/* (what reached the agent: the flow guard's record) */
-						auto &f = g->flow[c.who.conn];
-						f.seen.insert(c.tool.manifest.sensitivity);
-						f.providers.insert(c.tool.provider);
-						if (c.tool.manifest.untrusted)
-							f.untrusted = true;
-						hub_state_changed();
+						record_flow(c);  /* (what reached the agent) */
 					}
 				} else {
 					extra["error"] = json::Object{{"message", body.count("message") && body.at("message").string()
 							? *body.at("message").string() : ""}};
-					if (c.sink.fail)
+					if (c.sink.fail) {
+						/* (its message the provider's: recorded first) */
+						record_flow(c);
 						c.sink.fail(body.count("code") && body.at("code").number()
 								? static_cast<int>(*body.at("code").number()) : -32603,
 								body.count("message") && body.at("message").string()
 										? *body.at("message").string() : "the call failed");
+					}
 				}
 				const char *outcome = c.state == State::CancellationRequested ? "cancellation-requested" : "completed";
 				c.sink = {};
@@ -360,8 +358,12 @@ void dispatch(Call &c) {
 					return;
 				/* Heard from: CallTimeout starts again (CallDeadline doesn't). */
 				arm_timeout(*it->second);
-				if (it->second->sink.progress)
+				if (it->second->sink.progress) {
+					/* (a note the provider wrote: recorded first, as a result is) */
+					if (!message.empty())
+						record_flow(*it->second);
 					it->second->sink.progress(progress, total, message);
+				}
 			},
 			c.who.binding_label,  /* (the indicator's name for it: its binding's label) */
 			c.why == "ask");      /* (an ask's window grant: a private window it may take) */
@@ -412,6 +414,18 @@ std::string target_of(const Call &c) {
  * connection that has had untrusted text, content or capture, is asked
  * about whatever its level, until the user answers "this session". The
  * reason, for the question; "" when it doesn't apply. */
+/* What reached the agent from a provider, for the flow guard: a result, an
+ * error's message or a progress note (each the provider's own text, as
+ * much as its result). */
+void record_flow(const Call &c) {
+	auto &f = g->flow[c.who.conn];
+	f.seen.insert(c.tool.manifest.sensitivity);
+	f.providers.insert(c.tool.provider);
+	if (c.tool.manifest.untrusted)
+		f.untrusted = true;
+	hub_state_changed();
+}
+
 std::string flow_reason(const Call &c) {
 	const std::string &s = c.tool.manifest.sensitivity;
 	if (!(c.tool.manifest.reach == "outside" || s == "exec" || s == "input"))

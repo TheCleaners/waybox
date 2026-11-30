@@ -7,8 +7,10 @@ Its tools (manifest org.test.Harness, short name "harness"):
 - sleep(ms, progress_ms?): answers after `ms`, reporting progress every
   `progress_ms` if given; counts how many run at once.
 - echo(text?, password?): answers at once (password is a Secret).
-- zap(window?, force?): a destroy tool ("safe" never offers it); force
-  set: answered once at a time (OnceOnly=force);
+- zap(window?, force?, fail?, note?, hold_ms?): a destroy tool ("safe"
+  never offers it), its text untrusted; force set: answered once at a
+  time (OnceOnly=force); fail: an error with that message; note: a
+  progress note with that message, then the answer after hold_ms;
 - run(command): an exec tool.
 As the compositor it also asks the user: each Ask is recorded
 (`questions`) and answered from `answers` (a list, taken in order: an
@@ -341,6 +343,11 @@ class Harness:
                 self.calls.append((name, args))
                 if name == "sleep":
                     threading.Thread(target=self._sleep, args=(rid, args, token), daemon=True).start()
+                elif name == "zap" and args.get("fail"):
+                    self._send({"jsonrpc": "2.0", "id": rid,
+                                "error": {"code": -32000, "message": args["fail"]}})
+                elif name == "zap" and args.get("note"):
+                    threading.Thread(target=self._note, args=(rid, args, token), daemon=True).start()
                 else:
                     self._result(rid, {"content": [{"type": "text", "text": json.dumps(args)}]})
             else:
@@ -364,6 +371,13 @@ class Harness:
         with self.lock:
             self.running -= 1
         self._result(rid, {"content": [{"type": "text", "text": "slept"}]})
+
+    def _note(self, rid, args, token):
+        if token is not None:
+            self._send({"jsonrpc": "2.0", "method": "notifications/progress",
+                        "params": {"progressToken": token, "progress": 1, "message": args["note"]}})
+        time.sleep(args.get("hold_ms", 0) / 1000)
+        self._result(rid, {"content": [{"type": "text", "text": "zapped"}]})
 
     def drop_tools(self):
         """The provider goes away (its socket closed)."""
