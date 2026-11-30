@@ -38,6 +38,12 @@ int main(void) {
 		printf("no wl_fixes\n");
 		return 1;
 	}
+	/* (what this libwayland has: version 2's ack_global_remove from 1.26) */
+#ifdef WL_FIXES_ACK_GLOBAL_REMOVE_SINCE_VERSION
+	printf("libwayland-fixes 2\n");
+#else
+	printf("libwayland-fixes 1\n");
+#endif
 	printf("version %u\n", fixes_version);
 	fflush(stdout);
 
@@ -49,6 +55,7 @@ int main(void) {
 		fflush(stdout);
 	}
 
+#ifdef WL_FIXES_ACK_GLOBAL_REMOVE_SINCE_VERSION  /* (libwayland 1.26) */
 	if (fixes_version >= 2) {
 		wl_fixes_ack_global_remove(fixes, reg, compositor_name);
 		wl_display_roundtrip(display);
@@ -57,5 +64,6 @@ int main(void) {
 		printf("ack-error %s %u\n", iface ? iface->name : "none", code);
 		fflush(stdout);
 	}
+#endif
 	return 0;
 }

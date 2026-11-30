@@ -1253,7 +1253,12 @@ int main() {
 #else
 	(void)kMemory;
 #endif
+	/* (Not on NetBSD: pkgsrc's GCC 14 libstdc++ there leaves std::cin
+	 * reading nothing once it's unsynced; a line at a time needs no
+	 * speed-up anyway.) */
+#if !defined(__NetBSD__)
 	std::ios::sync_with_stdio(false);
+#endif
 	std::string line;
 	bool opened = false;
 	while (std::getline(std::cin, line)) {

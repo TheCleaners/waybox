@@ -18,7 +18,13 @@
 
 namespace {
 
+/* ack_global_remove: libwayland 1.26's (wl_fixes version 2); an older one
+ * builds and offers version 1. */
+#ifdef WL_FIXES_ACK_GLOBAL_REMOVE_SINCE_VERSION
 constexpr uint32_t kVersion = 2;
+#else
+constexpr uint32_t kVersion = 1;
+#endif
 
 void handle_destroy(struct wl_client *, struct wl_resource *resource) {
 	wl_resource_destroy(resource);
@@ -29,15 +35,19 @@ void handle_destroy_registry(struct wl_client *, struct wl_resource *,
 	wl_resource_destroy(registry);
 }
 
+#ifdef WL_FIXES_ACK_GLOBAL_REMOVE_SINCE_VERSION
 void handle_ack_global_remove(struct wl_client *, struct wl_resource *resource,
 		struct wl_resource *registry, uint32_t name) {
 	wl_fixes_handle_ack_global_remove(resource, registry, name);
 }
+#endif
 
 const struct wl_fixes_interface fixes_impl = {
 	.destroy = handle_destroy,
 	.destroy_registry = handle_destroy_registry,
+#ifdef WL_FIXES_ACK_GLOBAL_REMOVE_SINCE_VERSION
 	.ack_global_remove = handle_ack_global_remove,
+#endif
 };
 
 void bind_fixes(struct wl_client *client, void *, uint32_t version, uint32_t id) {
