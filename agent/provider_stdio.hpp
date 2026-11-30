@@ -6,7 +6,7 @@
  * provider gets it (doc/agent-tools.md, "Transport"): MCP on stdin and
  * stdout, a line each, with the hub as the client. The hub's own McpServer
  * (either era) answers, its tools from a ToolSource. For the providers
- * Waybox ships for a class of programs (waybox-media-tools first).
+ * Waybox ships (waybox-dbus-tools).
  */
 #include <string>
 #include <vector>

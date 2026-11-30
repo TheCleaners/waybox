@@ -374,9 +374,6 @@ default):
 - **Found by walking:** each program's objects, from `/`, a few levels and
   a few dozen objects deep, short timeouts (well-known bus names only).
 
-(Waybox's earlier `waybox-media-tools`, written for MPRIS by hand, goes
-once this covers it.)
-
 ### Existing MCP servers as providers
 
 Any MCP server can be put behind the hub unchanged: an activated provider

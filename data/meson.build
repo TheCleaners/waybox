@@ -40,17 +40,6 @@ install_data(
   install_mode: 'rw-r--r--',
   )
 
-# The media players' tools (waybox-media-tools): its manifest, its Exec
-# where it's installed.
-configure_file(
-  input: 'agents' / 'tools' / 'org.waybox.Media.ini.in',
-  output: 'org.waybox.Media.ini',
-  configuration: {'LIBEXECDIR': get_option('prefix') / get_option('libexecdir')},
-  install: true,
-  install_dir: get_option('prefix') / get_option('datadir') / 'agents' / 'tools',
-  install_mode: 'rw-r--r--',
-)
-
 # The compositor's agent tools: their manifest, where the hub reads them
 # (doc/agent-tools.md, "The manifest").
 install_data(
