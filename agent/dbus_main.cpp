@@ -20,6 +20,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -75,6 +77,54 @@ wb::GVariantPtr introspect(const std::string &name, const std::string &path) {
 			G_DBUS_CALL_FLAGS_NONE, kTimeoutMs, nullptr, nullptr));
 }
 
+/* The programs on the bus by their well-known names, sorted. */
+std::vector<std::string> services() {
+	std::vector<std::string> out;
+	wb::GVariantPtr names(g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+			"org.freedesktop.DBus", "ListNames", nullptr, G_VARIANT_TYPE("(as)"), G_DBUS_CALL_FLAGS_NONE,
+			kTimeoutMs, nullptr, nullptr));
+	if (!names)
+		return out;
+	wb::GVariantPtr list(g_variant_get_child_value(names.get(), 0));
+	GVariantIter it;
+	g_variant_iter_init(&it, list.get());
+	const char *n = nullptr;
+	while (g_variant_iter_next(&it, "&s", &n))
+		if (n[0] != ':' && g_strcmp0(n, "org.freedesktop.DBus") != 0)
+			out.emplace_back(n);
+	std::ranges::sort(out);
+	return out;
+}
+
+/* A program's objects from /, a few levels and objects deep, each one's
+ * description to `visit` (which says whether to go on); one that doesn't
+ * answer ends it. */
+void walk(const std::string &service, const std::function<bool(const std::string &path,
+		const std::shared_ptr<GDBusNodeInfo> &node)> &visit, gint64 deadline = 0) {
+	std::vector<std::pair<std::string, int>> todo{{"/", 0}};
+	int seen = 0;
+	while (!todo.empty() && seen < kMaxObjects && (deadline == 0 || g_get_monotonic_time() < deadline)) {
+		auto [path, depth] = todo.back();
+		todo.pop_back();
+		++seen;
+		wb::GVariantPtr r = introspect(service, path);
+		if (!r)
+			return;
+		const char *xml = nullptr;
+		g_variant_get(r.get(), "(&s)", &xml);
+		std::shared_ptr<GDBusNodeInfo> node(g_dbus_node_info_new_for_xml(xml, nullptr),
+				[](GDBusNodeInfo *p) { if (p) g_dbus_node_info_unref(p); });
+		if (!node)
+			continue;
+		if (!visit(path, node))
+			return;
+		if (depth < kMaxDepth)
+			for (GDBusNodeInfo **c = node->nodes; c != nullptr && *c != nullptr; ++c)
+				if ((*c)->path != nullptr)
+					todo.emplace_back((path == "/" ? "" : path) + "/" + (*c)->path, depth + 1);
+	}
+}
+
 /* Where an implementer has it: the service, the object, and the
  * interface's description as it gave it. */
 struct Found {
@@ -86,61 +136,111 @@ struct Found {
 /* The programs providing `interface` (each the first object found). */
 std::vector<Found> find(const std::string &interface) {
 	std::vector<Found> out;
-	wb::GVariantPtr names(g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-			"org.freedesktop.DBus", "ListNames", nullptr, G_VARIANT_TYPE("(as)"), G_DBUS_CALL_FLAGS_NONE,
-			kTimeoutMs, nullptr, nullptr));
-	if (!names)
-		return out;
-	wb::GVariantPtr list(g_variant_get_child_value(names.get(), 0));
-	GVariantIter it;
-	g_variant_iter_init(&it, list.get());
-	const char *n = nullptr;
-	std::vector<std::string> services;
-	while (g_variant_iter_next(&it, "&s", &n))
-		if (n[0] != ':' && g_strcmp0(n, "org.freedesktop.DBus") != 0)
-			services.emplace_back(n);
-	std::ranges::sort(services);
-	for (const std::string &service : services) {
-		std::vector<std::pair<std::string, int>> todo{{"/", 0}};
-		int seen = 0;
-		while (!todo.empty() && seen < kMaxObjects) {
-			auto [path, depth] = todo.back();
-			todo.pop_back();
-			++seen;
-			wb::GVariantPtr r = introspect(service, path);
-			if (!r)
-				break;  /* (it doesn't answer: left out) */
-			const char *xml = nullptr;
-			g_variant_get(r.get(), "(&s)", &xml);
-			std::shared_ptr<GDBusNodeInfo> node(g_dbus_node_info_new_for_xml(xml, nullptr),
-					[](GDBusNodeInfo *p) { if (p) g_dbus_node_info_unref(p); });
-			if (!node)
-				continue;
+	for (const std::string &service : services())
+		walk(service, [&](const std::string &path, const std::shared_ptr<GDBusNodeInfo> &node) {
 			if (GDBusInterfaceInfo *info = g_dbus_node_info_lookup_interface(node.get(), interface.c_str())) {
 				out.push_back(Found{service, path, node, info});
-				break;
+				return false;
 			}
-			if (depth < kMaxDepth)
-				for (GDBusNodeInfo **c = node->nodes; c != nullptr && *c != nullptr; ++c)
-					if ((*c)->path != nullptr)
-						todo.emplace_back((path == "/" ? "" : path) + "/" + (*c)->path, depth + 1);
-		}
-	}
+			return true;
+		});
 	return out;
 }
 
-/* The tools for what's turned on, as the programs running now describe
- * their interfaces (the first one's description of each). */
-std::vector<dbus::Tool> current_tools(std::vector<std::string> *notes = nullptr) {
+/* Every interface the programs on the bus provide (the settings' list to
+ * turn on from): by name, the programs providing it, and how many methods
+ * and properties it has, as JSON on stdout. The bus's own generic ones
+ * (on every object, offering nothing) left out. */
+int list_interfaces() {
+	static constexpr std::string_view kGeneric[] = {"org.freedesktop.DBus.Properties",
+			"org.freedesktop.DBus.Introspectable", "org.freedesktop.DBus.Peer"};
+	struct Seen {
+		std::vector<std::string> services;
+		guint methods = 0, properties = 0;
+	};
+	std::map<std::string, Seen> seen;
+	gint64 deadline = g_get_monotonic_time() + 8 * G_USEC_PER_SEC;  /* (all of it, at most) */
+	for (const std::string &service : services())
+		walk(service, [&](const std::string &, const std::shared_ptr<GDBusNodeInfo> &node) {
+			for (GDBusInterfaceInfo **i = node->interfaces; i != nullptr && *i != nullptr; ++i) {
+				if (std::ranges::find(kGeneric, std::string_view((*i)->name)) != std::end(kGeneric))
+					continue;
+				Seen &s = seen[(*i)->name];
+				if (std::ranges::find(s.services, service) == s.services.end())
+					s.services.push_back(service);
+				guint m = 0, p = 0;
+				for (GDBusMethodInfo **x = (*i)->methods; x != nullptr && *x != nullptr; ++x)
+					++m;
+				for (GDBusPropertyInfo **x = (*i)->properties; x != nullptr && *x != nullptr; ++x)
+					++p;
+				s.methods = std::max(s.methods, m);
+				s.properties = std::max(s.properties, p);
+			}
+			return true;
+		}, deadline);
+	json::Array out;
+	for (const auto &[name, s] : seen) {
+		json::Array svc;
+		for (const std::string &x : s.services)
+			svc.push_back(x);
+		out.push_back(json::Object{{"name", name}, {"services", svc},
+				{"methods", static_cast<double>(s.methods)}, {"properties", static_cast<double>(s.properties)}});
+	}
+	std::printf("%s\n", json::dump(json::Value(json::Object{{"interfaces", out}})).c_str());
+	return 0;
+}
+
+/* Each interface's description as it was when the manifest was written
+ * ($XDG_STATE_HOME/agents/tools/dbus-interfaces/NAME.xml): the tools are
+ * made from it, so a program closed now (a player not started yet) doesn't
+ * change them, nor withdraw their approval; its calls find no program
+ * until it's back. */
+std::string cache_path(const std::string &interface) {
+	return std::string(g_get_user_state_dir()) + "/agents/tools/dbus-interfaces/" + interface + ".xml";
+}
+
+void save_description(const std::string &interface, GDBusInterfaceInfo *info) {
+	GString *xml = g_string_new("<node>\n");
+	g_dbus_interface_info_generate_xml(info, 2, xml);
+	g_string_append(xml, "</node>\n");
+	std::string path = cache_path(interface);
+	wb::GCharPtr dir(g_path_get_dirname(path.c_str()));
+	g_mkdir_with_parents(dir.get(), 0700);
+	g_file_set_contents(path.c_str(), xml->str, static_cast<gssize>(xml->len), nullptr);
+	g_string_free(xml, TRUE);
+}
+
+std::shared_ptr<GDBusNodeInfo> saved_description(const std::string &interface) {
+	wb::GCharPtr text;
+	if (!g_file_get_contents(cache_path(interface).c_str(), wb::out_ptr(text), nullptr, nullptr))
+		return nullptr;
+	return std::shared_ptr<GDBusNodeInfo>(g_dbus_node_info_new_for_xml(text.get(), nullptr),
+			[](GDBusNodeInfo *p) { if (p) g_dbus_node_info_unref(p); });
+}
+
+/* The tools for what's turned on: from each interface's saved description
+ * (live: from the programs running now, saved anew: --write-manifest). */
+std::vector<dbus::Tool> current_tools(bool live, std::vector<std::string> *notes = nullptr) {
 	std::vector<dbus::Tool> tools;
 	for (const Turned &t : read_settings()) {
-		auto found = find(t.interface);
-		if (found.empty()) {
+		std::shared_ptr<GDBusNodeInfo> node;
+		GDBusInterfaceInfo *info = nullptr;
+		if (live) {
+			auto found = find(t.interface);
+			if (!found.empty()) {
+				node = found[0].node;
+				info = found[0].info;
+				save_description(t.interface, info);
+			}
+		} else if ((node = saved_description(t.interface))) {
+			info = g_dbus_node_info_lookup_interface(node.get(), t.interface.c_str());
+		}
+		if (info == nullptr) {
 			if (notes != nullptr)
-				notes->push_back(t.interface + ": no program provides it now");
+				notes->push_back(t.interface + (live ? ": no program provides it now" : ": not described yet"));
 			continue;
 		}
-		for (dbus::Tool &tool : dbus::tools_for(found[0].info, t.settings, notes))
+		for (dbus::Tool &tool : dbus::tools_for(info, t.settings, notes))
 			tools.push_back(std::move(tool));
 	}
 	return tools;
@@ -160,7 +260,7 @@ class DbusTools : public wb::agent::ToolSource {
 public:
 	json::Array list_tools() override {
 		json::Array out;
-		for (const dbus::Tool &t : current_tools())
+		for (const dbus::Tool &t : current_tools(false))
 			out.push_back(dbus::definition(t));
 		return out;
 	}
@@ -172,7 +272,7 @@ public:
 
 private:
 	json::Object run(const std::string &name, const json::Object &args) {
-		auto tools = current_tools();
+		auto tools = current_tools(false);
 		auto t = std::ranges::find(tools, name, &dbus::Tool::name);
 		if (t == tools.end())
 			return text_result("no tool " + name + " now (its interface turned off, or no program provides it)",
@@ -237,7 +337,7 @@ private:
  * no manifest, nothing to approve). */
 int write_manifest(const std::string &exec, const std::string &path) {
 	std::vector<std::string> notes;
-	auto tools = current_tools(&notes);
+	auto tools = current_tools(true, &notes);
 	for (const std::string &n : notes)
 		std::fprintf(stderr, "waybox-dbus-tools: %s\n", n.c_str());
 	if (tools.empty()) {
@@ -266,6 +366,8 @@ int main(int argc, char **argv) {
 		std::fprintf(stderr, "waybox-dbus-tools: no session bus: %s\n", err->message);
 		return 1;
 	}
+	if (argc > 1 && std::string_view(argv[1]) == "--list-interfaces")
+		return list_interfaces();
 	if (argc > 1 && std::string_view(argv[1]) == "--write-manifest") {
 		std::string path = argc > 2 ? argv[2]
 				: std::string(g_get_user_data_dir()) + "/agents/tools/org.waybox.DBus.ini";

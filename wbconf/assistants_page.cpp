@@ -126,6 +126,16 @@ struct Page {
 	std::unordered_set<std::string> open_providers;  /* unfolded rows, kept across refreshes */
 	std::unordered_map<std::string, wb::GVariantPtr> tools_of;  /* ProviderDetails, as answered */
 	std::unordered_map<std::string, GtkWidget *> tools_boxes;  /* each row's tools box, now */
+	/* The D-Bus interfaces on the bus (waybox-dbus-tools --list-interfaces),
+	 * to turn on for assistants: name, the programs providing it, sizes. */
+	struct Interface {
+		std::string name;
+		std::vector<std::string> services;
+		int methods = 0, properties = 0;
+	};
+	std::vector<Interface> interfaces;
+	bool scanned = false, scanning = false;
+	GtkWidget *dbus_box = nullptr, *dbus_scan = nullptr;
 	/* What each binding was added for (its id -> app id): to remove it from
 	 * the agent's configuration when it's revoked. */
 	std::unordered_map<std::string, std::string> added_for;
@@ -749,6 +759,168 @@ void toggle_provider(Page *p, const std::string &id, GtkWidget *fold, GtkWidget 
 		load_tools(p, id);
 }
 
+/* waybox-dbus-tools: where it's installed, or where a test says. */
+std::string dbus_tools() {
+	const char *env = getenv("WAYBOX_DBUS_TOOLS");
+	return env != nullptr && *env ? env : WB_DBUS_TOOLS;
+}
+
+std::string dbus_ini() {
+	return config_dir() + "/dbus.ini";
+}
+
+/* The interfaces turned on (dbus.ini's [Interface NAME] sections). */
+std::vector<std::string> dbus_turned_on() {
+	std::vector<std::string> out;
+	auto doc = wb::ini::Document::parse(wb::read_regular_file(dbus_ini(), 1 << 20).value_or(""));
+	for (const std::string &sec : doc.sections())
+		if (sec.starts_with("Interface "))
+			out.push_back(sec.substr(10));
+	return out;
+}
+
+/* A bus name as a row shows it: past its interface-like prefix
+ * ("org.mpris.MediaPlayer2.vlc" → "vlc"). */
+std::string short_service(const std::string &service) {
+	size_t dot = service.rfind('.');
+	return dot == std::string::npos ? service : service.substr(dot + 1);
+}
+
+void fill_dbus(Page *p);
+
+/* Turned on or off: dbus.ini, then the manifest written anew, then its
+ * card asked for (the user's own act: Waybox shows every tool). */
+void dbus_turn(Page *p, const std::string &interface, bool on) {
+	std::string path = dbus_ini();
+	auto doc = wb::ini::Document::parse(wb::read_regular_file(path, 1 << 20).value_or(""));
+	std::string section = "Interface " + interface;
+	if (on)
+		doc.set(section, "Enabled", "true");
+	else
+		doc.remove_section(section);
+	g_mkdir_with_parents(config_dir().c_str(), 0700);
+	std::string why;
+	if (!wb::write_file_atomic(path, doc.text(), &why)) {
+		set_status(p, why, true);
+		return;
+	}
+	const char *argv[] = {nullptr, "--write-manifest", nullptr};
+	std::string exe = dbus_tools();
+	argv[0] = exe.c_str();
+	wb::GErrorPtr err;
+	wb::GObjectPtr<GSubprocess> proc(g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDOUT_SILENCE, wb::out_ptr(err)));
+	if (!proc) {
+		set_status(p, std::string(_("The interfaces' tools couldn't be written: ")) + err->message, true);
+		return;
+	}
+	g_subprocess_wait_async(proc.get(), nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
+		auto *p = static_cast<Page *>(d);
+		g_subprocess_wait_finish(G_SUBPROCESS(src), res, nullptr);
+		if (current != p)
+			return;
+		std::string manifest = std::string(g_get_user_data_dir()) + "/agents/tools/org.waybox.DBus.ini";
+		if (g_file_test(manifest.c_str(), G_FILE_TEST_EXISTS))
+			review_provider(p, "org.waybox.DBus");
+		else
+			set_status(p, _("No interface turned on has a program providing it now: no tools."));
+	}, p);
+	fill_dbus(p);
+}
+
+void dbus_scan(Page *p) {
+	if (p->scanning)
+		return;
+	p->scanning = true;
+	gtk_button_set_label(GTK_BUTTON(p->dbus_scan), _("Looking…"));
+	gtk_widget_set_sensitive(p->dbus_scan, FALSE);
+	std::string exe = dbus_tools();
+	const char *argv[] = {exe.c_str(), "--list-interfaces", nullptr};
+	wb::GErrorPtr err;
+	wb::GObjectPtr<GSubprocess> proc(g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDOUT_PIPE, wb::out_ptr(err)));
+	if (!proc) {
+		p->scanning = false;
+		gtk_button_set_label(GTK_BUTTON(p->dbus_scan), _("Look on the Bus"));
+		gtk_widget_set_sensitive(p->dbus_scan, TRUE);
+		set_status(p, std::string(_("The bus couldn't be looked at: ")) + err->message, true);
+		return;
+	}
+	g_subprocess_communicate_utf8_async(proc.get(), nullptr, nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
+		auto *p = static_cast<Page *>(d);
+		char *out = nullptr;
+		g_subprocess_communicate_utf8_finish(G_SUBPROCESS(src), res, &out, nullptr, nullptr);
+		wb::GCharPtr held(out);
+		if (current != p)
+			return;
+		p->scanning = false;
+		p->scanned = true;
+		gtk_button_set_label(GTK_BUTTON(p->dbus_scan), _("Look Again"));
+		gtk_widget_set_sensitive(p->dbus_scan, TRUE);
+		p->interfaces.clear();
+		if (auto j = out != nullptr ? wb::json::parse(out) : std::nullopt)
+			if (const wb::json::Value *list = j->get("interfaces"); list && list->array())
+				for (const wb::json::Value &i : *list->array()) {
+					Page::Interface x{i.str("name"), {}, 0, 0};
+					if (const wb::json::Value *s = i.get("services"); s && s->array())
+						for (const wb::json::Value &v : *s->array())
+							if (v.string())
+								x.services.push_back(*v.string());
+					if (const wb::json::Value *m = i.get("methods"); m && m->number())
+						x.methods = static_cast<int>(*m->number());
+					if (const wb::json::Value *m = i.get("properties"); m && m->number())
+						x.properties = static_cast<int>(*m->number());
+					p->interfaces.push_back(std::move(x));
+				}
+		fill_dbus(p);
+	}, p);
+}
+
+/* The list: those turned on first (whether running or not), then the
+ * others found, each with its switch. */
+void fill_dbus(Page *p) {
+	clear(p->dbus_box);
+	std::vector<std::string> on = dbus_turned_on();
+	std::vector<Page::Interface> rows;
+	for (const std::string &name : on) {
+		auto it = std::ranges::find(p->interfaces, name, &Page::Interface::name);
+		rows.push_back(it != p->interfaces.end() ? *it : Page::Interface{name, {}, -1, -1});
+	}
+	for (const Page::Interface &i : p->interfaces)
+		if (std::ranges::find(on, i.name) == on.end())
+			rows.push_back(i);
+	for (const Page::Interface &i : rows) {
+		bool is_on = std::ranges::find(on, i.name) != on.end();
+		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+		GtkWidget *texts = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+		gtk_widget_set_hexpand(texts, TRUE);
+		gtk_box_append(GTK_BOX(texts), row_label(i.name));
+		std::string by;
+		for (const std::string &s : i.services)
+			by += (by.empty() ? "" : ", ") + short_service(s);
+		std::string what = i.methods < 0 ? std::string(_("No program provides it now"))
+				: wb::printf_string(_("%d methods, %d properties · by %s"), i.methods, i.properties, by.c_str());
+		gtk_box_append(GTK_BOX(texts), row_label(what, true));
+		gtk_box_append(GTK_BOX(row), texts);
+		GtkWidget *sw = gtk_switch_new();
+		gtk_switch_set_active(GTK_SWITCH(sw), is_on);
+		gtk_widget_set_valign(sw, GTK_ALIGN_CENTER);
+		g_object_set_data_full(G_OBJECT(sw), "wb-iface", g_strdup(i.name.c_str()), g_free);
+		g_signal_connect(sw, "state-set", G_CALLBACK(+[](GtkSwitch *s, gboolean state, gpointer d) -> gboolean {
+			dbus_turn(static_cast<Page *>(d), static_cast<const char *>(g_object_get_data(G_OBJECT(s), "wb-iface")),
+					state);
+			return FALSE;
+		}), p);
+		gtk_box_append(GTK_BOX(row), sw);
+		gtk_list_box_append(GTK_LIST_BOX(p->dbus_box), row);
+	}
+	if (rows.empty()) {
+		GtkWidget *none = row_label(p->scanned ? _("No interfaces found.")
+				: _("Look on the bus to list the interfaces programs publish."), true);
+		gtk_widget_set_margin_top(none, 6);
+		gtk_widget_set_margin_bottom(none, 6);
+		gtk_list_box_append(GTK_LIST_BOX(p->dbus_box), none);
+	}
+}
+
 void fill_lists(Page *p) {
 	clear(p->connected);
 	clear(p->bound);
@@ -990,6 +1162,31 @@ GtkWidget *build_assistants_block(Ui *ui) {
 	gtk_widget_add_css_class(p->providers_box, "wb-providers");
 	gtk_box_append(GTK_BOX(p->box), p->providers_box);
 
+	/* The interfaces programs publish on the bus, to make tools of. */
+	GtkWidget *dbus_head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	GtkWidget *dbus_title = heading(_("Programs' D-Bus interfaces"));
+	gtk_widget_set_hexpand(dbus_title, TRUE);
+	gtk_box_append(GTK_BOX(dbus_head), dbus_title);
+	p->dbus_scan = gtk_button_new_with_label(_("Look on the Bus"));
+	gtk_widget_set_valign(p->dbus_scan, GTK_ALIGN_END);
+	gtk_widget_set_tooltip_text(p->dbus_scan,
+			_("Lists the interfaces the programs running now publish, to turn into tools"));
+	g_signal_connect(p->dbus_scan, "clicked", G_CALLBACK(+[](GtkButton *, gpointer d) {
+		dbus_scan(static_cast<Page *>(d));
+	}), p);
+	gtk_box_append(GTK_BOX(dbus_head), p->dbus_scan);
+	gtk_box_append(GTK_BOX(p->box), dbus_head);
+	GtkWidget *dbus_note = row_label(_("Turned on, an interface's methods become tools, each asked about "
+			"under every profile unless you say otherwise; Waybox shows them all before any is offered."), true);
+	gtk_label_set_wrap(GTK_LABEL(dbus_note), TRUE);
+	gtk_label_set_ellipsize(GTK_LABEL(dbus_note), PANGO_ELLIPSIZE_NONE);
+	gtk_box_append(GTK_BOX(p->box), dbus_note);
+	p->dbus_box = gtk_list_box_new();
+	gtk_list_box_set_selection_mode(GTK_LIST_BOX(p->dbus_box), GTK_SELECTION_NONE);
+	gtk_widget_add_css_class(p->dbus_box, "wb-providers");
+	gtk_box_append(GTK_BOX(p->box), p->dbus_box);
+	fill_dbus(p);
+
 	/* Add assistant */
 	gtk_box_append(GTK_BOX(p->box), heading(_("Add assistant")));
 	GtkWidget *grid = gtk_grid_new();
@@ -1088,6 +1285,12 @@ std::string assistants_test(const std::string &step) {
 	} else if (step.starts_with("provider_open=")) {
 		toggle_provider(p, step.substr(14), nullptr, nullptr);
 		refresh(p);
+	} else if (step == "dbus_scan") {
+		dbus_scan(p);
+	} else if (step.starts_with("dbus_on=")) {
+		dbus_turn(p, step.substr(8), true);
+	} else if (step.starts_with("dbus_off=")) {
+		dbus_turn(p, step.substr(9), false);
 	} else if (step.starts_with("unmute=")) {
 		unmute(p, step.substr(7));
 	} else if (step.starts_with("provider_refuse=")) {
@@ -1138,11 +1341,20 @@ std::string assistants_test(const std::string &step) {
 	if (gtk_widget_get_visible(p->mutes_box))
 		for (const Record &m : p->mutes)
 			mutes += (mutes.empty() ? "" : ";") + mute_name(m);
+	std::string ifaces;  /* NAME:on|off:SERVICE,SERVICE;... */
+	std::vector<std::string> on = dbus_turned_on();
+	for (const Page::Interface &i : p->interfaces) {
+		std::string svc;
+		for (const std::string &s : i.services)
+			svc += (svc.empty() ? "" : ",") + short_service(s);
+		ifaces += (ifaces.empty() ? "" : ";") + i.name + ":" +
+				(std::ranges::find(on, i.name) != on.end() ? "on" : "off") + ":" + svc;
+	}
 	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}|rows={}|shared={}|providers={}"
-			"|provider_tools={}|mutes={}",
+			"|provider_tools={}|mutes={}|interfaces={}",
 			gtk_switch_get_active(p->enabled) ? "on" : "off", clients, list(p->agents),
 			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)), rows, shared, providers, tools,
-			mutes);
+			mutes, ifaces);
 }
 
 }  // namespace wbconf

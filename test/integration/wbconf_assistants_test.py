@@ -34,10 +34,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def main():
-    if len(sys.argv) != 4:
+    if len(sys.argv) != 5:
         print(__doc__)
         sys.exit(2)
-    waybox, wbconf, schema = sys.argv[1:]
+    waybox, wbconf, schema, dbus_tools = sys.argv[1:]
     try:
         import gi
         gi.require_version("Gio", "2.0")
@@ -107,12 +107,20 @@ def main():
                            stdout=subprocess.PIPE, text=True)
     procs.append(hub)
     hub.stdout.readline()  # ready
+    # (a program publishing an interface on the bus: a stand-in player)
+    player = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_mpris_player.py"), "fakeplayer",
+                               "Fake Player", "Playing", "A Song", "1", os.path.join(workdir, "player-calls")],
+                              env=dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address), stdout=subprocess.PIPE,
+                              text=True)
+    procs.append(player)
+    player.stdout.readline()  # ready
 
     runtime = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman", HOME=home,
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
                XDG_STATE_HOME=os.path.join(home, ".local", "state"),
+               XDG_DATA_HOME=os.path.join(home, ".local", "share"), XDG_CACHE_HOME=os.path.join(home, ".cache"),
                ASAN_OPTIONS="detect_leaks=0", PATH=bindir + ":" + os.environ.get("PATH", ""))
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
@@ -149,7 +157,10 @@ def main():
                  "assistants:provider_review=org.example.New", "x",
                  "assistants:provider_open=org.example.New", "x",
                  "assistants:provider_review=org.example.Bad", "x",
+                 "assistants:dump",
                  "assistants:unmute=/usr/bin/pushy-agent", "x",
+                 "assistants:dbus_scan", "x", "x", "x",
+                 "assistants:dbus_on=org.mpris.MediaPlayer2.Player", "x", "x",
                  "assistants:dump",
                  "assistants:provider_refuse=org.example.Old", "x",
                  "assistants:dump"]
@@ -157,7 +168,7 @@ def main():
                     DBUS_SESSION_BUS_ADDRESS=address, GSETTINGS_BACKEND="memory",
                     GIO_USE_VFS="local", WBCONF_SCHEMA_DIR=schema,
                     XDG_DATA_DIRS=share + ":" + wbtest.image_data_dir(workdir),
-                    WAYBOX_PID=str(proc.pid), WBCONF_TEST_TOC=";".join(steps))
+                    WAYBOX_PID=str(proc.pid), WBCONF_TEST_TOC=";".join(steps), WAYBOX_DBUS_TOOLS=dbus_tools)
         app = subprocess.Popen([wbconf], env=wenv, stdout=subprocess.DEVNULL,
                                stderr=subprocess.PIPE, text=True)
         wbtest.reap_on_exit(app)
@@ -166,7 +177,7 @@ def main():
         err = app.communicate()[1]
         dumps = [l[len("assistants-dump:"):] for l in err.splitlines()
                  if l.startswith("assistants-dump:")]
-        if len(dumps) != 6:
+        if len(dumps) != 7:
             raise RuntimeError(f"{len(dumps)} dumps: {err[-1500:]}")
 
         def field(dump, name):
@@ -211,13 +222,29 @@ def main():
         if field(dumps[0], "provider_tools") != "":
             failures.append(f"tools before any row unfolded: {field(dumps[0], 'provider_tools')}")
         muted_at = time.strftime("%H:%M", time.localtime(1795503600))
+        # Programs' D-Bus interfaces: found on the bus, turned on: dbus.ini,
+        # the manifest written, its card asked for.
+        if "org.mpris.MediaPlayer2.Player:on:fakeplayer" not in (field(dumps[-1], "interfaces") or ""):
+            failures.append(f"interfaces: {field(dumps[-1], 'interfaces')}")
+        # (the bus's generic interfaces, on every object, aren't listed)
+        if "org.freedesktop.DBus.Properties" in (field(dumps[-1], "interfaces") or ""):
+            failures.append(f"a generic interface listed: {field(dumps[-1], 'interfaces')}")
+        dbus_ini = open(os.path.join(cfg, "agents", "tools", "dbus.ini")).read() \
+            if os.path.exists(os.path.join(cfg, "agents", "tools", "dbus.ini")) else ""
+        if "[Interface org.mpris.MediaPlayer2.Player]" not in dbus_ini:
+            failures.append(f"dbus.ini: {dbus_ini!r}")
+        manifest = os.path.join(home, ".local", "share", "agents", "tools", "org.waybox.DBus.ini")
+        if not os.path.exists(manifest) or "media_player2_player_play_pause" not in open(manifest).read():
+            failures.append("turned on: no manifest with its tools")
+        if {"Propose": {"kind": "provider", "id": "org.waybox.DBus"}} not in [json.loads(l) for l in open(calls)]:
+            failures.append("turned on: its card wasn't asked for")
         if field(dumps[0], "mutes") != f"pushy-agent  (until {muted_at})":
             failures.append(f"a muted program's row: {field(dumps[0], 'mutes')}")
         if field(dumps[-1], "mutes") != "" or \
                 {"Unmute": "/usr/bin/pushy-agent"} not in [json.loads(l) for l in open(calls)]:
             failures.append(f"Unmute: {field(dumps[-1], 'mutes')}")
-        if "Waybox didn't ask: too many proposals" not in (field(dumps[-2], "status") or ""):
-            failures.append(f"a refused review, shown: {field(dumps[-2], 'status')}")
+        if not any("Waybox didn't ask: too many proposals" in (field(d, "status") or "") for d in dumps):
+            failures.append(f"a refused review, shown: {[field(d, 'status') for d in dumps]}")
         late = dict(r.split(":", 1) for r in (field(dumps[-1], "providers") or "").split(";") if r)
         if not late.get("org.example.Old", "").startswith("Refused"):
             failures.append(f"Refuse: {late.get('org.example.Old')}")

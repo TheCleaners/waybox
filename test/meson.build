@@ -834,6 +834,14 @@ integration_env = {
   # test starts could reach that session's services. Tests that need a
   # bus start a private one.
   'DBUS_SESSION_BUS_ADDRESS': 'disabled:',
+  # Nor the user's own folders: a session that exports XDG_DATA_HOME and the
+  # rest would have a test that doesn't set its own write into the user's
+  # (a test's agents/tools manifest did, 2026-11-29). Each points into the
+  # build tree; a test that sets its own still does.
+  'XDG_DATA_HOME': meson.current_build_dir() / 'xdg-guard' / 'data',
+  'XDG_STATE_HOME': meson.current_build_dir() / 'xdg-guard' / 'state',
+  'XDG_CACHE_HOME': meson.current_build_dir() / 'xdg-guard' / 'cache',
+  'XDG_CONFIG_HOME': meson.current_build_dir() / 'xdg-guard' / 'config',
   # GTK programs under test (wbconf) abort on any critical: a test fails
   # on one rather than letting it scroll by.
   'G_DEBUG': 'fatal-criticals',
@@ -1396,7 +1404,7 @@ if python.found() and not get_option('tests_only')
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf',
          meson.project_source_root()], 60]]
     integration_tests += [['wbconf_assistants', 'wbconf_assistants_test.py',
-        [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 60]]
+        [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf', dbus_tools_exe], 60]]
     integration_tests += [['wbconf_location', 'wbconf_location_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf',
          meson.project_source_root()], 60]]
