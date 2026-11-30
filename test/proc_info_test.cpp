@@ -29,8 +29,27 @@ WB_TEST(proc_info_of_this_process) {
 	WB_CHECK(has);
 	wb::ProcInfo kid = wb::proc_info(child);
 	WB_CHECK(kid.found && kid.state == "sleeping");
+	/* When each started, on proc_clock()'s clock: the child after this
+	 * one, both before now. */
+	double now = wb::proc_clock();
+	WB_CHECK(me.started > 0 && me.started <= now + 0.02);
+	WB_CHECK(kid.started >= me.started && kid.started <= now + 0.02);
+	/* Started by a time: by now, yes; by before it began (a window older
+	 * than the process its pid names now), no. */
+	WB_CHECK(wb::proc_started_by(kid, now + 0.02));
+	WB_CHECK(!wb::proc_started_by(kid, kid.started - 1));
+	WB_CHECK(!wb::proc_started_by(wb::ProcInfo{}, now));
+#if defined(__linux__)
+	/* A handle on it: the signal goes through it; once it's gone, nothing. */
+	wb::UniqueFd h = wb::proc_handle(child);
+	WB_CHECK(static_cast<bool>(h));
+	WB_CHECK(wb::proc_handle_kill(h.get(), SIGKILL));
+	waitpid(child, nullptr, 0);
+	WB_CHECK(!wb::proc_handle_kill(h.get(), SIGKILL));
+#else
 	kill(child, SIGKILL);
 	waitpid(child, nullptr, 0);
+#endif
 	/* Gone: not found. */
 	WB_CHECK(!wb::proc_info(child).found);
 #endif
