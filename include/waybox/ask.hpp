@@ -56,6 +56,8 @@ void ask_release_keys();
 bool ask_pointer(struct wb_server *server, struct wlr_input_device *device, bool pressed,
 		double x, double y);
 void ask_motion(struct wb_server *server, double x, double y);
+/* The wheel at (x, y): the card's, if it's over a card that scrolls. */
+bool ask_axis(double x, double y, double delta);
 /* A question is up (input goes to it). */
 bool ask_showing();
 /* Shutting down: everything dropped, nothing sent. */

@@ -57,11 +57,6 @@ void AskModel::toggle_tool(size_t i) {
 	tool_sel_ = i;
 }
 
-void AskModel::set_tool_scroll(size_t first) {
-	size_t n = q_.provider_card.tools.size();
-	tool_scroll_ = n == 0 ? 0 : std::min(first, n - 1);
-}
-
 AskModel::AskModel(AskQuestion q, double now_ms, double input_pause_ms)
 	: q_(std::move(q)), expanded_(q_.expanded), pause_ms_(input_pause_ms),
 	  accept_from_(now_ms + input_pause_ms) {

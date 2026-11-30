@@ -111,9 +111,6 @@ public:
 	void toggle_tool(size_t i);
 	bool program_open() const { return program_open_; }
 	void toggle_program() { program_open_ = !program_open_; }
-	/* The first tool row shown (the card keeps the selected one in view). */
-	size_t tool_scroll() const { return tool_scroll_; }
-	void set_tool_scroll(size_t first);
 
 	/* Display text: escaped and bounded agent text; the labels. */
 	static std::string label_for(Button b, uint32_t timed_for, bool confirm = false,
@@ -139,7 +136,7 @@ private:
 	size_t focus_ = 0;
 	bool expanded_ = false;
 	size_t scroll_ = 0;
-	size_t tool_sel_ = 0, tool_scroll_ = 0;
+	size_t tool_sel_ = 0;
 	std::vector<bool> tool_open_;
 	bool program_open_ = false;
 	double pause_ms_, accept_from_;

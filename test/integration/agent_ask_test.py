@@ -366,6 +366,12 @@ def main():
                 key("Down")
             if not wait_for(lambda: re.search(rf"wb-ask provider {pq}(?: [a-z]+)* program \d+ \d+ tools from [1-9]", text())):
                 failures.append("the list didn't scroll to the selected tool")
+            for _ in range(16):  # (more than enough: held at the first)
+                key("Up")
+            if not wait_for(lambda: re.findall(rf"wb-ask provider {pq}(?: [a-z]+)* program \d+ \d+ tools from (\d+)",
+                                               text())[-1:] == ["0"]):
+                failures.append(f"the list didn't scroll back up with the selection: {pq} "
+                                f"{re.findall(rf'wb-ask provider {pq}(?: [a-z]+)* program [0-9]+ [0-9]+ tools from ([0-9]+)', text())[-4:]}")
             m = re.findall(rf"wb-ask rect {pq} (-?\d+) (-?\d+) \d+ \d+", text())
             prog = re.findall(rf"wb-ask provider {pq}(?: [a-z]+)* program (\d+) (\d+)", text())
             if m and prog and wins:
@@ -379,9 +385,11 @@ def main():
                 d.sync()
                 if not wait_for(lambda: f"wb-ask program {pq} open" in text()):
                     failures.append("a click on the program row didn't unfold it")
+                time.sleep(0.3)  # (the card re-laid out, and its log written, before it's read)
                 # (the list's first row shown, clicked: unfolded, not an answer)
-                row = re.findall(rf"wb-ask provider {pq}(?: [a-z]+)* program \d+ \d+ tools from (\d+) shown \d+ row (\d+) (\d+)",
+                row = re.findall(rf"wb-ask provider {pq}(?: [a-z]+)* program \d+ \d+ tools from \d+ shown \d+ row (\d+) (\d+) (\d+)",
                                  text())
+                m = re.findall(rf"wb-ask rect {pq} (-?\d+) (-?\d+) \d+ \d+", text())  # (moved: re-centered)
                 if row:
                     first, rx, ry = map(int, row[-1])
                     xtest.fake_input(d, X.MotionNotify, x=g.x + int(m[-1][0]) + rx, y=g.y + int(m[-1][1]) + ry)
@@ -392,6 +400,17 @@ def main():
                     d.sync()
                     if not wait_for(lambda: f"wb-ask tool {pq} {first} open" in text()):
                         failures.append(f"a click on a tool's row didn't unfold it ({first})")
+                # (the wheel over the card scrolls its list, by pixels)
+                xtest.fake_input(d, X.MotionNotify, x=g.x + int(m[-1][0]) + 60, y=g.y + int(m[-1][1]) + 60)
+                d.sync()
+                time.sleep(0.05)
+                scrolls = text().count(f"wb-ask scroll {pq} ")
+                for button in (5, 5, 5, 5, 5, 5):
+                    xtest.fake_input(d, X.ButtonPress, button)
+                    xtest.fake_input(d, X.ButtonRelease, button)
+                d.sync()
+                if not wait_for(lambda: text().count(f"wb-ask scroll {pq} ") > scrolls):
+                    failures.append("the wheel over the card didn't scroll its list")
             if answer_of(pq, 0.2)[0] is not None or confirmed_of(pq, 0.2)[0] is not None:
                 failures.append("unfolding or scrolling answered the card")
             key("Escape")
