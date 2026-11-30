@@ -221,6 +221,15 @@ def main():
             failures.append("a third Propose refused")
         if "ProposeRate" not in propose("level"):
             failures.append("a fourth Propose within the minute wasn't refused")
+        # (past it, but the user's own act: a physical press just went to
+        # the caller's window, as the compositor says; shown, not counted)
+        h.recent_input = {os.getpid()}
+        n = len(h.confirms)
+        if propose("resume") != "ok" or not wait(lambda: len(h.confirms) == n + 1):
+            failures.append("past ProposeRate, the user's own click wasn't shown")
+        h.recent_input = set()
+        if "ProposeRate" not in propose("level"):
+            failures.append("past ProposeRate, a program's own Propose wasn't refused")
         if "can't propose" not in propose("binding") and "ProposeRate" not in propose("binding"):
             failures.append("an unsupported kind wasn't refused")
         if not any(l.get("event") == "propose" and l.get("refused") == "rate" for l in h.audit()):

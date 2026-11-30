@@ -590,6 +590,36 @@ def main():
         if not wait_for(lambda: "wb-geom mapped" in text() and "askme" in text(), 5):
             failures.append("the window didn't show")
         time.sleep(0.5)
+        # (RecentInput: a physical click on its window: yes, once, for its
+        # process only; a key doesn't count; a moment later, no)
+        geo = re.findall(r"wb-geom \S+ (\d+)x(\d+)\+(-?\d+)\+(-?\d+) askme", text())
+        if geo and wins:
+            gw, gh, gx, gy = map(int, geo[-1])
+            g = wins[-1].get_geometry()
+            xtest.fake_input(d, X.MotionNotify, x=g.x + gx + gw // 2, y=g.y + gy + gh // 2)
+            d.sync()
+            time.sleep(0.05)
+            xtest.fake_input(d, X.ButtonPress, 1)
+            xtest.fake_input(d, X.ButtonRelease, 1)
+            d.sync()
+            time.sleep(0.1)
+
+        def recent(pid):
+            n = len([e for e in events() if e.startswith(f"recent {pid} ")])
+            with open(cmd, "a") as f:
+                f.write(json.dumps({"recent": pid}) + "\n")
+            wait_for(lambda: len([e for e in events() if e.startswith(f"recent {pid} ")]) > n)
+            got = [e for e in events() if e.startswith(f"recent {pid} ")]
+            return got[-1].split()[-1] if got else None
+        if recent(os.getpid()) != "no":
+            failures.append("RecentInput: another process got the window's click")
+        if recent(win.pid) != "yes":
+            failures.append("RecentInput: a physical click on the window wasn't its process's")
+        if recent(win.pid) != "no":
+            failures.append("RecentInput: one click said yes twice")
+        key("F12")
+        if recent(win.pid) != "no":
+            failures.append("RecentInput: a key counted as a click")
         if shutil.which("wtype"):
             subprocess.run(["wtype", "-M", "alt", "-k", "space", "-m", "alt", "-k", "Up", "-k", "Up",
                             "-k", "Up", "-k", "Return"], env=wenv, capture_output=True, timeout=10)

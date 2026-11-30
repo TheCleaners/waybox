@@ -811,8 +811,18 @@ void wb_cursor::on_button(void *data) {
 }
 
 void wb_cursor::button_event(struct wlr_pointer_button_event *event) {
-	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
+	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
 		server->pressed_ms = wb::ask_now_ms();
+		/* (a physical click: the window under the pointer is the user's
+		 * choice; keys don't count: typing into a chat isn't a click on
+		 * its Review…) */
+		if (!server->input_virtual) {
+			struct wlr_surface *s = nullptr;
+			double sx = 0, sy = 0;
+			agent_compositor_physical_press(server,
+					get_toplevel_at(server, cursor->x, cursor->y, &s, &sx, &sy));
+		}
+	}
 	if (color_pick_button(server, event->button,
 			event->state == WL_POINTER_BUTTON_STATE_PRESSED))
 		return;

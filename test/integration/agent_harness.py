@@ -69,6 +69,8 @@ class Harness:
         # indicator, and Capture answers a 1x1 PNG in a memfd sealed or not;
         # changeable between calls)
         self.capture = capture
+        # (RecentInput: the pids a physical press "just went to"; changeable)
+        self.recent_input = set()
         self.locked = False
         self.away = False
         self.stopped = False
@@ -208,6 +210,10 @@ class Harness:
         if method == "CloseQuestion":
             self.closed.append(params.unpack()[0])
             inv.return_value(None)
+            return
+        if method == "RecentInput":
+            pid = params.unpack()[0]
+            inv.return_value(GLib.Variant("(b)", (pid in self.recent_input,)))
             return
         if method == "Hello":
             info = {"name": GLib.Variant("s", "harness"),
