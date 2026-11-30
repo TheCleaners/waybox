@@ -53,8 +53,7 @@ void ask_release_keys();
  * card's (a physical press answers, and gives it the keyboard; a virtual
  * one's nothing), true; elsewhere, false: the windows get it, and a
  * physical press gives the keyboard back to the desktop. */
-bool ask_pointer(struct wb_server *server, struct wlr_input_device *device, bool pressed,
-		double x, double y);
+bool ask_pointer(struct wb_server *server, bool physical, bool pressed, double x, double y);
 void ask_motion(struct wb_server *server, double x, double y);
 /* The wheel at (x, y): the card's, if it's over a card that scrolls. */
 bool ask_axis(double x, double y, double delta);

@@ -197,8 +197,7 @@ void ask_release_keys() {
 	}
 }
 
-bool ask_pointer(struct wb_server *server, struct wlr_input_device *device, bool pressed,
-		double x, double y) {
+bool ask_pointer(struct wb_server *server, bool physical, bool pressed, double x, double y) {
 	Asks &s = asks();
 	if (!asking())
 		return false;
@@ -209,11 +208,11 @@ bool ask_pointer(struct wb_server *server, struct wlr_input_device *device, bool
 	}
 	s.press_taken = s.card->contains(x, y);
 	if (!s.press_taken) {
-		if (!is_virtual(device))
+		if (physical)
 			ask_release_keys();
 		return false;
 	}
-	if (is_virtual(device))
+	if (!physical)
 		return true;
 	if (!s.card->has_keys()) {
 		s.card->set_has_keys(true);
