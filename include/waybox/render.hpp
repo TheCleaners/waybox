@@ -49,6 +49,13 @@ void paint_fill(cairo_t *cr, double x, double y, double w, double h,
  * them left clear). Its opacity isn't applied here (the scene does that). */
 void paint_panel(cairo_t *cr, double w, double h, const Surface &panel);
 
+/* `a` toward `b` by t (0..1), each channel. */
+Color mix(Color a, Color b, double t);
+/* A paint's main color: a solid's, a gradient's middle, else gray. */
+Color color_of(const Paint &p);
+/* How light a color is, 0..1. */
+double lightness(Color c);
+
 /* Text as lines that each fit `max_width` (logical px): broken at spaces,
  * a word wider than that broken where it must; at least one line. */
 std::vector<std::string> wrap_text(std::string_view text, const FontSpec &font, int max_width);

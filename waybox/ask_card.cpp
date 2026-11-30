@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include <algorithm>
+#include <cmath>
 
 #include "waybox/icon_loader.hpp"
 #include "waybox/render.hpp"
@@ -313,9 +314,18 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 	int lw = std::max({measure_text("Provider", small).width, measure_text("Program", small).width,
 			measure_text("Says", small).width}) + 14;
 	int vx = kPad + lw, vw = w - lw;
+	/* The labels: tinted with the theme's highlight (its Not Now's fill),
+	 * as far toward it as still reads on the card (a dark highlight on a
+	 * dark card: less of it). */
+	Color accent = color_of(style_.item.for_state(WidgetState::Hover).fill);
+	double bg = lightness(color_of(style_.panel.fill));
+	Color tint = mix(normal.fg, accent, 0.6);
+	for (double t : {0.45, 0.3, 0.15})
+		if (std::abs(lightness(tint) - bg) < 0.4)
+			tint = mix(normal.fg, accent, t);
 	auto label = [&](const char *text) {
 		if (cr != nullptr)
-			paint_text(cr, kPad, y + (line_h - small_h) / 2, text, dimmed(normal.fg, 0.6), small);
+			paint_text(cr, kPad, y + (line_h - small_h) / 2, text, tint, small);
 	};
 	label("Provider");
 	put_at(vx, vw, esc(pf.name.empty() ? pf.id : pf.name, 120), normal.fg, bold);

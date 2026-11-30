@@ -129,3 +129,11 @@ WB_TEST(paint_text_puts_ink_on_the_surface) {
 	cairo_destroy(cr);
 	cairo_surface_destroy(s);
 }
+
+WB_TEST(color_helpers) {
+	wb::Color black{0, 0, 0, 255}, white{255, 255, 255, 255};
+	wb::Color mid = wb::mix(black, white, 0.5);
+	WB_CHECK(mid.r == 127 && mid.a == 255);
+	WB_CHECK(wb::lightness(white) > 0.99 && wb::lightness(black) < 0.01);
+	WB_CHECK(wb::color_of(wb::Paint{wb::SolidPaint{white}}).g == 255);
+}
