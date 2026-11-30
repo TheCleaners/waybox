@@ -143,6 +143,13 @@ struct Page {
 	/* What each binding was added for (its id -> app id): to remove it from
 	 * the agent's configuration when it's revoked. */
 	std::unordered_map<std::string, std::string> added_for;
+	/* A connected agent's Bind form, while it's open (its popover, its name
+	 * field): the list it's in isn't rebuilt under the user meanwhile, only
+	 * once it closes (`connected_stale`). The forms, by connection id. */
+	GtkWidget *bind_open = nullptr;
+	bool connected_stale = false;
+	unsigned connected_fills = 0;  /* (the list rebuilt: for the tests) */
+	std::unordered_map<std::string, std::pair<GtkWidget *, GtkWidget *>> bind_forms;  /* menu button, entry */
 };
 
 Page *current = nullptr;
@@ -544,6 +551,26 @@ ProviderRow provider_row(const Record &r) {
 }
 
 /* Stop all: what the stop key does (the hub asks the compositor). */
+/* The properties the page shows (the others, calls coming and going, ask
+ * for nothing to be redrawn). */
+constexpr std::string_view kShown[] = {"Agents", "Bindings", "Grants", "Providers", "Mutes"};
+
+void show_stopped(Page *p);
+
+void hub_changed(Page *p, GVariant *changed, const char *const *invalidated) {
+	bool shown = false;
+	GVariantIter it;
+	const char *name = nullptr;
+	g_variant_iter_init(&it, changed);
+	while (g_variant_iter_next(&it, "{&sv}", &name, nullptr))
+		shown = shown || std::ranges::find(kShown, std::string_view(name)) != std::end(kShown);
+	for (size_t i = 0; invalidated != nullptr && invalidated[i] != nullptr; ++i)
+		shown = shown || std::ranges::find(kShown, std::string_view(invalidated[i])) != std::end(kShown);
+	if (shown)
+		refresh(p);
+	show_stopped(p);
+}
+
 bool hub_stopped(Page *p) {
 	wb::GVariantPtr v{p->hub ? g_dbus_proxy_get_cached_property(p->hub.get(), "Stopped") : nullptr};
 	return v && g_variant_is_of_type(v.get(), G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean(v.get());
@@ -990,9 +1017,18 @@ void fill_dbus(Page *p) {
 	}
 }
 
-void fill_lists(Page *p) {
+void refresh(Page *p);
+
+/* The connected agents' rows, each with its Bind form. */
+void fill_connected(Page *p) {
+	if (p->bind_open != nullptr) {
+		p->connected_stale = true;
+		return;
+	}
+	p->connected_stale = false;
+	++p->connected_fills;
+	p->bind_forms.clear();
 	clear(p->connected);
-	clear(p->bound);
 	for (const Record &a : p->agents) {
 		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
 		GtkWidget *name = row_label(connected_name(a));
@@ -1029,11 +1065,32 @@ void fill_lists(Page *p) {
 		gtk_box_append(GTK_BOX(form), go);
 		gtk_popover_set_child(GTK_POPOVER(pop), form);
 		gtk_menu_button_set_popover(GTK_MENU_BUTTON(bind), pop);
+		g_signal_connect(pop, "show", G_CALLBACK(+[](GtkWidget *w, gpointer d) {
+			static_cast<Page *>(d)->bind_open = w;
+		}), p);
+		/* (closed: what changed meanwhile shown, once it's done closing) */
+		g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *, gpointer d) {
+			auto *page = static_cast<Page *>(d);
+			page->bind_open = nullptr;
+			if (page->connected_stale)
+				g_idle_add(+[](gpointer d) -> gboolean {
+					if (current == static_cast<Page *>(d) && current->bind_open == nullptr)
+						fill_connected(current);
+					return G_SOURCE_REMOVE;
+				}, page);
+		}), p);
+		if (a.contains("id"))
+			p->bind_forms[a.at("id")] = {bind, name_entry};
 		gtk_box_append(GTK_BOX(row), bind);
 		gtk_box_append(GTK_BOX(p->connected), row);
 	}
 	if (p->agents.empty())
 		gtk_box_append(GTK_BOX(p->connected), row_label(_("None connected now."), true));
+}
+
+void fill_lists(Page *p) {
+	fill_connected(p);
+	clear(p->bound);
 	for (const Record &b : p->bindings) {
 		std::string id = b.contains("id") ? b.at("id") : "";
 		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -1302,9 +1359,8 @@ GtkWidget *build_assistants_block(Ui *ui) {
 			nullptr, kHub, kHubPath, kHub, nullptr, nullptr));
 	if (p->hub) {
 		g_signal_connect(p->hub.get(), "g-properties-changed", G_CALLBACK(+[](GDBusProxy *,
-				GVariant *, GStrv, gpointer d) {
-			refresh(static_cast<Page *>(d));
-			show_stopped(static_cast<Page *>(d));
+				GVariant *changed, GStrv invalidated, gpointer d) {
+			hub_changed(static_cast<Page *>(d), changed, invalidated);
 		}), p);
 		g_signal_connect(p->hub.get(), "notify::g-name-owner", G_CALLBACK(+[](GObject *,
 				GParamSpec *, gpointer d) { refresh(static_cast<Page *>(d)); }), p);
@@ -1350,6 +1406,28 @@ std::string assistants_test(const std::string &step) {
 			f.emplace_back(part.begin(), part.end());
 		if (f.size() == 3)
 			bind_connected(p, f[0], f[1], f[2]);
+	} else if (step.starts_with("bind_open=")) {
+		/* "bind_open=CONNECTION,TEXT": its Bind form opened, TEXT typed */
+		std::string_view rest = std::string_view(step).substr(10);
+		size_t comma = rest.find(',');
+		std::string id(rest.substr(0, comma));
+		if (auto it = p->bind_forms.find(id); it != p->bind_forms.end()) {
+			gtk_menu_button_popup(GTK_MENU_BUTTON(it->second.first));
+			gtk_editable_set_text(GTK_EDITABLE(it->second.second),
+					comma == std::string_view::npos ? "" : std::string(rest.substr(comma + 1)).c_str());
+		}
+	} else if (step == "bind_close") {
+		for (auto &[id, form] : p->bind_forms)
+			gtk_menu_button_popdown(GTK_MENU_BUTTON(form.first));
+	} else if (step.starts_with("hub_changed=")) {
+		/* (as the hub's PropertiesChanged for it: the values as cached) */
+		std::string name = step.substr(12);
+		GVariantBuilder b;
+		g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
+		wb::GVariantPtr v{p->hub ? g_dbus_proxy_get_cached_property(p->hub.get(), name.c_str()) : nullptr};
+		g_variant_builder_add(&b, "{sv}", name.c_str(), v ? v.get() : g_variant_new_boolean(FALSE));
+		wb::GVariantPtr changed{g_variant_ref_sink(g_variant_builder_end(&b))};
+		hub_changed(p, changed.get(), nullptr);
 	} else if (step.starts_with("unshare=")) {
 		revoke(p, step.substr(8));  /* (as its Stop Sharing does) */
 	} else if (step.starts_with("provider_review=")) {
@@ -1422,11 +1500,16 @@ std::string assistants_test(const std::string &step) {
 		ifaces += (ifaces.empty() ? "" : ";") + i.name + ":" +
 				(std::ranges::find(on, i.name) != on.end() ? "on" : "off") + ":" + svc;
 	}
+	std::string bind_form = "closed";  /* open:TEXT, the one open */
+	for (const auto &[id, form] : p->bind_forms)
+		if (GtkPopover *pop = gtk_menu_button_get_popover(GTK_MENU_BUTTON(form.first));
+				pop != nullptr && GTK_WIDGET(pop) == p->bind_open)
+			bind_form = std::string("open:") + gtk_editable_get_text(GTK_EDITABLE(form.second));
 	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}|rows={}|shared={}|providers={}"
-			"|provider_tools={}|mutes={}|interfaces={}",
+			"|provider_tools={}|mutes={}|interfaces={}|bind_form={}|fills={}",
 			gtk_switch_get_active(p->enabled) ? "on" : "off", clients, list(p->agents),
 			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)), rows, shared, providers, tools,
-			mutes, ifaces);
+			mutes, ifaces, bind_form, p->connected_fills);
 }
 
 }  // namespace wbconf
