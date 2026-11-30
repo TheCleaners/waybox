@@ -48,10 +48,14 @@ def main():
 
     # A private X server; -displayfd reports the display number it picked.
     rfd, wfd = os.pipe()
+    # (its own output kept: if it dies, both outputs go at once, and why is
+    # in there)
+    xvfb_log_path = os.path.join(workdir, "xvfb.log")
+    xvfb_log = open(xvfb_log_path, "w")
     xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(wfd), "-screen", "0",
                              "2200x900x24", "-nolisten", "tcp", "-noreset"],
-                            pass_fds=[wfd], stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
+                            pass_fds=[wfd], stdout=xvfb_log,
+                            stderr=subprocess.STDOUT)
     os.close(wfd)
     num = os.read(rfd, 16).decode().strip()
     os.close(rfd)
@@ -138,9 +142,14 @@ def main():
         victim = windows[-1]
 
         def names():
-            """Each output window, its id and the name wlroots gave it."""
+            """Each output window, its id and the name wlroots gave it
+            (what went wrong, if the X server can't be asked)."""
             out = []
-            for w in root.query_tree().children:
+            try:
+                children = root.query_tree().children
+            except Exception as e:  # (the server gone: its connection closed)
+                return [f"(couldn't ask the X server: {type(e).__name__}: {e})"]
+            for w in children:
                 try:
                     if w.get_attributes().map_state != X.IsViewable:
                         continue
@@ -172,9 +181,13 @@ def main():
         if count("closed") != 1:
             # (which window was closed, and which were there before and after:
             # wlroots names each after its output)
+            xvfb_state = "running" if xvfb.poll() is None else f"exited {xvfb.returncode}"
+            xvfb_log.flush()
+            with open(xvfb_log_path, errors="replace") as f:
+                xvfb_said = f.read()[-1500:]
             failures.append(f"expected exactly one bar closed, got {count('closed')} ({out}); "
                             f"sent WM_DELETE_WINDOW to {victim.id:#x} only; windows before: {before}, "
-                            f"after: {names()}")
+                            f"after: {names()}; Xvfb {xvfb_state}, it said: {xvfb_said!r}")
     finally:
         if client is not None and client.poll() is None:
             client.kill()
