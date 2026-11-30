@@ -49,9 +49,9 @@ void answered(struct wb_server *server, const wb::AskModel::Answer &a) {
 	if (s.card->local())
 		agent_compositor_local_answer(server, s.card->kind(), a.answer);
 	else if (confirm)
-		agent_compositor_confirmed(server, id, a.answer == "yes", nullptr);
+		agent_compositor_confirmed(server, id, a.answer == "yes", nullptr, a.mute_for);
 	else
-		agent_compositor_answered(server, id, a.answer, a.timed_for, nullptr);
+		agent_compositor_answered(server, id, a.answer, a.timed_for, nullptr, a.keep_for);
 	s.card->acknowledge(a, s.waiting.empty() ? kAckMs : kAckQueuedMs, [server] {
 		Asks &s = asks();
 		if (s.card && s.card->acknowledged()) {

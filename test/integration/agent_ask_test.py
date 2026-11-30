@@ -417,6 +417,31 @@ def main():
             if confirmed_of(pq)[0] != "no":
                 failures.append(f"the provider's card, Escape: {confirmed_of(pq)}")
             wait_for(lambda: f"wb-ask done {pq}" in text(), 5)
+        # (keep denying: Tab past the answers to "15 minutes", Return: denied,
+        # and the hub told to keep denying for 15 minutes)
+        kq = ask()
+        if shown(kq):
+            time.sleep(0.5)
+            for _ in range(4):  # (Deny → Allow Once, This Session, 15 Minutes → keep denying 15 minutes)
+                key("Tab")
+            key("Return")
+            got, details = answer_of(kq)
+            if got != "deny" or not details.get("stop_asking") or \
+                    not 800 < details.get("stop_until", 0) - time.time() < 1000:
+                failures.append(f"keep denying 15 minutes: {got} {details}")
+            wait_for(lambda: f"wb-ask done {kq}" in text(), 5)
+        # (a program's card: Tab to "1 hour", Return: no, and the hub told to
+        # mute the program for an hour)
+        mq = confirm(kind="binding", lines=["Profile: safe", "Label: pushy"], by_program=True)
+        if mq is not None and shown(mq):
+            time.sleep(0.5)
+            for _ in range(3):  # (Not now → yes → 5 minutes → 1 hour)
+                key("Tab")
+            key("Return")
+            got, details = confirmed_of(mq)
+            if got != "no" or not 3500 < (details or {}).get("mute_until", 0) - time.time() < 3700:
+                failures.append(f"don't ask again for 1 hour: {got} {details}")
+            wait_for(lambda: f"wb-ask done {mq}" in text(), 5)
         # (one card at a time: "Exit Waybox?" opened while a question is up
         # holds it back; a question asked meanwhile waits; both shown once
         # the prompt is answered; Escape only, never Return, on the prompt)

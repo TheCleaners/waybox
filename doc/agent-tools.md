@@ -1002,7 +1002,9 @@ literal text, visibly apart from the compositor's own words.
   meant for something else can't land on "Allow";
 - **Deny** is the default, so Enter never allows;
 - questions are rate-limited per agent;
-- after repeated denials, the user can say "stop asking".
+- the user can keep saying no: under the answers, "Keep denying: 15
+  minutes · this session" denies that tool to that agent unasked for that
+  long (never Return's default: a click, or Tab then Return).
 
 **One question, one call.** A question is about one call: its tool, its
 target and its exact arguments. Calls arriving while it's up wait (unasked,
@@ -1112,8 +1114,16 @@ the session bus (`doc/dbus/org.waybox.AgentHub1.xml` until renamed; see
 - `Propose(change)`: ask the compositor to show the confirmation for a
   change that raises power (approve a provider, bind an agent, raise a
   level, resume after a stop). It only asks: the user's physical answer
-  decides, so calling it grants nothing. Rate-limited (`ProposeRate`) and
-  logged.
+  decides, so calling it grants nothing. Logged. Who asked matters:
+  - **The user's own click** (a settings page's Review…): the compositor
+    says a physical click just went to the caller's window
+    (`RecentInput`); the card is shown, never counted against
+    `ProposeRate`, never muted. A click buys one card; keys don't count.
+  - **A program on its own:** counted (`ProposeRate`, the rest refused),
+    and its card says a program asked and offers "Not now, and don't ask
+    again: 5 minutes · 1 hour · until tomorrow". That mutes the program (its
+    executable): its `Propose` is refused meanwhile, with when it ends; the
+    settings list the mutes (`Mutes`) and undo them (`Unmute`).
 
 **Who may call:**
 - **Methods:** callable by any process of the user (the session bus already
@@ -2223,7 +2233,7 @@ interoperability, not taste.
 | `MaxListedTools` | 40 | the most tools an agent is listed; past it, the rest through the gateway tools: more lets clients that cope see everything at once, but floods the context of those that don't |
 | `MaxResult` | 1 MiB | a provider's result larger than this is refused: larger allows big outputs, but floods the agent's context and memory |
 | `QuestionRate` | 6 a minute per agent | more questions than this are refused unasked: higher suits busy agents, but lets one wear the user down |
-| `ProposeRate` | 3 a minute | `Propose` calls shown, the rest refused |
+| `ProposeRate` | 3 a minute | `Propose` calls a program makes on its own shown, the rest refused (the user's own clicks aren't counted) |
 | `CallRate` | 600 a minute per agent | calls beyond this are refused |
 | `HubRestarts` | 3 in 1 min | crashes before the compositor stops restarting the hub |
 | `RecentCallsMax` | 100 | what `RecentCalls` returns at most |

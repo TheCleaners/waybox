@@ -28,6 +28,8 @@ XML = """<node><interface name="org.waybox.AgentHub1">
   <property name="Bindings" type="aa{sv}" access="read"/>
   <property name="Grants" type="aa{sv}" access="read"/>
   <property name="Providers" type="aa{sv}" access="read"/>
+  <property name="Mutes" type="aa{sv}" access="read"/>
+  <method name="Unmute"><arg name="program" type="s" direction="in"/></method>
   <method name="RefuseProvider"><arg name="id" type="s" direction="in"/></method>
   <method name="ProviderDetails"><arg name="id" type="s" direction="in"/>
     <arg name="details" type="a{sv}" direction="out"/></method>
@@ -56,6 +58,8 @@ providers = [
      "highest": "exec"},
     {"id": "org.waybox.Waybox", "name": "Waybox", "state": "approved", "connected": True, "tools": 12,
      "highest": "input", "builtin": True}]
+# (a program the user muted, until a set time)
+mutes = [{"program": "/usr/bin/pushy-agent", "until": 1795503600}]
 conn = None
 next_id = [1]
 
@@ -118,6 +122,11 @@ def on_call(c, sender, path, iface, method, params, invocation):
                                                      for k, v in t.items()} for t in tools])}
         invocation.return_value(GLib.Variant("(a{sv})", (details,)))
         return
+    elif method == "Unmute":
+        program = params.unpack()[0]
+        log({"Unmute": program})
+        mutes[:] = [m for m in mutes if m["program"] != program]
+        changed("Mutes", mutes)
     elif method == "RefuseProvider":
         pid = params.unpack()[0]
         log({"RefuseProvider": pid})
@@ -140,7 +149,7 @@ def on_call(c, sender, path, iface, method, params, invocation):
 
 def on_get(c, sender, path, iface, prop):
     return as_variant(agents if prop == "Agents" else grants if prop == "Grants"
-                      else providers if prop == "Providers" else bindings)
+                      else providers if prop == "Providers" else mutes if prop == "Mutes" else bindings)
 
 
 conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)

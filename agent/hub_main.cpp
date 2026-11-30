@@ -291,6 +291,9 @@ int main() {
 		wb::agent::compositor_link_init(hub.compositor.get());
 		wb::agent::compositor_on_answered([](uint32_t id, const std::string &answer,
 				const wb::agent::AnswerDetails &d) { wb::agent::calls_answered(id, answer, d); });
+		wb::agent::compositor_on_mute([](const std::string &program, int64_t until) {
+			wb::agent::hub_state_mute(program, until);
+		});
 		wb::agent::compositor_on_confirmed([](uint32_t id, bool yes, const std::string &closed) {
 			wb::agent::settings_confirmed(id, yes, closed);
 			wb::agent::hub_state_confirmed(id, yes && closed.empty());

@@ -74,7 +74,9 @@ struct Asking {
 	std::deque<std::string> behind;     /* calls waiting for it */
 	std::deque<std::chrono::steady_clock::time_point> asked;  /* QuestionRate */
 	std::vector<Grant> grants;
-	std::unordered_set<std::string> stop_asking;  /* tools: denied unasked */
+	/* Tools the user said to keep denying, until when (unix seconds; 0:
+	 * for the rest of the connection): denied unasked. */
+	std::unordered_map<std::string, int64_t> stop_asking;
 };
 
 struct Calls {
@@ -645,10 +647,14 @@ void decide(Call &c) {
 		return;
 	}
 	Asking &a = g->asking[c.who.conn];
-	if (a.stop_asking.contains(c.tool.tool)) {
-		deny(c, "The user asked not to be asked about this tool again; nothing was done.",
-				"denied", "stop-asking");
-		return;
+	if (auto it = a.stop_asking.find(c.tool.tool); it != a.stop_asking.end()) {
+		if (it->second == 0 || it->second > static_cast<int64_t>(time(nullptr))) {
+			deny(c, it->second == 0 ? "The user asked not to be asked about this tool again; nothing was done."
+					: "The user asked not to be asked about this tool for a while; nothing was done.",
+					"denied", "stop-asking");
+			return;
+		}
+		a.stop_asking.erase(it);  /* (its time over: asked again) */
 	}
 	if (g->away) {
 		deny(c, "The user is away; nothing was done.", "denied", "away");
@@ -869,7 +875,7 @@ void calls_answered(uint32_t question, const std::string &answer, const AnswerDe
 	}
 	c.decision = "asked-denied";
 	if (d.stop_asking)
-		g->asking[conn].stop_asking.insert(c.tool.tool);
+		g->asking[conn].stop_asking[c.tool.tool] = d.stop_until;
 	deny(c, d.closed.empty() ? "The user declined this call; nothing was done."
 			: "The question was closed (" + d.closed + "); nothing was done.", "denied",
 			d.closed.empty() ? "asked" : d.closed.c_str());

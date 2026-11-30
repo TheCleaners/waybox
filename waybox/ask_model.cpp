@@ -4,6 +4,7 @@
 #include "waybox/ask_model.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <string_view>
 #include <cctype>
 #include <cstdio>
@@ -72,8 +73,43 @@ AskModel::AskModel(AskQuestion q, double now_ms, double input_pause_ms)
 		else if (s == "timed" && (q_.timed_for > 0 || q_.kind == "ask_private"))  /* (its "any app") */
 			buttons_.push_back(Button::Timed);
 	}
+	/* The lasting no's: a tool's question (not a private window's), and a
+	 * confirmation a program asked for on its own. */
+	if (!q_.confirm && !q_.local && q_.kind != "ask_private") {
+		buttons_.push_back(Button::KeepDenying);
+		buttons_.push_back(Button::KeepDenyingSession);
+	} else if (q_.confirm && q_.by_program && !q_.local) {
+		buttons_.push_back(Button::Mute5m);
+		buttons_.push_back(Button::Mute1h);
+		buttons_.push_back(Button::MuteTomorrow);
+	}
 	focus_ = 1;  /* Deny */
 }
+
+std::string AskModel::lasting_lead() const {
+	for (Button b : buttons_) {
+		if (b == Button::KeepDenying)
+			return "Keep denying:";
+		if (b == Button::Mute5m)
+			return "Don't ask again for:";
+	}
+	return {};
+}
+
+namespace {
+
+/* Seconds until the next local midnight (at least a minute). */
+int64_t until_tomorrow() {
+	time_t now = time(nullptr);
+	struct tm t {};
+	localtime_r(&now, &t);
+	t.tm_hour = 24;
+	t.tm_min = t.tm_sec = 0;
+	t.tm_isdst = -1;
+	return std::max<int64_t>(60, static_cast<int64_t>(mktime(&t) - now));
+}
+
+}  // namespace
 
 void AskModel::shown(double now_ms) {
 	accept_from_ = now_ms + pause_ms_;
@@ -92,6 +128,11 @@ AskModel::Answer AskModel::choose(Button b) {
 	case Button::Session: a.answer = "session"; break;
 	case Button::Timed: a.answer = "timed"; a.timed_for = q_.timed_for; break;
 	case Button::Confirm: a.answer = "yes"; break;
+	case Button::KeepDenying: a.answer = "deny"; a.keep_for = 15 * 60; break;
+	case Button::KeepDenyingSession: a.answer = "deny"; a.keep_for = 0; break;
+	case Button::Mute5m: a.answer = "no"; a.mute_for = 5 * 60; break;
+	case Button::Mute1h: a.answer = "no"; a.mute_for = 3600; break;
+	case Button::MuteTomorrow: a.answer = "no"; a.mute_for = until_tomorrow(); break;
 	}
 	a.given = true;
 	return a;
@@ -165,6 +206,11 @@ std::string AskModel::label_for(Button b, uint32_t timed_for, bool confirm, cons
 		uint32_t h = (min + 59) / 60;
 		return "Allow for " + std::to_string(h) + (h == 1 ? " Hour" : " Hours");
 	}
+	case Button::KeepDenying: return "15 minutes";
+	case Button::KeepDenyingSession: return "this session";
+	case Button::Mute5m: return "5 minutes";
+	case Button::Mute1h: return "1 hour";
+	case Button::MuteTomorrow: return "until tomorrow";
 	}
 	return {};
 }
@@ -177,6 +223,9 @@ AskModel::Outcome AskModel::outcome_of(const Answer &a, bool confirm, const std:
 				: a.answer == "session" ? Outcome{"Shared; not asked again for this app", true}
 				: a.answer == "timed" ? Outcome{"Shared; not asked again for any app", true}
 				: Outcome{"Not shared", false};
+	if (confirm && a.answer != "yes" && a.mute_for > 0)
+		return {"Not now; this program isn't asked again " + std::string(a.mute_for >= 3600 * 3
+				? "until tomorrow" : a.mute_for >= 3600 ? "for an hour" : "for 5 minutes"), false};
 	if (confirm && kind == "provider")
 		return a.answer == "yes" ? Outcome{"Approved", true} : Outcome{"Not approved", false};
 	if (confirm)
@@ -192,6 +241,10 @@ AskModel::Outcome AskModel::outcome_of(const Answer &a, bool confirm, const std:
 			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 		return {"Allowed " + l, true};
 	}
+	if (a.keep_for == 0)
+		return {"Denied; not asked again this session", false};
+	if (a.keep_for > 0)
+		return {"Denied; not asked again for " + std::to_string(a.keep_for / 60) + " minutes", false};
 	return {"Denied", false};
 }
 

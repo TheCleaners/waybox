@@ -22,19 +22,22 @@ AskQuestion question() {
 
 WB_TEST(ask_buttons_by_scope) {
 	AskModel m(question(), 0, 500);
-	WB_CHECK((m.buttons() == std::vector<B>{B::ShowAll, B::Deny, B::Once, B::Session, B::Timed}));
+	/* (then the lasting no's: keep denying 15 minutes, this session) */
+	WB_CHECK((m.buttons() == std::vector<B>{B::ShowAll, B::Deny, B::Once, B::Session, B::Timed,
+			B::KeepDenying, B::KeepDenyingSession}));
 	AskQuestion once = question();
 	once.scopes = {"once"};
 	AskModel m2(once, 0, 500);
-	WB_CHECK((m2.buttons() == std::vector<B>{B::ShowAll, B::Deny, B::Once}));
+	WB_CHECK((m2.buttons() == std::vector<B>{B::ShowAll, B::Deny, B::Once, B::KeepDenying,
+			B::KeepDenyingSession}));
 	/* "timed" without a time: not offered. */
 	AskQuestion t = question();
 	t.timed_for = 0;
-	WB_CHECK(AskModel(t, 0, 500).buttons().size() == 4);
+	WB_CHECK(AskModel(t, 0, 500).buttons().size() == 6);
 	/* Unknown scopes: ignored, never a button. */
 	AskQuestion u = question();
 	u.scopes = {"forever"};
-	WB_CHECK(AskModel(u, 0, 500).buttons().size() == 2);
+	WB_CHECK(AskModel(u, 0, 500).buttons().size() == 4);
 }
 
 WB_TEST(ask_deny_is_the_default) {
@@ -202,4 +205,41 @@ WB_TEST(ask_model_provider_rows) {
 	WB_CHECK(m.key("Return", 600).given);
 	wb::ProviderFacts none;
 	WB_CHECK(none.highest().empty());
+}
+
+WB_TEST(ask_model_keep_saying_no) {
+	using B = wb::AskModel::Button;
+	/* A tool's question: "keep denying", last; Deny still the default. */
+	wb::AskQuestion q;
+	q.scopes = {"once", "session"};
+	wb::AskModel m(q, 0, 0);
+	WB_CHECK(m.lasting_lead() == "Keep denying:");
+	WB_CHECK(m.buttons().back() == B::KeepDenyingSession && m.buttons()[m.focus()] == B::Deny);
+	size_t keep = 0;
+	for (size_t i = 0; i < m.buttons().size(); ++i)
+		if (m.buttons()[i] == B::KeepDenying)
+			keep = i;
+	auto a = m.press(keep, 10);
+	WB_CHECK(a.given && a.answer == "deny" && a.keep_for == 900);
+	WB_CHECK(wb::AskModel::outcome_of(a, false).text == "Denied; not asked again for 15 minutes");
+	/* Return answers Deny, never a lasting one. */
+	wb::AskModel r(q, 0, 0);
+	auto plain = r.key("Return", 10);
+	WB_CHECK(plain.answer == "deny" && plain.keep_for == -1);
+	/* A program's confirmation: "don't ask again"; the user's: none. */
+	wb::AskQuestion c;
+	c.confirm = true;
+	c.kind = "provider";
+	c.by_program = true;
+	wb::AskModel pm(c, 0, 0);
+	WB_CHECK(pm.lasting_lead() == "Don't ask again for:" && pm.buttons().back() == B::MuteTomorrow);
+	auto mute = pm.press(pm.buttons().size() - 2, 10);  /* (1 hour) */
+	WB_CHECK(mute.answer == "no" && mute.mute_for == 3600);
+	WB_CHECK(wb::AskModel::outcome_of(mute, true, "provider").text == "Not now; this program isn't asked again for an hour");
+	c.by_program = false;
+	WB_CHECK(wb::AskModel(c, 0, 0).lasting_lead().empty());
+	/* Nor a private window's, nor the compositor's own. */
+	wb::AskQuestion priv;
+	priv.kind = "ask_private";
+	WB_CHECK(wb::AskModel(priv, 0, 0).lasting_lead().empty());
 }

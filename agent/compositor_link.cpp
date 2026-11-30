@@ -4,6 +4,8 @@
 #include "waybox/glib_ptr.hpp"
 #include "compositor_link.hpp"
 
+#include <unordered_map>
+
 #include <gio/gio.h>
 #include <gio/gunixfdlist.h>
 
@@ -22,6 +24,12 @@ guint g_sub = 0, g_sub_confirmed = 0, g_sub_ask_about = 0;
 std::function<void(const std::string &, const std::string &, const std::string &)> g_ask_about;
 std::function<void(uint32_t, const std::string &, const AnswerDetails &)> g_answered;
 std::function<void(uint32_t, bool, const std::string &)> g_confirmed;
+/* Who asked for the confirmations being sent now (a program's own Propose:
+ * its executable), and each one's, by id, until answered: a "don't ask
+ * again" answer mutes that program. */
+std::string g_asker;
+std::unordered_map<uint32_t, std::string> g_asked_by;
+std::function<void(const std::string &, int64_t)> g_mute;
 
 }  // namespace
 
@@ -73,6 +81,9 @@ void on_answered(GDBusConnection *, const char *, const char *, const char *, co
 	gboolean stop = FALSE;
 	if (g_variant_lookup(details, "stop_asking", "b", &stop))
 		d.stop_asking = stop;
+	gint64 stop_until = 0;
+	if (g_variant_lookup(details, "stop_until", "x", &stop_until))
+		d.stop_until = stop_until;
 	const char *closed = nullptr;
 	if (g_variant_lookup(details, "closed", "&s", &closed) && closed != nullptr)
 		d.closed = closed;
@@ -93,6 +104,14 @@ void on_confirmed(GDBusConnection *, const char *, const char *, const char *, c
 	std::string why;
 	if (g_variant_lookup(details, "closed", "&s", &closed) && closed != nullptr)
 		why = closed;
+	gint64 mute_until = 0;
+	g_variant_lookup(details, "mute_until", "x", &mute_until);
+	if (auto it = g_asked_by.find(id); it != g_asked_by.end()) {
+		std::string asker = std::move(it->second);
+		g_asked_by.erase(it);
+		if (!yes && mute_until > 0 && g_mute)
+			g_mute(asker, mute_until);
+	}
 	if (g_confirmed)
 		g_confirmed(id, yes && why.empty(), why);
 }
@@ -158,7 +177,26 @@ void compositor_ask(const json::Object &question, std::function<void(uint32_t id
 }
 
 void compositor_confirm(const json::Object &change, std::function<void(uint32_t id)> asked) {
-	call_for_id("Confirm", change, std::move(asked));
+	if (g_asker.empty()) {
+		call_for_id("Confirm", change, std::move(asked));
+		return;
+	}
+	/* A program asked: the card says so, and may mute it. */
+	json::Object c = change;
+	c["by_program"] = true;
+	call_for_id("Confirm", c, [asker = g_asker, asked = std::move(asked)](uint32_t id) {
+		if (id != 0)
+			g_asked_by[id] = asker;
+		asked(id);
+	});
+}
+
+void compositor_confirm_asked_by(const std::string &program) {
+	g_asker = program;
+}
+
+void compositor_on_mute(std::function<void(const std::string &, int64_t)> f) {
+	g_mute = std::move(f);
 }
 
 void compositor_stop_assistants() {

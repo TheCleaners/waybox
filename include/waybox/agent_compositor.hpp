@@ -47,10 +47,11 @@ void agent_compositor_reap(struct wb_server *server);
 /* A question's answer (Answered): "deny", "once", "session" or "timed"
  * (`timed_for` seconds); `closed`: the compositor closed it (why), as denied. */
 void agent_compositor_answered(struct wb_server *server, uint32_t id, const std::string &answer,
-		uint32_t timed_for, const char *closed);
+		uint32_t timed_for, const char *closed, int64_t keep_for = -1);
 /* A confirmation's answer (Confirmed): yes or no; `closed`: the compositor
  * closed it (why), as no. */
-void agent_compositor_confirmed(struct wb_server *server, uint32_t id, bool yes, const char *closed);
+void agent_compositor_confirmed(struct wb_server *server, uint32_t id, bool yes, const char *closed,
+		int64_t mute_for = 0);
 /* The stop key (StopKey in the agent tools settings, Super+Escape by
  * default), seen before anything else: true if it was (taken). Stops the
  * assistants; pressed while they're stopped, asks whether to resume.

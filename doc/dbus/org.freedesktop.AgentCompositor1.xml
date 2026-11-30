@@ -91,8 +91,9 @@
       <arg name="id" type="u" direction="out"/>
     </method>
     <!-- answer: "deny", "once", "session", "timed"; details: "until" (x, unix
-         seconds, for "timed"), "stop_asking" (b, the user asked not to be
-         asked again by this agent), "closed" (s: the compositor closed the
+         seconds, for "timed"), "stop_asking" (b, with "deny": keep denying
+         this tool to this agent, unasked), "stop_until" (x, unix seconds: that
+         long; absent: for the rest of its connection), "closed" (s: the compositor closed the
          question itself, why: the screen locked; the answer is then
          "deny"). -->
     <!-- An answer approves the call whose digest the question carried, and no
@@ -134,9 +135,14 @@
         trusted), "remote" (b, a bridge for an assistant on another device).
       "resume" is the compositor's own card (shown only while stopped): it
       returns 0, and its answer is Resumed, not Confirmed.
+      - "by_program" (b): a program asked for it on its own (its Propose, not
+        the user's click): the card says so, and may offer "don't ask
+        again" for a while.
       A kind the compositor doesn't draw is refused (an error). Confirmed's
       details: "closed" (s) when the compositor closed it itself (the
-      screen locked), as no.
+      screen locked), as no; "mute_until" (x, unix seconds), with no on a
+      "by_program" card: the user asked not to be asked again by that
+      program until then (the hub refuses its Propose meanwhile).
     -->
     <method name="Confirm">
       <arg name="change" type="a{sv}" direction="in"/>

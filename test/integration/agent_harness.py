@@ -180,7 +180,8 @@ class Harness:
                 a = self.answers.pop(0)
                 if a is not None:
                     answer, details = a if isinstance(a, tuple) else (a, {})
-                    det = {k: GLib.Variant("x" if k == "until" else ("b" if isinstance(v, bool) else "s"), v)
+                    det = {k: GLib.Variant("b" if isinstance(v, bool) else "x" if isinstance(v, int)
+                                           else "s", v)
                            for k, v in details.items()}
 
                     def emit(qid=qid, answer=answer, det=det):
@@ -200,7 +201,9 @@ class Harness:
             inv.return_value(GLib.Variant("(u)", (qid,)))
             if self.confirm_answers:
                 yes = self.confirm_answers.pop(0)
-                if yes is not None:
+                if isinstance(yes, tuple):  # (False, mute_for): no, and don't ask again
+                    self.confirm_answer(qid, yes[0], mute_for=yes[1])
+                elif yes is not None:
                     self.confirm_answer(qid, yes)
             return
         if method == "StopAssistants":
@@ -247,8 +250,10 @@ class Harness:
             return GLib.Variant("b", self.stopped)
         return GLib.Variant("b", False)
 
-    def confirm_answer(self, qid, yes, closed=None):
+    def confirm_answer(self, qid, yes, closed=None, mute_for=0):
         det = {"closed": GLib.Variant("s", closed)} if closed else {}
+        if mute_for:  # ("don't ask again" on a program's card)
+            det["mute_until"] = GLib.Variant("x", int(time.time()) + mute_for)
 
         def emit():
             self.conn.emit_signal(None, PATH, IFACE, "Confirmed",
