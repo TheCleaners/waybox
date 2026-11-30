@@ -74,3 +74,13 @@ WB_TEST(tunables_input_pause_guards_by_being_high) {
 	apply_tunables(t, "[Tunables]\nMaxResult=100\n", false, notes);
 	WB_CHECK(t.max_result == 256 * 1024 && notes.size() == 2);
 }
+
+WB_TEST(tunables_propose_rate) {
+	wb::agent::Tunables t;
+	std::vector<std::string> notes;
+	WB_CHECK(t.propose_rate == 3);
+	apply_tunables(t, "[Tunables]\nProposeRate=10\n", true, notes);
+	WB_CHECK(t.propose_rate == 10);
+	apply_tunables(t, "[Tunables]\nProposeRate=0\n", true, notes);
+	WB_CHECK(t.propose_rate == 10);  /* (below its least: kept) */
+}

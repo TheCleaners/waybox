@@ -73,7 +73,7 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 			pause = static_cast<uint64_t>(t.input_pause.count()),
 			qtimeout = static_cast<uint64_t>(t.question_timeout.count()),
 			progress = static_cast<uint64_t>(t.progress_interval.count()),
-			qrate = t.question_rate, shown = t.max_shown_args, result = t.max_result,
+			qrate = t.question_rate, prate = t.propose_rate, shown = t.max_shown_args, result = t.max_result,
 			timed = static_cast<uint64_t>(t.timed_grant.count()),
 			ticket = static_cast<uint64_t>(t.ask_ticket.count()),
 			ask_grant = static_cast<uint64_t>(t.ask_grant.count());
@@ -91,6 +91,7 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 		{"QuestionTimeout", Kind::Duration, 1000, &qtimeout},
 		{"ProgressInterval", Kind::Duration, 100, &progress},
 		{"QuestionRate", Kind::Count, 1, &qrate},
+		{"ProposeRate", Kind::Count, 1, &prate},
 		{"MaxShownArgs", Kind::Size, 1024, &shown},
 		{"MaxResult", Kind::Size, 4096, &result},
 		{"TimedGrant", Kind::Duration, 1000, &timed},
@@ -184,6 +185,7 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 	t.max_agents = agents;
 	t.max_listens = listens;
 	t.handshake_wait = std::chrono::milliseconds(wait);
+	t.propose_rate = prate;
 }
 
 }  // namespace wb::agent

@@ -148,6 +148,8 @@ def main():
                  "assistants:unshare=w-9", "x",
                  "assistants:provider_review=org.example.New", "x",
                  "assistants:provider_open=org.example.New", "x",
+                 "assistants:provider_review=org.example.Bad", "x",
+                 "assistants:dump",
                  "assistants:provider_refuse=org.example.Old", "x",
                  "assistants:dump"]
         wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
@@ -163,7 +165,7 @@ def main():
         err = app.communicate()[1]
         dumps = [l[len("assistants-dump:"):] for l in err.splitlines()
                  if l.startswith("assistants-dump:")]
-        if len(dumps) != 5:
+        if len(dumps) != 6:
             raise RuntimeError(f"{len(dumps)} dumps: {err[-1500:]}")
 
         def field(dump, name):
@@ -203,10 +205,12 @@ def main():
                 failures.append(f"provider {pid}'s row: {got!r}")
         if "2 tools, up to act" not in rows.get("org.example.New", ""):
             failures.append(f"a provider's tools: {rows.get('org.example.New')}")
-        if field(dumps[-1], "provider_tools") != "org.example.New:play/read,wipe/act":
+        if field(dumps[-1], "provider_tools") != "org.example.New:play/read,wipe/act,capture_window/capture":
             failures.append(f"a provider unfolded, its tools: {field(dumps[-1], 'provider_tools')}")
         if field(dumps[0], "provider_tools") != "":
             failures.append(f"tools before any row unfolded: {field(dumps[0], 'provider_tools')}")
+        if "Waybox didn't ask: too many proposals" not in (field(dumps[-2], "status") or ""):
+            failures.append(f"a refused review, shown: {field(dumps[-2], 'status')}")
         late = dict(r.split(":", 1) for r in (field(dumps[-1], "providers") or "").split(";") if r)
         if not late.get("org.example.Old", "").startswith("Refused"):
             failures.append(f"Refuse: {late.get('org.example.Old')}")

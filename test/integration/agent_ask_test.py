@@ -76,7 +76,8 @@ def main():
                 '<keybind key="A-space"><action name="ShowMenu"><menu>client-menu</menu>'
                 '</action></keybind>'
                 f'<keybind key="F9"><action name="Execute"><command>touch {work}/shortcut-ran</command>'
-                '</action></keybind></keyboard><mouse><context name="Root">'
+                '</action></keybind>'
+                '<keybind key="F8"><action name="Exit"/></keybind></keyboard><mouse><context name="Root">'
                 '<mousebind button="Left" action="Press"><action name="Execute">'
                 f'<command>touch {work}/desktop-clicked</command></action></mousebind>'
                 '</context></mouse></openbox_config>\n')
@@ -397,6 +398,37 @@ def main():
             if confirmed_of(pq)[0] != "no":
                 failures.append(f"the provider's card, Escape: {confirmed_of(pq)}")
             wait_for(lambda: f"wb-ask done {pq}" in text(), 5)
+        # (one card at a time: "Exit Waybox?" opened while a question is up
+        # holds it back; a question asked meanwhile waits; both shown once
+        # the prompt is answered; Escape only, never Return, on the prompt)
+        eq = confirm()
+        if eq is None or not shown(eq):
+            failures.append("the question before the exit prompt wasn't shown")
+        else:
+            time.sleep(0.5)
+            key("F8")
+            if not wait_for(lambda: "wb-confirm open" in text() and f"wb-ask hold {eq}" in text()):
+                failures.append("the exit prompt didn't hold the question up back")
+            later = confirm(kind="binding", lines=["Profile: safe", "Label: later"])
+            time.sleep(0.6)
+            if later is not None and f"wb-ask open {later} " in text():
+                failures.append("a question asked during the exit prompt was shown over it")
+            key("Escape")
+            if not wait_for(lambda: "wb-confirm no" in text() and text().count(f"wb-ask open {eq} ") >= 2):
+                failures.append("the held question wasn't shown again after the prompt")
+            if confirmed_of(eq, 0.2)[0] is not None:
+                failures.append("the Escape meant for the exit prompt answered the question")
+            time.sleep(0.6)
+            key("Escape")
+            if confirmed_of(eq)[0] != "no":
+                failures.append(f"the held question, then Escape: {confirmed_of(eq)}")
+            if later is not None:
+                if not wait_for(lambda: f"wb-ask open {later} " in text()):
+                    failures.append("the question asked during the prompt wasn't shown after it")
+                time.sleep(0.6)
+                key("Escape")
+                confirmed_of(later)
+            wait_for(lambda: f"wb-ask done {eq}" in text(), 5)
         # (the rest of the desktop meanwhile: a shortcut runs, and the
         # keyboard is the desktop's again; a click on the card gives it back;
         # a click elsewhere is the windows', the keyboard the desktop's)

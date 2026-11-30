@@ -1050,6 +1050,8 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 		server->confirm = std::make_unique<wb::ConfirmCard>(server, wb_osd_style(server),
 				_("Exit Waybox?"), _("Programs still open will close."), _("Exit"),
 				_("Cancel"));
+		wlr_log(WLR_INFO, "%s", "wb-confirm open");
+		ask_update(server);  /* (a question up: held back behind it) */
 		break;
 	}
 	}
@@ -1354,6 +1356,8 @@ void wb_keyboard::on_key(void *data) {
 				wlr_log(WLR_INFO, "wb-confirm %s", a == wb::ConfirmCard::Answer::Yes ? "yes" : "no");
 				if (a == wb::ConfirmCard::Answer::Yes)
 					wl_display_terminate(server->wl_display);
+				else
+					ask_update(server);  /* (a question held back: shown again) */
 				break;
 			}
 			idle_activity(server, seat);

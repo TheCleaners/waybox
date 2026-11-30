@@ -912,6 +912,8 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 						a == wb::ConfirmCard::Answer::Yes ? "yes" : "no");
 				if (a == wb::ConfirmCard::Answer::Yes)
 					wl_display_terminate(server->wl_display);
+				else
+					ask_update(server);  /* (a question held back: shown again) */
 			}
 		}
 		idle_activity(server, seat);

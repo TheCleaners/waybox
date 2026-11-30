@@ -99,6 +99,10 @@ def on_call(c, sender, path, iface, method, params, invocation):
     if method == "Propose":
         change = params.unpack()[0]
         log({"Propose": change})
+        if change.get("id") == "org.example.Bad":
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.LimitsExceeded",
+                                         "too many proposals: at most 3 a minute (ProposeRate)")
+            return
         if change.get("kind") == "binding":
             GLib.timeout_add(300, bind, change.get("profile", ""), change.get("label", ""))
     elif method == "ProviderDetails":
@@ -106,7 +110,8 @@ def on_call(c, sender, path, iface, method, params, invocation):
         log({"ProviderDetails": pid})
         tools = [{"name": "play", "title": GLib.Variant("s", "Play a song"), "sensitivity": "read",
                   "description": "Plays it"},
-                 {"name": "wipe", "sensitivity": "act", "description": "Clears the queue"}]
+                 {"name": "wipe", "sensitivity": "act", "description": "Clears the queue"},
+                 {"name": "capture_window", "title": GLib.Variant("s", "Capture a window"), "sensitivity": "capture", "description": "An image of one window, drawn by the compositor: its contents as they look now, whether shown or not."}]
         details = {"id": GLib.Variant("s", pid), "state": GLib.Variant("s", "pending"),
                    "tools": GLib.Variant("aa{sv}", [{k: (v if isinstance(v, GLib.Variant)
                                                          else GLib.Variant("s", v))

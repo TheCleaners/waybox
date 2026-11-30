@@ -151,6 +151,7 @@ void on_changed(GDBusConnection *, const char *, const char *, const char *, con
 				if (b) {
 					wb::agent::settings_stopped();
 					wb::agent::ask_hub_stopped();
+					wb::agent::hub_state_stopped();
 				}
 			}
 			else
@@ -273,6 +274,7 @@ int main() {
 	audit.write(wb::json::Object{{"event", "hub"}, {"what", "started"},
 			{"version", WB_HUB_VERSION}, {"recovered", static_cast<double>(recovered)}}, true);
 	wb::agent::calls_init(tunables, &audit);
+	wb::agent::hub_state_set_propose_rate(tunables.propose_rate);
 	wb::agent::agents_set_audit(&audit);
 	/* The levels: read now; watched, and raises confirmed, once the
 	 * compositor link is up. */

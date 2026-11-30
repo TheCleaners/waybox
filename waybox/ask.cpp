@@ -91,11 +91,14 @@ void ask_update(struct wb_server *server) {
 		s.busy = busy;
 		agent_compositor_busy_changed(server, busy);
 	}
-	bool can_show = !busy && !session_locked(server);
+	/* (one card at a time: Waybox's own prompt up, "Exit Waybox?", a
+	 * question waits behind it, its keys and clicks never meant for it) */
+	bool can_show = !busy && !session_locked(server) && server->confirm == nullptr;
 	if (s.card && s.card->acknowledged())
 		return;  /* (answered: it closes itself, then the next) */
 	if (!can_show && s.card) {
-		/* Held back (a fullscreen window took the focus): it waits again,
+		/* Held back (a fullscreen window took the focus, Waybox's own prompt
+		 * came up): it waits again,
 		 * first in line, its pause anew when it's shown. */
 		wlr_log(WLR_INFO, "wb-ask hold %u", s.card->id());
 		s.waiting.push_front(s.card->take_model());
