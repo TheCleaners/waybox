@@ -6,6 +6,8 @@
 #include "providers.hpp"
 
 #include <gio/gio.h>
+#include <gio/gunixsocketaddress.h>
+#include <glib/gstdio.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -13,13 +15,12 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
-#include <glib/gstdio.h>
-#include <gio/gunixsocketaddress.h>
 #include <chrono>
 #include <deque>
 #include <format>
 #include <map>
 #include <memory>
+#include <span>
 #include <unordered_map>
 
 #include "peer.hpp"
@@ -465,7 +466,12 @@ void reg_line(Registering &r, std::string_view line) {
 	bool token_ok = !token.empty() && !hash.empty() && manifest_digest(token) == hash;
 	std::string program = exec_program(k->second.file.manifest);
 	std::string peer = executable_of(r.pid);
-	if (registration_identity(program, peer, token_ok) == RegisterAs::Refused)
+	/* (an interpreter is no identity: its script says so, or the guess does) */
+	auto args = arguments_of(r.pid);
+	auto is_script = script_check(r.pid);
+	bool runs_script = std::ranges::any_of(args.size() > 1 ? std::span(args).subspan(1) : std::span<std::string>{},
+			[&](const std::string &a) { return !a.starts_with('-') && is_script(a); });
+	if (registration_identity(program, peer, runs_script, token_ok) == RegisterAs::Refused)
 		return refuse(id + ": not its program (" + (peer.empty() ? "unknown" : peer) + "), and no "
 				"good token: an interpreted provider presents the one its approval made, in " +
 				token_path(id));

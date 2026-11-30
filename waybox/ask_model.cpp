@@ -78,7 +78,7 @@ AskModel::AskModel(AskQuestion q, double now_ms, double input_pause_ms)
 	if (!q_.confirm && !q_.local && q_.kind != "ask_private") {
 		buttons_.push_back(Button::KeepDenying);
 		buttons_.push_back(Button::KeepDenyingSession);
-	} else if (q_.confirm && q_.by_program && !q_.local) {
+	} else if (q_.confirm && q_.by_program && q_.can_mute && !q_.local) {
 		buttons_.push_back(Button::Mute5m);
 		buttons_.push_back(Button::Mute1h);
 		buttons_.push_back(Button::MuteTomorrow);

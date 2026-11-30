@@ -307,6 +307,7 @@ int main() {
 		wb::agent::settings_start(tunables, &audit, true);
 		/* The state for surfaces, on the session bus (if there's one). */
 		wb::agent::hub_state_start(&audit, 100);
+		wb::agent::hub_state_load_mutes(std::string(g_get_user_state_dir()) + "/agents/tools/mutes.ini");
 		/* Other programs' providers: those the user approved, started. */
 		wb::agent::providers_start_external(std::string(g_get_user_state_dir()) + "/agents/tools",
 				WB_HUB_VERSION, tunables);

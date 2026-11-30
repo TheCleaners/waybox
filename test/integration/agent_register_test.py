@@ -9,7 +9,9 @@ and org.example.Bin, whose Exec is a copy of python3 under another name
 
 1. an Id no manifest has, or an activated provider's: refused;
 2. Reg, pending, without a token: refused (an interpreter is no identity);
-3. Bin, pending, by its program: accepted, connected, nothing offered;
+3. Bin, pending: run as a script (a renamed interpreter: the script says
+   so), refused; by its program (nothing declares a script): accepted,
+   connected, nothing offered;
 4. Bin approved: one card, its tools' arguments on it (it's running);
    its tools offered and called;
 5. Reg approved (not running: its manifest only): a token in a file only
@@ -113,12 +115,16 @@ def main():
 
     n = [0]
 
-    def register(pid, exe, token=None):
-        """The provider started, registered; its answer (a dict) and process."""
+    def register(pid, exe, token=None, inline=False, relative=False):
+        """The provider started, registered; its answer (a dict) and process.
+        inline: its code given on the command line, no script file (as a
+        compiled program of its own looks: nothing declares a script)."""
         n[0] += 1
         out = os.path.join(work, f"answer-{n[0]}")
-        p = subprocess.Popen([exe, SCRIPT, sock, pid, token or "-", out], stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL)
+        lead = ["-c", f"import sys; sys.argv[0] = {SCRIPT!r}; exec(open({SCRIPT!r}).read())"] if inline \
+            else [os.path.basename(SCRIPT)] if relative else [SCRIPT]
+        p = subprocess.Popen([exe, *lead, sock, pid, token or "-", out], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, cwd=HERE if relative else None)
         procs.append(p)
         wait(lambda: os.path.exists(out) and open(out).read().endswith("\n"), 8)
         try:
@@ -155,7 +161,15 @@ def main():
         if got.get("ok") is not False or "token" not in got.get("error", ""):
             failures.append(f"an interpreter without a token: {got}")
         # 3
-        got, bin_proc = register("org.example.Bin", regprov)
+        # (a renamed interpreter running a script: the script says what it
+        # is (#!), so it's no program of its own, whatever its name)
+        got, _ = register("org.example.Bin", regprov)
+        if got.get("ok") is not False or "token" not in got.get("error", ""):
+            failures.append(f"a renamed interpreter running a script: {got}")
+        got, _ = register("org.example.Bin", regprov, relative=True)  # (the script named from its folder)
+        if got.get("ok") is not False or "token" not in got.get("error", ""):
+            failures.append(f"a renamed interpreter running a script by a relative path: {got}")
+        got, bin_proc = register("org.example.Bin", regprov, inline=True)
         if got != {"ok": True, "state": "pending"}:
             failures.append(f"Bin by its program, pending: {got}")
         if any(t.startswith("bin__") for t in offered(a)):

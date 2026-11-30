@@ -27,6 +27,7 @@
 #include "calls.hpp"
 #include "compositor_link.hpp"
 #include "peer.hpp"
+#include "provider_store.hpp"
 #include "providers.hpp"
 #include "settings.hpp"
 
@@ -45,6 +46,7 @@ struct State {
 	/* Programs the user asked not to be asked by again (their executable),
 	 * until when (unix seconds): their Propose refused meanwhile. */
 	std::unordered_map<std::string, int64_t> mutes;
+	std::string mutes_path;  /* where they're kept, through restarts */
 	size_t recent_max = 100;
 	guint owner = 0, registration = 0, idle = 0;
 	wb::GObjectPtr<GDBusConnection> conn;
@@ -218,6 +220,8 @@ std::string str(GVariant *dict, const char *key) {
 	return g_variant_lookup(dict, key, "&s", &v) && v != nullptr ? v : "";
 }
 
+void save_mutes();
+
 /* Until when the user muted this program (0: not muted; past mutes
  * forgotten). */
 int64_t muted_until(const std::string &program) {
@@ -244,11 +248,11 @@ void surface_note(const std::string &sender, const char *what, json::Object extr
 /* A proposal past the rate check: shown (the compositor's confirmation),
  * counted unless it's the user's own act (RecentInput). */
 void propose_now(GDBusMethodInvocation *inv, GVariant *params_change, bool counted,
-		const std::string &asker) {
+		const std::string &asker, bool by_program) {
 	/* (the cards it sends: marked a program's when it is one) */
-	compositor_confirm_asked_by(asker);
+	compositor_confirm_asked_by(asker, by_program);
 	struct Reset {
-		~Reset() { compositor_confirm_asked_by({}); }
+		~Reset() { compositor_confirm_asked_by({}, false); }
 	} reset;
 	std::string sender = g_dbus_method_invocation_get_sender(inv) ? g_dbus_method_invocation_get_sender(inv) : "";
 	auto note = [&](const char *what, json::Object extra = {}) { surface_note(sender, what, std::move(extra)); };
@@ -346,6 +350,8 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 		const char *program = nullptr;
 		g_variant_get(params, "(&s)", &program);
 		bool found = g->mutes.erase(program != nullptr ? program : "") > 0;
+		if (found)
+			save_mutes();
 		note("unmute", json::Object{{"program", program != nullptr ? program : ""}, {"found", found}});
 		g_dbus_method_invocation_return_value(inv, nullptr);
 		hub_state_changed();
@@ -428,7 +434,11 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 			if (r)
 				g_variant_get(r.get(), "(u)", &pid);
 			auto *c0 = static_cast<Ctx *>(d);
-			c0->program = pid > 0 ? executable_of(static_cast<pid_t>(pid)) : std::string();
+			/* (who to mute: its program, or the script its interpreter runs;
+			 * "" if there's none to name: not muted rather than every
+			 * program of that interpreter) */
+			c0->program = pid > 0 ? mute_identity(executable_of(static_cast<pid_t>(pid)),
+					arguments_of(static_cast<pid_t>(pid)), script_check(static_cast<pid_t>(pid))) : std::string();
 			compositor_recent_input(pid, [c0](bool users) {
 				std::unique_ptr<Ctx> c(c0);
 				if (!g)
@@ -457,7 +467,7 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 				} else {
 					say("propose {}: the user's own click: shown, not counted", c->kind);
 				}
-				propose_now(c->inv, c->change.get(), !users, users ? std::string() : c->program);
+				propose_now(c->inv, c->change.get(), !users, users ? std::string() : c->program, !users);
 			});
 		}, ctx);
 		return;
@@ -604,6 +614,51 @@ void hub_state_confirmed(uint32_t id, bool yes) {
 	hub_state_changed();
 }
 
+namespace {
+
+/* The mutes on disk, the expired ones left out (mode 0600: whose programs
+ * the user mutes is theirs). */
+void save_mutes() {
+	if (!g || g->mutes_path.empty())
+		return;
+	wb::GKeyFilePtr kf(g_key_file_new());
+	int n = 0;
+	int64_t now = time(nullptr);
+	for (const auto &[program, until] : g->mutes) {
+		if (until <= now)
+			continue;
+		std::string group = "Mute " + std::to_string(++n);
+		g_key_file_set_string(kf.get(), group.c_str(), "Program", program.c_str());
+		g_key_file_set_int64(kf.get(), group.c_str(), "Until", until);
+	}
+	gsize len = 0;
+	wb::GCharPtr text(g_key_file_to_data(kf.get(), &len, nullptr));
+	wb::GCharPtr dir(g_path_get_dirname(g->mutes_path.c_str()));
+	g_mkdir_with_parents(dir.get(), 0700);
+	if (!g_file_set_contents_full(g->mutes_path.c_str(), text.get(), static_cast<gssize>(len),
+			G_FILE_SET_CONTENTS_CONSISTENT, 0600, nullptr))
+		say("{}: the mutes couldn't be kept", g->mutes_path);
+}
+
+}  // namespace
+
+void hub_state_load_mutes(const std::string &path) {
+	if (!g)
+		return;
+	g->mutes_path = path;
+	wb::GKeyFilePtr kf(g_key_file_new());
+	if (!g_key_file_load_from_file(kf.get(), path.c_str(), G_KEY_FILE_NONE, nullptr))
+		return;
+	int64_t now = time(nullptr);
+	wb::GStrvPtr groups(g_key_file_get_groups(kf.get(), nullptr));
+	for (char **gr = groups.get(); gr != nullptr && *gr != nullptr; ++gr) {
+		wb::GCharPtr program(g_key_file_get_string(kf.get(), *gr, "Program", nullptr));
+		gint64 until = g_key_file_get_int64(kf.get(), *gr, "Until", nullptr);
+		if (program && until > now)
+			g->mutes[program.get()] = std::min<int64_t>(until, now + 7 * 24 * 3600);
+	}
+}
+
 void hub_state_mute(const std::string &program, int64_t until) {
 	if (!g || program.empty())
 		return;
@@ -611,6 +666,7 @@ void hub_state_mute(const std::string &program, int64_t until) {
 	int64_t now = time(nullptr);
 	g->mutes[program] = std::min(until, now + 7 * 24 * 3600);
 	say("{} muted by the user, for {} s", program, g->mutes[program] - now);
+	save_mutes();
 	if (g->audit != nullptr)
 		g->audit->write(json::Object{{"event", "mute"}, {"program", program},
 				{"until", static_cast<double>(g->mutes[program])}}, true);

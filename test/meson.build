@@ -620,6 +620,7 @@ if glib_for_tests.found()
     'provider_store_test',
     ['provider_store_test.cpp', 'wb_test_main.cpp', json_src, ini_doc_src,
      meson.project_source_root() / 'agent' / 'provider_store.cpp',
+     meson.project_source_root() / 'agent' / 'peer.cpp',
      meson.project_source_root() / 'agent' / 'catalog.cpp'],
     include_directories: [inc_dir],
     dependencies: [glib_for_tests],
