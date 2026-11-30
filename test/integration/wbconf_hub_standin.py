@@ -29,6 +29,7 @@ XML = """<node><interface name="org.waybox.AgentHub1">
   <property name="Grants" type="aa{sv}" access="read"/>
   <property name="Providers" type="aa{sv}" access="read"/>
   <property name="Mutes" type="aa{sv}" access="read"/>
+  <property name="Stopped" type="b" access="read"/>
   <method name="Unmute"><arg name="program" type="s" direction="in"/></method>
   <method name="RefuseProvider"><arg name="id" type="s" direction="in"/></method>
   <method name="ProviderDetails"><arg name="id" type="s" direction="in"/>
@@ -60,6 +61,7 @@ providers = [
      "highest": "input", "builtin": True}]
 # (a program the user muted, until a set time)
 mutes = [{"program": "/usr/bin/pushy-agent", "until": 1795503600}]
+stopped = [False]
 conn = None
 next_id = [1]
 
@@ -137,17 +139,35 @@ def on_call(c, sender, path, iface, method, params, invocation):
         changed("Providers", providers)
     elif method == "Stop":
         log({"Stop": True})
+
+        def stop():
+            stopped[0] = True
+            conn.emit_signal(None, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                             GLib.Variant("(sa{sv}as)", (NAME, {"Stopped": GLib.Variant("b", True)}, [])))
+            return False
+        GLib.timeout_add(1500, stop)  # (the compositor's answer, a while later)
     elif method == "Revoke":
         bid = params.unpack()[0]
         log({"Revoke": bid})
+        label = next((b["label"] for b in bindings if b["id"] == bid), "")
+        # ("boxed": the hub refuses; "elsewhere": revoked, its state not written)
+        if label == "boxed":
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", "a test's refusal")
+            return
         bindings[:] = [b for b in bindings if b["id"] != bid]
         changed("Bindings", bindings)
         grants[:] = [g for g in grants if g["id"] != bid]
         changed("Grants", grants)
+        if label == "elsewhere":
+            invocation.return_dbus_error("org.waybox.AgentHub1.Error.NotSaved",
+                                         "revoked, but not saved (No space left on device): Waybox keeps trying")
+            return
     invocation.return_value(None)
 
 
 def on_get(c, sender, path, iface, prop):
+    if prop == "Stopped":
+        return GLib.Variant("b", stopped[0])
     return as_variant(agents if prop == "Agents" else grants if prop == "Grants"
                       else providers if prop == "Providers" else mutes if prop == "Mutes" else bindings)
 

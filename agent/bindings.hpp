@@ -48,8 +48,13 @@ bool bindings_label_taken(std::string_view label);
 /* An app id as an integration may name one (reverse-DNS, as desktop
  * files are named). */
 bool bindings_valid_integration(std::string_view app_id);
-/* Removed by its id (its token file too): false if there's none such. */
-bool bindings_remove(const std::string &id);
+/* Removed by its id (its token file too): false if there's none such. Its
+ * token works no more at once; `unsaved`: why the state couldn't be written
+ * (until it is, a restart would read the old: tried again every few
+ * seconds), else left empty. */
+bool bindings_remove(const std::string &id, std::string *unsaved);
+/* A removal not written yet. */
+bool bindings_unsaved();
 /* For surfaces (AgentHub1's Bindings): no token, ever. */
 json::Array bindings_state();
 /* A profile a binding may name. */

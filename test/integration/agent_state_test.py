@@ -239,9 +239,23 @@ def main():
         if not any(l.get("event") == "propose" and l.get("refused") == "rate" for l in h.audit()):
             failures.append("a refused Propose isn't in the audit")
         # 8
+        if prop("Stopped"):
+            failures.append("Stopped before any stop")
         call("Stop")
         if not wait(lambda: h.stop_requests == 1):
             failures.append("Stop wasn't passed on to the compositor")
+        # (done once the compositor says so: Stopped follows it)
+        h.set_stopped(True)
+        if not wait(lambda: prop("Stopped")):
+            failures.append("Stopped didn't follow the compositor's stop")
+        # (its change sent, as a settings page watches it)
+        if not wait(lambda: any(p[1].get("Stopped") is True for p in signals("PropertiesChanged"))):
+            failures.append("Stopped's change not sent")
+        h.set_stopped(False)
+        if not wait(lambda: not prop("Stopped")):
+            failures.append("Stopped didn't follow the resume")
+        if not wait(lambda: any(p[1].get("Stopped") is False for p in signals("PropertiesChanged"))):
+            failures.append("Stopped's change on resume not sent")
         # 9
         everything = str([prop(n) for n in ("Agents", "Providers", "Grants", "Active", "Pending",
                                              "Unconfirmed")]) + str(seen) + \

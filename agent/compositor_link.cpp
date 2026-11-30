@@ -203,11 +203,12 @@ void compositor_on_mute(std::function<void(const std::string &, int64_t)> f) {
 	g_mute = std::move(f);
 }
 
-void compositor_stop_assistants() {
+bool compositor_stop_assistants() {
 	if (g_conn == nullptr)
-		return;
+		return false;
 	g_dbus_connection_call(g_conn.get(), nullptr, kPath, kIface, "StopAssistants", nullptr, nullptr,
 			G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, nullptr, nullptr);
+	return true;
 }
 
 void compositor_close_question(uint32_t id) {

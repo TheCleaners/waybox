@@ -1146,8 +1146,18 @@ the session bus (`doc/dbus/org.waybox.AgentHub1.xml` until renamed; see
 - `Stop()`: what the stop key does, from a panel button: the hub asks the
   compositor (`StopAssistants`), which does exactly what the key does and
   sends `Stopped`; the hub then does its part as for the key. Calling it
-  again changes nothing.
+  again changes nothing. It returns once asked (an error with no
+  compositor to ask); it's done when the property `Stopped` is true.
 - `RefuseProvider(id)`
+- **What's taken away is kept taken away:** a binding revoked or a
+  provider refused is gone at once in the running hub. Written to its
+  state before the call returns; if it can't be (a full disk, a folder
+  made read-only), the call fails with
+  `org.waybox.AgentHub1.Error.NotSaved`, the hub tries again every few
+  seconds, and a settings page says so: until it's written, a restart
+  would read the old state. A binding whose state can't be written isn't
+  made (its token removed). A surface claims a change done only on the
+  hub's answer.
 - `RecentCalls(count)`: the latest calls, metadata only, with `count`
   capped (`RecentCallsMax`)
 - `Propose(change)`: ask the compositor to show the confirmation for a
@@ -2442,6 +2452,7 @@ log; "state" means the hub's D-Bus state (`PropertiesChanged`).
   trusted). Yes: as above; the agent uses its binding from its next start.
 - **Revoking:** removing the binding (`Revoke`, from the settings or a
   panel) lowers power: at once, no confirmation. Its token stops working
+  (kept so across a restart: see "What's taken away is kept taken away")
   and its file is deleted; its connections close, and everything the
   binding allowed goes with them: their questions close, their grants
   are revoked, their calls are cancelled (outcome unknown where already

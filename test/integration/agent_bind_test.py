@@ -61,7 +61,7 @@ def main():
     sysdir = os.path.join(work, "etc", "agents", "tools")
     os.makedirs(sysdir)
     with open(os.path.join(sysdir, "settings.ini"), "w") as f:
-        f.write("[Agent Tools]\nPreset=trusted\n[Tunables]\nInputPause=300 ms\nQuestionRate=30\n")
+        f.write("[Agent Tools]\nPreset=trusted\n[Tunables]\nInputPause=300 ms\nQuestionRate=30\nProposeRate=30\n")
     # (an agent integration file, for the name its binding's card shows)
     clients = os.path.join(work, "data", "agents", "clients")
     os.makedirs(clients)
@@ -176,17 +176,46 @@ def main():
                                                                        for l in c.get("lines", []))
                                     for c in h.confirms)):
                 failures.append(f"binding a connected agent: its program not shown: {h.confirms[-1:]}")
-        # 5
-        call("Revoke", GLib.Variant("(s)", (b["id"],)))
-        if not wait(lambda: not prop("Bindings")) or os.path.exists(path):
-            failures.append("Revoke didn't remove the binding and its token file")
-        if not wait(lambda: "its binding was removed" in h.hub_log()):
-            failures.append("the bound agent wasn't closed")
+        # 5: revoked while its state can't be written (its folder made
+        # read-only): revoked at once, said not saved; written once it can
+        # be, so a restart doesn't bring it back
+        tools_state = os.path.join(h.state_dir, "agents", "tools")
+        state_file = os.path.join(tools_state, "bindings.ini")
+        os.chmod(tools_state, 0o500)
+        try:
+            r = call("Revoke", GLib.Variant("(s)", (b["id"],)))
+            if "not saved" not in r:
+                failures.append(f"Revoke, its state unwritable: {r}")
+            if not wait(lambda: not prop("Bindings")) or os.path.exists(path):
+                failures.append("Revoke didn't remove the binding and its token file")
+            if not wait(lambda: "its binding was removed" in h.hub_log()):
+                failures.append("the bound agent wasn't closed")
+            again = h.agent(token)
+            if again.handshake.get("profile") != "trusted":
+                failures.append(f"a removed binding's token still worked: {again.handshake}")
+            again.close()
+            bound.close()
+            # (a binding made while it can't be written: none, no token left)
+            tokens_dir = os.path.join(h.work, "config", "agents", "tools", "tokens")
+            before = sorted(os.listdir(tokens_dir)) if os.path.isdir(tokens_dir) else []
+            h.confirm_answers = [True]
+            propose(kind="binding", profile="safe", label="unsaved")
+            if not wait(lambda: "a binding couldn't be made" in h.hub_log()) or prop("Bindings"):
+                failures.append(f"a binding made unsaved: {prop('Bindings')}")
+            after = sorted(os.listdir(tokens_dir)) if os.path.isdir(tokens_dir) else []
+            if after != before:
+                failures.append(f"an unsaved binding's token left: {after}")
+        finally:
+            os.chmod(tools_state, 0o700)
+        if not wait(lambda: b["id"][2:] not in open(state_file).read(), 12):
+            failures.append(f"the revocation never written: {open(state_file).read()}")
+        published = h.hub_log().count("published as org.waybox.AgentHub1")
+        h.restart()
+        wait(lambda: h.hub_log().count("published as org.waybox.AgentHub1") > published, 10)
         again = h.agent(token)
         if again.handshake.get("profile") != "trusted":
-            failures.append(f"a removed binding's token still worked: {again.handshake}")
+            failures.append(f"after a restart, a revoked token worked again: {again.handshake}")
         again.close()
-        bound.close()
         # 6
         time.sleep(0.2)
         what = {(l.get("event"), l.get("what")) for l in h.audit()}

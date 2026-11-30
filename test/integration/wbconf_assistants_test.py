@@ -152,7 +152,14 @@ def main():
                  "assistants:dump",
                  "assistants:bind=7,phone,trusted", "x",
                  "assistants:stop",
+                 "assistants:dump",
+                 "x", "x",
+                 "assistants:dump",
                  "assistants:revoke=laptop", "x",
+                 "assistants:revoke=elsewhere", "x",
+                 "assistants:dump",
+                 "assistants:revoke=boxed", "x",
+                 "assistants:dump",
                  "assistants:unshare=w-9", "x",
                  "assistants:provider_review=org.example.New", "x",
                  "assistants:provider_open=org.example.New", "x",
@@ -177,7 +184,7 @@ def main():
         err = app.communicate()[1]
         dumps = [l[len("assistants-dump:"):] for l in err.splitlines()
                  if l.startswith("assistants-dump:")]
-        if len(dumps) != 7:
+        if len(dumps) != 11:
             raise RuntimeError(f"{len(dumps)} dumps: {err[-1500:]}")
 
         def field(dump, name):
@@ -297,8 +304,20 @@ def main():
         if revoked[:1] != ["b-1"] or "fakeagent|mcp|remove|desktop|" not in \
                 open(runs).read().splitlines():
             failures.append(f"revoking: {revoked}, {open(runs).read()}")
-        if "laptop" in (field(dumps[4], "bound") or ""):
-            failures.append(f"after revoking: {dumps[4]}")
+        # (Stop all: said done once the hub's Stopped says so, not before)
+        if field(dumps[4], "status") != "Stopping assistants…":
+            failures.append(f"Stop all, before the hub's Stopped: {field(dumps[4], 'status')}")
+        if field(dumps[5], "status") != "Assistants stopped: resume them at Waybox's indicator.":
+            failures.append(f"after Stop all: {field(dumps[5], 'status')}")
+        if "laptop" in (field(dumps[6], "bound") or ""):
+            failures.append(f"after revoking: {dumps[6]}")
+        # (revoked, not written: the hub's word shown, as a warning)
+        if not (field(dumps[6], "status") or "").startswith("Revoked, but not saved"):
+            failures.append(f"a revocation not written: {field(dumps[6], 'status')}")
+        # (refused by the hub: not claimed revoked, still listed)
+        if not (field(dumps[7], "status") or "").startswith("Not revoked: a test's refusal") or \
+                "boxed" not in (field(dumps[7], "bound") or ""):
+            failures.append(f"a revocation refused: {dumps[7]}")
     except (RuntimeError, OSError) as e:
         failures.append(str(e))
     finally:

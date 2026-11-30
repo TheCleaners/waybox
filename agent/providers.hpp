@@ -69,8 +69,10 @@ std::optional<json::Object> providers_details(const std::string &id,
 /* Told when an approved provider's tools wait for the user's review (the
  * hub shows them: their arguments, as assistants will read them). */
 void providers_on_review(std::function<void(const std::string &id)> f);
-/* Refused (D-Bus may do this, never approve): offered to no agent. */
-bool providers_refuse(const std::string &id);
+/* Refused (D-Bus may do this, never approve): offered to no agent, at
+ * once; `unsaved`: why it couldn't be written (until it is, a restart would
+ * read the old approval: tried again every few seconds), else left empty. */
+bool providers_refuse(const std::string &id, std::string *unsaved);
 
 /* The hub's own tools (the desktop provider): what the compositor
  * supports, from Hello. */

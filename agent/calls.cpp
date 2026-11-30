@@ -960,6 +960,10 @@ void calls_set_away(bool away) {
 		g->away = away;
 }
 
+bool calls_stopped() {
+	return g != nullptr && g->stopped;
+}
+
 void calls_set_stopped(bool stopped) {
 	if (g == nullptr || g->stopped == stopped)
 		return;
