@@ -198,8 +198,6 @@ WB_TEST(ask_model_provider_rows) {
 	WB_CHECK(!m.program_open());
 	m.toggle_program();
 	WB_CHECK(m.program_open());
-	m.set_tool_scroll(7);
-	WB_CHECK(m.tool_scroll() == 2);
 	/* Return still answers (after the pause): its focused answer, Not Now. */
 	WB_CHECK(m.key("Return", 600).given);
 	wb::ProviderFacts none;

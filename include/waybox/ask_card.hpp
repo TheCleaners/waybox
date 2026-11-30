@@ -48,6 +48,8 @@ public:
 	const AskQuestion &question() const { return model_.question(); }
 	/* A key, by its xkb name ("Return", "Left"…). */
 	AskModel::Answer on_key(const std::string &name);
+	/* The wheel over the card: a provider's tools scrolled; true if taken. */
+	bool on_scroll(double x, double y, double delta);
 	/* Whether (x, y), in layout coordinates, is on the card. */
 	bool contains(double x, double y) const;
 	/* Whether it has the keyboard (its focused button drawn so); a click
@@ -79,8 +81,13 @@ private:
 	CairoSurface provider_icon_;
 	Rect program_hit_{0, 0, 0, 0}, above_hit_{0, 0, 0, 0}, below_hit_{0, 0, 0, 0};
 	std::vector<std::pair<size_t, Rect>> tool_hits_;  /* each shown row's header */
-	size_t tools_shown_ = 0;
+	size_t tools_shown_ = 0;  /* rows whose header is in view */
 	int list_h_ = 0;  /* the tools' well's height, as measured */
+	int content_h_ = 0;  /* all its rows' height */
+	int scroll_px_ = 0;  /* how far down them it shows */
+	bool follow_selection_ = false;  /* (the keys moved it: kept in view) */
+	std::vector<std::pair<int, int>> row_spans_;  /* each row's top and bottom, in the list */
+	void scroll_list(int by);
 	std::vector<std::string> well_rows(int w, size_t *more) const;
 
 	struct wb_server *server_;

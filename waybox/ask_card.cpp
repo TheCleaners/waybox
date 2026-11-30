@@ -126,17 +126,20 @@ void AskCard::layout() {
 		/* A provider's card: measured with the selected tool in view (the
 		 * list scrolled to it, as few rows as it takes). */
 		y = paint_provider(nullptr, content_w);
+		/* (the selected row's top in view, when the keys moved it; then
+		 * the window kept within the rows) */
 		size_t sel = model_.tool_selected();
-		for (size_t tries = 0; tries < q.provider_card.tools.size(); ++tries) {
-			size_t first = model_.tool_scroll();
-			if (sel < first)
-				model_.set_tool_scroll(sel);
-			else if (tools_shown_ > 0 && sel >= first + tools_shown_)
-				model_.set_tool_scroll(first + 1);
-			else
-				break;
-			y = paint_provider(nullptr, content_w);
+		if (follow_selection_ && sel < row_spans_.size()) {
+			auto [top, bottom] = row_spans_[sel];
+			/* (the row's selection band reaches 6 above its top: the
+			 * list's own padding for the first) */
+			if (top - 6 < scroll_px_)
+				scroll_px_ = top - 6;
+			else if (bottom > scroll_px_ + list_h_)
+				scroll_px_ = std::min(top - 6, bottom - list_h_);
 		}
+		follow_selection_ = false;
+		scroll_px_ = std::clamp(scroll_px_, 0, std::max(0, content_h_ - list_h_));
 		well_y_ = well_h_ = 0;
 	} else {
 		/* (wrapped as they're drawn: the top, and the well's rows) */
@@ -358,11 +361,15 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 		count += " · up to " + h;
 	put_at(kPad, w, count, dimmed(normal.fg, 0.75), small);
 	int list_y = y + 2, list_max = std::max(4 * (line_h + 10), output_.height * 2 / 5);
-	y = list_y + 6;
+	/* The rows are laid out in the list's own coordinates and shown
+	 * through a window scroll_px_ down them (the wheel, ▲ and ▼, the
+	 * selection kept in view): a row taller than the list scrolls through. */
+	int scroll = scroll_px_;
+	y = list_y + 6 - scroll;
 	tool_hits_.clear();
+	row_spans_.clear();
 	tools_shown_ = 0;
 	above_hit_ = below_hit_ = {0, 0, 0, 0};
-	size_t first = std::min(model_.tool_scroll(), pf.tools.empty() ? 0 : pf.tools.size() - 1);
 	/* Columns, over every tool (so scrolling doesn't move them): the name,
 	 * the badge. */
 	int name_col = 0, badge_col = 0;
@@ -381,24 +388,22 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 		cairo_rectangle(cr, kPad, list_y, w, list_h_);
 		cairo_clip(cr);
 	}
-	int bottom = list_y + list_max;
-	for (size_t i = first; i < pf.tools.size(); ++i) {
+	/* A row's header (its arrow, name, badge, "outside", title or
+	 * description) at hy: drawn in its row, and pinned atop the list while
+	 * its row is scrolled through. */
+	auto draw_header = [&](size_t i, int hy) {
 		const ProviderTool &t = pf.tools[i];
-		int row_y = y;
 		bool open = model_.tool_open(i);
-		/* (each row whole, but the first: a list never shows nothing) */
-		if (tools_shown_ > 0 && y + line_h + 8 > bottom)
-			break;
 		if (cr != nullptr && has_keys_ && i == model_.tool_selected())
-			paint_rect(cr, kPad + 2, row_y - 3, w - 4, line_h + 6, dimmed(normal.fg, 0.10));
+			paint_rect(cr, kPad + 2, hy - 3, w - 4, line_h + 6, dimmed(normal.fg, 0.10));
 		int x = kPad + 10;
 		std::string row_arrow = open ? "▾" : "▸";
 		if (cr != nullptr)
-			paint_text(cr, x, y + (line_h - small_h) / 2, row_arrow, dimmed(normal.fg, 0.7), small);
+			paint_text(cr, x, hy + (line_h - small_h) / 2, row_arrow, dimmed(normal.fg, 0.7), small);
 		x += aw + 2;
 		std::string name = esc(t.name, 64);
 		if (cr != nullptr)
-			paint_text(cr, x, y, name, normal.fg, mono, name_col);
+			paint_text(cr, x, hy, name, normal.fg, mono, name_col);
 		x += name_col + 10;
 		/* The badge: its sensitivity, framed in its color. */
 		std::string sens = t.sensitivity.empty() ? "?" : t.sensitivity;
@@ -411,27 +416,40 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 			FontSpec badge_font = small;
 			badge_font.weight = 700;
 			if (loud) {
-				paint_rect(cr, x, y, bw, line_h, c);
+				paint_rect(cr, x, hy, bw, line_h, c);
 			} else {
-				cairo_rectangle(cr, x + 0.5, y + 0.5, bw - 1.0, line_h - 1.0);
+				cairo_rectangle(cr, x + 0.5, hy + 0.5, bw - 1.0, line_h - 1.0);
 				cairo_set_source_rgba(cr, c.r / 255.0, c.g / 255.0, c.b / 255.0, c.a / 255.0 * 0.8);
 				cairo_set_line_width(cr, 1.0);
 				cairo_stroke(cr);
 			}
 			Color text = !loud ? c : t.sensitivity == "act" ? Color{0x1E, 0x1E, 0x1E, 0xFF}
 					: Color{0xFF, 0xFF, 0xFF, 0xFF};
-			paint_text(cr, x + 6, y + (line_h - small_h) / 2, sens, text, badge_font);
+			paint_text(cr, x + 6, hy + (line_h - small_h) / 2, sens, text, badge_font);
 		}
 		x += badge_col + 8;
 		/* Reaching outside the computer: said on its row too. */
 		if (t.reach == "outside" && cr != nullptr)
-			paint_text(cr, x, y + (line_h - small_h) / 2, "outside", dimmed(normal.fg, 0.65), small);
+			paint_text(cr, x, hy + (line_h - small_h) / 2, "outside", dimmed(normal.fg, 0.65), small);
 		x += outside_col;
 		std::string lead = esc(t.title.empty() ? t.description : t.title, 200);
 		if (cr != nullptr && x < kPad + w - 10)
-			paint_text(cr, x, y, lead, open ? normal.fg : dimmed(normal.fg, 0.85), font, kPad + w - 10 - x);
+			paint_text(cr, x, hy, lead, open ? normal.fg : dimmed(normal.fg, 0.85), font, kPad + w - 10 - x);
+	};
+	int view_top = list_y, view_bottom = list_y + list_h_;
+	for (size_t i = 0; i < pf.tools.size(); ++i) {
+		const ProviderTool &t = pf.tools[i];
+		int row_y = y;
+		bool open = model_.tool_open(i);
+		if (cr != nullptr)
+			draw_header(i, row_y);
 		y += line_h + 6;
-		tool_hits_.push_back({i, Rect{kPad, row_y - 3, w, line_h + 6}});
+		/* (a header in view takes a click; one scrolled out doesn't) */
+		bool header_shown = row_y - 3 >= view_top && row_y + line_h + 3 <= view_bottom;
+		if (header_shown) {
+			tool_hits_.push_back({i, Rect{kPad, row_y - 3, w, line_h + 6}});
+			++tools_shown_;
+		}
 		if (open) {
 			int ix = kPad + 10 + aw + 2, iw = w - (ix - kPad) - 10;
 			if (!t.title.empty() && !t.description.empty())
@@ -464,19 +482,41 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 			}
 			y += 4;
 		}
-		++tools_shown_;
+		row_spans_.push_back({row_y + scroll - list_y, y + scroll - list_y});
+	}
+	/* The row scrolled through (its header out of view, its body still in
+	 * it): its header pinned atop the list, over a band of the well. */
+	for (size_t i = 0; cr != nullptr && i < row_spans_.size(); ++i) {
+		auto [top, bottom] = row_spans_[i];
+		if (top + 3 < scroll && bottom > scroll + line_h + 10) {
+			paint_rect(cr, kPad, list_y, w, line_h + 9, color_of(style_.panel.fill));
+			paint_rect(cr, kPad, list_y, w, line_h + 9, dimmed(normal.fg, 0.12));
+			draw_header(i, list_y + 4);
+			tool_hits_.insert(tool_hits_.begin(), {i, Rect{kPad, list_y, w, line_h + 9}});
+			break;
+		}
 	}
 	if (pf.tools.empty())
 		put_at(kPad + 10, w - 20, "No tools.", dimmed(normal.fg, 0.6), small);
-	int list_h = std::min(y - list_y + 2, list_max);
-	if (cr != nullptr)
+	int content_h = y + scroll - list_y + 2;
+	int list_h = std::min(content_h, list_max);
+	if (cr != nullptr) {
 		cairo_restore(cr);
-	else
+	} else {
 		list_h_ = list_h;
-	/* More above or below: a click (or the selection) moves the list. */
-	size_t below = pf.tools.size() - first - tools_shown_;
-	if (first > 0 || below > 0) {
-		std::string up = first > 0 ? "▲ " + std::to_string(first) + " more" : "";
+		content_h_ = content_h;
+	}
+	/* More above or below (rows wholly or partly out of view): a click
+	 * there, the wheel, or the selection moves the list. */
+	size_t above = 0, below = 0;
+	for (const auto &[top, bottom] : row_spans_) {
+		if (top < scroll)
+			++above;
+		if (bottom > scroll + list_h)
+			++below;
+	}
+	if (above > 0 || below > 0) {
+		std::string up = above > 0 ? "▲ " + std::to_string(above) + " more" : "";
 		std::string down = below > 0 ? "▼ " + std::to_string(below) + " more" : "";
 		int ry = list_y + list_h + 2;
 		if (!up.empty()) {
@@ -495,10 +535,11 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 	}
 	y = list_y + list_h + kGap;
 	if (cr == nullptr)
-		wlr_log(WLR_INFO, "wb-ask provider %u%s%s program %d %d tools from %zu shown %zu row %d %d", id(),
+		wlr_log(WLR_INFO, "wb-ask provider %u%s%s program %d %d tools from %d shown %zu row %zu %d %d", id(),
 				pf.tools_changed ? " changed" : "", pf.description_plain.empty() ? "" : " plain",
-				program_hit_.x + program_hit_.width / 2, program_hit_.y + program_hit_.height / 2, first,
-				tools_shown_, tool_hits_.empty() ? 0 : tool_hits_[0].second.x + tool_hits_[0].second.width / 2,
+				program_hit_.x + program_hit_.width / 2, program_hit_.y + program_hit_.height / 2, scroll,
+				tools_shown_, tool_hits_.empty() ? size_t{0} : tool_hits_[0].first,
+				tool_hits_.empty() ? 0 : tool_hits_[0].second.x + tool_hits_[0].second.width / 2,
 				tool_hits_.empty() ? 0 : tool_hits_[0].second.y + tool_hits_[0].second.height / 2);
 	if (!pf.note.empty())
 		put_at(kPad, w, esc(pf.note, 300), dimmed(normal.fg, 0.75), small);
@@ -811,6 +852,8 @@ AskModel::Answer AskCard::on_key(const std::string &name) {
 	AskModel::Answer a = model_.key(name, ask_now_ms());
 	if (!a.given) {
 		/* (a provider's rows: the selection kept in view, a row unfolded) */
+		if (model_.question().provider_card.given)
+			follow_selection_ = name == "Up" || name == "Down";
 		if (model_.question().provider_card.given && name == "space")
 			wlr_log(WLR_INFO, "wb-ask tool %u %zu %s", id(), model_.tool_selected(),
 					model_.tool_open(model_.tool_selected()) ? "open" : "closed");
@@ -830,19 +873,30 @@ void AskCard::on_motion(double x, double y) {
 	}
 }
 
+void AskCard::scroll_list(int by) {
+	int to = std::clamp(scroll_px_ + by, 0, std::max(0, content_h_ - list_h_));
+	if (to == scroll_px_)
+		return;
+	scroll_px_ = to;
+	wlr_log(WLR_INFO, "wb-ask scroll %u %d", id(), scroll_px_);
+	layout();
+}
+
+bool AskCard::on_scroll(double x, double y, double delta) {
+	if (!model_.question().provider_card.given || !contains(x, y))
+		return false;
+	/* (a wheel notch is about 15: three lines' worth of the list) */
+	scroll_list(static_cast<int>(delta * 3));
+	return true;
+}
+
 AskModel::Answer AskCard::on_press(double x, double y) {
 	/* A provider's card: its program and its tools unfold; its list
 	 * scrolls. None of it answers. */
 	if (model_.question().provider_card.given) {
 		double lx = x - rect_.x, ly = y - rect_.y;
-		if (inside(above_hit_, lx, ly)) {
-			model_.set_tool_scroll(model_.tool_scroll() > 0 ? model_.tool_scroll() - 1 : 0);
-			layout();
-			return {};
-		}
-		if (inside(below_hit_, lx, ly)) {
-			model_.set_tool_scroll(model_.tool_scroll() + 1);
-			layout();
+		if (inside(above_hit_, lx, ly) || inside(below_hit_, lx, ly)) {
+			scroll_list((inside(above_hit_, lx, ly) ? -1 : 1) * std::max(list_h_ * 3 / 4, 20));
 			return {};
 		}
 		if (inside(program_hit_, lx, ly)) {

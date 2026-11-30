@@ -1107,6 +1107,11 @@ void wb_cursor::on_axis(void *data) {
 	auto *event = static_cast<struct wlr_pointer_axis_event *>(data);
 	if (wb_input_blocked(server, &event->pointer->base))
 		return;
+	/* Over a consent card: its own list scrolls (any pointer: scrolling
+	 * answers nothing). */
+	if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL &&
+			ask_axis(cursor->x, cursor->y, event->delta))
+		return;
 	/* A wheel notch is the "Up" or "Down" button: Press and Click bindings
 	 * (scroll on the desktop to switch desktops, on a titlebar to shade).
 	 * High-resolution wheels report fractions of a notch (value120), which

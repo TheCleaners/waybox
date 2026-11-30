@@ -225,6 +225,10 @@ bool ask_pointer(struct wb_server *server, struct wlr_input_device *device, bool
 	return true;
 }
 
+bool ask_axis(double x, double y, double delta) {
+	return asking() && asks().card->on_scroll(x, y, delta);
+}
+
 void ask_motion(struct wb_server *server, double x, double y) {
 	(void)server;
 	if (asking())
