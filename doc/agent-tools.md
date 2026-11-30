@@ -1157,7 +1157,9 @@ the session bus (`doc/dbus/org.waybox.AgentHub1.xml` until renamed; see
   - **The user's own click** (a settings page's Review…): the compositor
     says a physical click just went to the caller's window
     (`RecentInput`); the card is shown, never counted against
-    `ProposeRate`, never muted. A click buys one card; keys don't count.
+    `ProposeRate`, never muted. A deliberate act from a physical device
+    counts (a click, a touch, Space or Enter: a button pressed, by any of
+    them; other keys are typing and don't), one card each.
   - **A program on its own:** counted (`ProposeRate`, the rest refused),
     and its card says a program asked and offers "Not now, and don't ask
     again: 5 minutes · 1 hour · until tomorrow". That mutes the program:

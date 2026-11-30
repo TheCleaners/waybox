@@ -84,8 +84,9 @@ void agent_compositor_local_answer(struct wb_server *server, const std::string &
 		const std::string &answer);
 /* The user became busy, or stopped being (the Busy property). */
 void agent_compositor_busy_changed(struct wb_server *server, bool busy);
-/* A click from a physical pointer, and the window it went to (none: the
- * desktop, a panel): the compositor interface's RecentInput. */
+/* A deliberate act from a physical device (a click, a tap, Space or Enter),
+ * and the window it went to (none: the desktop, a panel): the compositor
+ * interface's RecentInput. */
 struct wb_toplevel;
 void agent_compositor_physical_press(struct wb_server *server, struct wb_toplevel *to);
 

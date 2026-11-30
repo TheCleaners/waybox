@@ -505,6 +505,9 @@ void wb_cursor::init_touch() {
 			surface = session_lock_surface_at(server, lx, ly, &sx, &sy);
 		} else if (server->menu == nullptr && cursor_mode == wb_cursor_mode::Passthrough) {
 			toplevel = get_toplevel_at(server, lx, ly, &surface, &sx, &sy);
+			/* (a tap from a physical screen: the user's act there, as a click) */
+			if (!server->input_virtual)
+				agent_compositor_physical_press(server, toplevel);
 			/* A frame over the point: Waybox's, so a pointer. */
 			wb::FrameHit fh;
 			if (toplevel_frame_at(server, lx, ly, &fh) != nullptr)
