@@ -249,12 +249,13 @@
          Idempotent. -->
     <method name="StopAssistants"/>
 
-    <!-- RecentInput: whether a click from a physical pointer went to a
-         window of process `pid` within the last 2 seconds: the user's own
-         act there (the hub doesn't count a settings page's Review… against
-         ProposeRate). Keys don't count (typing into a chat app isn't a
-         click on its button), and each click answers yes once (a click
-         buys a program one card, never a run). False while locked, for
+    <!-- RecentInput: whether a deliberate act from a physical device went
+         to a window of process `pid` within the last 2 seconds: a click, a
+         touch, or Space or Enter (a button pressed by keyboard; other keys
+         are typing and don't count); the user's own act there (the hub
+         doesn't count a settings page's Review… against ProposeRate). Each
+         act answers yes once (it buys a program one card, never a run);
+         virtual input never counts. False while locked, for
          a process without a window, and for a window whose process the
          compositor can't know for certain (X11). A compositor without it:
          the call fails, taken as false. -->

@@ -33,6 +33,7 @@ import json
 import re
 import os
 import shutil
+import socket
 import signal
 import subprocess
 import sys
@@ -49,6 +50,21 @@ QUESTION = {"profile": "trusted", "label": "laptop", "agent_claim": "Claude Code
             "input_pause_ms": 300}
 CHANGE = {"kind": "level", "title": "Allow assistants more?",
           "lines": ["[Levels] destroy=ask   (now: unset)"], "digest": "sha256:y", "input_pause_ms": 300}
+
+
+def ipc(runtime, display, request):
+    """A request on the test Waybox's control socket, its answer."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+        c.settimeout(5)
+        c.connect(os.path.join(runtime, f"waybox-{display}.sock"))
+        c.sendall((json.dumps(request) + "\n").encode())
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = c.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+    return json.loads(buf)
 
 
 def main():
@@ -115,7 +131,7 @@ def main():
         d.intern_atom(atom)
     d.sync()
 
-    env = dict(os.environ, DISPLAY=x_display, WLR_BACKENDS="x11", WLR_RENDERER="pixman",
+    env = dict(os.environ, DISPLAY=x_display, WLR_BACKENDS="x11", WLR_RENDERER="pixman", WAYBOX_TEST_TOUCH="1",
                WLR_X11_OUTPUTS="1", XDG_RUNTIME_DIR=run,
                XDG_CONFIG_HOME=os.path.join(work, "config"),
                XDG_CONFIG_DIRS=os.path.join(work, "etc"),
@@ -663,7 +679,30 @@ def main():
             failures.append("RecentInput: one click said yes twice")
         key("F12")
         if recent(win.pid) != "no":
-            failures.append("RecentInput: a key counted as a click")
+            failures.append("RecentInput: a typing key counted as an act")
+        # (Space: a button pressed by keyboard, the user's act, once)
+        key("space")
+        if recent(win.pid) != "yes":
+            failures.append("RecentInput: Space on the focused window didn't count")
+        if recent(win.pid) != "no":
+            failures.append("RecentInput: one Space said yes twice")
+        # (a tap on the window from a physical touchscreen: the user's act, once)
+        if geo:
+            outs = ipc(run, sock, {"request": "get_outputs"}).get("outputs", [])
+            ow = outs[0].get("width", 1) if outs else 1
+            oh = outs[0].get("height", 1) if outs else 1
+            for event in ("down", "frame", "up", "frame"):
+                ipc(run, sock, {"request": "test_touch", "event": event, "id": 0,
+                                "x": (gx + gw / 2) / ow, "y": (gy + gh / 2) / oh})
+            time.sleep(0.2)
+            if recent(win.pid) != "yes":
+                failures.append("RecentInput: a tap on the window didn't count")
+        # (a virtual keyboard's Space never counts)
+        if shutil.which("wtype"):
+            subprocess.run(["wtype", "-k", "space"], env=wenv, capture_output=True, timeout=10)
+            time.sleep(0.2)
+            if recent(win.pid) != "no":
+                failures.append("RecentInput: a virtual keyboard's Space counted")
         if shutil.which("wtype"):
             subprocess.run(["wtype", "-M", "alt", "-k", "space", "-m", "alt", "-k", "Up", "-k", "Up",
                             "-k", "Up", "-k", "Return"], env=wenv, capture_output=True, timeout=10)

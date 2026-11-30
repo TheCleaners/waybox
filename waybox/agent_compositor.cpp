@@ -431,11 +431,11 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		return;
 	}
 	if (g_strcmp0(method, "RecentInput") == 0) {
-		/* Whether a physical click just went to a window of this process
-		 * (the hub's ProposeRate: the user's own click on a settings page's
-		 * Review… isn't counted). Never while locked; one yes per click (a
-		 * click on an app's own button buys it one card, never a run of
-		 * them). */
+		/* Whether a deliberate physical act just went to a window of this
+		 * process: a click, a tap, Space or Enter (a button pressed) from a
+		 * real device (the hub's ProposeRate: the user's own Review… isn't
+		 * counted). Never while locked; one yes per act (an app's own button
+		 * buys it one card, never a run of them). */
 		guint32 pid = 0;
 		g_variant_get(params, "(u)", &pid);
 		bool recent = false;

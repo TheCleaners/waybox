@@ -1233,6 +1233,16 @@ void wb_keyboard::on_key(void *data) {
 
 	bool handled = false;
 	uint32_t modifiers = wlr_keyboard_get_modifiers(keyboard);
+	/* Space or Enter from a physical keyboard: a button pressed in the
+	 * focused window, the user's act there as a click is (RecentInput:
+	 * one card each). Other keys are typing, and don't count. */
+	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED && !server->input_virtual)
+		for (int i = 0; i < nsyms; i++)
+			if (syms[i] == XKB_KEY_space || syms[i] == XKB_KEY_Return || syms[i] == XKB_KEY_KP_Enter) {
+				struct wlr_surface *s = seat->keyboard_state.focused_surface;
+				agent_compositor_physical_press(server, s != nullptr ? toplevel_from_surface(server, s) : nullptr);
+				break;
+			}
 
 	/* The agent tools' stop key, before anything else (the lock screen, a
 	 * question up, bindings, clients). From any keyboard: stopping only
