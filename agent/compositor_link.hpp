@@ -42,7 +42,8 @@ void compositor_on_answered(
 		std::function<void(uint32_t id, const std::string &answer, const AnswerDetails &d)> f);
 
 /* Stop the assistants, as the stop key does (a surface's Stop). */
-void compositor_stop_assistants();
+/* (false: no compositor to ask) */
+bool compositor_stop_assistants();
 /* A change that raises power, to confirm; `asked` with its id (0: it
  * couldn't be shown). Answered by `on_confirmed`. */
 void compositor_confirm(const json::Object &change, std::function<void(uint32_t id)> asked);

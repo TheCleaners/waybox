@@ -152,7 +152,7 @@ void Approvals::load(const std::string &path) {
 	}
 }
 
-bool Approvals::save() const {
+bool Approvals::save(std::string *error) const {
 	auto doc = ini::Document::parse("# Providers the user approved or refused, each for the manifest\n"
 			"# it was shown (its digest): written by the hub.\n");
 	for (const auto &[id, s] : by_id_) {
@@ -173,8 +173,13 @@ bool Approvals::save() const {
 	wb::GCharPtr dir(g_path_get_dirname(path_.c_str()));
 	g_mkdir_with_parents(dir.get(), 0700);
 	std::string text = doc.text();
-	return g_file_set_contents_full(path_.c_str(), text.c_str(), static_cast<gssize>(text.size()),
-			G_FILE_SET_CONTENTS_CONSISTENT, 0600, nullptr);
+	wb::GErrorPtr err;
+	if (g_file_set_contents_full(path_.c_str(), text.c_str(), static_cast<gssize>(text.size()),
+			G_FILE_SET_CONTENTS_CONSISTENT, 0600, wb::out_ptr(err)))
+		return true;
+	if (error != nullptr)
+		*error = err->message;
+	return false;
 }
 
 Approvals::State Approvals::state(const std::string &id, const std::string &digest) const {

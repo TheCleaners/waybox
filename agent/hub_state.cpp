@@ -176,6 +176,7 @@ const std::unordered_map<std::string_view, Getter> &properties() {
 		{"Bindings", [] { return records(bindings_state()); }},
 		/* (capture and input come with theirs) */
 		{"Watching", [] { return g_variant_new_boolean(FALSE); }},
+		{"Stopped", [] { return g_variant_new_boolean(calls_stopped()); }},
 	};
 	return table;
 }
@@ -185,8 +186,8 @@ GVariant *property(std::string_view name) {
 	return it != properties().end() ? it->second() : nullptr;
 }
 
-constexpr std::array<std::string_view, 9> kChanging{"Agents", "Providers", "Grants", "Active",
-		"Pending", "Unconfirmed", "Bindings", "Watching", "Mutes"};
+constexpr std::array<std::string_view, 10> kChanging{"Agents", "Providers", "Grants", "Active",
+		"Pending", "Unconfirmed", "Bindings", "Watching", "Mutes", "Stopped"};
 
 gboolean send_changes(gpointer) {
 	ask_hub_refresh();  /* (bindings may have come or gone) */
@@ -360,13 +361,21 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 	if (m == "RefuseProvider") {
 		const char *id = nullptr;
 		g_variant_get(params, "(&s)", &id);
-		bool found = providers_refuse(id != nullptr ? id : "");
-		note("refuse-provider", json::Object{{"provider", id != nullptr ? id : ""}, {"found", found}});
+		std::string unsaved;
+		bool found = providers_refuse(id != nullptr ? id : "", &unsaved);
+		note("refuse-provider", json::Object{{"provider", id != nullptr ? id : ""}, {"found", found},
+				{"saved", unsaved.empty()}});
 		if (found && g->audit != nullptr)
 			g->audit->write(json::Object{{"event", "provider"}, {"what", "refused"},
-					{"provider", id}}, true);
-		g_dbus_method_invocation_return_value(inv, nullptr);
+					{"provider", id}, {"saved", unsaved.empty()}}, true);
 		hub_state_changed();
+		if (!unsaved.empty()) {
+			g_dbus_method_invocation_return_dbus_error(inv, "org.waybox.AgentHub1.Error.NotSaved",
+					wb::printf_string("refused, but not saved (%s): Waybox keeps trying; until then, "
+							"restarting it would undo this", unsaved.c_str()).c_str());
+			return;
+		}
+		g_dbus_method_invocation_return_value(inv, nullptr);
 		return;
 	}
 	if (m == "Revoke") {
@@ -376,11 +385,21 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 		/* A binding's id: removed (its token works no more), its connections
 		 * closed; else a grant's. */
 		bool binding = what.starts_with("b-");
-		bool found = binding ? bindings_remove(what) : calls_revoke(what);
+		std::string unsaved;
+		bool found = binding ? bindings_remove(what, &unsaved) : calls_revoke(what);
 		if (binding && found)
 			agents_drop_binding(what);
-		note("revoke", json::Object{{binding ? "binding" : "grant", what}, {"found", found}});
+		note("revoke", json::Object{{binding ? "binding" : "grant", what}, {"found", found},
+				{"saved", unsaved.empty()}});
 		hub_state_changed();
+		/* (revoked now; not written: said, for a restart would undo it) */
+		if (!unsaved.empty()) {
+			say("revoke {}: not written ({}): trying again", what, unsaved);
+			g_dbus_method_invocation_return_dbus_error(inv, "org.waybox.AgentHub1.Error.NotSaved",
+					wb::printf_string("revoked, but not saved (%s): Waybox keeps trying; until then, "
+							"restarting it would undo this", unsaved.c_str()).c_str());
+			return;
+		}
 		g_dbus_method_invocation_return_value(inv, nullptr);
 		return;
 	}
@@ -394,7 +413,12 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 	if (m == "Stop") {
 		/* (the compositor does what the key does, then says Stopped) */
 		note("stop", json::Object{{"what", "asked"}});
-		compositor_stop_assistants();
+		/* (done when Stopped says so) */
+		if (!compositor_stop_assistants()) {
+			g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.Failed",
+					"no compositor to ask now: use Waybox's stop key");
+			return;
+		}
 		g_dbus_method_invocation_return_value(inv, nullptr);
 		return;
 	}

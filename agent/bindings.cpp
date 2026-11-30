@@ -3,6 +3,7 @@
  */
 #include "waybox/glib_ptr.hpp"
 #include "bindings.hpp"
+#include "save_retry.hpp"
 
 #include <glib.h>
 #include <glib/gstdio.h>
@@ -18,6 +19,7 @@
 #include <cstddef>
 #include <format>
 #include <functional>
+#include <vector>
 #include <memory>
 #include <numeric>
 #include <ranges>
@@ -33,9 +35,15 @@ namespace {
 
 constexpr std::string_view kSection = "Binding sha256:";
 
+bool save(std::string *error);
+
 struct Store {
 	std::string path, tokens_dir;
 	std::unordered_map<std::string, Binding> by_id;
+	/* Revoked bindings' token files not removed yet (tried again with
+	 * each save; a copy elsewhere works no more anyway: its hash is gone). */
+	std::vector<std::string> stale_tokens;
+	SaveRetry retry{save};
 };
 
 std::unique_ptr<Store> g;
@@ -93,7 +101,12 @@ std::vector<const Binding *> in_order() {
 	return out;
 }
 
-void save() {
+/* The bindings written (their file replaced whole, or left as it was), and
+ * revoked tokens' files removed: false and why if the file couldn't be. */
+bool save(std::string *error) {
+	std::erase_if(g->stale_tokens, [](const std::string &f) {
+		return g_unlink(f.c_str()) == 0 || errno == ENOENT;
+	});
 	ini::Document doc = ini::Document::parse(
 			"# Agents bound to profiles: written by the hub once the compositor's\n"
 			"# confirmation said yes. The tokens themselves are only in their files.\n");
@@ -109,10 +122,18 @@ void save() {
 		doc.set(sec, "Created", std::to_string(b->created));
 	}
 	wb::GCharPtr dir(g_path_get_dirname(g->path.c_str()));
-	g_mkdir_with_parents(dir.get(), 0700);
+	if (g_mkdir_with_parents(dir.get(), 0700) != 0) {
+		*error = std::format("{}: {}", dir.get(), strerror(errno));
+		return false;
+	}
 	std::string text = doc.text();
-	g_file_set_contents_full(g->path.c_str(), text.c_str(), static_cast<gssize>(text.size()),
-			G_FILE_SET_CONTENTS_CONSISTENT, 0600, nullptr);
+	wb::GErrorPtr err;
+	if (!g_file_set_contents_full(g->path.c_str(), text.c_str(), static_cast<gssize>(text.size()),
+			G_FILE_SET_CONTENTS_CONSISTENT, 0600, wb::out_ptr(err))) {
+		*error = err->message;
+		return false;
+	}
+	return true;
 }
 
 }  // namespace
@@ -122,11 +143,9 @@ bool bindings_known_profile(const std::string &p) {
 }
 
 void bindings_load(const std::string &state_dir, const std::string &config_dir) {
-	g = std::make_unique<Store>(Store{
-		.path = state_dir + "/bindings.ini",
-		.tokens_dir = config_dir + "/tokens",
-		.by_id = {},
-	});
+	g = std::make_unique<Store>();
+	g->path = state_dir + "/bindings.ini";
+	g->tokens_dir = config_dir + "/tokens";
 	wb::GCharPtr text;
 	gsize len = 0;
 	if (!g_file_get_contents(g->path.c_str(), wb::out_ptr(text), &len, nullptr))
@@ -234,20 +253,31 @@ std::optional<Binding> bindings_create(const std::string &profile, const std::st
 		return std::nullopt;
 	}
 	g->by_id.emplace(b.id, b);
-	save();
+	/* (not written: no binding, its token gone too; else it would work now
+	 * and not after a restart) */
+	if (std::string why; !g->retry.save(&why)) {
+		g->by_id.erase(b.id);
+		g_unlink(b.token_file.c_str());
+		*error = "its state couldn't be written: " + why;
+		return std::nullopt;
+	}
 	return b;
 }
 
-bool bindings_remove(const std::string &id) {
+bool bindings_remove(const std::string &id, std::string *unsaved) {
 	if (!g)
 		return false;
 	auto node = g->by_id.extract(id);
 	if (node.empty())
 		return false;
 	if (!node.mapped().token_file.empty())
-		g_unlink(node.mapped().token_file.c_str());
-	save();
+		g->stale_tokens.push_back(node.mapped().token_file);
+	g->retry.save(unsaved);
 	return true;
+}
+
+bool bindings_unsaved() {
+	return g && g->retry.pending();
 }
 
 json::Array bindings_state() {

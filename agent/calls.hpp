@@ -77,6 +77,8 @@ void calls_set_away(bool away);
  * refused, those sent outcome unknown), every grant revoked, recorded;
  * meanwhile, only read and content calls run. Off: resumed. */
 void calls_set_stopped(bool stopped);
+/* Assistants stopped (the compositor said so), till it says resumed. */
+bool calls_stopped();
 
 /* For surfaces (AgentHub1): standing grants, calls running, calls asked
  * about or waiting to be: metadata only, never arguments. */

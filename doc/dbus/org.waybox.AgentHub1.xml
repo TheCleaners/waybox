@@ -153,7 +153,11 @@
     </method>
 
     <!-- End one grant (or a binding, by its id: its token stops working and
-         its connections close), or all the grants. Logged (fail-safe). -->
+         its connections close), or all the grants. Logged (fail-safe). A
+         binding revoked whose state couldn't be written (a full disk): the
+         error org.waybox.AgentHub1.Error.NotSaved; revoked all the same in
+         the running hub, written as soon as it can be (until then, a
+         restart would read the old state). -->
     <method name="Revoke">
       <arg name="grant" type="s" direction="in"/>
     </method>
@@ -165,8 +169,12 @@
       and input end, the commands run for agents end, questions close, and
       assistants stay stopped (new and reconnecting agents too) until the
       user resumes at the compositor. Calling it again changes nothing.
+      Returns once asked (an error if there's no compositor to ask); done
+      when Stopped is true.
     -->
     <method name="Stop"/>
+    <!-- Assistants stopped (the stop key, or Stop), till the user resumes. -->
+    <property name="Stopped" type="b" access="read"/>
 
     <!--
       Ask the compositor to show the confirmation for a change that raises
@@ -198,8 +206,9 @@
     </method>
 
     <!-- Refuse a provider (pending or approved): offered to no agent until
-         approved again. Approving isn't here: it takes the compositor's
-         confirmation. -->
+         approved again, its token (a registering provider's) gone. Approving
+         isn't here: it takes the compositor's confirmation. Not written (a
+         full disk): org.waybox.AgentHub1.Error.NotSaved, as Revoke. -->
     <method name="RefuseProvider">
       <arg name="id" type="s" direction="in"/>
     </method>

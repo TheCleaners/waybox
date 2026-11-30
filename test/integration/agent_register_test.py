@@ -213,18 +213,41 @@ def main():
         got, _ = register("org.example.Reg", python, token)
         if got.get("ok") is not False or "already" not in got.get("error", ""):
             failures.append(f"a second registration: {got}")
-        # 6
-        call("RefuseProvider", GLib.Variant("(s)", ("org.example.Reg",)))
+        # 6: refused while its state can't be written (its folder made
+        # read-only): refused at once, said not saved, its token file gone;
+        # written once it can be, so a restart doesn't bring it back (a copy
+        # of its token kept elsewhere doesn't either)
+        kept = os.path.join(work, "kept.token")
+        shutil.copy(token, kept)
+        tools_state = os.path.join(h.state_dir, "agents", "tools")
+        os.chmod(tools_state, 0o500)
         try:
-            reg_proc.wait(timeout=8)
-        except subprocess.TimeoutExpired:
-            failures.append("a refused provider's connection wasn't closed")
-        if "reg__hello" in offered(a):
-            failures.append("a refused provider's tools still offered")
-        got, _ = register("org.example.Reg", python, token)
-        if got.get("ok") is not False or "refused" not in got.get("error", ""):
-            failures.append(f"registering once refused: {got}")
+            r = call("RefuseProvider", GLib.Variant("(s)", ("org.example.Reg",)))
+            if "not saved" not in r:
+                failures.append(f"RefuseProvider, its state unwritable: {r}")
+            try:
+                reg_proc.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                failures.append("a refused provider's connection wasn't closed")
+            if "reg__hello" in offered(a):
+                failures.append("a refused provider's tools still offered")
+            if os.path.exists(token):
+                failures.append("a refused provider's token file kept")
+            got, _ = register("org.example.Reg", python, kept)
+            if got.get("ok") is not False or "refused" not in got.get("error", ""):
+                failures.append(f"registering once refused: {got}")
+        finally:
+            os.chmod(tools_state, 0o700)
         a.close()
+        approvals = os.path.join(tools_state, "providers.ini")
+        if not wait(lambda: "[Provider org.example.Reg]\nState=refused" in open(approvals).read(), 12):
+            failures.append(f"the refusal never written: {open(approvals).read()}")
+        published = h.hub_log().count("published as org.waybox.AgentHub1")
+        h.restart()
+        wait(lambda: h.hub_log().count("published as org.waybox.AgentHub1") > published, 10)
+        got, _ = register("org.example.Reg", python, kept)
+        if got.get("ok") is not False:
+            failures.append(f"after a restart, registering once refused: {got}")
     finally:
         for p in procs:
             if p.poll() is None:

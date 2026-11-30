@@ -25,6 +25,7 @@
 
 #include "peer.hpp"
 #include "provider_store.hpp"
+#include "save_retry.hpp"
 
 namespace wb::agent {
 
@@ -103,10 +104,15 @@ struct Registering {
 	}
 };
 
+bool save_approvals(std::string *error);
+
 struct State {
 	std::string hub_version, state_dir;
 	Tunables t;
 	Approvals approvals;
+	/* (a write that failed: tried again until it's done; a refusal must
+	 * not be undone by a restart reading the old file) */
+	SaveRetry approvals_saved{save_approvals};
 	std::map<std::string, Known> known;  /* by id */
 	std::map<std::string, std::shared_ptr<Provider>> running;  /* by id: the compositor's too */
 	bool started = false;
@@ -132,6 +138,22 @@ unsigned g_next_handle = 1;
 void changed() {
 	if (g_on_change)
 		g_on_change();
+}
+
+bool save_approvals(std::string *error) {
+	return g.approvals.save(error);
+}
+
+/* What the user said, written: else said so, and tried again until it is
+ * (`why` set). */
+bool persist(std::string *why = nullptr) {
+	std::string error;
+	if (g.approvals_saved.save(&error))
+		return true;
+	say("the providers' approvals couldn't be written ({}): trying again; until then a restart reads the old", error);
+	if (why != nullptr)
+		*why = error;
+	return false;
 }
 
 std::shared_ptr<Provider> running(const std::string &id) {
@@ -263,7 +285,7 @@ bool definitions_pinned(Provider *p) {
 		return true;
 	say("{}: its tools' definitions changed since the user approved it: pending again", p->id);
 	g.approvals.forget(p->id);
-	g.approvals.save();
+	persist();
 	if (auto k = g.known.find(p->id); k != g.known.end()) {
 		k->second.state = Approvals::State::Pending;
 		k->second.tools_changed = true;
@@ -413,7 +435,7 @@ void mint_token(const std::string &id) {
 		return;
 	}
 	g.approvals.set_token_hash(id, manifest_digest(token));
-	g.approvals.save();
+	persist();
 }
 
 /* The manifest's Exec program, as the system names it (a name searched in
@@ -924,7 +946,7 @@ bool providers_approve(const std::string &id, const std::string &digest,
 		/* Translations in another language reviewed: pinned with the rest. */
 		g.approvals.reapprove(id, digest);
 		g.approvals.set_languages(id, languages);
-		g.approvals.save();
+		persist();
 		k->second.file.digest = digest;
 		k->second.languages = languages;
 		k->second.new_languages.clear();
@@ -956,7 +978,7 @@ bool providers_approve(const std::string &id, const std::string &digest,
 		k->second.restarts.clear();  /* (a fresh approval: its restarts counted anew) */
 		pinned = true;
 	}
-	g.approvals.save();
+	persist();
 	if (p && pinned)
 		offer(p.get());
 	else if (first && k->second.file.manifest.mode == "activated")
@@ -980,12 +1002,14 @@ void providers_on_review(std::function<void(const std::string &id)> f) {
 	g_on_review = std::move(f);
 }
 
-bool providers_refuse(const std::string &id) {
+bool providers_refuse(const std::string &id, std::string *unsaved) {
 	auto k = g.known.find(id);
 	if (k == g.known.end())
 		return false;
 	g.approvals.refuse(id, k->second.file.digest);
-	g.approvals.save();
+	persist(unsaved);
+	/* (a registering provider's token: no use any more, its hash gone) */
+	g_unlink(token_path(id).c_str());
 	k->second.state = Approvals::State::Refused;
 	stop_one(id, "refused by the user");
 	say("{}: refused", id);

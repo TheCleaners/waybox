@@ -51,7 +51,8 @@ public:
 	enum class State { Pending, Approved, Refused };
 	/* (a missing or unreadable file: nothing said yet) */
 	void load(const std::string &path);
-	bool save() const;  /* (the hub's state: mode 0600) */
+	/* (the hub's state: mode 0600; replaced whole or left as it was) */
+	bool save(std::string *error = nullptr) const;
 	State state(const std::string &id, const std::string &digest) const;
 	void approve(const std::string &id, const std::string &digest);
 	void refuse(const std::string &id, const std::string &digest);

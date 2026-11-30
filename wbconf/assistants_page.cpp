@@ -19,6 +19,8 @@
 #include <ranges>
 #include <filesystem>
 #include <format>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -135,6 +137,8 @@ struct Page {
 	};
 	std::vector<Interface> interfaces;
 	bool scanned = false, scanning = false;
+	/* Stop asked, Stopped not seen yet (shown so: not claimed done) */
+	bool stopping = false;
 	GtkWidget *dbus_box = nullptr, *dbus_scan = nullptr;
 	/* What each binding was added for (its id -> app id): to remove it from
 	 * the agent's configuration when it's revoked. */
@@ -466,10 +470,48 @@ void review_provider(Page *p, const std::string &id) {
 	set_status(p, _("Waybox shows what it offers: answer there."));
 }
 
+/* A call to the hub whose outcome the page shows: `done` with its error
+ * (none: done), unless the page is gone by then. */
+void hub_call(Page *p, const char *method, GVariant *params,
+		std::function<void(Page *, GError *)> done) {
+	auto *f = new std::function<void(Page *, GError *)>(std::move(done));
+	g_dbus_proxy_call(p->hub.get(), method, params, G_DBUS_CALL_FLAGS_NONE, 5000, nullptr,
+			[](GObject *src, GAsyncResult *res, gpointer d) {
+		std::unique_ptr<std::function<void(Page *, GError *)>> f(
+				static_cast<std::function<void(Page *, GError *)> *>(d));
+		wb::GErrorPtr err;
+		wb::GVariantPtr r{g_dbus_proxy_call_finish(G_DBUS_PROXY(src), res, wb::out_ptr(err))};
+		if (current == nullptr)
+			return;
+		(*f)(current, r ? nullptr : err.get());
+	}, f);
+}
+
+/* The hub's NotSaved: done in the running hub, not written yet. */
+bool not_saved(GError *err) {
+	wb::GCharPtr name(err != nullptr ? g_dbus_error_get_remote_error(err) : nullptr);
+	return name && g_strcmp0(name.get(), "org.waybox.AgentHub1.Error.NotSaved") == 0;
+}
+
+/* The hub's reason; `alone`: as a sentence of its own ("revoked, but…" →
+ * "Revoked, but…"). */
+std::string reason(GError *err, bool alone = false) {
+	g_dbus_error_strip_remote_error(err);
+	std::string s = err->message;
+	if (alone && !s.empty())
+		s[0] = static_cast<char>(g_ascii_toupper(s[0]));
+	return s;
+}
+
 void refuse_provider(Page *p, const std::string &id) {
-	if (p->hub)
-		g_dbus_proxy_call(p->hub.get(), "RefuseProvider", g_variant_new("(s)", id.c_str()),
-				G_DBUS_CALL_FLAGS_NONE, 5000, nullptr, nullptr, nullptr);
+	if (!p->hub)
+		return;
+	hub_call(p, "RefuseProvider", g_variant_new("(s)", id.c_str()), [](Page *p, GError *err) {
+		if (not_saved(err))
+			set_status(p, reason(err, true), true);
+		else if (err != nullptr)
+			set_status(p, wb::printf_string(_("Not refused: %s"), reason(err).c_str()), true);
+	});
 }
 
 /* What a provider's row says of it, and what it offers to do. */
@@ -502,26 +544,53 @@ ProviderRow provider_row(const Record &r) {
 }
 
 /* Stop all: what the stop key does (the hub asks the compositor). */
+bool hub_stopped(Page *p) {
+	wb::GVariantPtr v{p->hub ? g_dbus_proxy_get_cached_property(p->hub.get(), "Stopped") : nullptr};
+	return v && g_variant_is_of_type(v.get(), G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean(v.get());
+}
+
+/* Stopped, once the hub says so (its Stopped), not before. */
+void show_stopped(Page *p) {
+	if (p->stopping && hub_stopped(p)) {
+		p->stopping = false;
+		set_status(p, _("Assistants stopped: resume them at Waybox's indicator."));
+	}
+}
+
 void stop_all(Page *p) {
 	if (!p->hub)
 		return;
-	g_dbus_proxy_call(p->hub.get(), "Stop", nullptr, G_DBUS_CALL_FLAGS_NONE, 3000, nullptr,
-			nullptr, nullptr);
-	set_status(p, _("Assistants stopped: resume them at Waybox's indicator."));
+	p->stopping = true;
+	set_status(p, _("Stopping assistants…"));
+	hub_call(p, "Stop", nullptr, [](Page *p, GError *err) {
+		if (err != nullptr) {
+			p->stopping = false;
+			set_status(p, wb::printf_string(_("Not stopped: %s"), reason(err).c_str()), true);
+			return;
+		}
+		show_stopped(p);
+	});
 }
 
 void revoke(Page *p, const std::string &id) {
 	if (!p->hub)
 		return;
-	g_dbus_proxy_call(p->hub.get(), "Revoke", g_variant_new("(s)", id.c_str()),
-			G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, nullptr, nullptr);
-	if (auto it = p->added_for.find(id); it != p->added_for.end()) {
-		if (const wb::AgentClient *c = client_of(p, it->second))
-			unconfigure(*c);
-		p->added_for.erase(it);
-		save_added(p);
-	}
-	set_status(p, _("Revoked: its token no longer works."));
+	set_status(p, _("Revoking…"));
+	hub_call(p, "Revoke", g_variant_new("(s)", id.c_str()), [id](Page *p, GError *err) {
+		/* (refused: the assistant's set-up kept, for its token still works) */
+		if (err != nullptr && !not_saved(err)) {
+			set_status(p, wb::printf_string(_("Not revoked: %s"), reason(err).c_str()), true);
+			return;
+		}
+		if (auto it = p->added_for.find(id); it != p->added_for.end()) {
+			if (const wb::AgentClient *c = client_of(p, it->second))
+				unconfigure(*c);
+			p->added_for.erase(it);
+			save_added(p);
+		}
+		set_status(p, err != nullptr ? reason(err, true) : _("Revoked: its token no longer works."),
+				err != nullptr);
+	});
 }
 
 GtkWidget *row_label(const std::string &text, bool dim = false) {
@@ -1233,7 +1302,10 @@ GtkWidget *build_assistants_block(Ui *ui) {
 			nullptr, kHub, kHubPath, kHub, nullptr, nullptr));
 	if (p->hub) {
 		g_signal_connect(p->hub.get(), "g-properties-changed", G_CALLBACK(+[](GDBusProxy *,
-				GVariant *, GStrv, gpointer d) { refresh(static_cast<Page *>(d)); }), p);
+				GVariant *, GStrv, gpointer d) {
+			refresh(static_cast<Page *>(d));
+			show_stopped(static_cast<Page *>(d));
+		}), p);
 		g_signal_connect(p->hub.get(), "notify::g-name-owner", G_CALLBACK(+[](GObject *,
 				GParamSpec *, gpointer d) { refresh(static_cast<Page *>(d)); }), p);
 	}
