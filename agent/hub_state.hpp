@@ -43,6 +43,8 @@ void hub_state_stopped();
 /* The user's "don't ask again" on a program's card: its Propose refused
  * until then. */
 void hub_state_mute(const std::string &program, int64_t until);
+/* The mutes kept at `path` (and kept there from now on): through restarts. */
+void hub_state_load_mutes(const std::string &path);
 /* ProposeRate (the tunables'). */
 void hub_state_set_propose_rate(size_t per_minute);
 /* A call about to run, and one that ended (as the audit has them: no

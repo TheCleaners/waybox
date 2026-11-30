@@ -326,11 +326,21 @@ def main():
         wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) > n)
         if not [c for c in h.confirms if c.get("kind") == "provider"][-1].get("by_program"):
             failures.append("a program's own Propose: its card not marked so")
-        me = os.path.realpath(sys.executable)
+        # (an interpreter: muted by its script, never python3 as a whole)
+        me = f"{os.path.realpath(sys.executable)} {sys.argv[0]}"
         if not wait(lambda: any(m.get("program") == me for m in prop("Mutes"))):
             failures.append(f"don't ask again: not in Mutes: {prop('Mutes')}")
         if "muted by the user" not in propose(kind="provider", id="org.example.Echo"):
             failures.append("a muted program's Propose wasn't refused")
+        # (kept through a restart of the hub, in a file only the user's)
+        mutes_ini = os.path.join(h.state_dir, "agents", "tools", "mutes.ini")
+        if not os.path.exists(mutes_ini) or os.stat(mutes_ini).st_mode & 0o077:
+            failures.append("the mute wasn't kept in a file only the user's")
+        published = h.hub_log().count("published as org.waybox.AgentHub1")
+        h.restart()
+        wait(lambda: h.hub_log().count("published as org.waybox.AgentHub1") > published, 10)
+        if not wait(lambda: any(m.get("program") == me for m in prop("Mutes"))):
+            failures.append("the mute didn't survive a restart of the hub")
         call("Unmute", GLib.Variant("(s)", (me,)))
         h.confirm_answers = [False]
         if propose(kind="provider", id="org.example.Echo") != "ok" or prop("Mutes"):

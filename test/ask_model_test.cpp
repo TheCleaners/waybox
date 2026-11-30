@@ -236,6 +236,10 @@ WB_TEST(ask_model_keep_saying_no) {
 	auto mute = pm.press(pm.buttons().size() - 2, 10);  /* (1 hour) */
 	WB_CHECK(mute.answer == "no" && mute.mute_for == 3600);
 	WB_CHECK(wb::AskModel::outcome_of(mute, true, "provider").text == "Not now; this program isn't asked again for an hour");
+	/* None to mute (an interpreter running inline code): no mute offered. */
+	c.can_mute = false;
+	WB_CHECK(wb::AskModel(c, 0, 0).lasting_lead().empty());
+	c.can_mute = true;
 	c.by_program = false;
 	WB_CHECK(wb::AskModel(c, 0, 0).lasting_lead().empty());
 	/* Nor a private window's, nor the compositor's own. */

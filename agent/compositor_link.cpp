@@ -28,6 +28,7 @@ std::function<void(uint32_t, bool, const std::string &)> g_confirmed;
  * its executable), and each one's, by id, until answered: a "don't ask
  * again" answer mutes that program. */
 std::string g_asker;
+bool g_by_program = false;
 std::unordered_map<uint32_t, std::string> g_asked_by;
 std::function<void(const std::string &, int64_t)> g_mute;
 
@@ -177,22 +178,25 @@ void compositor_ask(const json::Object &question, std::function<void(uint32_t id
 }
 
 void compositor_confirm(const json::Object &change, std::function<void(uint32_t id)> asked) {
-	if (g_asker.empty()) {
+	if (!g_by_program) {
 		call_for_id("Confirm", change, std::move(asked));
 		return;
 	}
-	/* A program asked: the card says so, and may mute it. */
+	/* A program asked: the card says so, and may mute it (if there's one to
+	 * name: an interpreter's script, not the interpreter). */
 	json::Object c = change;
 	c["by_program"] = true;
+	c["can_mute"] = !g_asker.empty();
 	call_for_id("Confirm", c, [asker = g_asker, asked = std::move(asked)](uint32_t id) {
-		if (id != 0)
+		if (id != 0 && !asker.empty())
 			g_asked_by[id] = asker;
 		asked(id);
 	});
 }
 
-void compositor_confirm_asked_by(const std::string &program) {
+void compositor_confirm_asked_by(const std::string &program, bool by_program) {
 	g_asker = program;
+	g_by_program = by_program;
 }
 
 void compositor_on_mute(std::function<void(const std::string &, int64_t)> f) {

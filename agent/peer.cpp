@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iterator>
 #include <string_view>
+#include <vector>
 
 namespace wb::agent {
 
@@ -72,6 +73,63 @@ pid_t parent_of(pid_t pid) {
 	(void) pid;
 	return 0;
 #endif
+}
+
+std::string working_dir_of(pid_t pid) {
+	if (pid <= 0)
+		return {};
+#if defined(__linux__)
+	std::array<char, PATH_MAX> buf;
+	std::string link = "/proc/" + std::to_string(pid) + "/cwd";
+	ssize_t n = readlink(link.c_str(), buf.data(), buf.size());
+	if (n <= 0 || static_cast<size_t>(n) >= buf.size())
+		return {};
+	std::string path(buf.data(), static_cast<size_t>(n));
+	return path.starts_with('/') ? path : std::string();
+#elif defined(__FreeBSD__)
+	int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_CWD, static_cast<int>(pid)};
+	struct kinfo_file kf {};
+	size_t len = sizeof(kf);
+	if (sysctl(mib, 4, &kf, &len, nullptr, 0) != 0 || len == 0)
+		return {};
+	std::string path(kf.kf_path, strnlen(kf.kf_path, sizeof(kf.kf_path)));
+	return path.starts_with('/') ? path : std::string();
+#else
+	WB_PLATFORM_FALLBACK("a process's folder");
+	return {};
+#endif
+}
+
+std::vector<std::string> arguments_of(pid_t pid) {
+	std::vector<std::string> args;
+	if (pid <= 0)
+		return args;
+	std::string raw;
+#if defined(__linux__)
+	std::ifstream in("/proc/" + std::to_string(pid) + "/cmdline", std::ios::binary);
+	raw.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
+	int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ARGS, static_cast<int>(pid)};
+	size_t len = 0;
+	if (sysctl(mib, 4, nullptr, &len, nullptr, 0) != 0 || len == 0)
+		return args;
+	raw.resize(len);
+	if (sysctl(mib, 4, raw.data(), &len, nullptr, 0) != 0)
+		return args;
+	raw.resize(len);
+#else
+	WB_PLATFORM_FALLBACK("a process's arguments");
+	return args;
+#endif
+	/* (each ends with a NUL) */
+	for (size_t at = 0; at < raw.size();) {
+		size_t end = raw.find('\0', at);
+		if (end == std::string::npos)
+			end = raw.size();
+		args.emplace_back(raw, at, end - at);
+		at = end + 1;
+	}
+	return args;
 }
 
 std::string executable_of(pid_t pid) {

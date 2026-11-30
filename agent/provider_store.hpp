@@ -10,6 +10,7 @@
  * reading and writing those files; unit-tested.
  */
 #include <map>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -92,6 +93,22 @@ std::vector<std::string> argument_lines(const json::Value &input_schema, size_t 
  * counted in `more`. */
 json::Array argument_fields(const json::Value &input_schema, size_t max = 40, size_t *more = nullptr);
 
+/* Whether a file is a script by its own say: it starts with "#!", naming
+ * its interpreter (any interpreter, a new one too: nothing to keep up). */
+bool declares_script(const std::string &path);
+
+/* Who a program is, to mute it ("don't ask again"):
+ * - running a script by the script's own say (an argument that
+ *   declares_script): that script ("/usr/bin/python3 /home/u/pushy.py");
+ * - else its executable, unless it's a known interpreter (a guess, for
+ *   what nothing declares: python3 -c, node -e), when it's the module
+ *   ("python3 -m pkg"), env's program, or "" when there's none to name:
+ *   not muted rather than every program of that interpreter.
+ * `is_script` answers declares_script for an argument (resolved against
+ * the process's folder). */
+std::string mute_identity(const std::string &exe, const std::vector<std::string> &args,
+		const std::function<bool(const std::string &)> &is_script);
+
 /* Whether a program is an interpreter (python3, sh, node...): any script
  * would match it, so it's no identity of its own. */
 bool interpreter_program(std::string_view path);
@@ -100,8 +117,15 @@ bool interpreter_program(std::string_view path);
  * the token minted at its approval, or by its program being the manifest's
  * Exec program (resolved), when that isn't an interpreter; else refused. */
 enum class RegisterAs { Refused, ByExecutable, ByToken };
-RegisterAs registration_identity(std::string_view exec_program, std::string_view peer_exe,
+/* (runs_script: the peer runs a script, by the script's own say: its
+ * executable is an interpreter whatever the guess says) */
+RegisterAs registration_identity(std::string_view exec_program, std::string_view peer_exe, bool runs_script,
 		bool token_ok);
+
+/* Whether the process runs a script, by the script's own say (an argument
+ * naming a file that starts with "#!", resolved against its folder): the
+ * check mute_identity and registration_identity take. */
+std::function<bool(const std::string &)> script_check(int pid);
 
 }  // namespace wb::agent
 

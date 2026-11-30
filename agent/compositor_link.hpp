@@ -46,10 +46,11 @@ void compositor_stop_assistants();
 /* A change that raises power, to confirm; `asked` with its id (0: it
  * couldn't be shown). Answered by `on_confirmed`. */
 void compositor_confirm(const json::Object &change, std::function<void(uint32_t id)> asked);
-/* The confirmations sent from now on were asked for by this program (its
- * executable; "" for the user's own act): marked "by_program", and the
- * user's "don't ask again" on one is told to compositor_on_mute. */
-void compositor_confirm_asked_by(const std::string &program);
+/* The confirmations sent from now on were asked for by a program on its
+ * own (by_program; not the user's own click): marked so, and the user's
+ * "don't ask again" on one is told to compositor_on_mute for `program`
+ * (its mute identity; "" when there's none to name: no mute offered). */
+void compositor_confirm_asked_by(const std::string &program, bool by_program);
 void compositor_on_mute(std::function<void(const std::string &program, int64_t until)> f);
 void compositor_on_confirmed(
 		std::function<void(uint32_t id, bool yes, const std::string &closed)> f);

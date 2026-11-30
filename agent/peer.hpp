@@ -10,7 +10,9 @@
 #include <sys/types.h>
 
 #include <optional>
+#include <functional>
 #include <string>
+#include <vector>
 
 namespace wb::agent {
 
@@ -29,6 +31,10 @@ pid_t parent_of(pid_t pid);
  * Linux one replaced on disk since it started (an install over it) still
  * names its path; FreeBSD can't name it (see replaced_program_name). */
 std::string executable_of(pid_t pid);
+/* A process's working folder ("" if unreadable). */
+std::string working_dir_of(pid_t pid);
+/* A process's arguments (argv, as it started; empty if unreadable). */
+std::vector<std::string> arguments_of(pid_t pid);
 
 /* Where the system can't name a program replaced on disk since it
  * started (FreeBSD), the process's own name (as the system keeps it);

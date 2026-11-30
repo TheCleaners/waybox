@@ -70,6 +70,7 @@ struct AskQuestion {
 	bool local = false;
 	ProviderFacts provider_card;  /* (a provider's confirmation, as fields) */
 	bool by_program = false;  /* a program asked for this confirmation on its own */
+	bool can_mute = true;     /* and there's one to mute (not a bare interpreter) */
 };
 
 class AskModel {

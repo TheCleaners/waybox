@@ -136,8 +136,9 @@
       "resume" is the compositor's own card (shown only while stopped): it
       returns 0, and its answer is Resumed, not Confirmed.
       - "by_program" (b): a program asked for it on its own (its Propose, not
-        the user's click): the card says so, and may offer "don't ask
-        again" for a while.
+        the user's click): the card says so, and offers "don't ask again"
+        for a while unless "can_mute" (b) is false (no program to name: an
+        interpreter running inline code, which isn't muted as a whole).
       A kind the compositor doesn't draw is refused (an error). Confirmed's
       details: "closed" (s) when the compositor closed it itself (the
       screen locked), as no; "mute_until" (x, unix seconds), with no on a

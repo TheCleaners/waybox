@@ -381,7 +381,12 @@ establishes a provider's identity in one of two ways:
   `$XDG_CONFIG_HOME/agents/tools/tokens/providers/<Id>.token`, which it
   reads and presents when registering, as agents do (see "Agent
   profiles"). An interpreter is never an identity: such a provider
-  registers with its token or not at all. Activated providers need none:
+  registers with its token or not at all. What's an interpreter is told
+  first by the script itself: a process with an argument naming a file
+  that starts with `#!` runs a script, whatever its executable is called
+  (a new runtime, a renamed copy). Only where nothing declares one (code
+  given inline: `python3 -c`) is it a guess, from a list of known
+  interpreters. Activated providers need none:
   the hub started them itself.
 - **The registration:** one line, then MCP, the hub its client:
   `{"agent-tools-provider": 1, "id": "org.waybar.Waybar", "token": "…"}`
@@ -1121,9 +1126,14 @@ the session bus (`doc/dbus/org.waybox.AgentHub1.xml` until renamed; see
     `ProposeRate`, never muted. A click buys one card; keys don't count.
   - **A program on its own:** counted (`ProposeRate`, the rest refused),
     and its card says a program asked and offers "Not now, and don't ask
-    again: 5 minutes · 1 hour · until tomorrow". That mutes the program (its
-    executable): its `Propose` is refused meanwhile, with when it ends; the
-    settings list the mutes (`Mutes`) and undo them (`Unmute`).
+    again: 5 minutes · 1 hour · until tomorrow". That mutes the program:
+    its executable, or for an interpreter (never an identity of its own,
+    told as for providers: the script's `#!`, else the guess) the script it
+    runs (`python3 /home/u/pushy.py`, `python3 -m pkg`); one with no script
+    to name (inline code) can't be muted, and isn't offered it. Its
+    `Propose` is refused meanwhile, with when it ends; mutes are kept
+    through restarts (`$XDG_STATE_HOME/agents/tools/mutes.ini`, mode 0600);
+    the settings list them (`Mutes`) and undo them (`Unmute`).
 
 **Who may call:**
 - **Methods:** callable by any process of the user (the session bus already
