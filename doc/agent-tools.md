@@ -336,9 +336,37 @@ interface, and no program of it needs a provider of its own:
 - **Asked afresh each call:** programs come and go; a hung one, which
   answers nothing in time, is left out rather than waited for.
 
-Waybox ships one: `waybox-media-tools` (`org.waybox.Media`): `players`
-(read), `now_playing` (content: what the user listens to or watches is
-theirs, as a window's content), and `play_pause`, `next`, `previous` (act).
+**Generated, not written:** nothing about any one interface is written into
+the desktop (a list of known interfaces, hand-made mappings: each would
+invite the next). Waybox's `waybox-dbus-tools` (`org.waybox.DBus`) makes
+the tools from what the programs already publish, their D-Bus
+introspection, for the interfaces the user turns on
+(`$XDG_CONFIG_HOME/agents/tools/dbus.ini`, `[Interface NAME]`; none by
+default):
+- **The tools:** `list_PREFIX` (which programs provide it: read),
+  `get_PREFIX` (its readable properties), `PREFIX_METHOD` for each method
+  whose arguments a tool can carry (typed from their D-Bus signatures);
+  PREFIX the interface's last two parts (`media_player2_player`). Each
+  takes `service` (a bus name, as `list_` gives them), or none when one
+  program provides it.
+- **Sensitivity:** the user's (`Sensitivity.MEMBER=` in that section),
+  else the program's own hint (an `org.freedesktop.AgentTools.Sensitivity`
+  annotation on the method or property in its introspection) where it's
+  stricter, else the most careful: a method `destroy` (asked about under
+  every profile: a method can do anything), properties `content`. A
+  program can't lower its own guard: a hint below the default is only
+  shown (the manifest's comment, the settings), for the user to take. A description likewise:
+  `org.freedesktop.AgentTools.Description`, else generated from the names.
+- **Shown before offered:** the program writes its own manifest from what
+  runs now (`waybox-dbus-tools --write-manifest`, when the interfaces
+  turned on change); a changed manifest is a provider pending again, and
+  its approval card lists every tool, with its sensitivity, before any is
+  offered. An interface no program provides now isn't in it.
+- **Found by walking:** each program's objects, from `/`, a few levels and
+  a few dozen objects deep, short timeouts (well-known bus names only).
+
+(Waybox's earlier `waybox-media-tools`, written for MPRIS by hand, goes
+once this covers it.)
 
 ### Existing MCP servers as providers
 

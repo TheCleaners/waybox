@@ -522,6 +522,12 @@ if not tests_only
            media_tools_exe],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 60)
+  test('integration_agent_dbus', find_program('python3'),
+    args: [files('integration' / 'agent_dbus_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml',
+           dbus_tools_exe],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 90)
   test('integration_agent_register', find_program('python3'),
     args: [files('integration' / 'agent_register_test.py'), agent_hub_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
@@ -626,6 +632,20 @@ if glib_for_tests.found()
     dependencies: [glib_for_tests],
     )
   test('provider_store', provider_store_test, suite: 'unit')
+endif
+
+# Tools generated from D-Bus interfaces (waybox-dbus-tools): GIO's
+# introspection parser.
+gio_core_for_tests = dependency('gio-2.0', required: false)
+if gio_core_for_tests.found()
+  dbus_tools_test = executable(
+    'dbus_tools_test',
+    ['dbus_tools_test.cpp', 'wb_test_main.cpp', json_src,
+     meson.project_source_root() / 'agent' / 'dbus_tools.cpp'],
+    include_directories: [inc_dir],
+    dependencies: [gio_core_for_tests],
+    )
+  test('dbus_tools', dbus_tools_test, suite: 'unit')
 endif
 
 # The hub's own tools: what's offered when, images as MCP content.
