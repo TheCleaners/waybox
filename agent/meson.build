@@ -20,18 +20,6 @@ agent_hub_exe = executable(
   install_dir: get_option('prefix') / get_option('libexecdir'),
 )
 
-# waybox-media-tools: every media player's tools through MPRIS, an
-# activated provider (data/agents/tools/org.waybox.Media.ini); GIO only.
-media_tools_exe = executable(
-  'waybox-media-tools',
-  ['media_main.cpp', 'media_tools.cpp', 'provider_stdio.cpp', 'mcp_agent.cpp', json_src],
-  include_directories: [inc_dir],
-  dependencies: [dependency('gio-unix-2.0')],
-  cpp_args: ['-DWB_MEDIA_TOOLS_VERSION="' + meson.project_version() + '"'],
-  install: true,
-  install_dir: get_option('prefix') / get_option('libexecdir'),
-)
-
 # waybox-dbus-tools: tools generated from the D-Bus interfaces the user
 # turned on, an activated provider writing its own manifest; GIO only.
 dbus_tools_exe = executable(
