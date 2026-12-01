@@ -38,10 +38,10 @@ WB_TEST(agent_client_reads_its_keys) {
 	auto c = wb::parse_agent_client("org.example.OpenClaw",
 			"[Agent]\nVersion=1\nName=OpenClaw\nIcon=openclaw\nBinary=openclaw\n"
 			"McpAdd=openclaw mcp add desktop -- %s\nMcpRemove=openclaw mcp remove desktop\n"
-			"Ask=foot -e openclaw ask %q\nAskShared=false\nColour=blue\n",
+			"Ask=foot -e openclaw ask %q\nAskShared=false\nAcp=openclaw acp\nColour=blue\n",
 			AgentClient::Source::Package);
 	WB_CHECK(c && c->name == "OpenClaw" && c->binary == "openclaw" && !c->ask_shared &&
-			!c->ask_is_url());
+			!c->ask_is_url() && c->acp == "openclaw acp");
 	WB_CHECK(c && c->problems.size() == 1 && c->problems[0].starts_with("Colour=:"));
 	/* A later version isn't this reader's; no [Agent], nothing. */
 	WB_CHECK(!wb::parse_agent_client("x", "[Agent]\nVersion=2\nName=x\n", AgentClient::Source::Package));
@@ -79,12 +79,13 @@ WB_TEST(agent_client_from_a_desktop_file) {
 	auto in_box = wb::agent_command_for(*s, s->shell_off, {});
 	WB_CHECK(in_box && (*in_box == std::vector<std::string>{"flatpak", "run",
 			"--command=example-assistant", "org.example.Assistant", "--no-shell"}));
-	/* A Snap: nothing of its run, its command Ask= dropped too. */
+	/* A Snap: nothing of its run, its command Ask= and Acp= dropped too. */
 	auto snap = wb::parse_agent_client("org.example.Assistant",
-			entry + "X-SnapInstanceName=example\n" + group + "Ask=example-assistant %q\n",
+			entry + "X-SnapInstanceName=example\n" + group + "Ask=example-assistant %q\n"
+			"Acp=example-assistant --acp\n",
 			AgentClient::Source::DesktopFile);
 	WB_CHECK(snap && snap->sandbox == AgentClient::Sandbox::Snap && snap->shell_off.empty() &&
-			snap->ask.empty() && snap->problems.size() == 4);
+			snap->ask.empty() && snap->acp.empty() && snap->problems.size() == 5);
 	WB_CHECK(!wb::agent_command_for(*snap, "example-assistant --no-shell", {}));
 	/* A host app's desktop file: read as its .ini would be (its TryExec=
 	 * tells it's installed). */
