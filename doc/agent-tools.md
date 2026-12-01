@@ -1575,6 +1575,10 @@ Ask=foot -e openclaw ask %q
 # Where it's one app serving every conversation, running already or
 # started once (a desktop app): its tools connection is shared
 AskShared=false
+# How an ACP frontend starts it (it speaks the Agent Client Protocol on
+# its stdin and stdout), a command as McpAdd: for frontends to find;
+# Waybox runs nothing with it (see "Agents with a frontend of their own")
+Acp=openclaw acp
 ```
 
 - **Who ships them:** the agent's own package; the user's own go in
@@ -1853,16 +1857,61 @@ depending on the client and its settings. A question can outlast it.
 ### Agents with a frontend of their own (ACP)
 
 Many agents are driven by a frontend (an editor, a chat window) through the
-Agent Client Protocol, which has the agent ask that frontend before running
-a tool (`session/request_permission`: allow or reject, once or always).
-- **They answer different questions.** ACP's is the agent asking its user
-  whether to try a tool; this spec's is the desktop deciding whether the
-  agent may act on it. Only the compositor's answer authorizes a desktop
-  action: a frontend's "allow always" grants nothing here.
-- **Asked twice:** a desktop tool may be asked about by both. A frontend
-  can avoid that by trusting the hints: tools at `ask` are marked by the
-  hub (`_meta` `org.freedesktop.agent/asks`), so a frontend may skip its
-  own question for them, the compositor asking anyway.
+Agent Client Protocol: the frontend starts the agent, sends it prompts,
+shows what it streams back (its text, its tool calls, its plan) and answers
+its questions before it runs a tool of its own
+(`session/request_permission`: allow or reject, once or always). One
+frontend owns a conversation, and the agent's MCP servers are the
+frontend's to give it, each time a session starts (`session/new`).
+
+**Waybox ships no frontend.** A conversation's window is an app the user
+chooses (an editor, a chat app, a panel module), installed and replaced
+like any other; Waybox isn't an AI app with a desktop attached. What the
+desktop gives frontends is the rest of this spec:
+- **Finding agents:** an agent's integration file says how a frontend
+  starts it over ACP, `Acp=` (a command, as `McpAdd=`; run as the app for
+  a sandboxed agent, as `ShellOff=` is, and not at all for a Snap), shipped
+  by the agent as its `Ask=` is. No list of agents is Waybox's.
+- **Asking about a window:** an `[Ask …]` whose `Ask=` starts the user's
+  frontend with the question, as for any assistant.
+- **The desktop's tools:** the shim, as any agent gets them (but see the
+  open question below).
+
+**A frontend needn't be a chat window.** What ACP asks of one is little:
+start the agent and `initialize` it, open a session, send prompts, show
+the agent's text as it arrives (`session/update`), and answer its
+permission questions; files, terminals, plans and modes are capabilities a
+frontend may leave out (ACP v2 drops the frontend's files and terminals
+altogether). So a frontend can be a question from a launcher answered in a
+notification, a panel module, a terminal program, or a **bridge to Agent
+UI** ("Agent UI"): a small program that turns a session into Agent UI's
+requests (the agent's text an `output` stream, its permission questions a
+`choose`), so the UI provider the user picked draws the conversation and
+the bridge draws nothing at all.
+
+**Two rules for any frontend:**
+- **The agent's questions aren't the desktop's.** ACP's permission
+  question is the agent asking its user whether to try one of its own
+  tools; this spec's question is the desktop deciding whether the agent
+  may act on it. A frontend draws the agent's as agent UI (untrusted:
+  "Agent UI is untrusted UI"), never like the compositor's confirmations,
+  and its "allow always" grants nothing here: only the compositor's
+  answer authorizes a desktop action. A desktop tool may be asked about by
+  both; tools at `ask` are marked by the hub (`_meta`
+  `org.freedesktop.agent/asks`), so a frontend may skip its own question
+  for them, the compositor asking anyway.
+- **What the agent says is untrusted text,** shown as text: never markup
+  that could pass for the system's own, never links opened on their own.
+
+**Open question: the desktop's tools for one session.** A frontend could
+hand the agent the desktop's MCP server in `session/new` (the shim's
+command, with a token or an ask's ticket), so each conversation gets the
+desktop's tools with no agent configuration edited. The token or ticket
+has to come from somewhere, and anything that hands out tokens on request
+is a grant of power: which program may ask, what the user confirms, for
+how long, and how the session's binding shows in the settings are
+undecided. Until they are, a frontend's agent connects as any agent does
+(its own configuration, through the shim, bound by the user).
 
 ### The desktop's skill, and skills that act
 
@@ -2063,7 +2112,9 @@ Kinds=choose,ask
 ```
 
 The user picks a provider per kind (`ask`, `choose`, `form`, `output`,
-`progress`), with fallbacks. Two kinds are never a UI provider's, since
+`progress`), with fallbacks. (A conversation with an agent can be drawn
+this way too, by a program bridging ACP to these requests: "Agents with a
+frontend of their own (ACP)".) Two kinds are never a UI provider's, since
 standards cover them and one carries the user's consent to share a file;
 the hub uses those directly:
 - **notify:** freedesktop Notifications, with its actions;

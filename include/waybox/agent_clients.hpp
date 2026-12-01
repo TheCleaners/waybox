@@ -43,6 +43,11 @@ struct AgentClient {
 	std::string shell_off;  /* a command turning off its own command tool */
 	std::string ask;        /* a command (%q: the question) or a URL (%u) */
 	bool ask_shared = false;
+	/* How an ACP frontend starts it (a command, as ShellOff=; it speaks the
+	 * Agent Client Protocol on its stdin and stdout). Kept for frontends to
+	 * find; Waybox runs nothing with it (doc/agent-tools.md, "Agents with a
+	 * frontend of their own (ACP)"). */
+	std::string acp;
 	std::vector<std::string> problems;  /* what was ignored, and why */
 
 	/* A sandboxed app (Flatpak, Snap: its desktop file says): it connects

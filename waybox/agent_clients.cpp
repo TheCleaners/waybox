@@ -26,7 +26,7 @@ namespace {
 constexpr std::string_view kInterface = "org.freedesktop.AgentClient1";
 
 const std::unordered_set<std::string_view> kKeys = {"Version", "Name", "Icon", "Binary",
-		"McpAdd", "McpRemove", "McpConfig", "McpKey", "ShellOff", "Ask", "AskShared"};
+		"McpAdd", "McpRemove", "McpConfig", "McpKey", "ShellOff", "Ask", "AskShared", "Acp"};
 
 std::string read_file(const fs::path &p) {
 	std::ifstream in(p, std::ios::binary);
@@ -100,6 +100,7 @@ std::optional<AgentClient> parse_agent_client(std::string_view app_id, std::stri
 	c.mcp_key = get("McpKey");
 	c.shell_off = get("ShellOff");
 	c.ask = get("Ask");
+	c.acp = get("Acp");
 	if (auto shared = doc.get(section, "AskShared")) {
 		if (auto b = parse<bool>(*shared))
 			c.ask_shared = *b;
@@ -125,6 +126,9 @@ std::optional<AgentClient> parse_agent_client(std::string_view app_id, std::stri
 			if (!c.shell_off.empty())
 				c.problems.push_back("ShellOff=: a Snap's command can't be run in its sandbox; ignored");
 			c.shell_off.clear();
+			if (!c.acp.empty())
+				c.problems.push_back("Acp=: a Snap's command can't be run in its sandbox; ignored");
+			c.acp.clear();
 			if (!c.ask.empty() && !c.ask_is_url()) {
 				c.problems.push_back("Ask=: a Snap's command can't be run in its sandbox; ignored");
 				c.ask.clear();
