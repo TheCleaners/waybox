@@ -45,6 +45,21 @@ WB_TEST(manifest_read) {
 	WB_CHECK(!read_manifest("[Provider]\nId=a.b\nVersion=2\n").error.empty());
 }
 
+WB_TEST(manifest_ui_provider) {
+	/* [UI] Kinds=: the kinds it renders, in order, once each. */
+	Manifest m = read_manifest("[Provider]\nId=a.ui\nMode=registers\nExec=ui\n[UI]\nKinds=ask, choose,ask\n");
+	WB_CHECK(m.error.empty() && (m.ui_kinds == std::vector<std::string>{"ask", "choose"}));
+	WB_CHECK(read_manifest("[Provider]\nId=a.b\n").ui_kinds.empty());
+	/* Refused: a kind no provider renders (notify, pick_file: the hub's),
+	 * none, not registering, or tools beside. */
+	for (const char *bad : {"[Provider]\nId=a.ui\nMode=registers\n[UI]\nKinds=ask,notify\n",
+			"[Provider]\nId=a.ui\nMode=registers\n[UI]\nKinds=pick_file\n",
+			"[Provider]\nId=a.ui\nMode=registers\n[UI]\nKinds= , \n",
+			"[Provider]\nId=a.ui\nMode=activated\n[UI]\nKinds=ask\n",
+			"[Provider]\nId=a.ui\nMode=registers\n[UI]\nKinds=ask\n[Tool zap]\nSensitivity=read\n"})
+		WB_CHECK(!read_manifest(bad).error.empty());
+}
+
 WB_TEST(manifest_titles) {
 	Manifest m = read_manifest("[Provider]\nId=a.b\n[Tool zap]\nSensitivity=destroy\n"
 			"Title=Zap a thing\nTitle[de]=Etwas zappen\nTitle[pt_BR]=Zapear algo\n[Tool plain]\n"

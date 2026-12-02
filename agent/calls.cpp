@@ -19,6 +19,7 @@
 #include "json_schema.hpp"
 #include "hub_state.hpp"
 #include "providers.hpp"
+#include "ui_tools.hpp"
 
 namespace wb::agent {
 
@@ -367,7 +368,8 @@ void dispatch(Call &c) {
 			},
 			c.who.binding_label,  /* (the indicator's name for it: its binding's label) */
 			c.why == "ask",       /* (an ask's window grant: a private window it may take) */
-			c.who.claim);         /* (what it calls itself: Agent UI shows it) */
+			c.who.claim,          /* (what it calls itself: Agent UI shows it) */
+			c.who.conn);          /* (whose: Agent UI's outputs are an agent's own) */
 }
 
 bool may_run(const Call &c) {
@@ -1097,6 +1099,7 @@ void calls_agent_left(unsigned conn) {
 	});
 	for (const std::string &id : ids)
 		calls_cancel(id);
+	ui_agent_left(conn);
 	g->recent.erase(conn);
 	g->asking.erase(conn);
 	g->flow.erase(conn);

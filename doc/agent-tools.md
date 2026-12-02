@@ -2114,8 +2114,13 @@ the user's answers. Its manifest:
 Kinds=choose,ask
 ```
 
+A UI provider offers no tools (a program with both has a manifest for
+each), and registers (`Mode=registers`). Once the hub answers its
+registration, that socket carries D-Bus: the provider is the client of its
+authentication, the hub the server.
+
 The user picks a provider per kind (`ask`, `choose`, `form`, `output`,
-`progress`), with fallbacks. (A conversation with an agent can be drawn
+`progress`), with fallbacks; until then they're tried in Id order. (A conversation with an agent can be drawn
 this way too, by a program bridging ACP to these requests: "Agents with a
 frontend of their own (ACP)".) Two kinds are never a UI provider's, since
 standards cover them and one carries the user's consent to share a file;
@@ -2161,6 +2166,10 @@ can take over the kinds they do better.
   no fallback for a secret field or a form: the request fails visibly
   instead of a second prompt collecting the same answer.
 - **Order:** a queue per agent, and timeouts.
+- **A provider gone:** what it was showing goes to the next one (nothing
+  to close); its outputs end, and appending to one says it's gone.
+- **Outputs are an agent's own:** another agent's id isn't found. When the
+  agent goes, its outputs close and its progress ends.
 - **Ending:** an agent's open requests close when it disconnects, or at the
   stop key, or when the user mutes it. Disconnecting means closing its
   connection altogether: an agent that only stops sending (a script that

@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Integration test: Agent UI's UI providers (doc/agent-tools.md, "UI
+providers"), with the hub's stand-in compositor (agent_harness.py) and two
+stand-in providers (ui_provider_standin.py), org.example.UiA and
+org.example.UiB ([UI] Kinds=; A before B, by Id), and org.example.Ui0,
+first by Id but never approved: never asked.
+
+1. A UI provider's manifest is listed as one (its sensitivity ui) and, once
+   registered, connected; its approval card names its kinds.
+2. ask goes to A: the agent's claim and a handle_token in its options; the
+   answer, given after a wait past CallTimeout, reaches the agent.
+3. choose: the item ids it's given map back to the items; form: the values.
+4. The user cancels: said so. The agent cancels: A's request is closed.
+5. A fails (a D-Bus error): B gets it, no Close.
+6. A doesn't answer within UiTimeout: closed on A (confirmed), then B; an
+   answer A gives as it closes is discarded.
+7. A secret ask, A not answering nor closing: fails, B never asked.
+8. Outputs: opened, appended to, closed, on A; another agent's append to
+   it refused; one whose agent goes away is closed. Progress reaches A.
+9. A goes away while one waits: B gets it.
+
+Usage: agent_ui_providers_test.py <hub> <compositor interface XML> <AgentUI1 XML>
+"""
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from agent_harness import Harness
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib  # noqa: E402
+except (ImportError, ValueError):
+    print("SKIP: no Python GObject bindings", file=sys.stderr)
+    sys.exit(77)
+import wbtest
+
+NAME, PATH, IFACE = "org.waybox.AgentHub1", "/org/waybox/AgentHub1", "org.waybox.AgentHub1"
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(HERE, "ui_provider_standin.py")
+
+
+class Standin:
+    def __init__(self, exe, sock, pid, ui_xml):
+        code = f"import sys; sys.argv[0] = {SCRIPT!r}; exec(open({SCRIPT!r}).read())"
+        self.p = subprocess.Popen([exe, "-c", code, sock, pid, "-", ui_xml], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, text=True)
+        self.lines = queue.Queue()
+        threading.Thread(target=lambda: [self.lines.put(l.rstrip("\n")) for l in self.p.stdout],
+                         daemon=True).start()
+
+    def line(self, prefix, timeout=8):
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                ln = self.lines.get(timeout=max(end - time.time(), 0.01))
+            except queue.Empty:
+                break
+            if ln.startswith(prefix):
+                return ln
+        return None
+
+    def none(self, prefix, wait=0.8):
+        return self.line(prefix, wait) is None
+
+    def send(self, text):
+        self.p.stdin.write(text + "\n")
+        self.p.stdin.flush()
+
+    def stop(self):
+        if self.p.poll() is None:
+            self.p.stdin.close()
+            try:
+                self.p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+
+
+def main():
+    hub, xml, ui_xml = sys.argv[1:4]
+    if shutil.which("dbus-daemon") is None:
+        print("SKIP: no dbus-daemon", file=sys.stderr)
+        return 77
+    work = tempfile.mkdtemp(prefix="waybox-uiprov-", dir="/tmp")
+    bus, address = wbtest.private_bus(work)
+    sysdir = os.path.join(work, "etc", "agents", "tools")
+    os.makedirs(sysdir)
+    with open(os.path.join(sysdir, "settings.ini"), "w") as f:
+        f.write("[Agent Tools]\nPreset=full\n[Tunables]\nCallTimeout=600 ms\nUiTimeout=500 ms\n")
+    tools = os.path.join(work, "data", "agents", "tools")
+    os.makedirs(tools)
+    bindir = os.path.join(work, "bin")
+    os.makedirs(bindir)
+    uiprov = os.path.join(bindir, "uiprov")  # (a copy of python: its own program)
+    shutil.copy2(os.path.realpath(sys.executable), uiprov)
+    for pid in ("org.example.Ui0", "org.example.UiA", "org.example.UiB"):
+        with open(os.path.join(tools, pid + ".ini"), "w") as f:
+            f.write(f"[Provider]\nVersion=1\nId={pid}\nName={pid}\nMode=registers\nExec={uiprov}\n\n"
+                    "[UI]\nKinds=ask, choose,form,output,progress\n")
+    h = Harness(hub, work, xml, env_extra={"DBUS_SESSION_BUS_ADDRESS": address}, agent_ui=True)
+    sock = os.path.join(h.run_dir, "agents", "tools", "hub")
+    failures = []
+    standins = []
+    conn = Gio.DBusConnection.new_for_address_sync(
+        address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+        Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+
+    def wait(pred, timeout=8):
+        end = time.time() + timeout
+        while time.time() < end:
+            if pred():
+                return True
+            time.sleep(0.05)
+        return pred()
+
+    def providers():
+        try:
+            r = conn.call_sync(NAME, PATH, "org.freedesktop.DBus.Properties", "Get",
+                               GLib.Variant("(ss)", (IFACE, "Providers")), None, Gio.DBusCallFlags.NONE,
+                               3000, None)
+            return {p.get("id"): p for p in r.unpack()[0]}
+        except GLib.Error:
+            return {}
+
+    def approve(pid):
+        h.confirm_answers = [True]
+        n = len(h.confirms)
+        conn.call_sync(NAME, PATH, IFACE, "Propose",
+                       GLib.Variant("(a{sv})", ({"kind": GLib.Variant("s", "provider"),
+                                                 "id": GLib.Variant("s", pid)},)),
+                       None, Gio.DBusCallFlags.NONE, 3000, None)
+        wait(lambda: len(h.confirms) > n)
+        return h.confirms[n] if len(h.confirms) > n else {}
+
+    def start(pid, state="approved"):
+        s = Standin(uiprov, sock, pid, ui_xml)
+        standins.append(s)
+        got = s.line("answer ")
+        if got is None or json.loads(got.split(' ', 1)[1]).get('ok') is not True or \
+                json.loads(got.split(' ', 1)[1]).get('state') != state:
+            failures.append(f"{pid} registering: {got}")
+        if s.line("ready") is None or not wait(lambda: f"agent UI: {pid} renders" in h.hub_log()):
+            failures.append(f"{pid}: no D-Bus with the hub: {h.hub_log()[-600:]}")
+        return s
+
+    rid = iter(range(1, 100000))
+
+    def call(agent, name, args, wait_answer=True):
+        r = next(rid)
+        agent.call(r, name, args)
+        return (agent.answer(r, timeout=15) or {}) if wait_answer else r
+
+    def sc(r):
+        return r.get("result", {}).get("structuredContent", {})
+
+    def token(line):
+        return line.split(" ", 3)[2] if line else "none"
+
+    try:
+        # 1
+        wait(lambda: "org.example.UiA" in providers())  # (the hub on the bus)
+        p = providers().get("org.example.UiA", {})
+        if p.get("highest") != "ui" or p.get("state") != "pending":
+            failures.append(f"a UI provider as listed: {p}")
+        card = approve("org.example.UiA")
+        if not any("Agent UI" in l and "ask, choose, form, output, progress" in l
+                   for l in card.get("lines", [])):
+            failures.append(f"a UI provider's card doesn't name its kinds: {card.get('lines')}")
+        approve("org.example.UiB")
+        z_ = start("org.example.Ui0", "pending")  # (first by Id, never approved: never asked)
+        a_ = start("org.example.UiA")
+        b_ = start("org.example.UiB")
+        if not providers().get("org.example.UiA", {}).get("connected"):
+            failures.append(f"a registered UI provider isn't connected: {providers().get('org.example.UiA')}")
+        ag = h.agent()
+        # 2
+        r = call(ag, "ui__ask", {"prompt": "Your name?", "default": "Ada"}, wait_answer=False)
+        got = a_.line("call Ask ")
+        args = json.loads(got.split(" ", 3)[3]) if got else []
+        if not got or args[0] != "Your name?" or args[1].get("from") != "an assistant" or \
+                args[1].get("default") != "Ada" or not args[1].get("handle_token"):
+            failures.append(f"ask, as A got it: {got}")
+        time.sleep(1.5)  # (past CallTimeout: kept alive)
+        a_.send(f"respond {token(got)} 0 " + json.dumps({"text": "Grace"}))
+        ans = ag.answer(r, timeout=10) or {}
+        if sc(ans).get("text") != "Grace":
+            failures.append(f"ask's answer, after a wait past CallTimeout: {json.dumps(ans)[:300]}")
+        # 3
+        r = call(ag, "ui__choose", {"prompt": "Color?", "items": ["red", "green"], "multiple": True},
+                 wait_answer=False)
+        got = a_.line("call Choose ")
+        if not got or json.loads(got.split(" ", 3)[3])[1] != [["0", "red"], ["1", "green"]]:
+            failures.append(f"choose, as A got it: {got}")
+        a_.send(f"respond {token(got)} 0 " + json.dumps({"chosen": ["1", "7"]}))
+        if sc(ag.answer(r, timeout=10) or {}).get("chosen") != ["green"]:
+            failures.append("choose's ids weren't mapped back to its items")
+        r = call(ag, "ui__form", {"title": "Size", "schema": {"type": "object",
+                                                                "properties": {"n": {"type": "integer"}}}},
+                 wait_answer=False)
+        got = a_.line("call Form ")
+        a_.send(f"respond {token(got)} 0 " + json.dumps({"values": '{"n": 3}'}))
+        if sc(ag.answer(r, timeout=10) or {}).get("values") != {"n": 3}:
+            failures.append(f"form's values: {got}")
+        # 4
+        r = call(ag, "ui__ask", {"prompt": "Q?"}, wait_answer=False)
+        got = a_.line("call Ask ")
+        a_.send(f"respond {token(got)} 1 {{}}")
+        if sc(ag.answer(r, timeout=10) or {}).get("cancelled") is not True:
+            failures.append("the user's cancel wasn't said")
+        r = call(ag, "ui__ask", {"prompt": "Q?"}, wait_answer=False)
+        got = a_.line("call Ask ")
+        time.sleep(0.2)
+        ag.cancel(r)
+        if a_.line(f"close {token(got)}") is None:
+            failures.append("a cancelled ask wasn't closed on its provider")
+        # 5
+        a_.send("mode error")
+        r = call(ag, "ui__ask", {"prompt": "Q5?"}, wait_answer=False)
+        a_.line("call Ask ")
+        got = b_.line("call Ask ")
+        if got is None:
+            failures.append("A failed: B didn't get it")
+        else:
+            b_.send(f"respond {token(got)} 0 " + json.dumps({"text": "from B"}))
+            if sc(ag.answer(r, timeout=10) or {}).get("text") != "from B":
+                failures.append("B's answer, after A failed")
+        # 6
+        a_.send("mode hang")
+        r = call(ag, "ui__ask", {"prompt": "Q6?"}, wait_answer=False)
+        ga = a_.line("call Ask ")
+        closed = a_.line(f"close {token(ga)}", 4)
+        got = b_.line("call Ask ", 4)
+        if closed is None or got is None:
+            failures.append(f"A silent: closed {closed}, then B {got}")
+        else:
+            b_.send(f"respond {token(got)} 0 " + json.dumps({"text": "B again"}))
+            if sc(ag.answer(r, timeout=10) or {}).get("text") != "B again":
+                failures.append("B's answer, after A timed out")
+        # 6b: an answer as it closes: discarded, B asked
+        a_.send("mode hang-late")
+        r = call(ag, "ui__ask", {"prompt": "Q6b?"}, wait_answer=False)
+        a_.line("call Ask ")
+        got = b_.line("call Ask ", 4)
+        if got is not None:
+            b_.send(f"respond {token(got)} 0 " + json.dumps({"text": "B's"}))
+        if sc(ag.answer(r, timeout=10) or {}).get("text") != "B's":
+            failures.append("an answer after the Close was taken")
+        # 7
+        a_.send("mode hang-noclose")
+        r = call(ag, "ui__ask", {"prompt": "Password?", "secret": True}, wait_answer=False)
+        a_.line("call Ask ")
+        ans = ag.answer(r, timeout=10) or {}
+        if "not asked again elsewhere" not in json.dumps(ans):
+            failures.append(f"a secret, A neither answering nor closing: {json.dumps(ans)[:300]}")
+        if not b_.none("call Ask "):
+            failures.append("a secret was asked a second time, on B")
+        a_.send("mode normal")
+        # 8
+        r = call(ag, "ui__output_open", {"title": "Build log"})
+        oid = sc(r).get("id")
+        if not oid or a_.line("open out") is None:
+            failures.append(f"output_open: {json.dumps(r)[:300]}")
+        call(ag, "ui__output_append", {"id": oid, "text": "compiling"})
+        if a_.line("append out") is None:
+            failures.append("output_append didn't reach A")
+        other = h.agent()
+        r = call(other, "ui__output_append", {"id": oid, "text": "forged"})
+        if "of yours" not in json.dumps(r) or not a_.none("append out"):
+            failures.append(f"another agent appended to an output: {json.dumps(r)[:200]}")
+        call(ag, "ui__output_close", {"id": oid})
+        if a_.line("closeout out") is None:
+            failures.append("output_close didn't reach A")
+        call(other, "ui__output_open", {"title": "Other's"})
+        a_.line("open out")
+        other.close()
+        try:
+            other.f.close()
+        except OSError:
+            pass
+        if a_.line("closeout out") is None:
+            failures.append("an output left by an agent that went away wasn't closed")
+        r = call(ag, "ui__progress", {"id": "build", "fraction": 0.5, "text": "half"})
+        got = a_.line("progress ")
+        if got is None or not got.split(" ")[1].endswith("/build") or " 0.5 half" not in got:
+            failures.append(f"progress: {got} {json.dumps(r)[:200]}")
+        # 9
+        r = call(ag, "ui__ask", {"prompt": "Q9?"}, wait_answer=False)
+        a_.line("call Ask ")
+        a_.stop()
+        got = b_.line("call Ask ")
+        if got is None:
+            failures.append("A went away while one waited: B didn't get it")
+        else:
+            b_.send(f"respond {token(got)} 0 " + json.dumps({"text": "B at last"}))
+            if sc(ag.answer(r, timeout=10) or {}).get("text") != "B at last":
+                failures.append("B's answer, after A went away")
+        if not z_.none("call ", 0.1):
+            failures.append("a pending UI provider was asked")
+        ag.close()
+    finally:
+        for s in standins:
+            s.stop()
+        h.stop()
+        bus.terminate()
+    if failures:
+        for f in failures:
+            print("FAIL:", f, file=sys.stderr)
+        print(h.hub_log()[-3000:], file=sys.stderr)
+        return 1
+    shutil.rmtree(work, ignore_errors=True)
+    print("ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
