@@ -276,7 +276,9 @@ void dispatch(Call &c) {
 	c.deadline = g_timeout_add_full(G_PRIORITY_DEFAULT, static_cast<guint>(g->t.call_deadline.count()),
 			on_deadline, new std::string(c.id), [](gpointer d) { delete static_cast<std::string *>(d); });
 	std::string id = c.id;
-	c.handle = providers_call(c.tool, c.args,
+	/* (its answer may come at once, ending the call: the handle is then
+	 * kept only if the call still is) */
+	unsigned handle = providers_call(c.tool, c.args,
 			[id](bool ok, const json::Object &body) {
 				if (g == nullptr)
 					return;
@@ -370,6 +372,8 @@ void dispatch(Call &c) {
 			c.why == "ask",       /* (an ask's window grant: a private window it may take) */
 			c.who.claim,          /* (what it calls itself: Agent UI shows it) */
 			c.who.conn);          /* (whose: Agent UI's outputs are an agent's own) */
+	if (auto it = g->calls.find(id); it != g->calls.end())
+		it->second->handle = handle;
 }
 
 bool may_run(const Call &c) {
