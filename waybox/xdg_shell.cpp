@@ -14,6 +14,8 @@
 #include "waybox/frame_view.hpp"
 #include "waybox/geometry.hpp"
 #include "waybox/xdg_shell.h"
+#include "waybox/ask_card.hpp"
+#include "waybox/agent_compositor.hpp"
 #include "waybox/xwayland.h"
 #include "waybox/xdg_session.h"
 #include "waybox/ask.hpp"
@@ -24,6 +26,7 @@
 #include "waybox/contains.hpp"
 
 static void log_geometry(struct wb_toplevel *toplevel, const char *tag);
+void update_agent_ui_ring(struct wb_toplevel *t);
 
 wb::FrameInsets toplevel_insets(struct wb_toplevel *toplevel) {
 	if (toplevel != nullptr && toplevel->frame)
@@ -448,6 +451,46 @@ static void end_show_desktop(struct wb_server *server) {
 		t->hidden_by_show_desktop = false;
 	server->showing_desktop = false;
 	wlr_log(WLR_INFO, "%s", "wb-showdesktop ended");
+}
+
+/* Agent UI's own frame: a ring around the whole window (its frame, if
+ * any), violet between white lines, unlike the theme's frames and the
+ * compositor's cards; it follows the window's size. */
+void update_agent_ui_ring(struct wb_toplevel *t) {
+	if (!t->agent_ui && t->agent_ui_ring != nullptr) {  /* (mapped again, not as agent UI) */
+		wlr_scene_node_destroy(&t->agent_ui_ring->node);
+		t->agent_ui_ring = nullptr;
+	}
+	if (!t->agent_ui || t->scene_tree == nullptr)
+		return;
+	if (t->agent_ui_ring == nullptr)
+		t->agent_ui_ring = wlr_scene_tree_create(t->scene_tree);
+	if (t->agent_ui_ring == nullptr)
+		return;
+	struct wlr_scene_node *child, *tmp;
+	wl_list_for_each_safe(child, tmp, &t->agent_ui_ring->children, link)
+		wlr_scene_node_destroy(child);
+	wb::FrameInsets in = toplevel_insets(t);
+	int w = t->geometry.width + in.left + in.right, h = t->geometry.height + in.top + in.bottom;
+	static const float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+	static const float violet[4] = {0.486f, 0.227f, 0.929f, 1.0f};
+	auto ring = [&](int x, int y, int bw, int bh, int b, const float *c) {
+		if (bw <= 2 * b || bh <= 2 * b)
+			return;
+		const int r[4][4] = {{x, y, bw, b}, {x, y + bh - b, bw, b}, {x, y + b, b, bh - 2 * b},
+				{x + bw - b, y + b, b, bh - 2 * b}};
+		for (const auto &s : r)
+			if (struct wlr_scene_rect *rect = wlr_scene_rect_create(t->agent_ui_ring, s[2], s[3], c))
+				wlr_scene_node_set_position(&rect->node, s[0], s[1]);
+	};
+	ring(0, 0, w, h, 1, white);
+	ring(1, 1, w - 2, h - 2, 3, violet);
+	ring(4, 4, w - 8, h - 8, 1, white);
+	wlr_scene_node_raise_to_top(&t->agent_ui_ring->node);
+}
+
+bool agent_ui_paused(struct wb_toplevel *t) {
+	return t != nullptr && t->agent_ui && wb::ask_now_ms() < t->agent_ui_from_ms;
 }
 
 pid_t view_pid(struct wb_toplevel *t, uid_t *uid) {
@@ -1368,6 +1411,19 @@ void map_toplevel(struct wb_toplevel *toplevel) {
 	struct wb_server *server = toplevel->server;
 	toplevel->desktop = parent ? parent->desktop : server->current_desktop;
 	toplevel->omnipresent = parent ? parent->omnipresent : false;
+	/* Agent UI: a UI provider's window while it has a request open
+	 * (doc/agent-tools.md): beside the focused window, never focused. */
+	double agent_ui_pause = 0;
+	toplevel->agent_ui = parent == nullptr &&
+			agent_compositor_ui_window(server, toplevel, &agent_ui_pause);
+	struct wb_toplevel *had_focus = nullptr;
+	if (toplevel->agent_ui) {
+		struct wlr_surface *focused = server->seat->seat->keyboard_state.focused_surface;
+		struct wb_toplevel *o;
+		wl_list_for_each(o, &server->toplevels, link)
+			if (o != toplevel && o->mapped && focused != nullptr && view_surface(o) == focused)
+				had_focus = o;
+	}
 	/* Session restore: back where it was, under the rules (an app rule
 	 * still wins). Its desktop too when it's recovering, not when it's
 	 * simply launched again. */
@@ -1421,6 +1477,12 @@ void map_toplevel(struct wb_toplevel *toplevel) {
 		restored = wb::restored_rect(*restore, xdg_session_outputs(server));
 	if (restored) {
 		placed = {restored->x, restored->y, width, height};
+	} else if (toplevel->agent_ui) {
+		std::optional<wb::Rect> beside;
+		if (had_focus != nullptr && had_focus != toplevel)
+			beside = wb::Rect{had_focus->geometry.x, had_focus->geometry.y,
+					had_focus->geometry.width, had_focus->geometry.height};
+		placed = wb::place_beside(area, beside, width, height);
 	} else if (parent != nullptr) {
 		placed = wb::place_center(wb::Rect{parent->geometry.x,
 				parent->geometry.y, parent->geometry.width,
@@ -1476,7 +1538,12 @@ void map_toplevel(struct wb_toplevel *toplevel) {
 
 	/* A window opening on another desktop waits there unfocused. */
 	bool do_focus = !(rule && rule->focus.has_value() && !*rule->focus) &&
-			toplevel_on_current_desktop(toplevel);
+			toplevel_on_current_desktop(toplevel) && !toplevel->agent_ui;
+	if (toplevel->agent_ui) {
+		toplevel->agent_ui_from_ms = wb::ask_now_ms() + agent_ui_pause;
+		wlr_log(WLR_INFO, "wb-agent-ui window %s (not focused, input after %.0f ms)",
+				view_app_id(toplevel) ? view_app_id(toplevel) : "", agent_ui_pause);
+	}
 	if (do_focus)
 		focus_toplevel(toplevel);
 
@@ -1496,6 +1563,7 @@ void map_toplevel(struct wb_toplevel *toplevel) {
 		view_set_size(toplevel, toplevel->geometry.width,
 				toplevel->geometry.height);
 	log_geometry(toplevel, "mapped");
+	update_agent_ui_ring(toplevel);
 	ipc_window_event(toplevel, "new");
 	/* It took the keyboard before it counted as shown: say so now. */
 	if (do_focus)
@@ -1620,6 +1688,8 @@ static void xdg_toplevel_commit(struct wb_toplevel *toplevel, void *data) {
 	 * resized itself). No-op when the window has no server-side frame. */
 	if (toplevel->frame && toplevel->mapped)
 		update_toplevel_decoration(toplevel);
+	if (toplevel->agent_ui && toplevel->mapped)
+		update_agent_ui_ring(toplevel);
 }
 
 static void xdg_toplevel_destroy(struct wb_toplevel *toplevel, void *data) {

@@ -18,6 +18,9 @@ first by Id but never approved: never asked.
 8. Outputs: opened, appended to, closed, on A; another agent's append to
    it refused; one whose agent goes away is closed. Progress reaches A.
 9. A goes away while one waits: B gets it.
+10. Each provider's process is told to the compositor (UiRequest) before
+    anything goes to it, and when nothing of it is open; refused, nothing
+    is sent to it.
 
 Usage: agent_ui_providers_test.py <hub> <compositor interface XML> <AgentUI1 XML>
 """
@@ -303,6 +306,18 @@ def main():
                 failures.append("B's answer, after A went away")
         if not z_.none("call ", 0.1):
             failures.append("a pending UI provider was asked")
+        # 10: the compositor told of A's process before A got anything, and
+        # when it had nothing open; refused, nothing goes to the provider
+        ui = [u for u in h.ui_requests if u[0] == "org.example.UiB"]
+        if not ui or ui[0][2] is not True or ui[0][1] != b_.p.pid:
+            failures.append(f"B's process not told to the compositor first: {ui[:3]}")
+        if not wait(lambda: any(u[0] == "org.example.UiA" and u[2] is False for u in h.ui_requests)):
+            failures.append(f"A's process never said done: {h.ui_requests[-6:]}")
+        h.ui_refuse = True
+        r = call(ag, "ui__ask", {"prompt": "Q10?"})
+        if not b_.none("call Ask ") or "no UI provider answered" not in json.dumps(r):
+            failures.append(f"a provider whose process the compositor refused was sent it: {json.dumps(r)[:200]}")
+        h.ui_refuse = False
         ag.close()
     finally:
         for s in standins:

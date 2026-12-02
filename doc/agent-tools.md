@@ -2223,7 +2223,15 @@ injected instructions into it. The rules:
     user also uses itself) gets requests drawn by the compositor's own
     fallback instead.
   - **Where a provider opens a window,** input is ignored briefly after it
-    appears, as with consent.
+    appears (`InputPause`), as with consent.
+  - **Waybox's frame for it:** a violet ring between white lines around
+    the whole window, unlike its theme's frames and its own cards; the
+    window opens beside the focused one (to its right, else left, below,
+    above), never focused.
+  - **The hub tells the compositor first:** before the first request goes
+    to a provider, and waits until the compositor has taken its process; it
+    says when nothing of it is open any more (requests, outputs, progress).
+    A compositor that refuses means nothing is sent to that provider.
 - **Keyboard:** Enter submits (once the brief pause is over) and Escape
   cancels, as in any dialog.
 - **Rate limits per agent,** and the user can mute an agent's UI. The stop

@@ -32,6 +32,10 @@
 
 struct wb_server;
 
+/* Whether a window from this toplevel's process is agent UI now: a UI
+ * provider with a request open (UiRequest). `pause_ms`: its input pause. */
+bool agent_compositor_ui_window(struct wb_server *server, struct wb_toplevel *toplevel,
+		double *pause_ms);
 /* Starts the hub, if agent tools are on. */
 void agent_compositor_init(struct wb_server *server);
 /* Ends the hub (its connection first: it sees its socket close). */

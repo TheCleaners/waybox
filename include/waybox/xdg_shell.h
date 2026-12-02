@@ -123,6 +123,13 @@ struct wb_toplevel {
 	 * capture source belongs to it and goes away with it. */
 	struct wlr_scene *capture_scene = nullptr;
 	struct wlr_ext_image_capture_source_v1 *capture_source = nullptr;
+	/* Agent UI (doc/agent-tools.md): opened by a UI provider's process while
+	 * it had a request open. Never focused as it appears, beside the focused
+	 * window, ringed as agent UI; input to it ignored until
+	 * agent_ui_from_ms (ask_now_ms()'s clock). */
+	bool agent_ui = false;
+	double agent_ui_from_ms = 0;
+	struct wlr_scene_tree *agent_ui_ring = nullptr;
 	/* Tiled to an edge zone (drag to an edge, SnapToEdge); restore_tile is
 	 * the geometry from before, restored when it is dragged away. */
 	bool tiled = false;
@@ -234,6 +241,8 @@ bool wb_test_fail_once(const char *what);
 void init_window_capture(struct wb_server *server);
 void drop_window_capture(struct wb_toplevel *toplevel);
 void focus_toplevel(struct wb_toplevel *toplevel);
+/* Agent UI still in its input pause: a press or key to it is ignored. */
+bool agent_ui_paused(struct wb_toplevel *toplevel);
 void raise_toplevel(struct wb_toplevel *toplevel);
 void lower_toplevel(struct wb_toplevel *toplevel);
 /* `raise`: a newly maximized window comes to the front; re-fitting one

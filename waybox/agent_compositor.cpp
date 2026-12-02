@@ -17,11 +17,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 #include <ranges>
 #include <mutex>
@@ -37,6 +39,8 @@ extern char **environ;
 #include "waybox/wlroots.hpp"
 #include "waybox/session_lock.h"
 #include "waybox/agent_tools_provider.hpp"
+#include "waybox/proc_info.hpp"
+#include "waybox/xdg_shell.h"
 #include "waybox/ask.hpp"
 #include "waybox/async.hpp"
 #include "waybox/glib_thread.hpp"
@@ -78,6 +82,16 @@ struct Snapshot {
 	wb::GObjectPtr<GDBusConnection> conn;  /* set once connected */
 	std::atomic<uint32_t> next_question{1};
 	std::weak_ptr<wb::MainQueue> queue;  /* where Ask's questions go */
+	/* UiRequest: UI providers with a request open (their connection's
+	 * id → the process), its window agent UI meanwhile. Set here, on the
+	 * D-Bus thread, before UiRequest answers: the hub sends the request on
+	 * only then, so the window can't map first. */
+	struct UiProc {
+		pid_t pid = -1;
+		double started = 0;  /* (proc_clock: a pid used again isn't it) */
+		double pause_ms = 500;
+	};
+	std::unordered_map<std::string, UiProc> ui_procs;
 
 	/* The connection, with a reference of the caller's own (it may go on
 	 * another thread meanwhile), or none. */
@@ -320,6 +334,11 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		 * indicator; not yet input, processes or Agent UI (their steps
 		 * bring them; absent is no). */
 		g_variant_builder_add(&b, "{sv}", "window_menu", bool_prop(true));
+		g_variant_builder_add(&b, "{sv}", "agent_ui", bool_prop(true));
+		{
+			std::lock_guard lock(snap->mutex);
+			snap->ui_procs.clear();  /* (a new hub: the last one's are over) */
+		}
 		g_variant_builder_add(&b, "{sv}", "capture", bool_prop(capture_supported()));
 		g_variant_builder_add(&b, "{sv}", "input", bool_prop(false));
 		g_variant_builder_add(&b, "{sv}", "indicator", bool_prop(true));
@@ -511,6 +530,36 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 				max_size, by = static_cast<bool>(by_ask)] {
 			capture_on_main(wb::GObjectPtr<GDBusMethodInvocation>(held), id, who, max_size, by);
 		});
+		return;
+	}
+	if (g_strcmp0(method, "UiRequest") == 0) {
+		const char *conn = nullptr;
+		GVariant *raw = nullptr;
+		g_variant_get(params, "(&s@a{sv})", &conn, &raw);
+		wb::GVariantPtr info(raw);
+		gboolean open = TRUE;
+		g_variant_lookup(info.get(), "open", "b", &open);
+		guint32 pid = 0, pause = 500;
+		g_variant_lookup(info.get(), "pid", "u", &pid);
+		g_variant_lookup(info.get(), "input_pause_ms", "u", &pause);
+		if (!open) {
+			std::lock_guard lock(snap->mutex);
+			snap->ui_procs.erase(conn);
+			g_dbus_method_invocation_return_value(invocation, nullptr);
+			return;
+		}
+		wb::ProcInfo p = pid > 1 ? wb::proc_info(static_cast<pid_t>(pid)) : wb::ProcInfo{};
+		if (!p.found) {
+			g_dbus_method_invocation_return_dbus_error(invocation, "org.freedesktop.DBus.Error.InvalidArgs",
+					"no such process");
+			return;
+		}
+		{
+			std::lock_guard lock(snap->mutex);
+			snap->ui_procs[conn] = Snapshot::UiProc{static_cast<pid_t>(pid), p.started,
+					std::clamp<double>(pause, 100, 5000)};
+		}
+		g_dbus_method_invocation_return_value(invocation, nullptr);
 		return;
 	}
 	if (g_strcmp0(method, "StopAssistants") == 0) {
@@ -913,6 +962,30 @@ void hub_lost(AgentCompositor *ac) {
 }
 
 }  // namespace
+
+bool agent_compositor_ui_window(struct wb_server *, struct wb_toplevel *toplevel, double *pause_ms) {
+	if (g_ac == nullptr)
+		return false;
+	uid_t uid;
+	pid_t pid = view_pid(toplevel, &uid);  /* (an X11 window's isn't known: never agent UI) */
+	if (pid <= 1)
+		return false;
+	std::optional<Snapshot::UiProc> found;
+	{
+		std::lock_guard lock(g_ac->snap->mutex);
+		for (const auto &[conn, p] : g_ac->snap->ui_procs)
+			if (p.pid == pid)
+				found = p;
+	}
+	if (!found)
+		return false;
+	/* (the same process, not one that has its pid since) */
+	wb::ProcInfo now = wb::proc_info(pid);
+	if (!now.found || (found->started != 0 && std::abs(now.started - found->started) > 0.05))
+		return false;
+	*pause_ms = found->pause_ms;
+	return true;
+}
 
 void agent_compositor_init(struct wb_server *server) {
 	if (g_ac != nullptr)

@@ -10,6 +10,10 @@ Writes lines to the file STANDIN_OUT names:
   capture-locked NAME         (Capture while the screen is locked)
   changed NAME=VALUE          (PropertiesChanged)
   closed                      (the compositor closed the connection)
+  ui-request open|close PID ok|ERROR
+                              (UiRequest, done for each line of the file
+                              STANDIN_UI_CMDS names, if set: "open PID
+                              PAUSE_MS" or "close PID")
 """
 import json
 import os
@@ -67,6 +71,32 @@ def main():
                            5000, None)
         say(f"prop {p} {r.unpack()[0]}")
     say(f"capture-error {capture_error('x')}")
+    cmds = os.environ.get("STANDIN_UI_CMDS")
+    done = [0]
+
+    def ui_cmds():
+        try:
+            lines = open(cmds).read().splitlines()
+        except OSError:
+            return True
+        for line in lines[done[0]:]:
+            done[0] += 1
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            info = {"pid": GLib.Variant("u", int(parts[1])), "open": GLib.Variant("b", parts[0] == "open")}
+            if len(parts) > 2:
+                info["input_pause_ms"] = GLib.Variant("u", int(parts[2]))
+            try:
+                conn.call_sync(None, PATH, IFACE, "UiRequest",
+                               GLib.Variant("(sa{sv})", (f"prov-{parts[1]}", info)), None,
+                               Gio.DBusCallFlags.NONE, 5000, None)
+                say(f"ui-request {parts[0]} {parts[1]} ok")
+            except GLib.Error as e:
+                say(f"ui-request {parts[0]} {parts[1]} {Gio.DBusError.get_remote_error(e)}")
+        return True
+    if cmds:
+        GLib.timeout_add(50, ui_cmds)
     loop.run()
 
 

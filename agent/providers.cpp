@@ -508,13 +508,14 @@ void reg_line(Registering &r, std::string_view line) {
 		return refuse(id + ": sent more before its answer");
 	answer(json::Object{{"ok", true}, {"state", approved ? "approved" : "pending"}});
 	auto sc = std::move(r.sc);
-	reg_done(r.id);
+	pid_t pid = r.pid;
+	reg_done(r.id);  /* (r is gone) */
 	if (!m.ui_kinds.empty()) {
 		/* A UI provider: org.waybox.AgentUI1 on this socket, used once
 		 * the user approved it. */
 		if (!approved)
 			say("{}: registered while pending: no requests until the user approves it", id);
-		ui_providers_attach(id, m.name, m.ui_kinds, std::move(sc), [id] {
+		ui_providers_attach(id, m.name, pid, m.ui_kinds, std::move(sc), [id] {
 			auto k = g.known.find(id);
 			return k != g.known.end() && k->second.state == Approvals::State::Approved;
 		});

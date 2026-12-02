@@ -91,7 +91,7 @@ def main():
         if not hello.startswith('hello 1 {') or '"name": "waybox"' not in hello or \
                 '"capture": true' not in hello or '"indicator": true' not in hello or \
                 '"input": false' not in hello or '"locked": false' not in hello or \
-                '"window_menu": true' not in hello:
+                '"window_menu": true' not in hello or '"agent_ui": true' not in hello:
             failures.append(f"Hello: {hello}")
         for want in ("prop version 1", "prop Locked False", "prop Away False",
                      "prop AssistantsStopped False",

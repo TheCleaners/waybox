@@ -104,6 +104,29 @@ Rect place_center(const Rect &area, int width, int height) {
 	};
 }
 
+Rect place_beside(const Rect &area, const std::optional<Rect> &focused, int width, int height,
+		int gap) {
+	if (!focused)
+		return place_center(area, width, height);
+	const Rect &f = *focused;
+	int right = area.x + area.width, bottom = area.y + area.height;
+	auto clamp_y = [&] { return std::clamp(f.y, area.y, std::max(area.y, bottom - height)); };
+	auto clamp_x = [&] { return std::clamp(f.x, area.x, std::max(area.x, right - width)); };
+	if (int x = f.x + f.width + gap; x + width <= right)
+		return Rect{x, clamp_y(), width, height};
+	if (int x = f.x - gap - width; x >= area.x)
+		return Rect{x, clamp_y(), width, height};
+	if (int y = f.y + f.height + gap; y + height <= bottom)
+		return Rect{clamp_x(), y, width, height};
+	if (int y = f.y - gap - height; y >= area.y)
+		return Rect{clamp_x(), y, width, height};
+	/* (no room beside it: the corner farthest from its centre) */
+	int cx = f.x + f.width / 2, cy = f.y + f.height / 2;
+	int x = cx < area.x + area.width / 2 ? right - width : area.x;
+	int y = cy < area.y + area.height / 2 ? bottom - height : area.y;
+	return Rect{std::max(area.x, x), std::max(area.y, y), width, height};
+}
+
 Rect place_under_mouse(const Rect &area, int width, int height,
 		int cursor_x, int cursor_y) {
 	int x = cursor_x - width / 2;

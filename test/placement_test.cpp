@@ -139,3 +139,26 @@ WB_TEST(snap_skips_window_without_perpendicular_overlap) {
 	Rect r = wb::snap_move(Rect{404, 400, 200, 100}, area, windows, 8);
 	WB_CHECK(r.x == 404);  /* no snap: windows don't overlap vertically */
 }
+
+WB_TEST(beside_the_focused_window) {
+	using wb::place_beside;
+	const Rect area{0, 0, 1000, 800};
+	/* Right of it, its top kept; else left; else below; else above. */
+	Rect r = place_beside(area, Rect{100, 100, 300, 300}, 200, 100);
+	WB_CHECK(r.x == 408 && r.y == 100 && r.width == 200 && r.height == 100);
+	r = place_beside(area, Rect{600, 100, 350, 300}, 200, 100);
+	WB_CHECK(r.x == 600 - 8 - 200 && r.y == 100);
+	r = place_beside(area, Rect{0, 0, 1000, 300}, 200, 100);
+	WB_CHECK(r.y == 308 && r.x == 0);
+	r = place_beside(area, Rect{0, 500, 1000, 300}, 200, 100);
+	WB_CHECK(r.y == 500 - 8 - 100);
+	/* Its top past the area's bottom room: moved up to fit. */
+	r = place_beside(area, Rect{100, 750, 300, 40}, 200, 100);
+	WB_CHECK(r.x == 408 && r.y == 700);
+	/* No room anywhere beside: the far corner (from its centre). */
+	r = place_beside(area, Rect{0, 0, 900, 750}, 200, 100);
+	WB_CHECK(r.x == 800 && r.y == 700);
+	/* Nothing focused: centred. */
+	r = place_beside(area, std::nullopt, 200, 100);
+	WB_CHECK(r.x == 400 && r.y == 350);
+}
