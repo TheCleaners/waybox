@@ -1072,9 +1072,14 @@ const std::vector<OfferedTool> &offered_tools() {
 	return g_all;
 }
 
-void providers_start_desktop(bool capture, bool indicator, const Tunables &t) {
+void providers_start_desktop(bool capture, bool indicator, bool agent_ui, const Tunables &t) {
 	desktop_tools_start(capture, indicator, t);
-	ui_tools_start(t);
+	/* Agent UI only with a compositor that keeps it from taking focus
+	 * (its agent_ui capability: UiRequest). */
+	if (agent_ui)
+		ui_tools_start(t);
+	else
+		ui_tools_stop();
 	changed();
 }
 

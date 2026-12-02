@@ -13,6 +13,8 @@ stand-in compositor, agent_harness.py), with a stand-in notification daemon
 4. The agent cancels a waiting notice: the notice is closed.
 5. The agent goes away while one waits: the notice is closed.
 6. ask: no UI provider renders it yet, said plainly.
+(Agent UI is offered only with a compositor saying agent_ui, as the
+harness does here: the other hub tests see none of it.)
 7. safe: the first ui request is asked about; once allowed, the next shows
    unasked (for that connection), another provider's tool at ask still
    asks, and a new connection is asked again.
@@ -91,7 +93,7 @@ def main():
             print("SKIP: the notification stand-in didn't start", file=sys.stderr)
             return 77
         settings("full", work)
-        h = Harness(hub, work, xml, env_extra={"DBUS_SESSION_BUS_ADDRESS": address})
+        h = Harness(hub, work, xml, env_extra={"DBUS_SESSION_BUS_ADDRESS": address}, agent_ui=True)
         a = h.agent()
         # 1
         r = next(rid)
@@ -152,7 +154,7 @@ def main():
         safe = os.path.join(work, "safe")
         os.makedirs(safe)
         settings("safe", safe)
-        h = Harness(hub, safe, xml, env_extra={"DBUS_SESSION_BUS_ADDRESS": address})
+        h = Harness(hub, safe, xml, env_extra={"DBUS_SESSION_BUS_ADDRESS": address}, agent_ui=True)
         # (destroy raised to ask, confirmed: a tool the ui grant mustn't cover)
         h.confirm_answers = [True]
         user = os.path.join(safe, "config", "agents", "tools")

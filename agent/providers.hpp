@@ -76,7 +76,7 @@ bool providers_refuse(const std::string &id, std::string *unsaved);
 
 /* The hub's own tools (the desktop provider): what the compositor
  * supports, from Hello. */
-void providers_start_desktop(bool capture, bool indicator, const Tunables &t);
+void providers_start_desktop(bool capture, bool indicator, bool agent_ui, const Tunables &t);
 
 /* What's offered now, every provider's (any level: agents filter by theirs). */
 const std::vector<OfferedTool> &offered_tools();
