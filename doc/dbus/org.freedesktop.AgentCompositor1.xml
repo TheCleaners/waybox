@@ -214,8 +214,10 @@
       after it appears). The compositor notes the process's start when
       it's told (a pid used again later isn't it), and has taken it by the
       time this answers: the hub sends the provider its request only then,
-      so no window of it can map first. An Xwayland window is never agent
-      UI (its process isn't known). A process that isn't there:
+      so no window of it can map first. An Xwayland window is matched by
+      its connection's process as the X server knows it (XRes), never by
+      what the window claims (_NET_WM_PID); where the server doesn't say,
+      it's never agent UI. A process that isn't there:
       InvalidArgs. A new Hello forgets them all.
     -->
     <method name="UiRequest">

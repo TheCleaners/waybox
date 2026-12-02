@@ -967,7 +967,16 @@ bool agent_compositor_ui_window(struct wb_server *, struct wb_toplevel *toplevel
 	if (g_ac == nullptr)
 		return false;
 	uid_t uid;
-	pid_t pid = view_pid(toplevel, &uid);  /* (an X11 window's isn't known: never agent UI) */
+	pid_t pid = view_pid(toplevel, &uid);
+#if WLR_HAS_XWAYLAND
+	/* An X11 window: its connection's process as the X server knows it
+	 * (XRes). view_pid won't give it, since it grants by it, and ssh -X's
+	 * windows all come from its proxy; here it only takes away (no focus,
+	 * a ring, input paused), and the proxy is never a UI provider. Where
+	 * the server doesn't say (FreeBSD's), it's never agent UI. */
+	if (toplevel->kind == wb_view_kind::Xwayland && toplevel->xsurface != nullptr)
+		pid = toplevel->xsurface->pid;
+#endif
 	if (pid <= 1)
 		return false;
 	std::optional<Snapshot::UiProc> found;
