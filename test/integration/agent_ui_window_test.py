@@ -12,6 +12,9 @@ calls UiRequest for the processes the test names:
 4. Another process's window, meanwhile, opens as ever (focused).
 5. Its request closed (open false): its next window opens as ever.
 6. UiRequest for a process that isn't there: refused.
+7. An X11 window (Xwayland) from such a process is agent UI too, by its
+   process as the X server knows it (skipped without Xwayland or
+   python-xlib, or where the X server doesn't say: FreeBSD).
 
 Usage: agent_ui_window_test.py <waybox> <activate_client> <vpointer_client>
 """
@@ -197,6 +200,31 @@ def main():
         ui("open 999999")
         if not wait(lambda: "ui-request open 999999 org.freedesktop.DBus.Error.InvalidArgs" in hub()):
             failures.append(f"UiRequest for no process: {hub()[-300:]}")
+        # 7
+        m = re.search(r"Xwayland on DISPLAY=(:\d+)", text())
+        try:
+            import Xlib  # noqa: F401
+            have_xlib = True
+        except ImportError:
+            have_xlib = False
+        if m and have_xlib and sys.platform.startswith("linux"):
+            xenv = dict(env, DISPLAY=m.group(1))
+            x11 = Client(["sh", "-c", f'read go; exec "{sys.executable}" "{os.path.join(HERE, "x11_client.py")}"'],
+                         xenv)
+            clients.append(x11)
+            ui(f"open {x11.proc.pid} 2000")
+            wait(lambda: f"ui-request open {x11.proc.pid} ok" in hub())
+            x11.send("go")
+            x11.send("window agentx 300 200 4040a0")
+            if not x11.wait_for("mapped agentx", 15):
+                failures.append("the X11 window never mapped")
+            elif not wait(lambda: "wb-agent-ui window agentx" in text(), 5):
+                failures.append("an X11 window from a UI provider's process wasn't agent UI")
+            elif focused_on("agentx"):
+                failures.append("an X11 agent UI window took the keyboard")
+            ui(f"close {x11.proc.pid}")
+        else:
+            print("note: X11 step skipped (no Xwayland or python-xlib)", file=sys.stderr)
     finally:
         for c in clients:
             c.stop()
