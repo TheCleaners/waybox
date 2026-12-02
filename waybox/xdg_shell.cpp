@@ -453,8 +453,8 @@ static void end_show_desktop(struct wb_server *server) {
 	wlr_log(WLR_INFO, "%s", "wb-showdesktop ended");
 }
 
-/* Agent UI's own frame: a ring around the whole window (its frame, if
- * any), violet between white lines, unlike the theme's frames and the
+/* Agent UI's own frame: a ring just outside the whole window (its frame,
+ * if any), violet between white lines, unlike the theme's frames and the
  * compositor's cards; it follows the window's size. */
 void update_agent_ui_ring(struct wb_toplevel *t) {
 	if (!t->agent_ui && t->agent_ui_ring != nullptr) {  /* (mapped again, not as agent UI) */
@@ -483,9 +483,10 @@ void update_agent_ui_ring(struct wb_toplevel *t) {
 			if (struct wlr_scene_rect *rect = wlr_scene_rect_create(t->agent_ui_ring, s[2], s[3], c))
 				wlr_scene_node_set_position(&rect->node, s[0], s[1]);
 	};
-	ring(0, 0, w, h, 1, white);
-	ring(1, 1, w - 2, h - 2, 3, violet);
-	ring(4, 4, w - 8, h - 8, 1, white);
+	/* (just outside it: none of the window's own drawing hidden) */
+	ring(-5, -5, w + 10, h + 10, 1, white);
+	ring(-4, -4, w + 8, h + 8, 3, violet);
+	ring(-1, -1, w + 2, h + 2, 1, white);
 	wlr_scene_node_raise_to_top(&t->agent_ui_ring->node);
 }
 
@@ -1455,6 +1456,10 @@ void map_toplevel(struct wb_toplevel *toplevel) {
 		height = *rule->height;
 	width = MIN(width, area.width);
 	height = MIN(height, area.height);
+
+	/* Agent UI's ring is outside the window: room for it on screen. */
+	if (toplevel->agent_ui)
+		area = wb::apply_strut(area, wb::Strut{5, 5, 5, 5});
 
 	/* Gather the other mapped windows so Smart placement can avoid them. */
 	std::vector<wb::Rect> others;

@@ -106,7 +106,12 @@ def main():
                                                  "params": {"_meta": META}}) + "\n")
         except subprocess.TimeoutExpired:
             return False
-        return '"tools":[]' in r.stdout
+        try:
+            tools = json.loads(r.stdout.splitlines()[0])["result"]["tools"]
+        except (ValueError, KeyError, IndexError):
+            return False
+        # (Agent UI's are the hub's own, offered with Waybox's agent_ui)
+        return not [t for t in tools if not t["name"].startswith("ui__")]
 
     try:
         if not wait_for(lambda: os.path.exists(agent_sock)):

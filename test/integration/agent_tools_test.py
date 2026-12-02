@@ -37,6 +37,8 @@ import wbtest
 SKIP = 77
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
+UI_TOOLS = {"ui__" + n for n in ("ask", "choose", "form", "notify", "output_append", "output_close",
+                                    "output_open", "pick_file", "progress")}
 EXPECTED = {"waybox__list_windows", "waybox__window_titles", "waybox__list_desktops",
             "waybox__list_outputs", "waybox__get_version", "waybox__window_process",
             "waybox__check_config", "waybox__check_window"}  # (kill_window: destroy, not under "safe")
@@ -142,7 +144,8 @@ def main():
         for older in (False, True):
             got = agent([("tools/list", {})], older=older).get(0, {}).get("result", {})
             tools = {t["name"]: t for t in got.get("tools", [])}
-            if set(tools) != EXPECTED:
+            # (Agent UI's are the hub's own, offered with Waybox's agent_ui)
+            if set(tools) != EXPECTED | UI_TOOLS:
                 failures.append(f"tools/list (older={older}): {sorted(tools)}")
                 continue
             lw = tools["waybox__list_windows"]
@@ -249,7 +252,8 @@ def main():
         proc, log, log_path, env, run = run_waybox(work2, waybox, hub, os.path.join(work2, "none"))
         if not wait_for(lambda: "none offered" in text()):
             failures.append("no manifest: the hub didn't say it offers none")
-        elif agent([("tools/list", {})]).get(0, {}).get("result", {}).get("tools") != []:
+        elif [t for t in agent([("tools/list", {})]).get(0, {}).get("result", {}).get("tools", [None])
+              if not str((t or {}).get("name", "")).startswith("ui__")]:
             failures.append("no manifest: tools were offered anyway")
         proc.send_signal(signal.SIGTERM)
         proc.wait(timeout=15)
