@@ -5,7 +5,8 @@ NOTIFY_ACTIONS=0: it doesn't advertise the "actions" capability (as mako
 without a menu).
 
 Lines on stdout: "ready", "notify ID SUMMARY|BODY|ACTION,LABEL,..." (each
-Notify), "closed ID" (CloseNotification).
+Notify; line breaks in the summary or body as \\n), "hints ID KEY=VALUE,..."
+after it, "closed ID" (CloseNotification).
 Commands on stdin: "invoke ID KEY" (the action chosen, then the
 notification closed, as daemons do), "dismiss ID" (closed by the user).
 """
@@ -56,7 +57,9 @@ def on_call(conn, sender, path, iface, method, params, invocation):
         app, replaces, icon, summary, body, acts, hints, timeout = params.unpack()
         nid = replaces or state["next"]
         state["next"] += 1
-        out(f"notify {nid} {summary}|{body}|{','.join(acts)}")
+        flat = lambda s: s.replace("\\", "\\\\").replace("\n", "\\n")
+        out(f"notify {nid} {flat(summary)}|{flat(body)}|{','.join(acts)}")
+        out(f"hints {nid} " + ",".join(f"{k}={v}" for k, v in sorted(hints.items())))
         invocation.return_value(GLib.Variant("(u)", (nid,)))
     elif method == "CloseNotification":
         (nid,) = params.unpack()

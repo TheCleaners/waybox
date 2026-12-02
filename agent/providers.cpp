@@ -27,6 +27,7 @@
 #include "peer.hpp"
 #include "provider_store.hpp"
 #include "save_retry.hpp"
+#include "ui_tools.hpp"
 
 namespace wb::agent {
 
@@ -132,6 +133,7 @@ std::vector<OfferedTool> g_all;  /* every provider's: rebuilt when asked */
 /* Handles: the desktop's calls numbered apart (the high bit), so either is
  * cancelled where it went; the others by the provider they went to. */
 constexpr unsigned kDesktopHandle = 1u << 31;
+constexpr unsigned kUiHandle = 1u << 30;  /* (the ui provider's, apart likewise) */
 std::unordered_map<unsigned, std::string> g_handles;  /* handle → provider id */
 std::function<void()> g_on_change;
 unsigned g_next_handle = 1;
@@ -842,6 +844,17 @@ std::optional<json::Object> providers_details(const std::string &id, const std::
 		o["arguments_known"] = !schemas.empty();
 		return o;
 	};
+	if (id == kUiProvider) {
+		json::Object o{{"id", id}, {"name", "Agent UI"}, {"state", "approved"}, {"builtin", true},
+				{"description", "Assistants talking to you through the desktop's own UI: notices, "
+				"questions, choices, forms, output"}, {"arguments_known", true}};
+		json::Array tools;
+		for (const OfferedTool &t : ui_tools())
+			tools.push_back(tool_details(t.tool, t.manifest, t.definition.contains("inputSchema")
+					? &t.definition.at("inputSchema") : nullptr, shown));
+		o["tools"] = std::move(tools);
+		return o;
+	}
 	if (id == kDesktopProvider) {
 		if (desktop_tools().empty())
 			return std::nullopt;
@@ -1042,6 +1055,7 @@ void providers_stop() {
 		p->client->lost("the hub is ending");
 	all.clear();
 	desktop_tools_stop();
+	ui_tools_stop();
 	g_all.clear();
 	g.started = false;
 }
@@ -1053,11 +1067,14 @@ const std::vector<OfferedTool> &offered_tools() {
 		g_all.insert(g_all.end(), p->offered.begin(), p->offered.end());
 	const auto &mine = desktop_tools();
 	g_all.insert(g_all.end(), mine.begin(), mine.end());
+	const auto &ui = ui_tools();
+	g_all.insert(g_all.end(), ui.begin(), ui.end());
 	return g_all;
 }
 
 void providers_start_desktop(bool capture, bool indicator, const Tunables &t) {
 	desktop_tools_start(capture, indicator, t);
+	ui_tools_start(t);
 	changed();
 }
 
@@ -1112,6 +1129,9 @@ json::Array providers_state() {
 	if (!desktop_tools().empty())
 		entry(std::string(kDesktopProvider), "The desktop", "approved", true,
 				std::vector<std::string>{"capture"}, {}, true);
+	if (!ui_tools().empty())
+		entry(std::string(kUiProvider), "Agent UI", "approved", true,
+				std::vector<std::string>{"ui"}, {}, true);
 	return out;
 }
 
@@ -1120,7 +1140,11 @@ void providers_on_change(std::function<void()> f) {
 }
 
 unsigned providers_call(const OfferedTool &t, const json::Object &args, McpClient::Done done,
-		McpClient::Progress progress, const std::string &who, bool by_ask) {
+		McpClient::Progress progress, const std::string &who, bool by_ask, const std::string &from) {
+	if (t.provider == kUiProvider) {
+		unsigned h = ui_call(t, args, from, std::move(done), std::move(progress));
+		return h != 0 ? (h | kUiHandle) : 0;
+	}
 	if (t.provider == kDesktopProvider) {
 		unsigned h = desktop_call(t, args, who, by_ask, std::move(done));
 		return h != 0 ? (h | kDesktopHandle) : 0;
@@ -1131,7 +1155,7 @@ unsigned providers_call(const OfferedTool &t, const json::Object &args, McpClien
 				{"not_sent", true}});
 		return 0;
 	}
-	unsigned handle = g_next_handle++ & ~kDesktopHandle;
+	unsigned handle = g_next_handle++ & ~(kDesktopHandle | kUiHandle);
 	auto wrapped = [handle, id = p->id, done = std::move(done)](bool ok, const json::Object &body) {
 		g_handles.erase(handle);
 		if (auto p = running(id))
@@ -1151,6 +1175,10 @@ unsigned providers_call(const OfferedTool &t, const json::Object &args, McpClien
 void providers_cancel(unsigned handle) {
 	if ((handle & kDesktopHandle) != 0) {
 		desktop_cancel(handle & ~kDesktopHandle);
+		return;
+	}
+	if ((handle & kUiHandle) != 0) {
+		ui_cancel(handle & ~kUiHandle);
 		return;
 	}
 	auto h = g_handles.find(handle);

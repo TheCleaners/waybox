@@ -1102,6 +1102,9 @@ audit and the state agree on.
   cancellation requested) until the provider answers or its deadline
   passes, then ends completed or outcome unknown. A result arriving after
   the agent was told is recorded in the audit, not sent.
+- **An agent gone:** its connection closed altogether (not only its
+  sending side, which still gets the answers due): its calls end at once,
+  as cancelled, rather than when they'd answer.
 - **Deadlines:** `CallTimeout` ends a call nothing is heard of; each
   progress notification restarts it, but never past `CallDeadline`, an
   absolute limit from dispatch that progress doesn't extend. At most
@@ -2159,7 +2162,16 @@ can take over the kinds they do better.
   instead of a second prompt collecting the same answer.
 - **Order:** a queue per agent, and timeouts.
 - **Ending:** an agent's open requests close when it disconnects, or at the
-  stop key, or when the user mutes it.
+  stop key, or when the user mutes it. Disconnecting means closing its
+  connection altogether: an agent that only stops sending (a script that
+  sent its request and waits for the answer) still gets it.
+- **Waiting on the user isn't stalling:** a request open for the user's
+  answer reports progress ("waiting for the user's answer") so
+  `CallTimeout` doesn't end it; `CallDeadline` still does.
+- **notify:** plain text (markup in it escaped), up to four buttons,
+  marked as the agent's ("From an assistant calling itself …", the
+  category hint `x-agent-ui`); with buttons it waits for the one chosen,
+  or none when dismissed.
 
 **Works without an agent:** a headless script can use the same tools,
 through a shim, to pop a form and read the answer.

@@ -366,7 +366,8 @@ void dispatch(Call &c) {
 				}
 			},
 			c.who.binding_label,  /* (the indicator's name for it: its binding's label) */
-			c.why == "ask");      /* (an ask's window grant: a private window it may take) */
+			c.why == "ask",       /* (an ask's window grant: a private window it may take) */
+			c.who.claim);         /* (what it calls itself: Agent UI shows it) */
 }
 
 bool may_run(const Call &c) {
@@ -501,7 +502,8 @@ bool covered(const Call &c) {
 	auto now = std::chrono::steady_clock::now();
 	std::string target = target_of(c);
 	return std::ranges::any_of(it->second.grants, [&](const Grant &gr) {
-		return gr.provider == c.tool.provider && gr.tool == c.tool.tool &&
+		/* (a grant with no tool: all of its provider's, Agent UI's in "safe") */
+		return gr.provider == c.tool.provider && (gr.tool.empty() || gr.tool == c.tool.tool) &&
 				(gr.target.empty() || gr.target == target) && now < gr.until;
 	});
 }
@@ -879,6 +881,25 @@ void calls_answered(uint32_t question, const std::string &answer, const AnswerDe
 			if (g->audit != nullptr) {
 				json::Object line = line_for(c, "grant");
 				line["scope"] = answer;
+				line.erase("args");
+				g->audit->write(std::move(line), true);
+			}
+		}
+		/* Agent UI, asked about ("safe"): once per connection, so its next
+		 * requests show unasked (they never take focus, and are marked). */
+		if (c.tool.manifest.sensitivity == "ui" && c.level == Level::Ask && c.flow.empty() &&
+				!covered(c)) {
+			Grant gr;
+			gr.provider = c.tool.provider;
+			gr.until = std::chrono::steady_clock::time_point::max();
+			gr.profile = c.who.profile;
+			gr.id = "g-" + std::to_string(g->next++);
+			gr.sensitivity = "ui";
+			g->asking[conn].grants.push_back(std::move(gr));
+			hub_state_changed();
+			if (g->audit != nullptr) {
+				json::Object line = line_for(c, "grant");
+				line["scope"] = "connection";
 				line.erase("args");
 				g->audit->write(std::move(line), true);
 			}
