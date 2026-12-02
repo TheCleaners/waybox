@@ -140,7 +140,14 @@ def main():
         shown = line_starting("notify ")
         nid = shown.split()[1] if shown else "0"
         time.sleep(0.2)
+        # (closed as an agent's exit closes it: its reader's file too, which
+        # holds the socket open; a shutdown alone is a hang-up on Linux, not
+        # on FreeBSD)
         b.close()
+        try:
+            b.f.close()
+        except OSError:
+            pass
         if line_starting(f"closed {nid}") is None:
             failures.append("a notice left by an agent that went away wasn't closed")
         # 6
