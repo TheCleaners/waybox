@@ -9,9 +9,9 @@
  *
  * notify goes to freedesktop Notifications directly (never a UI
  * provider's); its buttons wait for the user. The kinds UI providers
- * render (ask, choose, form, output, progress) answer that none renders
- * them yet, until providers register (org.waybox.AgentUI1); pick_file
- * comes with the portal's file chooser.
+ * render (ask, choose, form, output, progress) go to them
+ * (ui_providers.hpp), or answer that none renders them; pick_file comes
+ * with the portal's file chooser.
  *
  * A request waiting on the user isn't a stuck provider: it reports
  * progress ("waiting for the user's answer") so CallTimeout doesn't end
@@ -35,8 +35,10 @@ const std::vector<OfferedTool> &ui_tools();
 
 /* A call: `done` on the main loop. `from`: what the agent calls itself
  * (shown as its claim). A handle for ui_cancel; 0 if it ended at once. */
-unsigned ui_call(const OfferedTool &t, const json::Object &args, const std::string &from,
+unsigned ui_call(const OfferedTool &t, const json::Object &args, const std::string &from, unsigned conn,
 		McpClient::Done done, McpClient::Progress progress);
+/* An agent gone: its outputs closed, its progress ended. */
+void ui_agent_left(unsigned conn);
 /* Not wanted (the agent cancelled, left, or the stop key): what it shows
  * closes, and it ends as cancelled. */
 void ui_cancel(unsigned handle);

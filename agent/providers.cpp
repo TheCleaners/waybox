@@ -27,6 +27,7 @@
 #include "peer.hpp"
 #include "provider_store.hpp"
 #include "save_retry.hpp"
+#include "ui_providers.hpp"
 #include "ui_tools.hpp"
 
 namespace wb::agent {
@@ -485,7 +486,7 @@ void reg_line(Registering &r, std::string_view line) {
 		return refuse("no registering provider " + id + " (no manifest of that Id with Mode=registers)");
 	if (k->second.state == Approvals::State::Refused)
 		return refuse(id + ": refused by the user");
-	if (running(id) || g.held.contains(id))
+	if (running(id) || g.held.contains(id) || ui_providers_connected(id))
 		return refuse(id + ": registered already");
 	std::string hash = g.approvals.token_hash(id);
 	bool token_ok = !token.empty() && !hash.empty() && manifest_digest(token) == hash;
@@ -501,9 +502,25 @@ void reg_line(Registering &r, std::string_view line) {
 				"good token: an interpreted provider presents the one its approval made, in " +
 				token_path(id));
 	bool approved = k->second.state == Approvals::State::Approved;
+	const Manifest &m = k->second.file.manifest;
+	/* (a UI provider speaks D-Bus next: nothing of it may have come yet) */
+	if (!m.ui_kinds.empty() && r.buf.size() > line.size() + 1)
+		return refuse(id + ": sent more before its answer");
 	answer(json::Object{{"ok", true}, {"state", approved ? "approved" : "pending"}});
 	auto sc = std::move(r.sc);
 	reg_done(r.id);
+	if (!m.ui_kinds.empty()) {
+		/* A UI provider: org.waybox.AgentUI1 on this socket, used once
+		 * the user approved it. */
+		if (!approved)
+			say("{}: registered while pending: no requests until the user approves it", id);
+		ui_providers_attach(id, m.name, m.ui_kinds, std::move(sc), [id] {
+			auto k = g.known.find(id);
+			return k != g.known.end() && k->second.state == Approvals::State::Approved;
+		});
+		changed();
+		return;
+	}
 	if (!approved)
 		say("{}: registered while pending: nothing offered until the user approves it", id);
 	start_registered(id, std::move(sc));  /* (its tools seen, for the approval to show) */
@@ -620,6 +637,7 @@ void start_activated(const std::string &id) {
 void stop_one(const std::string &id, const char *why, bool keep_held) {
 	if (!keep_held)
 		g.held.erase(id);
+	ui_providers_drop(id);
 	if (auto p = running(id)) {
 		g.running.erase(id);
 		p->client->lost(why);
@@ -913,6 +931,12 @@ std::optional<ProviderReview> providers_review(const std::string &id) {
 		r.lines.push_back("Its tools changed since you approved it (their arguments or texts).");
 	r.lines.push_back("Provider: " + text(m.names, m.name) + " (" + m.id + ")");
 	r.lines.push_back("Program: " + m.exec);
+	if (!m.ui_kinds.empty()) {
+		std::string kinds;
+		for (const std::string &kind : m.ui_kinds)
+			kinds += (kinds.empty() ? "" : ", ") + kind;
+		r.lines.push_back("Shows assistants' requests to you (Agent UI): " + kinds);
+	}
 	if (!m.description.empty()) {
 		r.lines.push_back("It says: " + text(m.descriptions, m.description));
 		beside(m.descriptions);
@@ -1046,6 +1070,7 @@ void providers_stop() {
 	}
 	g.registering.clear();
 	g.held.clear();
+	ui_providers_stop();
 	for (auto &[id, k] : g.known)
 		if (k.restart != 0)
 			g_source_remove(k.restart);
@@ -1125,10 +1150,15 @@ json::Array providers_state() {
 		std::vector<std::string> s;
 		for (const auto &[name, tool] : k.file.manifest.tools)
 			s.push_back(tool.sensitivity);
-		/* (approved to run, its tools not yet reviewed: "review") */
-		bool review = k.state == Approvals::State::Approved && g.approvals.definitions(id).empty();
+		/* (approved to run, its tools not yet reviewed: "review"; a UI
+		 * provider has none: its kinds are what's approved) */
+		bool ui = !k.file.manifest.ui_kinds.empty();
+		if (ui)
+			s.push_back("ui");
+		bool review = !ui && k.state == Approvals::State::Approved && g.approvals.definitions(id).empty();
 		entry(id, k.file.manifest.name, review ? "review" : Approvals::name(k.state),
-				running(id) != nullptr, s, k.new_languages, false, k.file.manifest.icon);
+				running(id) != nullptr || ui_providers_connected(id), s, k.new_languages, false,
+				k.file.manifest.icon);
 	}
 	/* (the hub's own: approved by being the hub's) */
 	if (!desktop_tools().empty())
@@ -1145,9 +1175,10 @@ void providers_on_change(std::function<void()> f) {
 }
 
 unsigned providers_call(const OfferedTool &t, const json::Object &args, McpClient::Done done,
-		McpClient::Progress progress, const std::string &who, bool by_ask, const std::string &from) {
+		McpClient::Progress progress, const std::string &who, bool by_ask, const std::string &from,
+		unsigned conn) {
 	if (t.provider == kUiProvider) {
-		unsigned h = ui_call(t, args, from, std::move(done), std::move(progress));
+		unsigned h = ui_call(t, args, from, conn, std::move(done), std::move(progress));
 		return h != 0 ? (h | kUiHandle) : 0;
 	}
 	if (t.provider == kDesktopProvider) {

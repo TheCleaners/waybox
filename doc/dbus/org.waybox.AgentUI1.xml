@@ -23,6 +23,9 @@
 
   Requests follow the portal pattern: a method returns at once with a
   request object path; the answer comes later as Response on that path.
+  The path is /org/waybox/AgentUI1/request/TOKEN, TOKEN the handle_token
+  option the hub passes (as portals do): the hub can then close a request
+  whose method never answered, and no Response can come before it listens.
   The hub cancels with Close (the agent went away, the stop key, the user
   muted it, or before falling back to another provider after UiTimeout); a
   provider confirms by sending Response 2 on that request, and an answer
@@ -30,9 +33,16 @@
   or timed out.
 
   Common options (a{sv}) on every request:
-    from (s)       "an assistant calling itself “…”", to show as the source
-    flow (s)       requests sharing a flow may be shown as one window
-    timeout (u)    seconds before Response 2 (0: none)
+    from (s)          "an assistant calling itself “…”", to show as the source
+    flow (s)          requests sharing a flow may be shown as one window
+    timeout (u)       seconds before Response 2 (0: none)
+    handle_token (s)  Ask, Choose, Form: the last part of the request's path
+
+  The D-Bus connection: the provider is its authentication's client, the
+  hub the server (anonymous allowed: the provider was checked when it
+  registered on this socket). Output ids are the provider's; the hub gives
+  agents its own. Progress ids it passes are "CONN/ID", an agent's own,
+  or an output's.
 -->
 <node>
   <interface name="org.waybox.AgentUI1">

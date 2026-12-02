@@ -62,8 +62,14 @@ struct Manifest {
 	Localized names, descriptions;  /* Name=, Description= and their translations */
 	std::string icon;  /* Icon=: an icon theme's name, or a path (its own claim) */
 	std::map<std::string, ManifestTool> tools;
+	/* [UI] Kinds=: the Agent UI kinds it renders (ask, choose, form,
+	 * output, progress): a UI provider, which registers, offers no tools,
+	 * and speaks org.waybox.AgentUI1 on its registration's socket. */
+	std::vector<std::string> ui_kinds;
 };
 Manifest read_manifest(std::string_view ini_text);
+/* The kinds a UI provider may render. */
+bool ui_kind(std::string_view kind);
 
 /* A tool as the hub offers it. */
 struct OfferedTool {

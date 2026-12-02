@@ -3,6 +3,7 @@
  */
 #include "catalog.hpp"
 
+#include <algorithm>
 #include <set>
 
 #include "waybox/ini_doc.hpp"
@@ -131,7 +132,35 @@ Manifest read_manifest(std::string_view ini_text) {
 		}
 		m.tools[name] = t;
 	}
+	if (auto kinds = doc.get("UI", "Kinds")) {
+		for (size_t at = 0; at <= kinds->size();) {
+			size_t comma = kinds->find(',', at);
+			std::string one = kinds->substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+			std::erase(one, ' ');
+			if (!one.empty() && std::ranges::find(m.ui_kinds, one) == m.ui_kinds.end()) {
+				if (!ui_kind(one)) {
+					m.error = "[UI] Kinds: " + one + " isn't a kind a UI provider renders "
+							"(ask, choose, form, output, progress)";
+					return m;
+				}
+				m.ui_kinds.push_back(one);
+			}
+			if (comma == std::string::npos)
+				break;
+			at = comma + 1;
+		}
+		if (m.ui_kinds.empty())
+			m.error = "[UI] Kinds: none";
+		else if (m.mode != "registers")
+			m.error = "[UI]: a UI provider registers (Mode=registers)";
+		else if (!m.tools.empty())
+			m.error = "[UI]: a UI provider offers no tools (its tools: a manifest of their own)";
+	}
 	return m;
+}
+
+bool ui_kind(std::string_view kind) {
+	return kind == "ask" || kind == "choose" || kind == "form" || kind == "output" || kind == "progress";
 }
 
 std::string short_name(const std::string &id) {

@@ -76,7 +76,8 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 			qrate = t.question_rate, prate = t.propose_rate, shown = t.max_shown_args, result = t.max_result,
 			timed = static_cast<uint64_t>(t.timed_grant.count()),
 			ticket = static_cast<uint64_t>(t.ask_ticket.count()),
-			ask_grant = static_cast<uint64_t>(t.ask_grant.count());
+			ask_grant = static_cast<uint64_t>(t.ask_grant.count()),
+			ui_timeout = static_cast<uint64_t>(t.ui_timeout.count());
 	Key keys[] = {
 		{"MaxFrame", Kind::Size, 4096, &frame},
 		{"MaxQueued", Kind::Size, 4096, &queued},
@@ -97,6 +98,7 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 		{"TimedGrant", Kind::Duration, 1000, &timed},
 		{"AskTicket", Kind::Duration, 1000, &ticket},
 		{"AskGrant", Kind::Duration, 1000, &ask_grant},
+		{"UiTimeout", Kind::Duration, 100, &ui_timeout},
 	};
 	for (const Key &k : keys) {
 		auto raw = doc.get("Tunables", k.name);
@@ -127,6 +129,7 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 	t.timed_grant = std::chrono::milliseconds(timed);
 	t.ask_ticket = std::chrono::milliseconds(ticket);
 	t.ask_grant = std::chrono::milliseconds(ask_grant);
+	t.ui_timeout = std::chrono::milliseconds(ui_timeout);
 	t.call_timeout = std::chrono::milliseconds(timeout);
 	t.call_deadline = std::chrono::milliseconds(deadline);
 	t.max_in_flight = in_flight;

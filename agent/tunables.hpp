@@ -42,6 +42,9 @@ struct Tunables {
 	/* Asking about a window (doc/agent-tools.md, "Asking about a window"). */
 	std::chrono::milliseconds ask_ticket{60000};      /* a started assistant's to connect with */
 	std::chrono::milliseconds ask_grant{900000};      /* a shared assistant's grant for the window */
+	/* Agent UI (doc/agent-tools.md, "UI providers"): a UI provider that
+	 * doesn't answer in this long gives way to the next. */
+	std::chrono::milliseconds ui_timeout{5000};
 	/* The audit (a distribution's to set: what's evidence isn't the user's
 	 * to weaken unconfirmed, and the file is theirs either way). */
 	size_t audit_cut = 4096;

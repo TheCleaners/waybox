@@ -91,7 +91,7 @@ void providers_on_change(std::function<void()> f);
  * what it calls itself (Agent UI shows it, as its claim). */
 unsigned providers_call(const OfferedTool &t, const json::Object &args, McpClient::Done done,
 		McpClient::Progress progress = {}, const std::string &who = {}, bool by_ask = false,
-		const std::string &from = {});
+		const std::string &from = {}, unsigned conn = 0);
 /* Asks the provider to stop the call: its answer still comes to `done`. */
 void providers_cancel(unsigned handle);
 

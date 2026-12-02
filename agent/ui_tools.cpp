@@ -12,6 +12,7 @@
 #include <memory>
 
 #include "say.hpp"
+#include "ui_providers.hpp"
 
 namespace wb::agent {
 
@@ -20,13 +21,8 @@ namespace {
 constexpr const char *kNotifications = "org.freedesktop.Notifications";
 constexpr const char *kNotificationsPath = "/org/freedesktop/Notifications";
 constexpr unsigned kMaxActions = 4;
-/* How often a request waiting on the user says so: well within
- * CallTimeout (a third of it, at most every 10 s), so it isn't taken for
- * a stuck provider. */
-guint keepalive_ms(const Tunables &t) {
-	auto ms = std::clamp<long long>(t.call_timeout.count() / 3, 50, 10000);
-	return static_cast<guint>(ms);
-}
+/* A prompt's handle (a UI provider's), apart from a notice's. */
+constexpr unsigned kPromptHandle = 1u << 29;
 
 /* A notice whose buttons wait for the user. */
 struct Waiting {
@@ -317,7 +313,8 @@ void ui_tools_start(const Tunables &t) {
 	ui_tools_stop();
 	g = std::make_unique<State>();
 	g->tools = all_tools();
-	g->keepalive_ms = keepalive_ms(t);
+	g->keepalive_ms = ui_keepalive_ms(t);
+	ui_providers_start(t);
 	wb::GErrorPtr err;
 	g->bus.reset(g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, wb::out_ptr(err)));
 	if (!g->bus) {
@@ -357,25 +354,141 @@ const std::vector<OfferedTool> &ui_tools() {
 	return g ? g->tools : none;
 }
 
-unsigned ui_call(const OfferedTool &t, const json::Object &args, const std::string &from,
+unsigned ui_call(const OfferedTool &t, const json::Object &args, const std::string &from, unsigned conn,
 		McpClient::Done done, McpClient::Progress progress) {
 	if (!g) {
 		done(false, json::Object{{"code", -32603.0}, {"message", "agent UI isn't running"}, {"not_sent", true}});
 		return 0;
 	}
+	auto str = [&](const char *k) {
+		auto it = args.find(k);
+		return it != args.end() && it->second.string() ? *it->second.string() : std::string();
+	};
+	auto yes = [&](const char *k) {
+		auto it = args.find(k);
+		return it != args.end() && it->second.boolean() && *it->second.boolean();
+	};
 	if (t.tool == "notify")
 		return notify(args, from, std::move(done), std::move(progress));
-	/* (the kinds UI providers draw, and the file chooser: not yet) */
-	done(false, json::Object{{"code", -32603.0}, {"not_sent", true},
-			{"message", t.tool == "pick_file"
-					? std::string("the file chooser isn't available here yet")
-					: std::format("no UI provider renders {} here yet", t.tool)}});
-	return 0;
+	UiPrompt p;
+	p.from = from;
+	p.flow = str("flow");
+	p.conn = conn;
+	if (t.tool == "ask") {
+		std::string prompt = str("prompt"), def = str("default");
+		bool secret = yes("secret");
+		p.kind = "ask";
+		p.method = "Ask";
+		p.secret = secret;
+		p.args = [prompt] { return std::vector<GVariant *>{g_variant_new_string(prompt.c_str())}; };
+		p.options = [def, secret](GVariantBuilder *b) {
+			if (!def.empty())
+				g_variant_builder_add(b, "{sv}", "default", g_variant_new_string(def.c_str()));
+			if (secret)
+				g_variant_builder_add(b, "{sv}", "secret", g_variant_new_boolean(TRUE));
+		};
+		p.answer = [](GVariant *results) {
+			const char *text = "";
+			g_variant_lookup(results, "text", "&s", &text);
+			return text_result(std::string("The user answered: ") + text, json::Object{{"text", text}});
+		};
+	} else if (t.tool == "choose") {
+		std::vector<std::string> items;
+		if (auto a = args.find("items"); a != args.end() && a->second.array())
+			for (const json::Value &v : *a->second.array())
+				if (v.string())
+					items.push_back(*v.string());
+		std::string prompt = str("prompt");
+		bool multiple = yes("multiple");
+		p.kind = "choose";
+		p.method = "Choose";
+		p.args = [prompt, items] {
+			GVariantBuilder b;
+			g_variant_builder_init(&b, G_VARIANT_TYPE("a(ss)"));
+			for (size_t i = 0; i < items.size(); ++i)
+				g_variant_builder_add(&b, "(ss)", std::to_string(i).c_str(), items[i].c_str());
+			return std::vector<GVariant *>{g_variant_new_string(prompt.c_str()), g_variant_builder_end(&b)};
+		};
+		p.options = [multiple](GVariantBuilder *b) {
+			if (multiple)
+				g_variant_builder_add(b, "{sv}", "multiple", g_variant_new_boolean(TRUE));
+		};
+		p.answer = [items](GVariant *results) {
+			json::Array chosen;
+			std::string said;
+			wb::GVariantPtr ids{g_variant_lookup_value(results, "chosen", G_VARIANT_TYPE("as"))};
+			if (ids) {
+				GVariantIter it;
+				const char *id = nullptr;
+				g_variant_iter_init(&it, ids.get());
+				while (g_variant_iter_next(&it, "&s", &id)) {
+					/* (an id it was given: the item's text; others ignored) */
+					char *end = nullptr;
+					unsigned long at = std::strtoul(id, &end, 10);
+					if (end == id || *end != '\0' || at >= items.size())
+						continue;
+					chosen.push_back(items[at]);
+					said += (said.empty() ? "" : ", ") + items[at];
+				}
+			}
+			if (chosen.empty())
+				return text_result("The user chose nothing.", json::Object{{"chosen", std::move(chosen)}});
+			return text_result("The user chose: " + said, json::Object{{"chosen", std::move(chosen)}});
+		};
+	} else if (t.tool == "form") {
+		std::string title = str("title");
+		std::string schema;
+		if (auto s = args.find("schema"); s != args.end())
+			schema = json::dump(s->second);
+		p.kind = "form";
+		p.method = "Form";
+		p.secret = true;  /* (a form may hold anything: one prompt only) */
+		p.args = [title, schema] {
+			return std::vector<GVariant *>{g_variant_new_string(title.c_str()), g_variant_new_string(schema.c_str())};
+		};
+		p.answer = [](GVariant *results) {
+			const char *text = "{}";
+			g_variant_lookup(results, "values", "&s", &text);
+			auto v = json::parse(text);
+			if (!v || v->object() == nullptr)
+				return json::Object{{"isError", true}, {"content", json::Array{json::Object{{"type", "text"},
+						{"text", "The form's provider answered no values."}}}}};
+			return text_result("The user filled the form: " + json::dump(*v), json::Object{{"values", *v}});
+		};
+	} else if (t.tool == "output_open") {
+		ui_output_open(str("title"), from, str("flow"), conn, std::move(done));
+		return 0;
+	} else if (t.tool == "output_append") {
+		ui_output_append(str("id"), str("text"), conn, std::move(done));
+		return 0;
+	} else if (t.tool == "output_close") {
+		ui_output_close(str("id"), conn, std::move(done));
+		return 0;
+	} else if (t.tool == "progress") {
+		double fraction = -1;
+		if (auto f = args.find("fraction"); f != args.end() && f->second.number())
+			fraction = *f->second.number();
+		ui_progress(str("id"), fraction, str("text"), conn, std::move(done));
+		return 0;
+	} else {
+		/* (the file chooser: not yet) */
+		done(false, json::Object{{"code", -32603.0}, {"not_sent", true},
+				{"message", "the file chooser isn't available here yet"}});
+		return 0;
+	}
+	unsigned h = ui_prompt(std::move(p), std::move(done), std::move(progress));
+	return h != 0 ? (h | kPromptHandle) : 0;
+}
+
+void ui_agent_left(unsigned conn) {
+	ui_providers_agent_left(conn);
 }
 
 void ui_cancel(unsigned handle) {
 	if (!g)
 		return;
+	if ((handle & kPromptHandle) != 0)
+		return ui_prompt_cancel(handle & ~kPromptHandle);
 	auto it = g->waiting.find(handle);
 	if (it == g->waiting.end())
 		return;
