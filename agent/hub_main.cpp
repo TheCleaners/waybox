@@ -50,6 +50,7 @@ struct Hub {
 	bool locked = false, away = false, stopped = false;
 	std::string provider;  /* the compositor's tools' manifest, from Hello */
 	bool capture = false, indicator = false, window_menu = false;  /* what it supports, from Hello */
+	bool agent_ui = false;  /* UiRequest: without it, no Agent UI is offered */
 };
 
 
@@ -214,6 +215,8 @@ bool start(Hub &hub, int fd) {
 	hub.indicator = g_variant_lookup(info.get(), "indicator", "b", &yes) && yes;
 	yes = FALSE;
 	hub.window_menu = g_variant_lookup(info.get(), "window_menu", "b", &yes) && yes;
+	yes = FALSE;
+	hub.agent_ui = g_variant_lookup(info.get(), "agent_ui", "b", &yes) && yes;
 	say("connected to {} (compositor interface {})", name, version);
 
 	if (!get_bool(hub, "Locked", hub.locked) || !get_bool(hub, "Away", hub.away) ||
@@ -316,7 +319,7 @@ int main() {
 			wb::agent::hub_state_review_provider(id);
 		});
 		/* The hub's own tools, as far as the compositor supports them. */
-		wb::agent::providers_start_desktop(hub.capture, hub.indicator, tunables);
+		wb::agent::providers_start_desktop(hub.capture, hub.indicator, hub.agent_ui, tunables);
 		/* The compositor's own tools, if it offers any. */
 		if (tools_fd >= 0 && !hub.provider.empty())
 			wb::agent::providers_start_compositor(tools_fd, hub.provider, WB_HUB_VERSION, tunables);

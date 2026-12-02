@@ -52,6 +52,10 @@ struct Conn {
 	bool handshaken = false;
 	bool done_reading = false;
 	guint deadline = 0;
+	/* Done sending, answers still due: whether the agent is gone altogether
+	 * (closed, not only its sending side: a script that sent its request
+	 * and waits for the answer), when its calls end (G_IO_HUP). */
+	GSource *hangup = nullptr;
 	std::deque<std::shared_ptr<std::string>> outq;
 	size_t queued = 0;     /* bytes in outq and being written */
 	bool writing = false;
@@ -67,6 +71,10 @@ struct Conn {
 	std::string who;  /* for the log: "agent 3" */
 	std::string peer; /* for the audit: "pid 12, agent /usr/bin/node" */
 	~Conn() {
+		if (hangup != nullptr) {
+			g_source_destroy(hangup);
+			g_source_unref(hangup);
+		}
 		if (deadline != 0)
 			g_source_remove(deadline);
 		g_cancellable_cancel(cancel.get());
@@ -113,6 +121,21 @@ void close_conn(unsigned id, const char *why) {
 }
 
 void read_more(Conn *c);
+
+/* Its input ended: if the agent closed its end altogether, nothing can
+ * reach it, so it's gone now, its calls ended (an Agent UI request closed
+ * with them), not when they'd answer. */
+void watch_hangup(Conn *c) {
+	if (c->hangup != nullptr || !c->sc)
+		return;
+	GSocket *sock = g_socket_connection_get_socket(c->sc.get());
+	c->hangup = g_socket_create_source(sock, G_IO_HUP, nullptr);
+	g_source_set_callback(c->hangup, G_SOURCE_FUNC(+[](GSocket *, GIOCondition, gpointer d) -> gboolean {
+		close_conn(GPOINTER_TO_UINT(d), "gone");
+		return G_SOURCE_REMOVE;
+	}), GUINT_TO_POINTER(c->id), nullptr);
+	g_source_attach(c->hangup, nullptr);
+}
 void write_next(Conn *c);
 bool take_lines(Conn *c);
 void send(Conn *c, std::string line);
@@ -433,6 +456,7 @@ void on_read(GObject *src, GAsyncResult *res, gpointer data) {
 		c->done_reading = true;
 		if (!take_lines(c))
 			return;
+		watch_hangup(c);
 		if (!c->writing)
 			write_next(c);  /* (finishes, if nothing waits) */
 		return;

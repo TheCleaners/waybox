@@ -65,8 +65,10 @@ Description=Runs.
 
 
 class Harness:
-    def __init__(self, hub, work, xml_path, env_extra=None, capture=None):
+    def __init__(self, hub, work, xml_path, env_extra=None, capture=None, agent_ui=False):
         self.work = work
+        # (agent_ui: Hello says agent_ui, so the hub offers Agent UI)
+        self.agent_ui = agent_ui
         # (None: no capture; "sealed" or "unsealed": Hello says capture and the
         # indicator, and Capture answers a 1x1 PNG in a memfd sealed or not;
         # changeable between calls)
@@ -227,6 +229,8 @@ class Harness:
             if self.capture:
                 info["capture"] = GLib.Variant("b", True)
                 info["indicator"] = GLib.Variant("b", True)
+            if self.agent_ui:
+                info["agent_ui"] = GLib.Variant("b", True)
             inv.return_value(GLib.Variant("(ua{sv})", (1, info)))
         elif method == "Capture" and self.capture:
             import fcntl

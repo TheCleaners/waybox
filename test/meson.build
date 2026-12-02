@@ -542,6 +542,13 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 60)
+  # Agent UI's reserved ui provider: its tools, notices through a stand-in
+  # notification daemon, "safe"'s once per connection.
+  test('integration_agent_ui', find_program('python3'),
+    args: [files('integration' / 'agent_ui_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 60)
   test('integration_agent_state', find_program('python3'),
     args: [files('integration' / 'agent_state_test.py'), agent_hub_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],

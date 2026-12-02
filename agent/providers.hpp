@@ -76,7 +76,7 @@ bool providers_refuse(const std::string &id, std::string *unsaved);
 
 /* The hub's own tools (the desktop provider): what the compositor
  * supports, from Hello. */
-void providers_start_desktop(bool capture, bool indicator, const Tunables &t);
+void providers_start_desktop(bool capture, bool indicator, bool agent_ui, const Tunables &t);
 
 /* What's offered now, every provider's (any level: agents filter by theirs). */
 const std::vector<OfferedTool> &offered_tools();
@@ -87,8 +87,11 @@ void providers_on_change(std::function<void()> f);
 
 /* Calls an offered tool; `done` on the main loop. A handle for
  * providers_cancel (0: answered already, as failed). */
+/* `who`: the indicator's name for the caller (its binding's label); `from`:
+ * what it calls itself (Agent UI shows it, as its claim). */
 unsigned providers_call(const OfferedTool &t, const json::Object &args, McpClient::Done done,
-		McpClient::Progress progress = {}, const std::string &who = {}, bool by_ask = false);
+		McpClient::Progress progress = {}, const std::string &who = {}, bool by_ask = false,
+		const std::string &from = {});
 /* Asks the provider to stop the call: its answer still comes to `done`. */
 void providers_cancel(unsigned handle);
 
