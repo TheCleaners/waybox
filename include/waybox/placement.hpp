@@ -46,6 +46,13 @@ Rect place_smart(const Rect &area, int width, int height,
 /* Centre a width x height window within `area`. */
 Rect place_center(const Rect &area, int width, int height);
 
+/* Agent UI (doc/agent-tools.md): beside the focused window, not over it:
+ * to its right, else its left, else below, else above, `gap` apart and
+ * inside `area`; where none fits, the area's corner farthest from it.
+ * Centred when nothing has focus. */
+Rect place_beside(const Rect &area, const std::optional<Rect> &focused, int width, int height,
+		int gap = 8);
+
 /* Place a width x height window centred on (cursor_x, cursor_y), clamped so it
  * stays within `area`. */
 Rect place_under_mouse(const Rect &area, int width, int height,

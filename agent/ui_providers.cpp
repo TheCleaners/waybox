@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 
+#include "compositor_link.hpp"
 #include "say.hpp"
 
 namespace wb::agent {
@@ -29,6 +30,12 @@ struct Prov {
 	wb::GObjectPtr<GDBusConnection> conn;
 	wb::GObjectPtr<GCancellable> cancel{g_cancellable_new()};
 	std::function<bool()> usable;
+	/* Its process, and whether the compositor holds its windows as agent
+	 * UI (UiRequest): while anything of it is open (`open`). */
+	pid_t pid = 0;
+	unsigned open = 0;
+	enum class Shown { Off, Asking, On } shown = Shown::Off;
+	std::vector<std::function<void(bool, const std::string &)>> on_shown;
 	guint response_sub = 0;
 	gulong closed_handler = 0;
 	~Prov() {
@@ -56,6 +63,7 @@ struct Req {
 	McpClient::Progress progress;
 	std::vector<std::string> tried;
 	std::string at, token, path;
+	bool holding = false;  /* (one of `at`'s open things) */
 	Phase phase = Phase::Calling;
 	guint keepalive = 0, close_wait = 0;
 	wb::GObjectPtr<GCancellable> cancel{g_cancellable_new()};
@@ -117,16 +125,66 @@ guint ui_timeout_ms() {
 	return static_cast<guint>(std::max<long long>(g->t.ui_timeout.count(), 1));
 }
 
+Prov *prov(const std::string &id);
+
+/* Something of `p` opens: the compositor told first (UiRequest), so its
+ * window, whenever it maps, is agent UI; `then` once it took it (or
+ * not: then nothing is sent). */
+void hold(Prov *p, std::function<void(bool, const std::string &)> then) {
+	++p->open;
+	if (p->shown == Prov::Shown::On)
+		return then(true, {});
+	p->on_shown.push_back(std::move(then));
+	if (p->shown == Prov::Shown::Asking)
+		return;
+	p->shown = Prov::Shown::Asking;
+	std::string id = p->id;
+	compositor_ui_request(id, static_cast<uint32_t>(p->pid), true,
+			static_cast<uint32_t>(g->t.input_pause.count()), [id](bool ok, std::string why) {
+		Prov *p = g ? prov(id) : nullptr;
+		if (p == nullptr)
+			return;
+		if (!ok)
+			say("agent UI: {}: the compositor didn't take its process ({}): nothing sent to it", id, why);
+		p->shown = ok ? Prov::Shown::On : Prov::Shown::Off;
+		if (ok && p->open == 0) {  /* (all of it ended meanwhile) */
+			p->shown = Prov::Shown::Off;
+			compositor_ui_request(id, static_cast<uint32_t>(p->pid), false, 0, [](bool, std::string) {});
+		}
+		for (auto &f : std::exchange(p->on_shown, {}))
+			f(ok, why);
+	});
+}
+
+/* One of its open things ended: none left, the compositor told. */
+void release(Prov *p) {
+	if (p == nullptr || p->open == 0)
+		return;
+	if (--p->open == 0 && p->shown == Prov::Shown::On) {
+		p->shown = Prov::Shown::Off;
+		compositor_ui_request(p->id, static_cast<uint32_t>(p->pid), false, 0, [](bool, std::string) {});
+	}
+}
+
+void leave(Req &r) {
+	if (r.holding) {
+		r.holding = false;
+		release(prov(r.at));
+	}
+}
+
 void finish(unsigned handle, bool ok, json::Object body) {
 	auto it = g->reqs.find(handle);
 	if (it == g->reqs.end())
 		return;
 	auto r = std::move(it->second);
 	g->reqs.erase(it);
+	leave(*r);
 	r->done(ok, body);
 }
 
 void try_next(unsigned handle);
+void send_prompt(unsigned handle);
 
 void close_request(Prov *p, const std::string &path) {
 	if (p != nullptr && p->conn)
@@ -146,6 +204,7 @@ void after_close(unsigned handle) {
 		g_source_remove(r.close_wait);
 		r.close_wait = 0;
 	}
+	leave(r);
 	r.at.clear();
 	r.token.clear();
 	try_next(handle);
@@ -191,6 +250,7 @@ void on_reply(GObject *src, GAsyncResult *res, gpointer d) {
 		if (g_error_matches(err.get(), G_IO_ERROR, G_IO_ERROR_TIMED_OUT))
 			close_then_next(h);  /* (it may show it yet) */
 		else {
+			leave(*r);
 			r->at.clear();
 			try_next(h);
 		}
@@ -230,6 +290,23 @@ void try_next(unsigned handle) {
 	r.path = kRequestPrefix + r.token;
 	g_cancellable_cancel(r.cancel.get());
 	r.cancel.reset(g_cancellable_new());
+	r.holding = true;
+	hold(p, [ref = Ref{handle, r.token}](bool ok, const std::string &) {
+		Req *r = current(ref);
+		if (r == nullptr)
+			return;
+		if (!ok) {  /* (its windows not held as agent UI: not sent to it) */
+			leave(*r);
+			r->at.clear();
+			return try_next(ref.handle);
+		}
+		send_prompt(ref.handle);
+	});
+}
+
+void send_prompt(unsigned handle) {
+	Req &r = *g->reqs.at(handle);
+	Prov *p = prov(r.at);
 	GVariantBuilder o;
 	g_variant_builder_init(&o, G_VARIANT_TYPE("a{sv}"));
 	g_variant_builder_add(&o, "{sv}", "from", g_variant_new_string(from_text(r.p.from).c_str()));
@@ -344,17 +421,26 @@ void open_next(std::shared_ptr<OpenTry> o) {
 	if (!o->flow.empty())
 		g_variant_builder_add(&b, "{sv}", "flow", g_variant_new_string(o->flow.c_str()));
 	std::string pid = p->id;
-	plain_call(p, "OpenOutput", g_variant_new("(sa{sv})", o->title.c_str(), &b), G_VARIANT_TYPE("(s)"),
-			[o, pid](GVariant *v, GError *err) {
+	GVariant *params = g_variant_ref_sink(g_variant_new("(sa{sv})", o->title.c_str(), &b));
+	hold(p, [o, pid, params](bool ok, const std::string &) {
+		wb::GVariantPtr held(params);
+		Prov *p = prov(pid);
+		if (!ok || p == nullptr) {
+			release(p);
+			return open_next(o);
+		}
+		plain_call(p, "OpenOutput", held.release(), G_VARIANT_TYPE("(s)"), [o, pid](GVariant *v, GError *err) {
 		if (v == nullptr) {
 			say("agent UI: {}: OpenOutput failed ({}): the next provider", pid, err ? err->message : "?");
+			release(prov(pid));
 			return open_next(o);
 		}
 		const char *theirs = nullptr;
 		g_variant_get(v, "(&s)", &theirs);
 		std::string id = std::format("o{}", g->next_output++);
-		g->outputs[id] = Output{pid, theirs, o->conn};
+		g->outputs[id] = Output{pid, theirs, o->conn};  /* (holding its provider till closed) */
 		o->done(true, text_result("Output opened: " + id, json::Object{{"id", id}}));
+		});
 	});
 }
 
@@ -418,7 +504,7 @@ void ui_providers_stop() {
 	g.reset();
 }
 
-void ui_providers_attach(const std::string &id, const std::string &name,
+void ui_providers_attach(const std::string &id, const std::string &name, pid_t pid,
 		const std::vector<std::string> &kinds, wb::GObjectPtr<GSocketConnection> sc,
 		std::function<bool()> usable) {
 	if (!g)
@@ -430,6 +516,7 @@ void ui_providers_attach(const std::string &id, const std::string &name,
 	p->kinds = kinds;
 	p->sc = std::move(sc);
 	p->usable = std::move(usable);
+	p->pid = pid;
 	/* Peer-to-peer, the hub the server side of its authentication: the
 	 * peer is the one that registered on this socket (checked then), so
 	 * anonymous is enough (and works where credentials don't pass). */
@@ -524,6 +611,7 @@ void ui_output_close(const std::string &id, unsigned conn, McpClient::Done done)
 		return done(false, json::Object{{"code", -32602.0}, {"message", "no open output " + id + " of yours"}});
 	Output was = *o;
 	g->outputs.erase(id);
+	release(prov(was.provider));
 	plain_call(prov(was.provider), "CloseOutput", g_variant_new("(s)", was.theirs.c_str()), nullptr,
 			[done](GVariant *v, GError *err) {
 		if (v == nullptr)
@@ -556,10 +644,16 @@ void ui_progress(const std::string &id, double fraction, const std::string &text
 		if (at.empty())
 			return done(false, error("no UI provider renders progress here yet", true));
 		theirs = std::format("{}/{}", conn, id);  /* (an agent's ids, apart from another's) */
-		if (fraction >= 1)
+		auto was = g->progress_at.find(key);
+		std::string before = was != g->progress_at.end() ? was->second : std::string();
+		if (fraction >= 1) {
 			g->progress_at.erase(key);
-		else
+		} else if (before != at) {
 			g->progress_at[key] = at;
+			hold(prov(at), [](bool, const std::string &) {});  /* (shown till it ends) */
+		}
+		if (!before.empty() && (fraction >= 1 || before != at))
+			release(prov(before));
 	}
 	plain_call(prov(at), "Progress", g_variant_new("(sds)", theirs.c_str(), fraction, text.c_str()), nullptr,
 			[done](GVariant *v, GError *err) {
@@ -577,9 +671,11 @@ void ui_providers_agent_left(unsigned conn) {
 			++it;
 			continue;
 		}
-		if (Prov *p = prov(it->second.provider))
+		if (Prov *p = prov(it->second.provider)) {
 			plain_call(p, "CloseOutput", g_variant_new("(s)", it->second.theirs.c_str()), nullptr,
 					[](GVariant *, GError *) {});
+			release(p);
+		}
 		it = g->outputs.erase(it);
 	}
 	for (auto it = g->progress_at.begin(); it != g->progress_at.end();) {
@@ -591,6 +687,7 @@ void ui_providers_agent_left(unsigned conn) {
 			std::string theirs = std::format("{}/{}", conn, it->first.second);
 			plain_call(p, "Progress", g_variant_new("(sds)", theirs.c_str(), 1.0, ""), nullptr,
 					[](GVariant *, GError *) {});
+			release(p);
 		}
 		it = g->progress_at.erase(it);
 	}

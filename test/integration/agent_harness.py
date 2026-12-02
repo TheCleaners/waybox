@@ -75,6 +75,9 @@ class Harness:
         self.capture = capture
         # (RecentInput: the pids a physical press "just went to"; changeable)
         self.recent_input = set()
+        # (UiRequest: (conn, pid, open) as called, in order; ui_refuse: refused)
+        self.ui_requests = []
+        self.ui_refuse = False
         self.locked = False
         self.away = False
         self.stopped = False
@@ -217,6 +220,14 @@ class Harness:
         if method == "CloseQuestion":
             self.closed.append(params.unpack()[0])
             inv.return_value(None)
+            return
+        if method == "UiRequest":
+            conn, info = params.unpack()
+            self.ui_requests.append((conn, info.get("pid"), info.get("open")))
+            if self.ui_refuse:
+                inv.return_dbus_error("org.freedesktop.DBus.Error.Failed", "refused")
+            else:
+                inv.return_value(None)
             return
         if method == "RecentInput":
             pid = params.unpack()[0]

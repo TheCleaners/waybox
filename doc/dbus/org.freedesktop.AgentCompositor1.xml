@@ -209,8 +209,14 @@
       any window its process opens is agent UI (never focused when it
       appears, opened beside the focused window, framed as agent UI),
       whatever tag the window sets. "conn" is the provider's connection;
-      "info": "pidfd" (h) or "pid" (u) and "start_time" (t), "open" (b,
-      false when its last request closed).
+      "info": "pid" (u), "open" (b, false when its last request closed),
+      "input_pause_ms" (u: how long input to such a window is ignored
+      after it appears). The compositor notes the process's start when
+      it's told (a pid used again later isn't it), and has taken it by the
+      time this answers: the hub sends the provider its request only then,
+      so no window of it can map first. An Xwayland window is never agent
+      UI (its process isn't known). A process that isn't there:
+      InvalidArgs. A new Hello forgets them all.
     -->
     <method name="UiRequest">
       <arg name="conn" type="s" direction="in"/>

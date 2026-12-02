@@ -1309,6 +1309,7 @@ if python.found() and not get_option('tests_only')
     ['robustness', 'robustness_test.py', [layer_client, nested_popup_client], 90],
     ['sandbox', 'sandbox_test.py', [sandbox_client], 60],
     ['agent_compositor', 'agent_compositor_test.py', [lock_client], 60],
+    ['agent_ui_window', 'agent_ui_window_test.py', [activate_client, vpointer_client], 60],
     ['agent_ask', 'agent_ask_test.py', [lock_client, dialog_client, vpointer_client], 90],
     ['agent_ask_hub', 'agent_ask_hub_test.py', [agent_hub_exe, agent_shim_exe, dialog_client], 120],
     ['agent_hub', 'agent_hub_test.py', [agent_hub_exe, lock_client], 90],

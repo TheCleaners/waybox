@@ -15,6 +15,11 @@
  * one that doesn't confirm means no second prompt for a secret or a form
  * (the request fails instead). An answer after a Close is discarded.
  *
+ * Its windows: before the first of its requests goes out, the hub tells the
+ * compositor its process (UiRequest, open), and waits for it to take it,
+ * so any window it opens meanwhile is agent UI; none open any more, it
+ * says so. A compositor that doesn't take it: nothing sent to that one.
+ *
  * Request paths: the hub passes handle_token in the options; the request is
  * /org/waybox/AgentUI1/request/<handle_token> (as portals do), so the hub
  * can close one whose method never answered.
@@ -40,7 +45,7 @@ void ui_providers_stop();
 
 /* A registered UI provider on its socket (its registration answered).
  * `usable`: whether the user approved it, asked at each request. */
-void ui_providers_attach(const std::string &id, const std::string &name,
+void ui_providers_attach(const std::string &id, const std::string &name, pid_t pid,
 		const std::vector<std::string> &kinds, wb::GObjectPtr<GSocketConnection> sc,
 		std::function<bool()> usable);
 bool ui_providers_connected(const std::string &id);

@@ -291,6 +291,30 @@ void compositor_recent_input(uint32_t pid, std::function<void(bool)> done) {
 	}, new Done(std::move(done)));
 }
 
+void compositor_ui_request(const std::string &conn, uint32_t pid, bool open, uint32_t input_pause_ms,
+		std::function<void(bool ok, std::string why)> done) {
+	if (g_conn == nullptr) {
+		done(false, "the compositor isn't connected");
+		return;
+	}
+	GVariantBuilder info;
+	g_variant_builder_init(&info, G_VARIANT_TYPE("a{sv}"));
+	g_variant_builder_add(&info, "{sv}", "pid", g_variant_new_uint32(pid));
+	g_variant_builder_add(&info, "{sv}", "open", g_variant_new_boolean(open));
+	g_variant_builder_add(&info, "{sv}", "input_pause_ms", g_variant_new_uint32(input_pause_ms));
+	using Done = std::function<void(bool, std::string)>;
+	g_dbus_connection_call(g_conn.get(), nullptr, kPath, kIface, "UiRequest",
+			g_variant_new("(sa{sv})", conn.c_str(), &info), nullptr, G_DBUS_CALL_FLAGS_NONE,
+			kCallTimeoutMs, nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
+		std::unique_ptr<Done> cb(static_cast<Done *>(d));
+		wb::GErrorPtr err;
+		wb::GVariantPtr r(g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, wb::out_ptr(err)));
+		if (!r)
+			g_dbus_error_strip_remote_error(err.get());
+		(*cb)(r != nullptr, r ? std::string() : std::string(err->message));
+	}, new Done(std::move(done)));
+}
+
 void compositor_on_ask_about(
 		std::function<void(const std::string &, const std::string &, const std::string &)> f) {
 	g_ask_about = std::move(f);

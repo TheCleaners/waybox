@@ -513,6 +513,10 @@ void wb_cursor::init_touch() {
 			if (toplevel_frame_at(server, lx, ly, &fh) != nullptr)
 				surface = nullptr;
 		}
+		if (surface != nullptr && agent_ui_paused(toplevel)) {
+			wlr_log(WLR_INFO, "%s", "wb-agent-ui input paused: a touch ignored");
+			return;
+		}
 		if (surface != nullptr && wlr_surface_accepts_touch(surface, seat)) {
 			if (toplevel != nullptr && !session_locked(server))
 				focus_toplevel(toplevel);
@@ -979,6 +983,16 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 	struct wlr_surface *surface = nullptr;
 	struct wb_toplevel *toplevel = get_toplevel_at(server,
 			cursor->x, cursor->y, &surface, &sx, &sy);
+
+	/* Agent UI just opened: a press on it is ignored for a moment (a click
+	 * meant for what was there before isn't an answer). Its release then
+	 * isn't owed. */
+	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED && agent_ui_paused(toplevel)) {
+		wlr_log(WLR_INFO, "wb-agent-ui input paused: a press ignored (%s)",
+				view_app_id(toplevel) ? view_app_id(toplevel) : "");
+		idle_activity(server, seat);
+		return;
+	}
 
 	/* Release of a held titlebar button: clear the pressed visual and, if the
 	 * pointer is still over that same button, run its action (activate on

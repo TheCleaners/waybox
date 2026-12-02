@@ -158,7 +158,9 @@ def main():
             failures.append(f"initialize: {init}")
         a.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         lst = a.call({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        if not lst or lst.get("result", {}).get("tools") != []:
+        # (Agent UI's are the hub's own, offered with Waybox's agent_ui)
+        if not lst or [t for t in lst.get("result", {}).get("tools", [None])
+                       if not str(t.get("name", "")).startswith("ui__")]:
             failures.append(f"tools/list: {lst}")
         call = a.call({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                        "params": {"name": "list_windows", "arguments": {}}})
@@ -189,7 +191,8 @@ def main():
             failures.append(f"subscriptions/listen: {ack}")
         lst = b.call({"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {"_meta": meta}})
         res = (lst or {}).get("result", {})
-        if res.get("tools") != [] or res.get("cacheScope") != "private" or "ttlMs" not in res:
+        if [t for t in res.get("tools", [None]) if not str(t.get("name", "")).startswith("ui__")] or \
+                res.get("cacheScope") != "private" or "ttlMs" not in res:
             failures.append(f"stateless tools/list: {lst}")
         # 5
         # (many at once, so answers are still going out when the hub sees

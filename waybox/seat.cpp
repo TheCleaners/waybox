@@ -1449,6 +1449,13 @@ void wb_keyboard::on_key(void *data) {
 		idle_activity(server, seat);
 		return;
 	}
+	if (!handled && event->state == WL_KEYBOARD_KEY_STATE_PRESSED &&
+			agent_ui_paused(keyboard_focused(server))) {
+		/* (agent UI just opened, given the keyboard: typing meant for what
+		 * had it before isn't an answer) */
+		wlr_log(WLR_INFO, "%s", "wb-agent-ui input paused: a key ignored");
+		handled = true;
+	}
 	if (!handled) {
 		/* Pass it along to the focused client. */
 		wlr_seat_set_keyboard(seat, keyboard);
