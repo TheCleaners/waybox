@@ -2,6 +2,7 @@
 
 #include "waybox/page_protocol.hpp"
 
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <sys/stat.h>
@@ -180,6 +181,13 @@ WB_TEST(page_font_monospace) {
 WB_TEST(resolve_path_follows_links) {
 	char t[] = "/tmp/wb-resolve-XXXXXX";
 	std::string d = mkdtemp(t);
+	struct Gone {
+		std::string d;
+		~Gone() {
+			std::error_code ec;
+			std::filesystem::remove_all(d, ec);
+		}
+	} gone{d};
 	char real[4096];
 	std::string rd = realpath(d.c_str(), real);  /* (/tmp itself may be a link) */
 	mkdir((d + "/dotfiles").c_str(), 0700);

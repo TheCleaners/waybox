@@ -1,5 +1,6 @@
 #include "wb_test.hpp"
 
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <sys/stat.h>
@@ -9,12 +10,22 @@
 
 namespace {
 
-std::string dir() {
-	static std::string d = [] {
+/* A folder of its own, removed at exit. */
+struct Dir {
+	std::string path;
+	Dir() {
 		char t[] = "/tmp/wb-trust-XXXXXX";
-		return std::string(mkdtemp(t));
-	}();
-	return d;
+		path = mkdtemp(t);
+	}
+	~Dir() {
+		std::error_code ec;
+		std::filesystem::remove_all(path, ec);
+	}
+};
+
+std::string dir() {
+	static Dir d;
+	return d.path;
 }
 
 std::string file(const std::string &name, mode_t mode) {

@@ -1,6 +1,7 @@
 #include "wb_test.hpp"
 
 #include <dirent.h>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -11,12 +12,22 @@
 
 namespace {
 
-std::string dir() {
-	static std::string d = [] {
+/* A folder of its own, removed at exit. */
+struct Dir {
+	std::string path;
+	Dir() {
 		char t[] = "/tmp/wb-atomic-XXXXXX";
-		return std::string(mkdtemp(t));
-	}();
-	return d;
+		path = mkdtemp(t);
+	}
+	~Dir() {
+		std::error_code ec;
+		std::filesystem::remove_all(path, ec);
+	}
+};
+
+std::string dir() {
+	static Dir d;
+	return d.path;
 }
 
 std::string read(const std::string &p) {
