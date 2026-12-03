@@ -7,6 +7,7 @@ Usage: waybox_module_test.py <python-source-dir>
 """
 import json
 import os
+import shutil
 import socket
 import sys
 import tempfile
@@ -67,6 +68,7 @@ class FakeWaybox:
 
     def close(self):
         self.srv.close()
+        shutil.rmtree(self.dir, ignore_errors=True)
 
 
 def answers(req):
