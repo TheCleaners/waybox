@@ -1,6 +1,7 @@
 #ifndef _WB_OUTPUT_H
 #define _WB_OUTPUT_H
 
+#include <optional>
 #include <string>
 #include <time.h>
 
@@ -8,6 +9,7 @@
 #include "waybox/wlroots.hpp"
 
 #include "waybox/listener.hpp"
+#include "waybox/output_rules.hpp"
 
 struct wb_output {
 	struct wlr_output *wlr_output = nullptr;
@@ -20,9 +22,12 @@ struct wb_output {
 		struct wlr_scene_tree *shell_overlay;
 		struct wlr_scene_tree *shell_top;
 	} layers;
-	/* An output-management client (kanshi, wlr-randr) configured it this
-	 * session: Reconfigure then leaves it alone rather than reapply rc.xml. */
+	/* An output-management client (kanshi, wlr-randr) configured it since
+	 * its rc.xml rule last changed: Reconfigure leaves it alone unless the
+	 * rule changes again (the newest word wins). */
 	bool client_configured = false;
+	/* Its rc.xml rule as last read (none: no rule), to tell a changed one. */
+	std::optional<wb::OutputRule> rule_seen;
 	/* Switched off by a power-management client (swayidle + wlopm): the
 	 * output stays in the layout, with its windows, and is still reported
 	 * as enabled to output-management clients. */
@@ -59,8 +64,9 @@ void init_output(struct wb_server *server);
  * False if it wasn't (already so, disabled in the settings, or failed). */
 bool output_set_power(struct wb_output *output, bool on);
 /* Set HDR (or SDR) colour state on an output state before committing it. */
-/* Apply rc.xml's <outputs> rule for every output that has one and that no
- * output-management client has configured (on Reconfigure). */
+/* Apply rc.xml's <outputs> rule for every output that has one (on
+ * Reconfigure); to one an output-management client configured, only a rule
+ * that changed since. */
 void apply_output_rules(struct wb_server *server);
 void apply_output_color(struct wb_server *server, struct wlr_output *output,
 		struct wlr_output_state *state);

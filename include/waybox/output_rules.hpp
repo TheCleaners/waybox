@@ -20,6 +20,7 @@ struct OutputIdentity {
 	std::string make;
 	std::string model;
 	std::string serial;
+	bool operator==(const OutputIdentity &) const = default;
 };
 
 struct OutputRule {
@@ -33,6 +34,7 @@ struct OutputRule {
 	std::optional<int> x, y;
 	std::optional<int> transform;  /* enum wl_output_transform */
 	std::optional<bool> adaptive_sync;
+	bool operator==(const OutputRule &) const = default;
 };
 
 struct ModeInfo {
