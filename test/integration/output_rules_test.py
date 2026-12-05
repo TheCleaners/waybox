@@ -11,7 +11,8 @@ Three headless outputs:
 2. The disabled output, enabled later with wlr-randr, joins the layout
    and is drawn (it gets frames: a screenshot of it works).
 3. Reconfigure (SIGUSR1) applies changed rules...
-4. ...except to an output a client (wlr-randr) configured this session.
+4. ...and leaves an output a client (wlr-randr) configured since alone,
+   until its own rule changes: the newest word wins.
 
 Skips (exit 77) without wlr-randr (with --json) or grim, or a headless
 display.
@@ -152,19 +153,31 @@ def main():
         except subprocess.TimeoutExpired:
             failures.append("the enabled output is never drawn (screenshot hangs)")
 
-        # 3 and 4. A client configures HEADLESS-2; then both rules change.
+        # 3 and 4. A client configures HEADLESS-2; then HEADLESS-1's rule
+        # changes, HEADLESS-2's not.
         subprocess.run(["wlr-randr", "--output", "HEADLESS-2", "--scale", "1.5"],
                        env=cenv, capture_output=True, timeout=10)
         time.sleep(0.3)
         with open(rc, "w") as f:
-            f.write(RC.format(scale1=1, scale2=3))
+            f.write(RC.format(scale1=1, scale2=1.25))
         proc.send_signal(signal.SIGUSR1)
         time.sleep(0.8)
         o = outputs()
         expect(o["HEADLESS-1"]["scale"] == 1.0,
                f"Reconfigure didn't apply the new scale: {o['HEADLESS-1']['scale']}")
         expect(o["HEADLESS-2"]["scale"] == 1.5,
-               f"Reconfigure overrode a client's setting: {o['HEADLESS-2']['scale']}")
+               f"an unchanged rule overrode a client's setting: {o['HEADLESS-2']['scale']}")
+        expect(o["HEADLESS-3"]["enabled"],
+               "Reconfigure disabled an output a client had enabled")
+        # Then HEADLESS-2's own rule changes (wbconf's Save & Apply): it wins.
+        with open(rc, "w") as f:
+            f.write(RC.format(scale1=1, scale2=3))
+        proc.send_signal(signal.SIGUSR1)
+        time.sleep(0.8)
+        o = outputs()
+        expect(o["HEADLESS-2"]["scale"] == 3.0,
+               f"a changed rule didn't override a client's earlier setting: "
+               f"{o['HEADLESS-2']['scale']}")
         expect(o["HEADLESS-3"]["enabled"],
                "Reconfigure disabled an output a client had enabled")
         expect(proc.poll() is None, "waybox exited")

@@ -550,6 +550,8 @@ void new_output_notify(struct wb_server *server, void *data) {
 	auto *output = new wb_output{};
 	output->server = server;
 	output->wlr_output = wlr_output;
+	if (rule != nullptr)
+		output->rule_seen = *rule;
 	output->desktop = server->current_desktop;  /* (shared: as every other) */
 	output->last_desktop = server->last_desktop;
 	wlr_output->data = output;
@@ -671,8 +673,17 @@ void apply_output_rules(struct wb_server *server) {
 		const wb::OutputRule *rule = output_rule(server, output->wlr_output);
 		/* A screen switched off for power saving stays off: Reconfigure
 		 * mustn't wake it (the rule applies when it's switched back on). */
-		if (rule == nullptr || output->client_configured || output->powered_off)
+		if (output->powered_off)
 			continue;
+		std::optional<wb::OutputRule> now;
+		if (rule != nullptr)
+			now = *rule;
+		bool changed = now != output->rule_seen;
+		output->rule_seen = std::move(now);
+		/* A client's setting stays until the rule itself changes. */
+		if (rule == nullptr || (output->client_configured && !changed))
+			continue;
+		output->client_configured = false;
 		if (configure_output(server, output->wlr_output, rule)) {
 			if (place_output(server, output->wlr_output, rule->x, rule->y))
 				reconfigure_output(output);
