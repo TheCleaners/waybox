@@ -29,7 +29,7 @@ wbconf_exe = executable(
    render_src, startup_src, integrations_src, startup_sources_src, gtk_appearance_src,
    monitor_layout_src, color_text_src, xcursor_themes_src, change_list_src, setting_problems_src,
    page_protocol_src, json_src, name_list_src, font_spec_src, atomic_file_src, trust_src,
-   agent_clients_src, assistant_setup_src, ini_doc_src, jsonc_doc_src],
+   agent_clients_src, assistant_setup_src, ini_doc_src, files('../agent/ui_choice.cpp'), jsonc_doc_src],
   include_directories: [inc_dir],
   dependencies: [gtk4, dependency('gio-unix-2.0'), json_glib, libxml2, cairo, pango, pangocairo],
   cpp_args: wbconf_args + ['-DWB_PAGE_RUNNER="' + get_option('prefix') / get_option('libexecdir') / 'wbconf-lua' + '"',

@@ -35,6 +35,7 @@
 #include "waybox/glib_ptr.hpp"
 #include "waybox/ini_doc.hpp"
 #include "waybox/parse.hpp"
+#include "../agent/ui_choice.hpp"
 
 namespace fs = std::filesystem;
 
@@ -124,6 +125,11 @@ struct Page {
 	std::vector<Record> mutes;  /* programs the user said not to be asked by, a while */
 	GtkWidget *mutes_heading = nullptr, *mutes_box = nullptr;
 	std::vector<Record> providers;  /* programs offering tools (the hub's Providers) */
+	/* Agent UI, per kind ([Agent UI]): its dropdown, and what each of its
+	 * entries writes ("": automatic, "off", a provider's Id). */
+	GtkWidget *ui_grid = nullptr;
+	std::unordered_map<std::string, GtkDropDown *> ui_drops;
+	std::unordered_map<std::string, std::vector<std::string>> ui_values;
 	GtkWidget *providers_box = nullptr;  /* a list box, framed */
 	std::unordered_set<std::string> open_providers;  /* unfolded rows, kept across refreshes */
 	std::unordered_map<std::string, wb::GVariantPtr> tools_of;  /* ProviderDetails, as answered */
@@ -1088,8 +1094,122 @@ void fill_connected(Page *p) {
 		gtk_box_append(GTK_BOX(p->connected), row_label(_("None connected now."), true));
 }
 
+/* Agent UI's kinds as the page names them. */
+const char *ui_kind_label(const std::string &kind) {
+	if (kind == "ask")
+		return _("Questions");
+	if (kind == "choose")
+		return _("Choices");
+	if (kind == "form")
+		return _("Forms");
+	if (kind == "output")
+		return _("Output");
+	if (kind == "progress")
+		return _("Progress");
+	if (kind == "notify")
+		return _("Notices");
+	return _("Choosing a file");
+}
+
+constexpr const char *kUiBuiltin = "org.waybox.AgentUI";
+
+/* What [Agent UI] says for a kind now, as the hub reads it (the system's,
+ * then the user's): "", "off" or the provider tried first. */
+std::string ui_value(const std::string &kind) {
+	wb::agent::UiChoice c;
+	std::vector<std::string> notes;
+	std::vector<std::string> system;
+	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
+		system.emplace_back(*d);
+	for (auto it = system.rbegin(); it != system.rend(); ++it)
+		c.apply(wb::read_regular_file(*it + "/agents/tools/settings.ini", 1 << 20).value_or(""), notes);
+	c.apply(wb::read_regular_file(config_dir() + "/settings.ini", 1 << 20).value_or(""), notes);
+	auto it = c.kinds.find(kind);
+	if (it == c.kinds.end())
+		return "";
+	return it->second.off ? "off" : it->second.first.empty() ? "" : it->second.first.front();
+}
+
+void set_ui_choice(Page *p, const std::string &kind, const std::string &value) {
+	std::string dir = config_dir(), path = dir + "/settings.ini";
+	auto doc = wb::ini::Document::parse(wb::read_regular_file(path, 1 << 20).value_or(""));
+	if (value.empty()) {
+		/* (automatic: the user's line gone; "" only over a distribution's choice) */
+		doc.remove("Agent UI", kind);
+	} else {
+		doc.set("Agent UI", kind, value);
+	}
+	g_mkdir_with_parents(dir.c_str(), 0700);
+	std::string why;
+	if (!wb::write_file_atomic(path, doc.text(), &why)) {
+		set_status(p, why, true);
+		return;
+	}
+	if (value.empty() && !ui_value(kind).empty()) {
+		doc.set("Agent UI", kind, "");
+		if (!wb::write_file_atomic(path, doc.text(), &why)) {
+			set_status(p, why, true);
+			return;
+		}
+	}
+	/* (the hub reads it as it changes) */
+	std::string what = ui_kind_label(kind);
+	set_status(p, value == "off" ? std::vformat(_("{}: off. Assistants asking are told so."), std::make_format_args(what))
+			: std::vformat(_("{}: saved."), std::make_format_args(what)));
+}
+
+/* A dropdown per kind: automatic, the installed programs that show it,
+ * Waybox's window, off (notices and choosing a file: on or off). */
+void fill_ui_choice(Page *p) {
+	for (const std::string &kind : wb::agent::ui_choice_kinds()) {
+		std::vector<std::string> values{""}, labels;
+		if (kind == "notify")
+			labels.push_back(_("Your notification daemon"));
+		else if (kind == "pick_file")
+			labels.push_back(_("The desktop's file chooser"));
+		else
+			labels.push_back(_("Automatic"));
+		std::string now = ui_value(kind);
+		if (wb::agent::ui_choice_by_provider(kind)) {
+			for (const Record &r : p->providers) {
+				std::string id = r.contains("id") ? r.at("id") : "";
+				if (!r.contains("kinds") || r.contains("builtin") || (r.contains("state") && r.at("state") != "approved"))
+					continue;
+				std::string kinds = ", " + r.at("kinds") + ",";
+				if (kinds.find(", " + kind + ",") == std::string::npos)
+					continue;
+				values.push_back(id);
+				labels.push_back(r.contains("name") && !r.at("name").empty() ? r.at("name") : id);
+			}
+			values.emplace_back(kUiBuiltin);
+			labels.push_back(_("Waybox's window"));
+			/* (one chosen that isn't there now: kept, said so) */
+			if (now != "off" && std::ranges::find(values, now) == values.end()) {
+				values.push_back(now);
+				labels.push_back(std::vformat(_("{} (not installed)"), std::make_format_args(now)));
+			}
+		}
+		values.emplace_back("off");
+		labels.push_back(_("Off"));
+		GtkDropDown *drop = p->ui_drops[kind];
+		guint at = static_cast<guint>(std::ranges::find(values, now) - values.begin());
+		p->updating = true;
+		if (p->ui_values[kind] != values) {
+			std::vector<const char *> strs;
+			for (const std::string &l : labels)
+				strs.push_back(l.c_str());
+			strs.push_back(nullptr);
+			gtk_drop_down_set_model(drop, G_LIST_MODEL(gtk_string_list_new(strs.data())));
+			p->ui_values[kind] = std::move(values);
+		}
+		gtk_drop_down_set_selected(drop, at < p->ui_values[kind].size() ? at : 0);
+		p->updating = false;
+	}
+}
+
 void fill_lists(Page *p) {
 	fill_connected(p);
+	fill_ui_choice(p);
 	clear(p->bound);
 	for (const Record &b : p->bindings) {
 		std::string id = b.contains("id") ? b.at("id") : "";
@@ -1288,6 +1408,41 @@ GtkWidget *build_assistants_block(Ui *ui) {
 	gtk_widget_add_css_class(p->providers_box, "wb-providers");
 	gtk_box_append(GTK_BOX(p->box), p->providers_box);
 
+	/* What shows assistants' questions, forms, output and the rest. */
+	gtk_box_append(GTK_BOX(p->box), heading(_("Assistants' windows")));
+	GtkWidget *ui_note = row_label(_("What shows an assistant's questions, forms and progress. Automatic: "
+			"the programs you installed for it, then Waybox's window. Off: the assistant is told you turned it off."), true);
+	gtk_label_set_wrap(GTK_LABEL(ui_note), TRUE);
+	gtk_label_set_ellipsize(GTK_LABEL(ui_note), PANGO_ELLIPSIZE_NONE);
+	gtk_box_append(GTK_BOX(p->box), ui_note);
+	p->ui_grid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(p->ui_grid), 6);
+	gtk_grid_set_column_spacing(GTK_GRID(p->ui_grid), 12);
+	int ui_row = 0;
+	for (const std::string &kind : wb::agent::ui_choice_kinds()) {
+		GtkWidget *l = row_label(ui_kind_label(kind));
+		gtk_grid_attach(GTK_GRID(p->ui_grid), l, 0, ui_row, 1, 1);
+		GtkDropDown *drop = GTK_DROP_DOWN(gtk_drop_down_new(nullptr, nullptr));
+		gtk_widget_set_halign(GTK_WIDGET(drop), GTK_ALIGN_START);
+		gtk_widget_set_size_request(GTK_WIDGET(drop), 268, -1);  /* (as Add assistant's) */
+		gtk_accessible_update_property(GTK_ACCESSIBLE(drop), GTK_ACCESSIBLE_PROPERTY_LABEL,
+				ui_kind_label(kind), -1);
+		g_object_set_data_full(G_OBJECT(drop), "wb-kind", g_strdup(kind.c_str()), g_free);
+		g_signal_connect(drop, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer d) {
+			auto *page = static_cast<Page *>(d);
+			if (page->updating)
+				return;
+			std::string kind = static_cast<const char *>(g_object_get_data(o, "wb-kind"));
+			guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+			const auto &values = page->ui_values[kind];
+			if (i < values.size())
+				set_ui_choice(page, kind, values[i]);
+		}), p);
+		gtk_grid_attach(GTK_GRID(p->ui_grid), GTK_WIDGET(drop), 1, ui_row++, 1, 1);
+		p->ui_drops[kind] = drop;
+	}
+	gtk_box_append(GTK_BOX(p->box), p->ui_grid);
+
 	/* The interfaces programs publish on the bus, to make tools of. */
 	GtkWidget *dbus_head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
 	GtkWidget *dbus_title = heading(_("Programs' D-Bus interfaces"));
@@ -1447,6 +1602,14 @@ std::string assistants_test(const std::string &step) {
 		refuse_provider(p, step.substr(16));
 	} else if (step == "stop") {
 		stop_all(p);
+	} else if (step.starts_with("ui=")) {
+		/* "ui=KIND,VALUE": that entry picked in its dropdown */
+		std::string_view rest = std::string_view(step).substr(3);
+		size_t comma = rest.find(',');
+		std::string kind(rest.substr(0, comma)), value(comma == std::string_view::npos ? "" : rest.substr(comma + 1));
+		const auto &values = p->ui_values[kind];
+		if (auto it = std::ranges::find(values, value); it != values.end() && p->ui_drops.contains(kind))
+			gtk_drop_down_set_selected(p->ui_drops[kind], static_cast<guint>(it - values.begin()));
 	} else if (step.starts_with("enable=")) {
 		gtk_switch_set_active(p->enabled, step.substr(7) == "on");
 	}
@@ -1505,11 +1668,21 @@ std::string assistants_test(const std::string &step) {
 		if (GtkPopover *pop = gtk_menu_button_get_popover(GTK_MENU_BUTTON(form.first));
 				pop != nullptr && GTK_WIDGET(pop) == p->bind_open)
 			bind_form = std::string("open:") + gtk_editable_get_text(GTK_EDITABLE(form.second));
+	std::string ui;  /* KIND:SELECTED/ENTRY,ENTRY;... (entries as written; "" shown as "auto") */
+	for (const std::string &kind : wb::agent::ui_choice_kinds()) {
+		const auto &values = p->ui_values[kind];
+		guint sel = gtk_drop_down_get_selected(p->ui_drops[kind]);
+		auto name = [](const std::string &v) { return v.empty() ? std::string("auto") : v; };
+		std::string entries;
+		for (const std::string &v : values)
+			entries += (entries.empty() ? "" : ",") + name(v);
+		ui += (ui.empty() ? "" : ";") + kind + ":" + (sel < values.size() ? name(values[sel]) : "?") + "/" + entries;
+	}
 	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}|rows={}|shared={}|providers={}"
-			"|provider_tools={}|mutes={}|interfaces={}|bind_form={}|fills={}",
+			"|provider_tools={}|mutes={}|interfaces={}|bind_form={}|fills={}|ui={}",
 			gtk_switch_get_active(p->enabled) ? "on" : "off", clients, list(p->agents),
 			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)), rows, shared, providers, tools,
-			mutes, ifaces, bind_form, p->connected_fills);
+			mutes, ifaces, bind_form, p->connected_fills, ui);
 }
 
 }  // namespace wbconf

@@ -180,6 +180,13 @@ def main():
                  "assistants:hub_changed=Active", "x",
                  "assistants:dump",
                  "assistants:hub_changed=Agents", "x",
+                 "assistants:dump",
+                 # (assistants' windows: a program chosen for questions, progress off)
+                 "assistants:ui=ask,org.example.Pop", "x",
+                 "assistants:ui=choose,org.example.Pop", "x",
+                 "assistants:ui=progress,off", "x",
+                 "assistants:dump",
+                 "assistants:ui=ask,", "x",
                  "assistants:dump"]
         wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                     DBUS_SESSION_BUS_ADDRESS=address, GSETTINGS_BACKEND="memory",
@@ -194,7 +201,7 @@ def main():
         err = app.communicate()[1]
         dumps = [l[len("assistants-dump:"):] for l in err.splitlines()
                  if l.startswith("assistants-dump:")]
-        if len(dumps) != 15:
+        if len(dumps) != 17:
             raise RuntimeError(f"{len(dumps)} dumps: {err[-1500:]}")
 
         def field(dump, name):
@@ -269,6 +276,24 @@ def main():
         if {"Propose": {"kind": "provider", "id": "org.example.New"}} not in provider_calls or \
                 {"RefuseProvider": "org.example.Old"} not in provider_calls:
             failures.append(f"a provider reviewed or refused: {provider_calls}")
+        # Assistants' windows: per kind, automatic, the approved programs that
+        # show it (not one waiting for approval), Waybox's window, off; a
+        # choice written to settings.ini's [Agent UI]; automatic again: its line gone.
+        ui = dict(k.split(":", 1) for k in (field(dumps[14], "ui") or "").split(";") if k)
+        if ui.get("ask") != "auto/auto,org.example.Pop,org.waybox.AgentUI,off" or \
+                ui.get("form") != "auto/auto,org.waybox.AgentUI,off" or ui.get("notify") != "auto/auto,off" or \
+                ui.get("pick_file") != "auto/auto,off":
+            failures.append(f"assistants' windows as opened: {ui}")
+        settings = os.path.join(cfg, "agents", "tools", "settings.ini")
+        ui = dict(k.split(":", 1) for k in (field(dumps[15], "ui") or "").split(";") if k)
+        if not ui.get("ask", "").startswith("org.example.Pop/") or not ui.get("progress", "").startswith("off/"):
+            failures.append(f"chosen: {ui}")
+        # (the file as left: ask back to automatic, the others kept)
+        chosen = open(settings).read() if os.path.exists(settings) else ""
+        ui = dict(k.split(":", 1) for k in (field(dumps[16], "ui") or "").split(";") if k)
+        if not ui.get("ask", "").startswith("auto/") or "ask=" in chosen or "progress=off" not in chosen or \
+                "choose=org.example.Pop" not in chosen:
+            failures.append(f"back to automatic: {ui}, settings: {chosen!r}")
         # Fake Agent: proposed, bound, its commands run.
         proposed = [json.loads(l) for l in open(calls)] if os.path.exists(calls) else []
         kinds = [c.get("Propose", {}) for c in proposed if "Propose" in c]

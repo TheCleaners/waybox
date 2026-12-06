@@ -171,11 +171,20 @@ void with_builtin(std::function<void(Prov *)> then) {
 /* The next provider for `kind` not tried yet: the user's (in Id order),
  * then Waybox's window; null when none is left. */
 void next_provider(const std::string &kind, const std::vector<std::string> &tried, std::function<void(Prov *)> then) {
+	std::vector<std::string> ids;
 	for (auto &[id, one] : g->provs)
-		if (id != kBuiltin && one->renders(kind) && std::ranges::find(tried, id) == tried.end())
-			return then(one.get());
-	if (std::ranges::find(tried, kBuiltin) == tried.end() && builtin_renders(kind))
-		return with_builtin(std::move(then));
+		if (id != kBuiltin && one->renders(kind))
+			ids.push_back(id);
+	if (builtin_renders(kind))
+		ids.emplace_back(kBuiltin);
+	/* (the user's choice first: [Agent UI]) */
+	for (const std::string &id : ui_choice().order(kind, ids)) {
+		if (std::ranges::find(tried, id) != tried.end())
+			continue;
+		if (id == kBuiltin)
+			return with_builtin(std::move(then));
+		return then(prov(id));
+	}
 	then(nullptr);
 }
 
@@ -637,6 +646,21 @@ bool ui_providers_connected(const std::string &id) {
 void ui_providers_drop(const std::string &id) {
 	if (g)
 		gone(id, "dropped");
+}
+
+namespace {
+UiChoice &choice_store() {
+	static UiChoice c;  /* (the settings', kept whether or not agent UI runs) */
+	return c;
+}
+}  // namespace
+
+void ui_set_choice(UiChoice c) {
+	choice_store() = std::move(c);
+}
+
+const UiChoice &ui_choice() {
+	return choice_store();
 }
 
 bool ui_providers_render(const std::string &kind) {

@@ -21,6 +21,7 @@
 #include "hub_state.hpp"
 #include "levels.hpp"
 #include "tunables.hpp"
+#include "ui_providers.hpp"
 
 namespace wb::agent {
 
@@ -142,12 +143,14 @@ void load() {
 	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
 		system.emplace_back(*d);
 	AskSettings asks;
+	UiChoice ui;
 	for (auto it = system.rbegin(); it != system.rend(); ++it) {
 		bool found = false;
 		std::string text = read_file(*it + "/agents/tools/settings.ini", &found);
 		if (found) {
 			next.apply(text, true, notes);
 			asks.apply(text, notes);
+			ui.apply(text, notes);
 		}
 	}
 	std::string on_disk = read_file(g->confirmed_path);
@@ -160,6 +163,9 @@ void load() {
 	 * nothing, the click is the consent) */
 	asks.apply(user_text, notes);
 	ask_hub_settings(std::move(asks));
+	/* (what shows Agent UI: a choice, never a raise; turning off lowers) */
+	ui.apply(user_text, notes);
+	ui_set_choice(std::move(ui));
 	for (const std::string &n : notes)
 		say("settings: {}", n.c_str());
 	g->levels = std::move(next);

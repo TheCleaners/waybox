@@ -2120,7 +2120,25 @@ registration, that socket carries D-Bus: the provider is the client of its
 authentication, the hub the server.
 
 The user picks a provider per kind (`ask`, `choose`, `form`, `output`,
-`progress`), with fallbacks; until then they're tried in Id order. (A conversation with an agent can be drawn
+`progress`), with fallbacks; until then they're tried in Id order, then
+Waybox's own window. The choice is in `settings.ini` (wbconf's
+"Assistants' windows" writes it):
+
+```ini
+[Agent UI]
+ask=org.example.Prompter
+progress=off
+```
+
+- **A list of Ids** (`;` between) is tried first, in its order; the rest
+  follow as without a choice, so a choice never leaves a kind with
+  nothing to show it. One not installed is skipped.
+- **`off`** turns the kind off for every agent: its requests are refused,
+  the agent told the user turned them off, and nothing is shown.
+  `notify` and `pick_file` can be turned off too, but never given to a
+  provider.
+- **A distribution's file, then the user's,** key by key; an empty value
+  is no choice. (A conversation with an agent can be drawn
 this way too, by a program bridging ACP to these requests: "Agents with a
 frontend of their own (ACP)".) Two kinds are never a UI provider's, since
 standards cover them and one carries the user's consent to share a file;

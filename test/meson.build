@@ -620,6 +620,13 @@ portal_backend_test = executable(
   )
 test('portal_backend', portal_backend_test, suite: 'unit')
 
+ui_choice_test = executable(
+  'ui_choice_test',
+  ['ui_choice_test.cpp', 'wb_test_main.cpp', ini_doc_src, meson.project_source_root() / 'agent' / 'ui_choice.cpp'],
+  include_directories: [inc_dir],
+  )
+test('ui_choice', ui_choice_test, suite: 'unit')
+
 
 # "Ask AI about this window": settings, resolution, questions, tickets.
 # (needs GLib, through the agent integration reader: not in tests_only)
@@ -1430,7 +1437,7 @@ if python.found() and not get_option('tests_only')
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf',
          meson.project_source_root()], 60]]
     integration_tests += [['wbconf_assistants', 'wbconf_assistants_test.py',
-        [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf', dbus_tools_exe], 60]]
+        [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf', dbus_tools_exe], 90]]
     integration_tests += [['wbconf_location', 'wbconf_location_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf',
          meson.project_source_root()], 60]]

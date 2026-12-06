@@ -373,6 +373,13 @@ unsigned ui_call(const OfferedTool &t, const json::Object &args, const std::stri
 		auto it = args.find(k);
 		return it != args.end() && it->second.boolean() && *it->second.boolean();
 	};
+	/* (a kind the user turned off: refused, the agent told why) */
+	std::string kind = t.tool == "output_open" ? "output" : t.tool;
+	if (ui_choice().off(kind)) {
+		done(false, json::Object{{"code", -32603.0}, {"not_sent", true},
+				{"message", std::format("the user turned off {} requests from assistants", kind)}});
+		return 0;
+	}
 	if (t.tool == "notify")
 		return notify(args, from, std::move(done), std::move(progress));
 	UiPrompt p;
