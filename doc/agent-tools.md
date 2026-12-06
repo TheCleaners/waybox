@@ -2127,8 +2127,13 @@ standards cover them and one carries the user's consent to share a file;
 the hub uses those directly:
 - **notify:** freedesktop Notifications, with its actions;
 - **pick_file:** the portal FileChooser. It's sandbox-aware, and the user's
-  pick is itself the consent to share the file. The chooser grants access
-  to its caller, the hub, so what reaches the agent depends on it:
+  pick is itself the consent to share the file. Like the rest of Agent UI
+  it doesn't take focus: before asking the portal, the hub tells the
+  compositor the chooser's process (`UiRequest`; the backend that
+  portals.conf picks for FileChooser, started if need be), until no pick
+  is open. If the compositor doesn't take it, no chooser is shown. The
+  chooser's title is the prompt and whom it's for. The chooser grants
+  access to its caller, the hub, so what reaches the agent depends on it:
   - **A host agent** gets the path.
   - **A sandboxed agent** (through the Agent portal) gets the file through
     the document portal, for its app id only, and the path the app sees

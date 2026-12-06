@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 
+#include "file_chooser.hpp"
 #include "say.hpp"
 #include "ui_providers.hpp"
 
@@ -23,6 +24,8 @@ constexpr const char *kNotificationsPath = "/org/freedesktop/Notifications";
 constexpr unsigned kMaxActions = 4;
 /* A prompt's handle (a UI provider's), apart from a notice's. */
 constexpr unsigned kPromptHandle = 1u << 29;
+/* A file pick's handle (the portal's). */
+constexpr unsigned kPickHandle = 1u << 28;
 
 /* A notice whose buttons wait for the user. */
 struct Waiting {
@@ -317,8 +320,9 @@ void ui_tools_start(const Tunables &t) {
 	ui_providers_start(t);
 	wb::GErrorPtr err;
 	g->bus.reset(g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, wb::out_ptr(err)));
+	file_chooser_start(g->bus.get(), t);
 	if (!g->bus) {
-		say("agent UI: no session bus ({}): notices can't be shown", err ? err->message : "?");
+		say("agent UI: no session bus ({}): notices and the file chooser can't be shown", err ? err->message : "?");
 		return;
 	}
 	g->action_sub = g_dbus_connection_signal_subscribe(g->bus.get(), kNotifications, kNotifications,
@@ -332,6 +336,7 @@ void ui_tools_start(const Tunables &t) {
 void ui_tools_stop() {
 	if (!g)
 		return;
+	file_chooser_stop();
 	auto waiting = std::exchange(g->waiting, {});
 	for (auto &[h, w] : waiting) {
 		if (w->keepalive != 0)
@@ -470,11 +475,14 @@ unsigned ui_call(const OfferedTool &t, const json::Object &args, const std::stri
 			fraction = *f->second.number();
 		ui_progress(str("id"), fraction, str("text"), conn, std::move(done));
 		return 0;
-	} else {
-		/* (the file chooser: not yet) */
-		done(false, json::Object{{"code", -32603.0}, {"not_sent", true},
-				{"message", "the file chooser isn't available here yet"}});
-		return 0;
+	} else {  /* pick_file */
+		PickFile f{str("prompt"), from, yes("save"), {}};
+		if (auto a = args.find("filters"); a != args.end() && a->second.array())
+			for (const json::Value &v : *a->second.array())
+				if (v.string())
+					f.filters.push_back(*v.string());
+		unsigned h = pick_file(std::move(f), std::move(done), std::move(progress));
+		return h != 0 ? (h | kPickHandle) : 0;
 	}
 	unsigned h = ui_prompt(std::move(p), std::move(done), std::move(progress));
 	return h != 0 ? (h | kPromptHandle) : 0;
@@ -489,6 +497,8 @@ void ui_cancel(unsigned handle) {
 		return;
 	if ((handle & kPromptHandle) != 0)
 		return ui_prompt_cancel(handle & ~kPromptHandle);
+	if ((handle & kPickHandle) != 0)
+		return file_chooser_cancel(handle & ~kPickHandle);
 	auto it = g->waiting.find(handle);
 	if (it == g->waiting.end())
 		return;
