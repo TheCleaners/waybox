@@ -3,7 +3,11 @@
  */
 #include "ui_providers.hpp"
 
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <algorithm>
+#include <cerrno>
 #include <format>
 #include <map>
 #include <memory>
@@ -91,6 +95,89 @@ struct State {
 };
 
 std::unique_ptr<State> g;
+
+Prov *prov(const std::string &id);
+
+/* --- Waybox's own window ------------------------------------------------ */
+
+const std::string kBuiltin(kUiBuiltin);
+const std::vector<std::string> kBuiltinKinds{"ask", "choose", "form", "output", "progress"};
+std::vector<std::function<void(Prov *)>> builtin_waiting;
+
+/* Its program: WAYBOX_AGENT_UI (tests: "" for none), else the installed
+ * one; "" when there's none to run. */
+std::string builtin_exec() {
+	const char *env = g_getenv("WAYBOX_AGENT_UI");
+	std::string path = env != nullptr ? env : WB_AGENT_UI;
+	if (path.empty() || !g_file_test(path.c_str(), G_FILE_TEST_IS_EXECUTABLE))
+		return {};
+	return path;
+}
+
+bool builtin_renders(const std::string &kind) {
+	return std::ranges::find(kBuiltinKinds, kind) != kBuiltinKinds.end() && !builtin_exec().empty();
+}
+
+/* Whoever waited for it: it's up (connected), or it couldn't start. */
+void builtin_ready() {
+	auto waiting = std::exchange(builtin_waiting, {});
+	for (auto &then : waiting) {
+		if (!g)
+			return;
+		Prov *p = prov(kBuiltin);
+		then(p != nullptr && p->conn ? p : nullptr);
+	}
+}
+
+void attach(const std::string &id, const std::string &name, pid_t pid, const std::vector<std::string> &kinds,
+		wb::GObjectPtr<GSocketConnection> sc, std::function<bool()> usable);
+
+/* `then` with it running (started now if need be), or null. */
+void with_builtin(std::function<void(Prov *)> then) {
+	if (Prov *p = prov(kBuiltin); p != nullptr && p->conn)
+		return then(p);
+	builtin_waiting.push_back(std::move(then));
+	if (prov(kBuiltin) != nullptr)
+		return;  /* (starting) */
+	std::string exec = builtin_exec();
+	int pair[2];
+	if (exec.empty() || socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) != 0) {
+		say("agent UI: Waybox's window can't be started ({})", exec.empty() ? "not installed" : g_strerror(errno));
+		return builtin_ready();
+	}
+	char *argv[] = {exec.data(), nullptr};
+	GPid pid = 0;
+	wb::GErrorPtr err;
+	if (!g_spawn_async_with_fds(nullptr, argv, nullptr, G_SPAWN_DO_NOT_REAP_CHILD, nullptr, nullptr, &pid,
+			pair[1], -1, -1, wb::out_ptr(err))) {
+		say("agent UI: Waybox's window couldn't be started: {}", err->message);
+		close(pair[0]);
+		close(pair[1]);
+		return builtin_ready();
+	}
+	close(pair[1]);
+	g_child_watch_add(pid, [](GPid pid, gint, gpointer) { g_spawn_close_pid(pid); }, nullptr);
+	wb::GObjectPtr<GSocket> sock(g_socket_new_from_fd(pair[0], wb::out_ptr(err)));
+	if (!sock) {
+		close(pair[0]);
+		say("agent UI: Waybox's window: no socket: {}", err->message);
+		return builtin_ready();
+	}
+	say("agent UI: Waybox's window started (pid {})", static_cast<long>(pid));
+	attach(kBuiltin, "Waybox", pid, kBuiltinKinds,
+			wb::GObjectPtr<GSocketConnection>(g_socket_connection_factory_create_connection(sock.get())), nullptr);
+}
+
+/* The next provider for `kind` not tried yet: the user's (in Id order),
+ * then Waybox's window; null when none is left. */
+void next_provider(const std::string &kind, const std::vector<std::string> &tried, std::function<void(Prov *)> then) {
+	for (auto &[id, one] : g->provs)
+		if (id != kBuiltin && one->renders(kind) && std::ranges::find(tried, id) == tried.end())
+			return then(one.get());
+	if (std::ranges::find(tried, kBuiltin) == tried.end() && builtin_renders(kind))
+		return with_builtin(std::move(then));
+	then(nullptr);
+}
 
 /* A try of a request, for callbacks: stale once the request moved on. */
 struct Ref {
@@ -268,13 +355,12 @@ void on_reply(GObject *src, GAsyncResult *res, gpointer d) {
 }
 
 void try_next(unsigned handle) {
-	Req &r = *g->reqs.at(handle);
-	Prov *p = nullptr;
-	for (auto &[id, one] : g->provs)
-		if (one->renders(r.p.kind) && std::ranges::find(r.tried, id) == r.tried.end()) {
-			p = one.get();
-			break;
-		}
+	Req &req = *g->reqs.at(handle);
+	next_provider(req.p.kind, req.tried, [handle](Prov *p) {
+	auto it = g ? g->reqs.find(handle) : decltype(g->reqs)::iterator{};
+	if (!g || it == g->reqs.end())
+		return;  /* (ended while Waybox's window started) */
+	Req &r = *it->second;
 	if (p == nullptr) {
 		if (r.tried.empty())
 			return finish(handle, false, error(std::format("no UI provider renders {} here yet", r.p.kind), true));
@@ -301,6 +387,7 @@ void try_next(unsigned handle) {
 			return try_next(ref.handle);
 		}
 		send_prompt(ref.handle);
+	});
 	});
 }
 
@@ -403,12 +490,9 @@ struct OpenTry {
 };
 
 void open_next(std::shared_ptr<OpenTry> o) {
-	Prov *p = nullptr;
-	for (auto &[id, one] : g->provs)
-		if (one->renders("output") && std::ranges::find(o->tried, id) == o->tried.end()) {
-			p = one.get();
-			break;
-		}
+	next_provider("output", o->tried, [o](Prov *p) {
+	if (!g)
+		return;
 	if (p == nullptr) {
 		o->done(false, o->tried.empty() ? error("no UI provider renders output here yet", true)
 				: error("no UI provider opened the output"));
@@ -442,6 +526,7 @@ void open_next(std::shared_ptr<OpenTry> o) {
 		o->done(true, text_result("Output opened: " + id, json::Object{{"id", id}}));
 		});
 	});
+	});
 }
 
 /* An agent's own output, or nothing (another's isn't found). */
@@ -462,7 +547,10 @@ void on_connected(GObject *, GAsyncResult *res, gpointer d) {
 		return;
 	if (!conn) {
 		say("agent UI: {}: no D-Bus on its socket ({})", *id, err ? err->message : "?");
-		return gone(*id, "gone");
+		gone(*id, "gone");
+		if (*id == kBuiltin)
+			builtin_ready();
+		return;
 	}
 	g_dbus_connection_set_exit_on_close(conn.get(), FALSE);
 	p->conn = std::move(conn);
@@ -479,6 +567,8 @@ void on_connected(GObject *, GAsyncResult *res, gpointer d) {
 	for (const std::string &k : p->kinds)
 		kinds += (kinds.empty() ? "" : ", ") + k;
 	say("agent UI: {} renders {}", *id, kinds);
+	if (*id == kBuiltin)
+		builtin_ready();
 }
 
 }  // namespace
@@ -496,6 +586,7 @@ void ui_providers_start(const Tunables &t) {
 void ui_providers_stop() {
 	if (!g)
 		return;
+	builtin_waiting.clear();
 	auto reqs = std::exchange(g->reqs, {});
 	for (auto &[h, r] : reqs) {
 		close_request(prov(r->at), r->path);
@@ -509,6 +600,15 @@ void ui_providers_attach(const std::string &id, const std::string &name, pid_t p
 		std::function<bool()> usable) {
 	if (!g)
 		g = std::make_unique<State>();  /* (registered before the hub's tunables: the defaults) */
+	if (id == kBuiltin)
+		return;  /* (refused at registration) */
+	attach(id, name, pid, kinds, std::move(sc), std::move(usable));
+}
+
+namespace {
+
+void attach(const std::string &id, const std::string &name, pid_t pid, const std::vector<std::string> &kinds,
+		wb::GObjectPtr<GSocketConnection> sc, std::function<bool()> usable) {
 	gone(id, "replaced");
 	auto p = std::make_unique<Prov>();
 	p->id = id;
@@ -528,6 +628,8 @@ void ui_providers_attach(const std::string &id, const std::string &name, pid_t p
 	g->provs[id] = std::move(p);
 }
 
+}  // namespace
+
 bool ui_providers_connected(const std::string &id) {
 	return g && g->provs.contains(id);
 }
@@ -542,7 +644,7 @@ bool ui_providers_render(const std::string &kind) {
 		for (auto &[id, p] : g->provs)
 			if (p->renders(kind))
 				return true;
-	return false;
+	return builtin_renders(kind);
 }
 
 unsigned ui_prompt(UiPrompt p, McpClient::Done done, McpClient::Progress progress) {
@@ -624,26 +726,26 @@ void ui_progress(const std::string &id, double fraction, const std::string &text
 		McpClient::Done done) {
 	if (!g)
 		return done(false, error("agent UI isn't running", true));
+	auto send = [fraction, text, done](const std::string &at, const std::string &theirs) {
+		plain_call(prov(at), "Progress", g_variant_new("(sds)", theirs.c_str(), fraction, text.c_str()), nullptr,
+				[done](GVariant *v, GError *err) {
+			if (v == nullptr)
+				return done(false, error(std::format("the progress provider failed: {}", err ? err->message : "?")));
+			done(true, text_result("Shown.", json::Object{{"shown", true}}));
+		});
+	};
 	/* An output's own (its provider renders progress), else the agent's id
-	 * on the provider it went to first, else the first that renders it. */
-	std::string at, theirs;
-	if (const Output *o = output_of(id, conn); o != nullptr && prov(o->provider)->renders("progress")) {
-		at = o->provider;
-		theirs = o->theirs;
-	} else {
-		auto key = std::make_pair(conn, id);
-		if (auto it = g->progress_at.find(key); it != g->progress_at.end() && prov(it->second) &&
-				prov(it->second)->renders("progress"))
-			at = it->second;
-		else
-			for (auto &[pid, p] : g->provs)
-				if (p->renders("progress")) {
-					at = pid;
-					break;
-				}
-		if (at.empty())
+	 * on the provider it went to first, else the next that renders it. */
+	if (const Output *o = output_of(id, conn); o != nullptr && prov(o->provider)->renders("progress"))
+		return send(o->provider, o->theirs);
+	auto key = std::make_pair(conn, id);
+	auto then = [key, fraction, send, done](Prov *p) {
+		if (!g)
+			return;
+		if (p == nullptr)
 			return done(false, error("no UI provider renders progress here yet", true));
-		theirs = std::format("{}/{}", conn, id);  /* (an agent's ids, apart from another's) */
+		std::string at = p->id;
+		std::string theirs = std::format("{}/{}", key.first, key.second);  /* (an agent's ids, apart from another's) */
 		auto was = g->progress_at.find(key);
 		std::string before = was != g->progress_at.end() ? was->second : std::string();
 		if (fraction >= 1) {
@@ -654,13 +756,12 @@ void ui_progress(const std::string &id, double fraction, const std::string &text
 		}
 		if (!before.empty() && (fraction >= 1 || before != at))
 			release(prov(before));
-	}
-	plain_call(prov(at), "Progress", g_variant_new("(sds)", theirs.c_str(), fraction, text.c_str()), nullptr,
-			[done](GVariant *v, GError *err) {
-		if (v == nullptr)
-			return done(false, error(std::format("the progress provider failed: {}", err ? err->message : "?")));
-		done(true, text_result("Shown.", json::Object{{"shown", true}}));
-	});
+		send(at, theirs);
+	};
+	if (auto it = g->progress_at.find(key); it != g->progress_at.end() && prov(it->second) &&
+			prov(it->second)->renders("progress"))
+		return then(prov(it->second));
+	next_provider("progress", {}, then);
 }
 
 void ui_providers_agent_left(unsigned conn) {

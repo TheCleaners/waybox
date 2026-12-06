@@ -19,8 +19,13 @@ Reads commands on stdin:
                                    hang-late (no reply; an answer on Close)
 
 Usage: ui_provider_standin.py <socket> <id> <token file or -> <xml>
+       ui_provider_standin.py --stdin <xml>
+The second plays Waybox's own window, as the hub starts it: org.waybox.AgentUI1
+on the socket that is its standard input (no handshake), every prompt
+answered at once (text "builtin"); its lines as above.
 """
 import json
+import os
 import socket
 import sys
 
@@ -45,8 +50,9 @@ def plain(v):
     return v
 
 
-def main():
-    path, pid, token_file, xml = sys.argv[1:5]
+def handshake():
+    """Registers on the hub's socket; its socket once answered ok."""
+    path, pid, token_file = sys.argv[1:4]
     hs = {"agent-tools-provider": 1, "id": pid}
     if token_file != "-":
         hs["token"] = open(token_file).read().strip()
@@ -61,11 +67,25 @@ def main():
         answer += c
     out("answer " + answer.decode().strip())
     if not json.loads(answer or b"{}").get("ok"):
-        return 0
-    gsock = Gio.Socket.new_from_fd(s.detach())
+        return None
+    return Gio.Socket.new_from_fd(s.detach())
+
+
+def main():
+    builtin = sys.argv[1] == "--stdin"
+    if builtin:
+        xml = sys.argv[2]
+        gsock = Gio.Socket.new_from_fd(os.dup(0))
+    else:
+        gsock = handshake()
+        if gsock is None:
+            return 0
+        xml = sys.argv[4]
     stream = gsock.connection_factory_create_connection()
     conn = Gio.DBusConnection.new_sync(stream, None, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT,
                                        None, None)
+    if builtin:
+        os.close(0)
     node = Gio.DBusNodeInfo.new_for_xml(open(xml).read())
     request_iface = Gio.DBusNodeInfo.new_for_xml(REQUEST_XML).interfaces[0]
     state = {"mode": "normal", "requests": {}, "outputs": 0, "held": []}
@@ -109,6 +129,8 @@ def main():
                 state["held"].append(inv)  # (never answered)
                 return
             inv.return_value(GLib.Variant("(o)", (PREFIX + token,)))
+            if builtin:
+                GLib.idle_add(lambda: respond(token, 0, {"text": GLib.Variant("s", "builtin")}) and False)
         elif method == "OpenOutput":
             state["outputs"] += 1
             oid = f"out{state['outputs']}"
@@ -151,8 +173,9 @@ def main():
             state["mode"] = parts[1]
         return True
 
-    GLib.io_add_watch(GLib.IOChannel.unix_new(sys.stdin.fileno()), GLib.PRIORITY_DEFAULT,
-                      GLib.IO_IN | GLib.IO_HUP, on_stdin)
+    if not builtin:
+        GLib.io_add_watch(GLib.IOChannel.unix_new(sys.stdin.fileno()), GLib.PRIORITY_DEFAULT,
+                          GLib.IO_IN | GLib.IO_HUP, on_stdin)
     conn.connect("closed", lambda *a: loop.quit())
     out("ready")
     loop.run()

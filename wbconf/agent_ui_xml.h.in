@@ -1,0 +1,3 @@
+/* Generated from doc/dbus/org.waybox.AgentUI1.xml: the interface as the
+ * spec defines it, served as is. */
+static const char kAgentUiXml[] = R"WBXML(@AGENT_UI_XML@)WBXML";

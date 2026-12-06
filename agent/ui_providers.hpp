@@ -20,6 +20,11 @@
  * so any window it opens meanwhile is agent UI; none open any more, it
  * says so. A compositor that doesn't take it: nothing sent to that one.
  *
+ * Waybox's own window (waybox-agent-ui) comes last: the hub starts it when
+ * a request gets that far, its socket's other end the program's standard
+ * input. No registration and no approval: nothing else can be it, so its
+ * Id is reserved.
+ *
  * Request paths: the hub passes handle_token in the options; the request is
  * /org/waybox/AgentUI1/request/<handle_token> (as portals do), so the hub
  * can close one whose method never answered.
@@ -36,6 +41,9 @@
 #include "tunables.hpp"
 
 namespace wb::agent {
+
+/* Waybox's own window's Id: never a registered provider's. */
+inline constexpr std::string_view kUiBuiltin = "org.waybox.AgentUI";
 
 void ui_providers_start(const Tunables &t);
 /* How often a request waiting on the user says so: well within

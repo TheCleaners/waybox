@@ -48,6 +48,24 @@ location_agent_exe = executable(
   install: true,
 )
 
+# waybox-agent-ui: the built-in UI provider for Agent UI (ask, choose, form,
+# output, progress), started by the agent hub on demand.
+agent_ui_xml_h = configure_file(
+  input: 'agent_ui_xml.h.in',
+  output: 'agent_ui_xml.h',
+  configuration: {'AGENT_UI_XML':
+      import('fs').read(meson.project_source_root() / 'doc' / 'dbus' / 'org.waybox.AgentUI1.xml')},
+)
+agent_ui_exe = executable(
+  'waybox-agent-ui',
+  ['agent_ui_main.cpp', agent_ui_xml_h],
+  include_directories: [inc_dir],
+  dependencies: [gtk4, dependency('gio-unix-2.0'), json_glib],
+  cpp_args: wbconf_args,
+  install: true,
+  install_dir: get_option('prefix') / get_option('libexecdir'),
+)
+
 # wbconf-lua: integrations' settings pages written in Lua, in a sandboxed
 # process of its own (Page=NAME.lua).
 if lua.found()
