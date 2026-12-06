@@ -203,6 +203,7 @@ def main():
         for f in failures:
             print(f"FAIL: {f}", file=sys.stderr)
         sys.stderr.write(contents[-3000:])
+        shutil.rmtree(workdir, ignore_errors=True)
         return 1
     shutil.rmtree(workdir, ignore_errors=True)
     print("integration output rules: OK")

@@ -363,6 +363,7 @@ def main():
         for f in failures:
             print("FAIL:", f, file=sys.stderr)
         print(h.hub_log()[-3000:], file=sys.stderr)
+        shutil.rmtree(work, ignore_errors=True)
         return 1
     shutil.rmtree(work, ignore_errors=True)
     print("ok")
