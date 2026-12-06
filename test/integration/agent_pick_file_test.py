@@ -1,23 +1,27 @@
 #!/usr/bin/env python3
 """Integration test: ui__pick_file through the portal's FileChooser, with a
-stand-in portal (file_chooser_standin.py) on a private bus and a stand-in
-compositor (agent_harness.py). The stand-in also owns the backend that the
-test's portals.conf names, so its process is the chooser's.
+stand-in portal (file_chooser_standin.py) on a private bus, a stand-in
+compositor (agent_harness.py), and Waybox's own window played by a stand-in
+(ui_provider_standin.py --stdin).
 
-1. Open: the compositor is told the chooser's process and its title
-   (UiRequest, open) before the portal is asked; the title names the prompt and whom it's
-   for; not modal; the filters passed. The file picked comes back as a path
-   (a URI's escapes undone), and the process is let go.
-2. Save: SaveFile; the user cancelling comes back as cancelled.
-3. The agent cancels: the portal's request is closed and the process let go.
-4. The compositor refuses the process: nothing shown, said so.
-5. portals.conf says none: said so, nothing asked.
+0. Waybox's window can't show the card: no chooser, said so.
+1. Open: the card first, its window held as agent UI (UiRequest, open)
+   before the portal is asked; the portal asked with the card as parent
+   (parent_window, its exported handle); the title names the prompt and
+   whom it's for; not modal; the filters passed. The file picked comes back
+   as a path (a URI's escapes undone); the card closed, its process let go.
+2. Save: SaveFile, the card told; the user cancelling comes back as
+   cancelled.
+3. The agent cancels: the portal's request and the card are closed.
+4. The user closes the card: the portal's request is closed, cancelled.
+5. The compositor refuses Waybox's window: nothing shown, said so.
 
-Usage: agent_pick_file_test.py <hub> <compositor interface XML>
+Usage: agent_pick_file_test.py <hub> <compositor interface XML> <AgentUI1 XML>
 """
 import json
 import os
 import queue
+import shlex
 import shutil
 import subprocess
 import sys
@@ -34,11 +38,10 @@ except (ImportError, ValueError):
 import wbtest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-HOLD = "org.freedesktop.portal.FileChooser/"
 
 
 def main():
-    hub, xml = sys.argv[1:3]
+    hub, xml, ui_xml = sys.argv[1:4]
     if shutil.which("dbus-daemon") is None:
         print("SKIP: no dbus-daemon", file=sys.stderr)
         return 77
@@ -65,31 +68,26 @@ def main():
                     return ln
             return None
 
-        ready = line_starting("ready ")
-        if ready is None:
+        if line_starting("ready ") is None:
             print("SKIP: the portal stand-in didn't start", file=sys.stderr)
             return 77
-        pid = int(ready.split()[1])
-        portals = os.path.join(work, "portals")
-        os.makedirs(portals)
-        with open(os.path.join(portals, "standin.portal"), "w") as f:
-            f.write("[portal]\nDBusName=org.freedesktop.impl.portal.desktop.standin\n"
-                    "Interfaces=org.freedesktop.impl.portal.FileChooser;\n")
-        conf_dir = os.path.join(work, "config", "xdg-desktop-portal")
-        os.makedirs(conf_dir)
-
-        def conf(text):
-            with open(os.path.join(conf_dir, "waybox-portals.conf"), "w") as f:
-                f.write(text)
-
-        conf("[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.FileChooser=standin\n")
         sysdir = os.path.join(work, "etc", "agents", "tools")
         os.makedirs(sysdir)
         with open(os.path.join(sysdir, "settings.ini"), "w") as f:
             f.write("[Agent Tools]\nPreset=full\n[Tunables]\nCallTimeout=600 ms\n")
+        # (Waybox's window, played by the stand-in; its commands through a file)
+        builtin_log = os.path.join(work, "builtin.log")
+        commands = os.path.join(work, "builtin.commands")
+        open(commands, "w").close()
+        builtin = os.path.join(work, "waybox-agent-ui")
+        with open(builtin, "w") as f:
+            f.write(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} "
+                    f"{shlex.quote(os.path.join(HERE, 'ui_provider_standin.py'))} --stdin "
+                    f"{shlex.quote(ui_xml)} >> {shlex.quote(builtin_log)} 2>&1\n")
+        os.chmod(builtin, 0o755)
         h = Harness(hub, work, xml, agent_ui=True,
-                    env_extra={"DBUS_SESSION_BUS_ADDRESS": address, "XDG_DESKTOP_PORTAL_DIR": portals,
-                               "XDG_CURRENT_DESKTOP": "Waybox"})
+                    env_extra={"DBUS_SESSION_BUS_ADDRESS": address, "WAYBOX_AGENT_UI": builtin,
+                               "UI_STANDIN_COMMANDS": commands})
         a = h.agent()
         failures = []
         rid = iter(range(1, 100000))
@@ -111,27 +109,49 @@ def main():
             portal.stdin.write(f"respond {request} {code} {uri}\n")
             portal.stdin.flush()
 
-        def held():
-            """(the chooser's UiRequests, one name per pick: (pid, open))"""
-            return [(u[1], u[2]) for u in h.ui_requests if u[0].startswith(HOLD)]
+        def command(line):
+            with open(commands, "a") as f:
+                f.write(line + "\n")
 
+        def builtin_lines(prefix):
+            try:
+                with open(builtin_log) as f:
+                    return [l.split(" ", 2)[1:] for l in f.read().splitlines() if l.startswith(prefix + " ")]
+            except OSError:
+                return []
+
+        def held():
+            """(Waybox's window's UiRequests: (pid, open))"""
+            return [(u[1], u[2]) for u in h.ui_requests if u[0] == "org.waybox.AgentUI"]
+
+        # 0
+        command("cardfail")
+        r = call("ui__pick_file", {"prompt": "Any"})
+        ans = a.answer(r, timeout=10) or {}
+        if "no file chooser shown" not in json.dumps(ans) or line_starting("open ", timeout=1) is not None:
+            failures.append(f"no card: {json.dumps(ans)[:300]}")
         # 1
         r = call("ui__pick_file", {"prompt": "The photo to crop", "filters": ["*.png", "*.jpg"]})
         shown = line_starting("open ")
+        cards = builtin_lines("card")
         if shown is None:
             failures.append(f"open: the portal wasn't asked; {h.hub_log()[-800:]}")
+        elif not cards:
+            failures.append("open: no card")
         else:
             _, request, rest = shown.split(" ", 2)
             info = json.loads(rest)
-            # (the hold came first: the portal is asked only once it's answered)
-            if held() != [(pid, True)]:
-                failures.append(f"open: the chooser's process as told: {held()}")
+            cid, args = cards[-1]
+            prompt, opts = json.loads(args)
+            if prompt != "The photo to crop" or opts.get("from") != "an assistant" or opts.get("save"):
+                failures.append(f"open: the card: {args}")
+            # (the hold came first: the card, then the portal, only once it's answered)
+            if not held() or held()[-1][1] is not True:
+                failures.append(f"open: Waybox's window as told: {held()}")
+            if info["parent"] != f"wayland:standin-{cid}":
+                failures.append(f"open: the chooser's parent: {info['parent']}")
             if info["title"] != "The photo to crop — for an assistant":
                 failures.append(f"open: the title: {info['title']}")
-            # (only the window with that title: the chooser draws others' dialogs too)
-            titles = [t for c, t in h.ui_titles.items() if c.startswith(HOLD)]
-            if titles != [info["title"]]:
-                failures.append(f"open: the title the compositor was told: {titles}")
             if info["modal"] is not False or info["filters"] != [["*.png, *.jpg", [[0, "*.png"], [0, "*.jpg"]]]]:
                 failures.append(f"open: modal and filters: {info}")
             respond(request, 0, "file:///home/someone/My%20Photo.png")
@@ -139,47 +159,58 @@ def main():
             got = ans.get("result", {}).get("structuredContent", {})
             if got != {"path": "/home/someone/My Photo.png"}:
                 failures.append(f"open: the answer: {json.dumps(ans)[:300]}")
-            if not wait(lambda: held()[-1:] == [(pid, False)]):
-                failures.append(f"open: the process wasn't let go: {held()}")
+            if not wait(lambda: [cid] in builtin_lines("closecard")):
+                failures.append("open: the card wasn't closed")
+            if not wait(lambda: held()[-1:] and held()[-1][1] is False):
+                failures.append(f"open: Waybox's window wasn't let go: {held()}")
         # 2
         r = call("ui__pick_file", {"prompt": "Where to save", "save": True})
         shown = line_starting("save ")
         if shown is None:
             failures.append("save: SaveFile wasn't asked")
         else:
+            if not json.loads(builtin_lines("card")[-1][1])[1].get("save"):
+                failures.append("save: the card wasn't told")
             respond(shown.split()[1], 1)
             got = (a.answer(r, timeout=10) or {}).get("result", {}).get("structuredContent", {})
             if got != {"cancelled": True}:
                 failures.append(f"save: cancelled: {got}")
         # 3
-        if not wait(lambda: held()[-1:] == [(pid, False)]):
-            failures.append(f"save: the process wasn't let go: {held()}")
-        before = len(held())
         r = call("ui__pick_file", {"prompt": "Any"})
         shown = line_starting("open ")
         if shown is None:
             failures.append("agent cancels: not asked")
         else:
+            cid = builtin_lines("card")[-1][0]
             time.sleep(0.2)
             a.cancel(r)
             if line_starting(f"closed {shown.split()[1]}") is None:
                 failures.append("agent cancels: the portal's request wasn't closed")
-            if not wait(lambda: held()[before:] == [(pid, True), (pid, False)]):
-                failures.append(f"agent cancels: the process wasn't let go: {held()[before:]}")
+            if not wait(lambda: [cid] in builtin_lines("closecard")):
+                failures.append("agent cancels: the card wasn't closed")
         # 4
+        r = call("ui__pick_file", {"prompt": "Any"})
+        shown = line_starting("open ")
+        if shown is None:
+            failures.append("user closes the card: not asked")
+        else:
+            cid = builtin_lines("card")[-1][0]
+            command(f"cardclosed {cid}")
+            if line_starting(f"closed {shown.split()[1]}") is None:
+                failures.append("user closes the card: the portal's request wasn't closed")
+            got = (a.answer(r, timeout=10) or {}).get("result", {}).get("structuredContent", {})
+            if got != {"cancelled": True}:
+                failures.append(f"user closes the card: {got}")
+        # 5
+        wait(lambda: held()[-1:] and held()[-1][1] is False)
         h.ui_refuse = True
+        n = len(builtin_lines("card"))
         r = call("ui__pick_file", {"prompt": "Any"})
         ans = a.answer(r, timeout=10) or {}
         h.ui_refuse = False
-        if "compositor didn't take" not in json.dumps(ans) or line_starting("open ", timeout=1) is not None:
+        if "compositor didn't take" not in json.dumps(ans) or line_starting("open ", timeout=1) is not None \
+                or len(builtin_lines("card")) != n:
             failures.append(f"refused: {json.dumps(ans)[:300]}")
-        # 5
-        conf("[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.FileChooser=none\n")
-        before = len(held())
-        r = call("ui__pick_file", {"prompt": "Any"})
-        ans = a.answer(r, timeout=10) or {}
-        if "no file chooser" not in json.dumps(ans) or len(held()) != before:
-            failures.append(f"none: {json.dumps(ans)[:300]}")
 
         if failures:
             for f in failures:

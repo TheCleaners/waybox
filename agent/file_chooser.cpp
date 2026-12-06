@@ -5,8 +5,6 @@
 #include <map>
 #include <memory>
 
-#include "compositor_link.hpp"
-#include "portal_backend.hpp"
 #include "ui_providers.hpp"
 #include "waybox/glib_ptr.hpp"
 
@@ -17,10 +15,7 @@ namespace {
 constexpr const char *kPortal = "org.freedesktop.portal.Desktop";
 constexpr const char *kPortalPath = "/org/freedesktop/portal/desktop";
 constexpr const char *kFileChooser = "org.freedesktop.portal.FileChooser";
-constexpr const char *kImplFileChooser = "org.freedesktop.impl.portal.FileChooser";
 constexpr const char *kRequest = "org.freedesktop.portal.Request";
-/* The compositor's name for the chooser's process (UiRequest). */
-constexpr const char *kHold = "org.freedesktop.portal.FileChooser";
 
 struct Pick {
 	PickFile p;
@@ -28,15 +23,13 @@ struct Pick {
 	McpClient::Progress progress;
 	std::string request;  /* its Request object ("" until sent) */
 	guint response_sub = 0, keepalive = 0;
-	bool holding = false;
-	uint32_t pid = 0;  /* the chooser's process */
+	unsigned card = 0;  /* its card in Waybox's window (ui_pick_card) */
 	wb::GObjectPtr<GCancellable> cancel{g_cancellable_new()};
 };
 
 struct State {
 	wb::GObjectPtr<GDBusConnection> bus;
 	guint keepalive_ms = 10000;
-	uint32_t input_pause_ms = 500;
 	std::map<unsigned, std::unique_ptr<Pick>> picks;
 	unsigned next = 1;
 };
@@ -55,19 +48,6 @@ json::Object error(const std::string &message, bool not_sent) {
 	return e;
 }
 
-/* The compositor's name for a pick's window: the chooser's process,
- * with the title asked for (UiRequest), one per pick. */
-std::string hold_name(unsigned handle) {
-	return std::format("{}/{}", kHold, handle);
-}
-
-void unhold(unsigned handle, Pick &k) {
-	if (!k.holding)
-		return;
-	k.holding = false;
-	compositor_ui_request(hold_name(handle), k.pid, false, 0, [](bool, std::string) {});
-}
-
 void end(unsigned handle, bool ok, json::Object body) {
 	if (!g)
 		return;
@@ -81,7 +61,7 @@ void end(unsigned handle, bool ok, json::Object body) {
 	if (k->keepalive != 0)
 		g_source_remove(k->keepalive);
 	g_cancellable_cancel(k->cancel.get());
-	unhold(handle, *k);
+	ui_pick_card_close(k->card);
 	k->done(ok, std::move(body));
 }
 
@@ -112,8 +92,9 @@ void on_response(GDBusConnection *, const char *, const char *, const char *, co
 	end(handle, true, text_result("The user picked: " + path, json::Object{{"path", path}}));
 }
 
-/* The chooser's process is known to the compositor: ask the portal. */
-void send(unsigned handle) {
+/* The card is up: the portal asked, its chooser attached to the card
+ * (`parent`), so agent UI as the card is. */
+void send(unsigned handle, const std::string &parent) {
 	Pick &k = *g->picks[handle];
 	/* (the Request's path, as the portal makes it: subscribed before
 	 * asking, so a quick answer isn't missed) */
@@ -144,7 +125,7 @@ void send(unsigned handle) {
 	}
 	std::string title = pick_file_title(k.p.prompt, k.p.from);
 	g_dbus_connection_call(g->bus.get(), kPortal, kPortalPath, kFileChooser, k.p.save ? "SaveFile" : "OpenFile",
-			g_variant_new("(ssa{sv})", "", title.c_str(), &opts), G_VARIANT_TYPE("(o)"),
+			g_variant_new("(ssa{sv})", parent.c_str(), title.c_str(), &opts), G_VARIANT_TYPE("(o)"),
 			G_DBUS_CALL_FLAGS_NONE, -1, k.cancel.get(), [](GObject *src, GAsyncResult *res, gpointer d) {
 		unsigned handle = GPOINTER_TO_UINT(d);
 		wb::GErrorPtr err;
@@ -176,70 +157,6 @@ void send(unsigned handle) {
 	}, GUINT_TO_POINTER(handle));
 }
 
-/* The chooser's window told to the compositor (its process, its title:
- * the chooser draws other programs' dialogs too), then sent. */
-void hold_then_send(unsigned handle, uint32_t pid) {
-	Pick &k = *g->picks[handle];
-	k.pid = pid;
-	compositor_ui_request(hold_name(handle), pid, true, g->input_pause_ms, [handle, pid](bool ok, std::string why) {
-		if (!g || !g->picks.contains(handle)) {  /* (ended meanwhile: let go) */
-			if (ok)
-				compositor_ui_request(hold_name(handle), pid, false, 0, [](bool, std::string) {});
-			return;
-		}
-		if (!ok)
-			return end(handle, false, error(std::format("the compositor didn't take the file chooser's "
-					"process ({}): no chooser shown", why), true));
-		g->picks[handle]->holding = true;
-		send(handle);
-	}, pick_file_title(k.p.prompt, k.p.from));
-}
-
-/* The backend's process (started first if need be), then held. */
-void find_backend(unsigned handle) {
-	std::string name = portal_backend(portal_search_from_env(), kImplFileChooser);
-	if (name.empty())
-		return end(handle, false, error("no file chooser is set up for the portal", true));
-	auto *cancel = g->picks[handle]->cancel.get();
-	auto ask_pid = [](unsigned handle, const std::string &name) {
-		g_dbus_connection_call(g->bus.get(), "org.freedesktop.DBus", "/org/freedesktop/DBus",
-				"org.freedesktop.DBus", "GetConnectionUnixProcessID", g_variant_new("(s)", name.c_str()),
-				G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, -1, g->picks[handle]->cancel.get(),
-				[](GObject *src, GAsyncResult *res, gpointer d) {
-			unsigned handle = GPOINTER_TO_UINT(d);
-			wb::GErrorPtr err;
-			wb::GVariantPtr r{g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, wb::out_ptr(err))};
-			if (!g || !g->picks.contains(handle))
-				return;
-			if (!r) {
-				g_dbus_error_strip_remote_error(err.get());
-				return end(handle, false, error(std::format("the file chooser's process isn't known: {}",
-						err->message), true));
-			}
-			guint32 pid = 0;
-			g_variant_get(r.get(), "(u)", &pid);
-			hold_then_send(handle, pid);
-		}, GUINT_TO_POINTER(handle));
-	};
-	/* (started on demand: its process exists only once running) */
-	struct Ctx {
-		unsigned handle;
-		std::string name;
-		decltype(ask_pid) next;
-	};
-	g_dbus_connection_call(g->bus.get(), "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-			"StartServiceByName", g_variant_new("(su)", name.c_str(), 0u), G_VARIANT_TYPE("(u)"),
-			G_DBUS_CALL_FLAGS_NONE, -1, cancel, [](GObject *src, GAsyncResult *res, gpointer d) {
-		std::unique_ptr<Ctx> c(static_cast<Ctx *>(d));
-		wb::GErrorPtr err;
-		wb::GVariantPtr r{g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, wb::out_ptr(err))};
-		if (!g || !g->picks.contains(c->handle))
-			return;
-		(void)r;  /* (not activatable: it may run all the same; its process says) */
-		c->next(c->handle, c->name);
-	}, new Ctx{handle, name, ask_pid});
-}
-
 }  // namespace
 
 std::string pick_file_title(const std::string &prompt, const std::string &from) {
@@ -252,7 +169,6 @@ void file_chooser_start(GDBusConnection *bus, const Tunables &t) {
 	g = std::make_unique<State>();
 	g->bus.reset(bus != nullptr ? G_DBUS_CONNECTION(g_object_ref(bus)) : nullptr);
 	g->keepalive_ms = ui_keepalive_ms(t);
-	g->input_pause_ms = static_cast<uint32_t>(t.input_pause.count());
 }
 
 void file_chooser_stop() {
@@ -276,8 +192,30 @@ unsigned pick_file(PickFile p, McpClient::Done done, McpClient::Progress progres
 	k->p = std::move(p);
 	k->done = std::move(done);
 	k->progress = std::move(progress);
+	std::string prompt = k->p.prompt, from = k->p.from;
+	bool save = k->p.save;
 	g->picks.emplace(handle, std::move(k));
-	find_backend(handle);
+	/* Waybox's card first: the chooser attaches to it (parent_window), so
+	 * the compositor knows it as agent UI for certain, whichever program
+	 * draws it. No card, no chooser. */
+	unsigned card = ui_pick_card(prompt, save, from, [handle](std::string parent, std::string why) {
+		if (!g || !g->picks.contains(handle))
+			return;
+		if (parent.empty())
+			return end(handle, false, error(std::format("no file chooser shown: {}", why), true));
+		send(handle, parent);
+	}, [handle] {  /* (the user closed the card: the pick with it) */
+		if (!g || !g->picks.contains(handle))
+			return;
+		Pick &k = *g->picks[handle];
+		k.card = 0;
+		if (!k.request.empty())
+			g_dbus_connection_call(g->bus.get(), kPortal, k.request.c_str(), kRequest, "Close", nullptr, nullptr,
+					G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr, nullptr);
+		end(handle, true, text_result("The user cancelled.", json::Object{{"cancelled", true}}));
+	});
+	if (g && g->picks.contains(handle))
+		g->picks[handle]->card = card;
 	return g && g->picks.contains(handle) ? handle : 0;
 }
 

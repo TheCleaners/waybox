@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """A stand-in xdg-desktop-portal with only FileChooser, for tests, on the bus
-DBUS_SESSION_BUS_ADDRESS names (a private one). It also owns a backend's
-name (org.freedesktop.impl.portal.desktop.standin), so its process is the
-one the hub finds as the chooser's.
+DBUS_SESSION_BUS_ADDRESS names (a private one).
 
 Prints "ready <pid>"; for each OpenFile/SaveFile, a line
-"open|save <request> <json of title and options>"; "closed <request>" when
-a request is closed. Reads commands on stdin:
+"open|save <request> <json of title, parent and options>"; "closed <request>"
+when a request is closed. Reads commands on stdin:
   respond <request> <code> [<uri>]   the Response signal (0 picked, 1, 2)
+With STANDIN_CHOOSER set (a dialog_client), each chooser is drawn as a
+backend does: a window (app id wb-chooser) attached to parent_window's
+handle (xdg-foreign) before it maps, on WAYLAND_DISPLAY; "chooser <pid>"
+printed; it closes with its request.
 
 Usage: file_chooser_standin.py
 """
 import json
 import os
+import subprocess
 import sys
 import threading
 
@@ -55,6 +58,13 @@ def main():
     info = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
     request_info = Gio.DBusNodeInfo.new_for_xml(REQUEST_XML).interfaces[0]
     registered = {}
+    windows = {}
+
+    def drop_window(request):
+        w = windows.pop(request, None)
+        if w is not None:
+            w.stdin.close()
+            w.wait(5)
 
     def on_request(conn, sender, path, iface, method, params, inv):
         print(f"closed {path}", flush=True)
@@ -62,6 +72,7 @@ def main():
         rid = registered.pop(path, None)
         if rid is not None:
             conn.unregister_object(rid)
+        drop_window(path)
 
     def call(conn, sender, path, iface, method, params, inv):
         parent, title, opts = params.unpack()
@@ -71,6 +82,12 @@ def main():
         shown = {"title": title, "parent": parent, "modal": opts.get("modal"),
                  "filters": opts.get("filters")}
         print(f"{'save' if method == 'SaveFile' else 'open'} {request} {json.dumps(shown)}", flush=True)
+        client = os.environ.get("STANDIN_CHOOSER")
+        if client and parent.startswith("wayland:"):
+            w = subprocess.Popen([client, "import", "wb-chooser", parent[len("wayland:"):], "plain"],
+                                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            windows[request] = w
+            print(f"chooser {w.pid}", flush=True)
 
     bus.register_object(PATH, info, call, None, None)
 
@@ -81,6 +98,7 @@ def main():
         rid = registered.pop(request, None)
         if rid is not None:
             bus.unregister_object(rid)
+        drop_window(request)
         return False
 
     def commands():
@@ -101,6 +119,8 @@ def main():
         Gio.bus_own_name_on_connection(bus, name, Gio.BusNameOwnerFlags.NONE, got, None)
     threading.Thread(target=commands, daemon=True).start()
     loop.run()
+    for request in list(windows):
+        drop_window(request)
 
 
 if __name__ == "__main__":

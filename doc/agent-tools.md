@@ -2146,14 +2146,26 @@ the hub uses those directly:
 - **notify:** freedesktop Notifications, with its actions;
 - **pick_file:** the portal FileChooser. It's sandbox-aware, and the user's
   pick is itself the consent to share the file. Like the rest of Agent UI
-  it doesn't take focus: before asking the portal, the hub tells the
-  compositor the chooser's process (`UiRequest`; the backend that
-  portals.conf picks for FileChooser, started if need be) and the title
-  it asks for, until that pick ends. That process draws other programs'
-  file dialogs too: only the window with that title is agent UI, and the
-  user's own dialogs open as ever meanwhile. If the compositor doesn't
-  take it, no chooser is shown. The chooser's title is the prompt and
-  whom it's for. The chooser grants
+  it doesn't take focus:
+  - **Waybox's card first:** Waybox's own window (never a provider's)
+    shows a small card saying what the assistant asks for and that the
+    file picked goes to it, held as agent UI like any of its windows
+    (`UiRequest`). It answers once the compositor has shown it, with its
+    window's handle (xdg-foreign).
+  - **The chooser attached to it:** the hub asks the portal with that
+    handle as the chooser's parent window, as any app names its own. The
+    chooser attaches to the card before it maps, and the compositor
+    treats a window attached to agent UI as agent UI (not focused, input
+    paused, framed), placed over the card. Only a program given the
+    handle can attach; which program draws the chooser doesn't matter,
+    and the user's own file dialogs open as ever meanwhile.
+  - **What isn't covered:** a chooser that ignores its parent window
+    opens as an ordinary window would.
+  - **No card, no chooser:** if Waybox's window can't show it, or the
+    compositor doesn't take it, the agent is told and nothing is shown.
+    The user closing the card ends the pick (cancelled); the pick ending
+    closes the card.
+  - The chooser's title is the prompt and whom it's for. The chooser grants
   access to its caller, the hub, so what reaches the agent depends on it:
   - **A host agent** gets the path.
   - **A sandboxed agent** (through the Agent portal) gets the file through

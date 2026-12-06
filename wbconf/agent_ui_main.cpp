@@ -13,6 +13,9 @@
  * With nothing shown for a while, it ends; the hub starts it again.
  */
 #include <gtk/gtk.h>
+#ifdef GDK_WINDOWING_WAYLAND
+#include <gdk/wayland/gdkwayland.h>
+#endif
 #include <json-glib/json-glib.h>
 #include <libintl.h>
 #include <locale.h>
@@ -25,6 +28,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "waybox/glib_ptr.hpp"
@@ -114,6 +118,13 @@ struct Progress {
 	guint pulse = 0, done = 0;
 };
 
+/* A pick's card: the file chooser attaches to it (its exported handle). */
+struct Card {
+	GtkWindow *win = nullptr;
+	GDBusMethodInvocation *pending = nullptr;  /* (OpenPickCard: answered once exported) */
+	std::string handle;
+};
+
 struct App {
 	GDBusConnection *conn = nullptr;
 	GMainLoop *loop = nullptr;
@@ -122,7 +133,8 @@ struct App {
 	std::map<std::string, Flow> flows;
 	std::map<std::string, Output> outputs;
 	std::map<std::string, Progress> progress;
-	unsigned next_output = 1;
+	std::map<std::string, Card> cards;
+	unsigned next_output = 1, next_card = 1;
 	guint idle = 0;
 } g;
 
@@ -154,7 +166,7 @@ GtkWindow *new_window(const char *title, int width, int height) {
 /* --- Ending ------------------------------------------------------------- */
 
 void check_idle() {
-	bool busy = !g.prompts.empty() || !g.progress.empty();
+	bool busy = !g.prompts.empty() || !g.progress.empty() || !g.cards.empty();
 	for (const auto &[id, o] : g.outputs)
 		busy = busy || o.win != nullptr || !o.closed;
 	if (busy) {
@@ -938,6 +950,115 @@ void open_output_window(const std::string &id, const std::string &title, const s
 	gtk_window_present(o.win);
 }
 
+/* --- A pick's card ------------------------------------------------------- */
+
+/* Gone (the hub closed it, or the user did: then the hub's told). */
+void card_end(const std::string &id, bool by_user) {
+	auto it = g.cards.find(id);
+	if (it == g.cards.end())
+		return;
+	Card c = std::move(it->second);
+	g.cards.erase(it);
+	if (c.pending != nullptr)
+		g_dbus_method_invocation_return_error(c.pending, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "closed");
+	else if (by_user)
+		g_dbus_connection_emit_signal(g.conn, nullptr, kPath, "org.waybox.AgentUI1", "PickCardClosed",
+				g_variant_new("(s)", id.c_str()), nullptr);
+#ifdef GDK_WINDOWING_WAYLAND
+	GdkSurface *s = c.win != nullptr ? gtk_native_get_surface(GTK_NATIVE(c.win)) : nullptr;
+	if (!c.handle.empty() && s != nullptr && GDK_IS_WAYLAND_TOPLEVEL(s)) {
+#if GTK_CHECK_VERSION(4, 12, 0)
+		gdk_wayland_toplevel_drop_exported_handle(GDK_TOPLEVEL(s), c.handle.c_str());
+#else
+		gdk_wayland_toplevel_unexport_handle(GDK_TOPLEVEL(s));
+#endif
+	}
+#endif
+	if (c.win != nullptr && !by_user)
+		gtk_window_destroy(c.win);
+	check_idle();
+}
+
+/* Shown: its handle exported (xdg-foreign), the hub answered with it.
+ * Only once its first frame is drawn: the compositor has mapped it before
+ * the export reaches it (one connection, in order), and a chooser can only
+ * attach to a window that's mapped. */
+void card_export(GtkWidget *w) {
+	std::string id = static_cast<const char *>(g_object_get_data(G_OBJECT(w), "wb-card"));
+	if (auto it = g.cards.find(id); it == g.cards.end() || it->second.pending == nullptr)
+		return;  /* (mapped again: its handle given already) */
+#ifdef GDK_WINDOWING_WAYLAND
+	GdkSurface *s = gtk_native_get_surface(GTK_NATIVE(w));
+	if (s != nullptr && GDK_IS_WAYLAND_TOPLEVEL(s) &&
+			gdk_wayland_toplevel_export_handle(GDK_TOPLEVEL(s), [](GdkToplevel *, const char *handle, gpointer d) {
+		auto it = g.cards.find(static_cast<const char *>(d));
+		if (it == g.cards.end() || it->second.pending == nullptr || handle == nullptr)
+			return;
+		it->second.handle = handle;
+		std::string parent = std::string("wayland:") + handle;
+		g_dbus_method_invocation_return_value(std::exchange(it->second.pending, nullptr),
+				g_variant_new("(ss)", it->first.c_str(), parent.c_str()));
+	}, g_strdup(id.c_str()), g_free))
+		return;
+#endif
+	/* (no parent to give the chooser: no card) */
+	auto it = g.cards.find(id);
+	if (it != g.cards.end() && it->second.pending != nullptr)
+		g_dbus_method_invocation_return_error(std::exchange(it->second.pending, nullptr), G_DBUS_ERROR,
+				G_DBUS_ERROR_NOT_SUPPORTED, "its window can't be a file chooser's parent here (not Wayland)");
+	card_end(id, false);
+}
+
+void card_painted(GdkFrameClock *clock, gpointer w) {
+	g_signal_handlers_disconnect_by_func(clock, reinterpret_cast<gpointer>(card_painted), w);  /* (once) */
+	card_export(GTK_WIDGET(w));
+}
+
+void card_mapped(GtkWidget *w, gpointer) {
+	GdkSurface *s = gtk_native_get_surface(GTK_NATIVE(w));
+	GdkFrameClock *clock = s != nullptr ? gdk_surface_get_frame_clock(s) : nullptr;
+	if (clock == nullptr)
+		return card_export(w);
+	/* (after its first paint; dropped with the window) */
+	g_signal_connect_object(clock, "after-paint", G_CALLBACK(card_painted), w, G_CONNECT_DEFAULT);
+}
+
+void open_pick_card(const std::string &prompt, const std::string &from, bool save, GDBusMethodInvocation *inv) {
+	std::string id = std::format("card{}", g.next_card++);
+	Card &c = g.cards[id];
+	c.pending = inv;
+	c.win = new_window(save ? _("Save a File for an Assistant") : _("Choose a File for an Assistant"), 420, -1);
+	g_object_set_data_full(G_OBJECT(c.win), "wb-card", g_strdup(id.c_str()), g_free);
+	GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+	gtk_widget_add_css_class(page, "wb-agent-page");
+	gtk_box_append(GTK_BOX(page), label(from_line(from), "wb-agent-from"));
+	gtk_box_append(GTK_BOX(page), label(!prompt.empty() ? prompt : save ? _("Where to save a file")
+			: _("A file"), "wb-agent-prompt"));
+	gtk_box_append(GTK_BOX(page), label(save
+			? _("Pick where to save in the file chooser over this card: the assistant gets that place.")
+			: _("Pick a file in the file chooser over this card: the assistant gets that file."),
+			"wb-agent-note"));
+	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_widget_set_halign(row, GTK_ALIGN_END);
+	GtkWidget *cancel = gtk_button_new_with_mnemonic(_("_Cancel"));
+	g_signal_connect_swapped(cancel, "clicked", G_CALLBACK(gtk_window_close), c.win);
+	gtk_box_append(GTK_BOX(row), cancel);
+	gtk_box_append(GTK_BOX(page), row);
+	gtk_window_set_child(c.win, page);
+	g_signal_connect(c.win, "close-request", G_CALLBACK(+[](GtkWindow *w, gpointer) -> gboolean {
+		card_end(static_cast<const char *>(g_object_get_data(G_OBJECT(w), "wb-card")), true);
+		return FALSE;
+	}), nullptr);
+	g_signal_connect(c.win, "map", G_CALLBACK(card_mapped), nullptr);
+	GtkEventController *keys = gtk_shortcut_controller_new();
+	gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(keys), gtk_shortcut_new(
+			gtk_keyval_trigger_new(GDK_KEY_Escape, static_cast<GdkModifierType>(0)),
+			gtk_named_action_new("window.close")));
+	gtk_widget_add_controller(GTK_WIDGET(c.win), keys);
+	check_idle();
+	gtk_window_present(c.win);
+}
+
 void output_append(Output &o, const std::string &text) {
 	if (o.win == nullptr)
 		return;
@@ -1177,6 +1298,19 @@ void on_method(GDBusConnection *, const char *, const char *, const char *, cons
 		}
 		g_dbus_method_invocation_return_value(inv, nullptr);
 		check_idle();
+	} else if (m == "OpenPickCard") {
+		const char *prompt = nullptr;
+		GVariant *opts = nullptr;
+		g_variant_get(params, "(&s@a{sv})", &prompt, &opts);
+		wb::GVariantPtr o(opts);
+		gboolean save = FALSE;
+		g_variant_lookup(opts, "save", "b", &save);
+		open_pick_card(prompt, opt_str(opts, "from"), save, inv);  /* (answered once shown) */
+	} else if (m == "ClosePickCard") {
+		const char *id = nullptr;
+		g_variant_get(params, "(&s)", &id);
+		card_end(id, false);
+		g_dbus_method_invocation_return_value(inv, nullptr);
 	} else if (m == "Progress") {
 		const char *id = nullptr, *text = nullptr;
 		double fraction = 0;

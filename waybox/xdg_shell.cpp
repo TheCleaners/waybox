@@ -1413,10 +1413,18 @@ void map_toplevel(struct wb_toplevel *toplevel) {
 	toplevel->desktop = parent ? parent->desktop : server->current_desktop;
 	toplevel->omnipresent = parent ? parent->omnipresent : false;
 	/* Agent UI: a UI provider's window while it has a request open
-	 * (doc/agent-tools.md): beside the focused window, never focused. */
+	 * (doc/agent-tools.md): beside the focused window, never focused. Or
+	 * a window attached to one before it mapped, as the portal's file
+	 * chooser is to Waybox's card for a pick (xdg-foreign: only a client
+	 * given the card's handle can): treated the same. */
 	double agent_ui_pause = 0;
-	toplevel->agent_ui = parent == nullptr &&
-			agent_compositor_ui_window(server, toplevel, &agent_ui_pause);
+	if (parent != nullptr && parent->agent_ui) {
+		toplevel->agent_ui = true;
+		agent_ui_pause = parent->agent_ui_pause_ms;
+	} else {
+		toplevel->agent_ui = agent_compositor_ui_window(server, toplevel, &agent_ui_pause);
+	}
+	toplevel->agent_ui_pause_ms = agent_ui_pause;
 	struct wb_toplevel *had_focus = nullptr;
 	if (toplevel->agent_ui) {
 		struct wlr_surface *focused = server->seat->seat->keyboard_state.focused_surface;
@@ -1482,7 +1490,7 @@ void map_toplevel(struct wb_toplevel *toplevel) {
 		restored = wb::restored_rect(*restore, xdg_session_outputs(server));
 	if (restored) {
 		placed = {restored->x, restored->y, width, height};
-	} else if (toplevel->agent_ui) {
+	} else if (toplevel->agent_ui && parent == nullptr) {
 		std::optional<wb::Rect> beside;
 		if (had_focus != nullptr && had_focus != toplevel)
 			beside = wb::Rect{had_focus->geometry.x, had_focus->geometry.y,

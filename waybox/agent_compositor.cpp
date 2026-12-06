@@ -87,7 +87,6 @@ struct Snapshot {
 		pid_t pid = -1;
 		double started = 0;  /* (proc_clock: a pid used again isn't it) */
 		double pause_ms = 500;
-		std::string title;  /* (given: only its windows with this title) */
 	};
 	std::unordered_map<std::string, UiProc> ui_procs;
 
@@ -545,9 +544,7 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		gboolean open = TRUE;
 		g_variant_lookup(info.get(), "open", "b", &open);
 		guint32 pid = 0, pause = 500;
-		const char *title = "";
 		g_variant_lookup(info.get(), "pid", "u", &pid);
-		g_variant_lookup(info.get(), "title", "&s", &title);
 		g_variant_lookup(info.get(), "input_pause_ms", "u", &pause);
 		if (!open) {
 			std::lock_guard lock(snap->mutex);
@@ -564,7 +561,7 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		{
 			std::lock_guard lock(snap->mutex);
 			snap->ui_procs[conn] = Snapshot::UiProc{static_cast<pid_t>(pid), p.started,
-					std::clamp<double>(pause, 100, 5000), title};
+					std::clamp<double>(pause, 100, 5000)};
 		}
 		g_dbus_method_invocation_return_value(invocation, nullptr);
 		return;
@@ -987,14 +984,10 @@ bool agent_compositor_ui_window(struct wb_server *, struct wb_toplevel *toplevel
 	if (pid <= 1)
 		return false;
 	std::optional<Snapshot::UiProc> found;
-	const char *t = view_title(toplevel);
-	std::string title = t != nullptr ? t : "";
 	{
 		std::lock_guard lock(g_ac->snap->mutex);
-		/* (a process drawing others' windows too, the portal's chooser:
-		 * only the one with the title it was given) */
 		for (const auto &[conn, p] : g_ac->snap->ui_procs)
-			if (p.pid == pid && (p.title.empty() || p.title == title))
+			if (p.pid == pid)
 				found = p;
 	}
 	if (!found)

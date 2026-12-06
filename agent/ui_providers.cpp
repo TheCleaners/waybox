@@ -40,13 +40,15 @@ struct Prov {
 	unsigned open = 0;
 	enum class Shown { Off, Asking, On } shown = Shown::Off;
 	std::vector<std::function<void(bool, const std::string &)>> on_shown;
-	guint response_sub = 0;
+	guint response_sub = 0, card_sub = 0;
 	gulong closed_handler = 0;
 	~Prov() {
 		g_cancellable_cancel(cancel.get());
 		if (conn) {
 			if (response_sub != 0)
 				g_dbus_connection_signal_unsubscribe(conn.get(), response_sub);
+			if (card_sub != 0)
+				g_dbus_connection_signal_unsubscribe(conn.get(), card_sub);
 			if (closed_handler != 0)
 				g_signal_handler_disconnect(conn.get(), closed_handler);
 			g_dbus_connection_close(conn.get(), nullptr, nullptr, nullptr);
@@ -91,7 +93,15 @@ struct State {
 	std::map<unsigned, std::unique_ptr<Req>> reqs;
 	std::map<std::string, Output> outputs;  /* the hub's id → where it is */
 	std::map<std::pair<unsigned, std::string>, std::string> progress_at;  /* (agent, id) → provider */
-	unsigned next = 1, next_token = 1, next_output = 1;
+	/* A pick's cards, in Waybox's own window (ui_pick_card): the hub's
+	 * handle → its id there ("" while it opens), and whom to tell. */
+	struct Card {
+		std::string theirs;
+		std::function<void(std::string, std::string)> shown;
+		std::function<void()> closed;
+	};
+	std::map<unsigned, Card> cards;
+	unsigned next = 1, next_token = 1, next_output = 1, next_card = 1;
 };
 
 std::unique_ptr<State> g;
@@ -470,6 +480,17 @@ void gone(const std::string &id, const char *why) {
 	}
 	std::erase_if(g->outputs, [&](const auto &o) { return o.second.provider == id; });
 	std::erase_if(g->progress_at, [&](const auto &o) { return o.second == id; });
+	if (id == kBuiltin) {  /* (its cards gone with it: their picks end) */
+		auto cards = std::exchange(g->cards, {});
+		for (auto &[h, c] : cards) {
+			if (!g)
+				return;
+			if (c.theirs.empty())
+				c.shown({}, "Waybox's window went away");
+			else
+				c.closed();
+		}
+	}
 }
 
 /* A plain call (outputs, progress): answered within UiTimeout. */
@@ -572,6 +593,22 @@ void on_connected(GObject *, GAsyncResult *res, gpointer d) {
 					gone(*static_cast<std::string *>(d), "gone");
 			}), new std::string(*id), [](gpointer d, GClosure *) { delete static_cast<std::string *>(d); },
 			G_CONNECT_DEFAULT);
+	if (*id == kBuiltin)  /* (the user closed a pick's card) */
+		p->card_sub = g_dbus_connection_signal_subscribe(p->conn.get(), nullptr, kIface, "PickCardClosed",
+				kPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE, [](GDBusConnection *, const char *, const char *,
+						const char *, const char *, GVariant *params, gpointer) {
+			if (!g || !g_variant_is_of_type(params, G_VARIANT_TYPE("(s)")))
+				return;
+			const char *theirs = nullptr;
+			g_variant_get(params, "(&s)", &theirs);
+			for (auto it = g->cards.begin(); it != g->cards.end(); ++it)
+				if (it->second.theirs == theirs) {
+					auto closed = std::move(it->second.closed);
+					g->cards.erase(it);
+					release(prov(kBuiltin));
+					return closed();
+				}
+		}, nullptr, nullptr);
 	std::string kinds;
 	for (const std::string &k : p->kinds)
 		kinds += (kinds.empty() ? "" : ", ") + k;
@@ -596,6 +633,7 @@ void ui_providers_stop() {
 	if (!g)
 		return;
 	builtin_waiting.clear();
+	g->cards.clear();
 	auto reqs = std::exchange(g->reqs, {});
 	for (auto &[h, r] : reqs) {
 		close_request(prov(r->at), r->path);
@@ -786,6 +824,86 @@ void ui_progress(const std::string &id, double fraction, const std::string &text
 			prov(it->second)->renders("progress"))
 		return then(prov(it->second));
 	next_provider("progress", {}, then);
+}
+
+unsigned ui_pick_card(const std::string &prompt, bool save, const std::string &from,
+		std::function<void(std::string parent_window, std::string why)> shown, std::function<void()> closed) {
+	if (!g) {
+		shown({}, "the hub's UI isn't started");
+		return 0;
+	}
+	unsigned h = g->next_card++;
+	g->cards[h] = State::Card{{}, std::move(shown), std::move(closed)};
+	/* (failed before it showed: forgotten, its waiter told) */
+	auto fail = [h](const std::string &why) {
+		auto it = g->cards.find(h);
+		if (it == g->cards.end())
+			return;
+		auto told = std::move(it->second.shown);
+		g->cards.erase(it);
+		told({}, why);
+	};
+	with_builtin([h, prompt, save, from, fail](Prov *p) {
+		if (!g || !g->cards.contains(h))
+			return;  /* (closed while it started) */
+		if (p == nullptr)
+			return fail("Waybox's window can't be started");
+		hold(p, [h, prompt, save, from, fail](bool ok, const std::string &why) {
+			Prov *p = g ? prov(kBuiltin) : nullptr;
+			if (!g || !g->cards.contains(h)) {
+				release(p);
+				return;
+			}
+			if (!ok || p == nullptr) {
+				release(p);
+				return fail(std::format("the compositor didn't take Waybox's window ({})", why));
+			}
+			GVariantBuilder o;
+			g_variant_builder_init(&o, G_VARIANT_TYPE("a{sv}"));
+			g_variant_builder_add(&o, "{sv}", "from", g_variant_new_string(from_text(from).c_str()));
+			g_variant_builder_add(&o, "{sv}", "save", g_variant_new_boolean(save));
+			plain_call(p, "OpenPickCard", g_variant_new("(sa{sv})", prompt.c_str(), &o), G_VARIANT_TYPE("(ss)"),
+					[h, fail](GVariant *v, GError *err) {
+				Prov *p = prov(kBuiltin);
+				auto it = g->cards.find(h);
+				const char *theirs = nullptr, *parent = nullptr;
+				if (v != nullptr)
+					g_variant_get(v, "(&s&s)", &theirs, &parent);
+				if (it == g->cards.end()) {  /* (closed meanwhile: so is it) */
+					if (v != nullptr && p != nullptr)
+						plain_call(p, "ClosePickCard", g_variant_new("(s)", theirs), nullptr,
+								[](GVariant *, GError *) {});
+					release(p);
+					return;
+				}
+				if (v == nullptr || *theirs == '\0') {
+					release(p);
+					return fail(std::format("Waybox's window didn't show the card ({})",
+							err != nullptr ? err->message : "no id"));
+				}
+				it->second.theirs = theirs;
+				auto told = it->second.shown;
+				told(parent, {});
+			});
+		});
+	});
+	return g && g->cards.contains(h) ? h : 0;
+}
+
+void ui_pick_card_close(unsigned handle) {
+	if (!g)
+		return;
+	auto it = g->cards.find(handle);
+	if (it == g->cards.end())
+		return;
+	std::string theirs = std::move(it->second.theirs);
+	g->cards.erase(it);
+	if (theirs.empty())
+		return;  /* (still opening: closed as it answers, and let go then) */
+	if (Prov *p = prov(kBuiltin)) {
+		plain_call(p, "ClosePickCard", g_variant_new("(s)", theirs.c_str()), nullptr, [](GVariant *, GError *) {});
+		release(p);
+	}
 }
 
 void ui_providers_agent_left(unsigned conn) {
