@@ -4,8 +4,8 @@ stand-in portal (file_chooser_standin.py) on a private bus and a stand-in
 compositor (agent_harness.py). The stand-in also owns the backend that the
 test's portals.conf names, so its process is the chooser's.
 
-1. Open: the compositor is told the chooser's process (UiRequest, open)
-   before the portal is asked; the title names the prompt and whom it's
+1. Open: the compositor is told the chooser's process and its title
+   (UiRequest, open) before the portal is asked; the title names the prompt and whom it's
    for; not modal; the filters passed. The file picked comes back as a path
    (a URI's escapes undone), and the process is let go.
 2. Save: SaveFile; the user cancelling comes back as cancelled.
@@ -34,7 +34,7 @@ except (ImportError, ValueError):
 import wbtest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-HOLD = "org.freedesktop.portal.FileChooser"
+HOLD = "org.freedesktop.portal.FileChooser/"
 
 
 def main():
@@ -112,7 +112,8 @@ def main():
             portal.stdin.flush()
 
         def held():
-            return [u for u in h.ui_requests if u[0] == HOLD]
+            """(the chooser's UiRequests, one name per pick: (pid, open))"""
+            return [(u[1], u[2]) for u in h.ui_requests if u[0].startswith(HOLD)]
 
         # 1
         r = call("ui__pick_file", {"prompt": "The photo to crop", "filters": ["*.png", "*.jpg"]})
@@ -123,10 +124,14 @@ def main():
             _, request, rest = shown.split(" ", 2)
             info = json.loads(rest)
             # (the hold came first: the portal is asked only once it's answered)
-            if held() != [(HOLD, pid, True)]:
+            if held() != [(pid, True)]:
                 failures.append(f"open: the chooser's process as told: {held()}")
             if info["title"] != "The photo to crop — for an assistant":
                 failures.append(f"open: the title: {info['title']}")
+            # (only the window with that title: the chooser draws others' dialogs too)
+            titles = [t for c, t in h.ui_titles.items() if c.startswith(HOLD)]
+            if titles != [info["title"]]:
+                failures.append(f"open: the title the compositor was told: {titles}")
             if info["modal"] is not False or info["filters"] != [["*.png, *.jpg", [[0, "*.png"], [0, "*.jpg"]]]]:
                 failures.append(f"open: modal and filters: {info}")
             respond(request, 0, "file:///home/someone/My%20Photo.png")
@@ -134,7 +139,7 @@ def main():
             got = ans.get("result", {}).get("structuredContent", {})
             if got != {"path": "/home/someone/My Photo.png"}:
                 failures.append(f"open: the answer: {json.dumps(ans)[:300]}")
-            if not wait(lambda: held()[-1:] == [(HOLD, pid, False)]):
+            if not wait(lambda: held()[-1:] == [(pid, False)]):
                 failures.append(f"open: the process wasn't let go: {held()}")
         # 2
         r = call("ui__pick_file", {"prompt": "Where to save", "save": True})
@@ -147,7 +152,7 @@ def main():
             if got != {"cancelled": True}:
                 failures.append(f"save: cancelled: {got}")
         # 3
-        if not wait(lambda: held()[-1:] == [(HOLD, pid, False)]):
+        if not wait(lambda: held()[-1:] == [(pid, False)]):
             failures.append(f"save: the process wasn't let go: {held()}")
         before = len(held())
         r = call("ui__pick_file", {"prompt": "Any"})
@@ -159,7 +164,7 @@ def main():
             a.cancel(r)
             if line_starting(f"closed {shown.split()[1]}") is None:
                 failures.append("agent cancels: the portal's request wasn't closed")
-            if not wait(lambda: held()[before:] == [(HOLD, pid, True), (HOLD, pid, False)]):
+            if not wait(lambda: held()[before:] == [(pid, True), (pid, False)]):
                 failures.append(f"agent cancels: the process wasn't let go: {held()[before:]}")
         # 4
         h.ui_refuse = True

@@ -131,6 +131,9 @@ int main(int argc, char **argv) {
 	struct xdg_toplevel *tl = xdg_surface_get_toplevel(xs);
 	xdg_toplevel_add_listener(tl, &tl_listener, NULL);
 	xdg_toplevel_set_app_id(tl, app_id);
+	/* (a title, when a test gives one) */
+	if (getenv("ACTIVATE_TITLE") != NULL)
+		xdg_toplevel_set_title(tl, getenv("ACTIVATE_TITLE"));
 	wl_surface_commit(surface);
 
 	struct pollfd fds[2] = {{wl_display_get_fd(display), POLLIN, 0}, {0, POLLIN, 0}};

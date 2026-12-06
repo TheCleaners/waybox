@@ -2130,9 +2130,12 @@ the hub uses those directly:
   pick is itself the consent to share the file. Like the rest of Agent UI
   it doesn't take focus: before asking the portal, the hub tells the
   compositor the chooser's process (`UiRequest`; the backend that
-  portals.conf picks for FileChooser, started if need be), until no pick
-  is open. If the compositor doesn't take it, no chooser is shown. The
-  chooser's title is the prompt and whom it's for. The chooser grants
+  portals.conf picks for FileChooser, started if need be) and the title
+  it asks for, until that pick ends. That process draws other programs'
+  file dialogs too: only the window with that title is agent UI, and the
+  user's own dialogs open as ever meanwhile. If the compositor doesn't
+  take it, no chooser is shown. The chooser's title is the prompt and
+  whom it's for. The chooser grants
   access to its caller, the hub, so what reaches the agent depends on it:
   - **A host agent** gets the path.
   - **A sandboxed agent** (through the Agent portal) gets the file through
