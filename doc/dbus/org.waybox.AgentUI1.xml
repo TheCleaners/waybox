@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!--
   org.waybox.AgentUI1: implemented by UI providers (a launcher, a panel, a
-  chat window, the compositor's built-in fallbacks), called by the agent hub
+  chat window, Waybox's own window), called by the agent hub
   to talk to the user for an agent. Draft; see "Agent UI" in
   doc/agent-tools.md.
 

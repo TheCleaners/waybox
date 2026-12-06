@@ -481,6 +481,8 @@ void reg_line(Registering &r, std::string_view line) {
 			*version->number() != 1)
 		return refuse("not a handshake this hub speaks (agent-tools-provider 1)");
 	std::string id = hs->str("id"), token = hs->str("token");
+	if (id == kUiBuiltin)
+		return refuse(id + ": reserved for Waybox's own window");
 	auto k = g.known.find(id);
 	if (k == g.known.end() || k->second.file.manifest.mode != "registers")
 		return refuse("no registering provider " + id + " (no manifest of that Id with Mode=registers)");

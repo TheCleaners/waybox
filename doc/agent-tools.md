@@ -2144,11 +2144,22 @@ the hub uses those directly:
     the app's permissions on the document, unless the user chose to keep
     it in the chooser.
 
-**Waybox ships fallbacks for every kind,** so all of it works with nothing
+**Waybox ships a fallback for every kind,** so all of it works with nothing
 else installed:
-- **choose:** its menu;
-- **notify:** its on-screen display;
-- **ask, form, output:** a small built-in window.
+- **ask, choose, form, output, progress:** Waybox's own window
+  (`waybox-agent-ui`, a small GTK program), one per request; requests of
+  one flow follow one another in it.
+  - **Last:** it's tried after every provider the user installed.
+  - **Started by the hub** when a request first gets that far, the hub's
+    end of a socket pair as its standard input, and it ends after a few
+    minutes with nothing shown. Started that way, nothing else can be it:
+    it needs no registration and no approval, and its Id
+    (`org.waybox.AgentUI`) is refused to any program that registers.
+  - **Its forms** validate before sending (required fields, numbers and
+    their range, lengths, email, URI and date formats) and say that what's
+    entered goes to the assistant; a secret question hides what's typed
+    and warns the same.
+- **notify:** the notification daemon (Notifications).
 
 A launcher (rofi, fuzzel), the notification daemon, a panel or a chat app
 can take over the kinds they do better.

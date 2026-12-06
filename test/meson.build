@@ -834,6 +834,9 @@ integration_env = {
   # so they find the test's own through its WAYLAND_DISPLAY.
   'WAYBOX_SOCK': '',
   'WAYBOX_PID': '',
+  # The hub starts Waybox's own Agent UI window only where a test asks
+  # (agent_ui_window_builtin): an installed one never.
+  'WAYBOX_AGENT_UI': '',
   # Nor the session's D-Bus: a test's Waybox reporting a broken rc.xml (as
   # tests make on purpose) would notify the user's desktop, and anything a
   # test starts could reach that session's services. Tests that need a
@@ -1375,6 +1378,9 @@ if python.found() and not get_option('tests_only')
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 60]]
     integration_tests += [['wbconf_outputs', 'wbconf_outputs_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 60]]
+    # Waybox's own Agent UI window, started by the hub, driven as a user would.
+    integration_tests += [['agent_ui_builtin', 'agent_ui_builtin_test.py',
+        [agent_hub_exe, agent_shim_exe, vpointer_client, agent_ui_exe, meson.project_source_root()], 90]]
     if is_variable('wbconf_lua_exe')
       # Integrations' pages in Lua: the runner over its protocol, and in wbconf.
       integration_tests += [['page_runner', 'page_runner_test.py', [wbconf_lua_exe], 60]]

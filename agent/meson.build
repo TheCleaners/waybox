@@ -16,7 +16,8 @@ agent_hub_exe = executable(
    json_src, ini_doc_src, agent_clients_src],
   include_directories: [inc_dir],
   dependencies: [dependency('gio-unix-2.0')],
-  cpp_args: ['-DWB_HUB_VERSION="' + meson.project_version() + '"', '-DWB_SCHEMA_GREGEX'],
+  cpp_args: ['-DWB_HUB_VERSION="' + meson.project_version() + '"', '-DWB_SCHEMA_GREGEX',
+             '-DWB_AGENT_UI="' + get_option('prefix') / get_option('libexecdir') / 'waybox-agent-ui' + '"'],
   install: true,
   install_dir: get_option('prefix') / get_option('libexecdir'),
 )

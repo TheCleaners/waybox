@@ -21,12 +21,16 @@ first by Id but never approved: never asked.
 10. Each provider's process is told to the compositor (UiRequest) before
     anything goes to it, and when nothing of it is open; refused, nothing
     is sent to it.
+11. Waybox's own window (a stand-in, as WAYBOX_AGENT_UI): never asked
+    while an installed provider takes the request; when none does, the
+    hub starts it (once) and it answers. Its Id can't be registered.
 
 Usage: agent_ui_providers_test.py <hub> <compositor interface XML> <AgentUI1 XML>
 """
 import json
 import os
 import queue
+import shlex
 import shutil
 import subprocess
 import sys
@@ -107,7 +111,15 @@ def main():
         with open(os.path.join(tools, pid + ".ini"), "w") as f:
             f.write(f"[Provider]\nVersion=1\nId={pid}\nName={pid}\nMode=registers\nExec={uiprov}\n\n"
                     "[UI]\nKinds=ask, choose,form,output,progress\n")
-    h = Harness(hub, work, xml, env_extra={"DBUS_SESSION_BUS_ADDRESS": address}, agent_ui=True)
+    builtin_log = os.path.join(work, "builtin.log")
+    builtin = os.path.join(bindir, "waybox-agent-ui")  # (Waybox's window, played by the stand-in)
+    code = f"import sys; sys.argv[0] = {SCRIPT!r}; exec(open({SCRIPT!r}).read())"
+    with open(builtin, "w") as f:
+        f.write(f"#!/bin/sh\nexec {shlex.quote(uiprov)} -c {shlex.quote(code)} --stdin "
+                f"{shlex.quote(ui_xml)} >> {shlex.quote(builtin_log)} 2>&1\n")
+    os.chmod(builtin, 0o755)
+    h = Harness(hub, work, xml, env_extra={"DBUS_SESSION_BUS_ADDRESS": address, "WAYBOX_AGENT_UI": builtin},
+                agent_ui=True)
     sock = os.path.join(h.run_dir, "agents", "tools", "hub")
     failures = []
     standins = []
@@ -318,6 +330,29 @@ def main():
         if not b_.none("call Ask ") or "no UI provider answered" not in json.dumps(r):
             failures.append(f"a provider whose process the compositor refused was sent it: {json.dumps(r)[:200]}")
         h.ui_refuse = False
+        # 11
+        def builtin_text():
+            try:
+                with open(builtin_log) as f:
+                    return f.read()
+            except OSError:
+                return ""
+        if "call " in builtin_text():
+            failures.append(f"Waybox's window was asked while others could: {builtin_text()[-300:]}")
+        b_.send("mode error")
+        r = call(ag, "ui__ask", {"prompt": "Q11?"})
+        if sc(r).get("text") != "builtin" or "call Ask" not in builtin_text():
+            failures.append(f"B failed, Waybox's window: {json.dumps(r)[:300]} {builtin_text()[-300:]}")
+        r = call(ag, "ui__ask", {"prompt": "Q11b?"})
+        started = h.hub_log().count("Waybox's window started")
+        if sc(r).get("text") != "builtin" or started != 1:
+            failures.append(f"Waybox's window again: {json.dumps(r)[:200]}, started {started} times")
+        b_.send("mode normal")
+        fake = Standin(uiprov, sock, "org.waybox.AgentUI", ui_xml)
+        standins.append(fake)
+        got = fake.line("answer ")
+        if got is None or json.loads(got.split(" ", 1)[1]).get("ok") is not False or "reserved" not in got:
+            failures.append(f"a provider registered as Waybox's window: {got}")
         ag.close()
     finally:
         for s in standins:
