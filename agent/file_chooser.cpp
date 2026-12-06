@@ -29,6 +29,7 @@ struct Pick {
 	std::string request;  /* its Request object ("" until sent) */
 	guint response_sub = 0, keepalive = 0;
 	bool holding = false;
+	uint32_t pid = 0;  /* the chooser's process */
 	wb::GObjectPtr<GCancellable> cancel{g_cancellable_new()};
 };
 
@@ -38,8 +39,6 @@ struct State {
 	uint32_t input_pause_ms = 500;
 	std::map<unsigned, std::unique_ptr<Pick>> picks;
 	unsigned next = 1;
-	unsigned held = 0;    /* picks holding the chooser's process */
-	uint32_t held_pid = 0;
 };
 
 std::unique_ptr<State> g;
@@ -56,14 +55,17 @@ json::Object error(const std::string &message, bool not_sent) {
 	return e;
 }
 
-void unhold(Pick &k) {
+/* The compositor's name for a pick's window: the chooser's process,
+ * with the title asked for (UiRequest), one per pick. */
+std::string hold_name(unsigned handle) {
+	return std::format("{}/{}", kHold, handle);
+}
+
+void unhold(unsigned handle, Pick &k) {
 	if (!k.holding)
 		return;
 	k.holding = false;
-	if (--g->held == 0) {
-		compositor_ui_request(kHold, g->held_pid, false, 0, [](bool, std::string) {});
-		g->held_pid = 0;
-	}
+	compositor_ui_request(hold_name(handle), k.pid, false, 0, [](bool, std::string) {});
 }
 
 void end(unsigned handle, bool ok, json::Object body) {
@@ -79,7 +81,7 @@ void end(unsigned handle, bool ok, json::Object body) {
 	if (k->keepalive != 0)
 		g_source_remove(k->keepalive);
 	g_cancellable_cancel(k->cancel.get());
-	unhold(*k);
+	unhold(handle, *k);
 	k->done(ok, std::move(body));
 }
 
@@ -174,29 +176,23 @@ void send(unsigned handle) {
 	}, GUINT_TO_POINTER(handle));
 }
 
-/* The chooser backend's process told to the compositor, then sent. */
+/* The chooser's window told to the compositor (its process, its title:
+ * the chooser draws other programs' dialogs too), then sent. */
 void hold_then_send(unsigned handle, uint32_t pid) {
 	Pick &k = *g->picks[handle];
-	if (g->held > 0 && g->held_pid == pid) {
-		k.holding = true;
-		++g->held;
-		return send(handle);
-	}
-	compositor_ui_request(kHold, pid, true, g->input_pause_ms, [handle, pid](bool ok, std::string why) {
-		if (!g || !g->picks.contains(handle)) {  /* (ended meanwhile: nothing else holding it, let go) */
-			if (ok && g && g->held == 0)
-				compositor_ui_request(kHold, pid, false, 0, [](bool, std::string) {});
+	k.pid = pid;
+	compositor_ui_request(hold_name(handle), pid, true, g->input_pause_ms, [handle, pid](bool ok, std::string why) {
+		if (!g || !g->picks.contains(handle)) {  /* (ended meanwhile: let go) */
+			if (ok)
+				compositor_ui_request(hold_name(handle), pid, false, 0, [](bool, std::string) {});
 			return;
 		}
 		if (!ok)
 			return end(handle, false, error(std::format("the compositor didn't take the file chooser's "
 					"process ({}): no chooser shown", why), true));
-		Pick &k = *g->picks[handle];
-		k.holding = true;
-		++g->held;
-		g->held_pid = pid;
+		g->picks[handle]->holding = true;
 		send(handle);
-	});
+	}, pick_file_title(k.p.prompt, k.p.from));
 }
 
 /* The backend's process (started first if need be), then held. */

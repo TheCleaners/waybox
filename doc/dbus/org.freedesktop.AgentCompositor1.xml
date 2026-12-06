@@ -211,7 +211,10 @@
       whatever tag the window sets. "conn" is the provider's connection;
       "info": "pid" (u), "open" (b, false when its last request closed),
       "input_pause_ms" (u: how long input to such a window is ignored
-      after it appears). The compositor notes the process's start when
+      after it appears), "title" (s, optional: only its windows with this
+      title are agent UI, for a process that draws other programs' windows
+      too, such as the portal's file chooser; the title it was asked to
+      show). The compositor notes the process's start when
       it's told (a pid used again later isn't it), and has taken it by the
       time this answers: the hub sends the provider its request only then,
       so no window of it can map first. An Xwayland window is matched by

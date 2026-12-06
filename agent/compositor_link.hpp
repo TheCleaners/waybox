@@ -66,7 +66,7 @@ void compositor_recent_input(uint32_t pid, std::function<void(bool)> done);
  * UI meanwhile), or (open false) none any more. `done`: whether the
  * compositor took it (not connected: no). */
 void compositor_ui_request(const std::string &conn, uint32_t pid, bool open, uint32_t input_pause_ms,
-		std::function<void(bool ok, std::string why)> done);
+		std::function<void(bool ok, std::string why)> done, const std::string &title = {});
 /* The user's click on one (AskAbout): the window, the ask, its app id. */
 void compositor_on_ask_about(
 		std::function<void(const std::string &window, const std::string &ask, const std::string &app_id)> f);

@@ -12,6 +12,9 @@ calls UiRequest for the processes the test names:
 4. Another process's window, meanwhile, opens as ever (focused).
 5. Its request closed (open false): its next window opens as ever.
 6. UiRequest for a process that isn't there: refused.
+6b. UiRequest with a title (a process drawing others' windows too, the
+   portal's chooser): its window with another title opens as ever; with
+   that title, agent UI.
 7. An X11 window (Xwayland) from such a process is agent UI too, by its
    process as the X server knows it (skipped without Xwayland or
    python-xlib, or where the X server doesn't say: FreeBSD).
@@ -200,6 +203,19 @@ def main():
         ui("open 999999")
         if not wait(lambda: "ui-request open 999999 org.freedesktop.DBus.Error.InvalidArgs" in hub()):
             failures.append(f"UiRequest for no process: {hub()[-300:]}")
+        # 6b
+        for app, title, agent_ui in (("otherdialog", "Open File", False), ("pickdialog", "Pick", True)):
+            c = Client(["sh", "-c", f'read go; exec "{activate}" {app}'], dict(cenv, ACTIVATE_TITLE=title))
+            clients.append(c)
+            ui(f"open {c.proc.pid} 300 Pick")
+            wait(lambda: f"ui-request open {c.proc.pid} ok" in hub())
+            c.send("go")
+            c.wait_for("configured")
+            time.sleep(0.3)
+            if (f"wb-agent-ui window {app}" in text()) != agent_ui:
+                failures.append(f"a titled UiRequest: {title!r}'s window taken for agent UI: {not agent_ui}")
+            ui(f"close {c.proc.pid}")
+            wait(lambda: f"ui-request close {c.proc.pid} ok" in hub())
         # 7
         m = re.search(r"Xwayland on DISPLAY=(:\d+)", text())
         try:

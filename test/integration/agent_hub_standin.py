@@ -87,6 +87,8 @@ def main():
             info = {"pid": GLib.Variant("u", int(parts[1])), "open": GLib.Variant("b", parts[0] == "open")}
             if len(parts) > 2:
                 info["input_pause_ms"] = GLib.Variant("u", int(parts[2]))
+            if len(parts) > 3:
+                info["title"] = GLib.Variant("s", parts[3])
             try:
                 conn.call_sync(None, PATH, IFACE, "UiRequest",
                                GLib.Variant("(sa{sv})", (f"prov-{parts[1]}", info)), None,

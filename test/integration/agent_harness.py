@@ -77,6 +77,7 @@ class Harness:
         self.recent_input = set()
         # (UiRequest: (conn, pid, open) as called, in order; ui_refuse: refused)
         self.ui_requests = []
+        self.ui_titles = {}      # (UiRequest: a conn's "title", when one was given)
         self.ui_refuse = False
         self.locked = False
         self.away = False
@@ -224,6 +225,8 @@ class Harness:
         if method == "UiRequest":
             conn, info = params.unpack()
             self.ui_requests.append((conn, info.get("pid"), info.get("open")))
+            if "title" in info:
+                self.ui_titles[conn] = info["title"]
             if self.ui_refuse:
                 inv.return_dbus_error("org.freedesktop.DBus.Error.Failed", "refused")
             else:

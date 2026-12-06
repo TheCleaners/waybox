@@ -292,7 +292,7 @@ void compositor_recent_input(uint32_t pid, std::function<void(bool)> done) {
 }
 
 void compositor_ui_request(const std::string &conn, uint32_t pid, bool open, uint32_t input_pause_ms,
-		std::function<void(bool ok, std::string why)> done) {
+		std::function<void(bool ok, std::string why)> done, const std::string &title) {
 	if (g_conn == nullptr) {
 		done(false, "the compositor isn't connected");
 		return;
@@ -302,6 +302,8 @@ void compositor_ui_request(const std::string &conn, uint32_t pid, bool open, uin
 	g_variant_builder_add(&info, "{sv}", "pid", g_variant_new_uint32(pid));
 	g_variant_builder_add(&info, "{sv}", "open", g_variant_new_boolean(open));
 	g_variant_builder_add(&info, "{sv}", "input_pause_ms", g_variant_new_uint32(input_pause_ms));
+	if (!title.empty())
+		g_variant_builder_add(&info, "{sv}", "title", g_variant_new_string(title.c_str()));
 	using Done = std::function<void(bool, std::string)>;
 	g_dbus_connection_call(g_conn.get(), nullptr, kPath, kIface, "UiRequest",
 			g_variant_new("(sa{sv})", conn.c_str(), &info), nullptr, G_DBUS_CALL_FLAGS_NONE,
