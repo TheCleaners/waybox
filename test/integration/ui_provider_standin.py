@@ -10,6 +10,8 @@ Prints, a line each:
                                    and options, as JSON
   close TOKEN                      the hub closed that request
   open ID TITLE | append ID TEXT | closeout ID | progress ID FRACTION TEXT
+  card ID JSON | closecard ID      a pick's card (Waybox's window): opened
+                                   (its prompt and options), closed by the hub
 Reads commands on stdin:
   respond TOKEN CODE JSON          Response on that request (JSON: results;
                                    lists become as, strings s, bools b)
@@ -22,7 +24,11 @@ Usage: ui_provider_standin.py <socket> <id> <token file or -> <xml>
        ui_provider_standin.py --stdin <xml>
 The second plays Waybox's own window, as the hub starts it: org.waybox.AgentUI1
 on the socket that is its standard input (no handshake), every prompt
-answered at once (text "builtin"); its lines as above.
+answered at once (text "builtin"); its lines as above. A pick's card answers
+parent_window "wayland:standin-ID". Its commands come from the file
+UI_STANDIN_COMMANDS names, if any (read as lines are added):
+  cardclosed ID                    the user closed that card (PickCardClosed)
+  cardfail                         the next card fails (a D-Bus error)
 """
 import json
 import os
@@ -145,6 +151,17 @@ def main():
         elif method == "Progress":
             out(f"progress {args[0]} {args[1]} {args[2]}")
             inv.return_value(None)
+        elif method == "OpenPickCard" and builtin:
+            if state.pop("cardfail", False):
+                inv.return_dbus_error("org.freedesktop.DBus.Error.NotSupported", "no parent here")
+                return
+            state["cards"] = state.get("cards", 0) + 1
+            cid = f"card{state['cards']}"
+            out(f"card {cid} " + json.dumps(args, default=str))
+            inv.return_value(GLib.Variant("(ss)", (cid, f"wayland:standin-{cid}")))
+        elif method == "ClosePickCard" and builtin:
+            out(f"closecard {args[0]}")
+            inv.return_value(None)
         else:
             inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
 
@@ -176,6 +193,27 @@ def main():
     if not builtin:
         GLib.io_add_watch(GLib.IOChannel.unix_new(sys.stdin.fileno()), GLib.PRIORITY_DEFAULT,
                           GLib.IO_IN | GLib.IO_HUP, on_stdin)
+    elif os.environ.get("UI_STANDIN_COMMANDS"):
+        commands = os.environ["UI_STANDIN_COMMANDS"]
+        seen = [0]
+
+        def poll():
+            try:
+                with open(commands) as f:
+                    lines = f.read().splitlines()
+            except OSError:
+                return True
+            for line in lines[seen[0]:]:
+                parts = line.split()
+                if parts[:1] == ["cardclosed"] and len(parts) == 2:
+                    conn.emit_signal(None, "/org/waybox/AgentUI1", "org.waybox.AgentUI1", "PickCardClosed",
+                                     GLib.Variant("(s)", (parts[1],)))
+                elif parts == ["cardfail"]:
+                    state["cardfail"] = True
+            seen[0] = len(lines)
+            return True
+        poll()  # (what was there before it started: before any call)
+        GLib.timeout_add(40, poll)
     conn.connect("closed", lambda *a: loop.quit())
     out("ready")
     loop.run()

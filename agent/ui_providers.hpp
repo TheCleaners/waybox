@@ -94,6 +94,17 @@ void ui_output_close(const std::string &id, unsigned conn, McpClient::Done done)
 void ui_progress(const std::string &id, double fraction, const std::string &text, unsigned conn,
 		McpClient::Done done);
 
+/* A pick's card (ui__pick_file), in Waybox's own window only, never a
+ * provider's: the pick is the user's consent to share a file. Its window
+ * held as agent UI first (UiRequest); `shown` once it's up, with the
+ * portal's parent_window for it ("wayland:HANDLE", xdg-foreign: the
+ * chooser attached to it is agent UI too), or "" and why it isn't. The
+ * user closing it: `closed`. A handle for ui_pick_card_close; 0 if it
+ * ended at once. */
+unsigned ui_pick_card(const std::string &prompt, bool save, const std::string &from,
+		std::function<void(std::string parent_window, std::string why)> shown, std::function<void()> closed);
+void ui_pick_card_close(unsigned handle);
+
 /* An agent gone: its outputs closed, its progress ended. */
 void ui_providers_agent_left(unsigned conn);
 

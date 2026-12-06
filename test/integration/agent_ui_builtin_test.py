@@ -12,15 +12,21 @@ headless Waybox with its hub, an agent through waybox-mcp
    number).
 4. output: opened, appended to, its progress shown, closed: the window
    stays for the user; progress of its own: a window that goes once done.
+4b. pick_file: Waybox's card, and the portal's chooser (a stand-in drawing
+   a window as a backend does) attached to it through its handle: agent UI
+   too (not focused, input paused); a window given a made-up handle is an
+   ordinary one. The pick reaches the agent; the card closes.
 5. The window was started once for all of it.
 6. The agent goes away while a question waits: its window closes.
 
 Typing needs wtype (skipped without it).
 
 Usage: agent_ui_builtin_test.py <waybox> <hub> <shim> <vpointer_client> <agent-ui> <source root>
+                                 <dialog_client>
 """
 import json
 import os
+import queue
 import shutil
 import subprocess
 import sys
@@ -84,7 +90,7 @@ def structured(r):
 
 
 def main():
-    waybox, hub, shim, vpointer, agent_ui, root = sys.argv[1:7]
+    waybox, hub, shim, vpointer, agent_ui, root, dialog_client = sys.argv[1:8]
     if not shutil.which("wtype"):
         print("SKIP: no wtype", file=sys.stderr)
         return SKIP
@@ -105,6 +111,9 @@ def main():
                WB_RC_XML="", WB_MENU_XML="", WAYBOX_AGENT_HUB=hub, WAYBOX_AGENT_UI=agent_ui)
     for k in ("WAYLAND_DISPLAY", "DISPLAY", "WAYBOX_SOCK", "WAYBOX_PID", "AGENT_TOOLS_SOCKET"):
         env.pop(k, None)
+    # (a session bus of the test's own, for the portal's stand-in)
+    have_bus = shutil.which("dbus-daemon") is not None
+    env["DBUS_SESSION_BUS_ADDRESS"] = wbtest.private_bus(work)[1] if have_bus else "disabled:"
     log_path = os.path.join(work, "waybox.log")
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -259,6 +268,76 @@ def main():
         agent.call("ui__progress", {"id": "sync", "fraction": 1, "text": "copied"})
         if not wait_for(lambda: "Progress from an assistant" not in titles(), 5):
             failures.append("a finished progress window stayed")
+        # 4b
+        if have_bus:
+            portal = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                    "file_chooser_standin.py")],
+                                      env=dict(cenv, STANDIN_CHOOSER=dialog_client), stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, text=True)
+            procs.append(portal)
+            plines = queue.Queue()
+            threading.Thread(target=lambda: [plines.put(l.strip()) for l in portal.stdout], daemon=True).start()
+
+            def portal_line(prefix, timeout=8):
+                end = time.time() + timeout
+                while time.time() < end:
+                    try:
+                        ln = plines.get(timeout=max(end - time.time(), 0.01))
+                    except queue.Empty:
+                        break
+                    if ln.startswith(prefix):
+                        return ln
+                return None
+
+            def windows(app):
+                r = looker.call("waybox__list_windows", {})
+                return [w for w in structured(r).get("windows", []) if w.get("app_id") == app]
+
+            portal_line("ready ")
+            i = agent.send("ui__pick_file", {"prompt": "The photo to crop"})
+            opened = portal_line("open ")
+            if opened is None or portal_line("chooser ") is None:
+                failures.append(f"pick: the portal wasn't asked with a parent: {opened}")
+            else:
+                request = opened.split()[1]
+                if not json.loads(opened.split(" ", 2)[2])["parent"].startswith("wayland:"):
+                    failures.append(f"pick: the chooser's parent: {opened}")
+                if not wait_for(lambda: bool(windows("wb-chooser")), 5):
+                    failures.append("pick: the chooser didn't map")
+                if "wb-agent-ui window wb-chooser" not in text():
+                    failures.append("pick: the chooser attached to the card wasn't agent UI")
+                card = [w for w in ours() if w.get("id") in
+                        {x["id"] for x in structured(looker.call("waybox__window_titles", {})).get("windows", [])
+                         if x.get("title") == "Choose a File for an Assistant"}]
+                if not card:
+                    failures.append(f"pick: no card: {titles()}")
+                if any(w.get("focused") for w in windows("wb-chooser") + card):
+                    failures.append("pick: the card or the chooser took the keyboard as it appeared")
+                # (placed over the card, as a dialog over its window)
+                ch = windows("wb-chooser")
+                if card and ch:
+                    c, k = card[0], ch[0]
+                    cx, cy = k["x"] + k["width"] // 2, k["y"] + k["height"] // 2
+                    if not (c["x"] <= cx <= c["x"] + c["width"] and c["y"] <= cy <= c["y"] + c["height"]):
+                        failures.append(f"pick: the chooser isn't over the card: {k} {c}")
+                # (a made-up handle attaches to nothing: an ordinary window)
+                spoof = subprocess.Popen([dialog_client, "import", "wb-spoof", "made-up", "plain"], env=cenv,
+                                         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL)
+                procs.append(spoof)
+                if not wait_for(lambda: any(w.get("focused") for w in windows("wb-spoof")), 5):
+                    failures.append("pick: a window with a made-up handle wasn't an ordinary one")
+                if "wb-agent-ui window wb-spoof" in text():
+                    failures.append("pick: a window with a made-up handle was taken for agent UI")
+                spoof.stdin.close()
+                portal.stdin.write(f"respond {request} 0 file:///tmp/wb-picked.png\n")
+                portal.stdin.flush()
+                r = agent.answer(i)
+                if structured(r).get("path") != "/tmp/wb-picked.png":
+                    failures.append(f"pick: the answer: {r}")
+                if not wait_for(lambda: "Choose a File for an Assistant" not in titles(), 5):
+                    failures.append("pick: the card stayed after the pick")
+            portal.stdin.close()
         # 5
         if text().count("Waybox's window started") != 1:
             failures.append(f"Waybox's window started {text().count(chr(39) + 's window started')} times")

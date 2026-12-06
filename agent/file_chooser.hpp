@@ -4,12 +4,12 @@
 /*
  * ui__pick_file (doc/agent-tools.md, "UI providers"): the portal's
  * FileChooser, never a UI provider's: the user's pick is their consent to
- * share the file. Like all Agent UI it mustn't take focus, so before it
- * opens, the hub tells the compositor the chooser backend's process
- * (UiRequest, as portals.conf has it: portal_backend.hpp) and the title it
- * asks for, one UiRequest per pick until it ends: that process draws other
- * programs' file dialogs too, which stay as ever. A compositor that doesn't
- * take it means no chooser. Its title says whom it's for.
+ * share the file. Like all Agent UI it mustn't take focus, so Waybox's own
+ * window shows a card for it first (ui_pick_card: held as agent UI), and
+ * the portal is asked with the card as the chooser's parent window: the
+ * chooser attaches to it (xdg-foreign) and is agent UI as the card is,
+ * whichever program draws it. No card, no chooser; closing the card ends
+ * the pick. Its title says whom it's for.
  *
  * A host agent gets the path. (A sandboxed agent, through the Agent portal,
  * would get the file through the document portal: not yet, as there's no

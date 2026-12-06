@@ -556,10 +556,11 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 60)
-  # ui__pick_file: the portal's FileChooser (a stand-in), its process told first.
+  # ui__pick_file: Waybox's card (a stand-in), then the portal's FileChooser (a stand-in).
   test('integration_agent_pick_file', find_program('python3'),
     args: [files('integration' / 'agent_pick_file_test.py'), agent_hub_exe,
-           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml',
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.waybox.AgentUI1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 60)
   test('integration_agent_state', find_program('python3'),
@@ -611,14 +612,6 @@ agent_catalog_test = executable(
   include_directories: [inc_dir],
   )
 test('agent_catalog', agent_catalog_test, suite: 'unit')
-
-portal_backend_test = executable(
-  'portal_backend_test',
-  ['portal_backend_test.cpp', 'wb_test_main.cpp', meson.project_source_root() / 'agent' / 'portal_backend.cpp'],
-  include_directories: [inc_dir],
-  dependencies: [dependency('glib-2.0')],
-  )
-test('portal_backend', portal_backend_test, suite: 'unit')
 
 ui_choice_test = executable(
   'ui_choice_test',
@@ -1403,7 +1396,8 @@ if python.found() and not get_option('tests_only')
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 60]]
     # Waybox's own Agent UI window, started by the hub, driven as a user would.
     integration_tests += [['agent_ui_builtin', 'agent_ui_builtin_test.py',
-        [agent_hub_exe, agent_shim_exe, vpointer_client, agent_ui_exe, meson.project_source_root()], 90]]
+        [agent_hub_exe, agent_shim_exe, vpointer_client, agent_ui_exe, meson.project_source_root(),
+         dialog_client], 90]]
     if is_variable('wbconf_lua_exe')
       # Integrations' pages in Lua: the runner over its protocol, and in wbconf.
       integration_tests += [['page_runner', 'page_runner_test.py', [wbconf_lua_exe], 60]]

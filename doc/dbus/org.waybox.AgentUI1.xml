@@ -49,7 +49,8 @@
 
     <!-- The kinds this provider renders: "ask", "choose", "form", "output",
          "progress". "notify" and "pick_file" are never a provider's: the hub
-         uses Notifications and the FileChooser portal for them. -->
+         uses Notifications and the FileChooser portal for them (the
+         chooser attached to Waybox's own card: OpenPickCard). -->
     <property name="Kinds" type="as" access="read"/>
 
     <!-- A one-line question. options: default (s), secret (b).
@@ -113,6 +114,31 @@
     <method name="CloseAll">
       <arg name="flow" type="s" direction="in"/>
     </method>
+
+    <!--
+      A pick's card (ui__pick_file): called on Waybox's own window only,
+      never a registered provider's, since the pick is the user's consent
+      to share a file. It says what the assistant asks for (prompt) and
+      that the file chooser is for it; options: from (s), save (b).
+      Answers once the card's window is up, with its id and the portal's
+      parent_window for it ("wayland:HANDLE", exported with xdg-foreign):
+      the hub asks the FileChooser portal with it, the chooser attaches to
+      the card, and the compositor treats it as agent UI as it does the
+      card. The card stays till ClosePickCard; the user closing it first:
+      PickCardClosed, and the hub ends the pick.
+    -->
+    <method name="OpenPickCard">
+      <arg name="prompt" type="s" direction="in"/>
+      <arg name="options" type="a{sv}" direction="in"/>
+      <arg name="id" type="s" direction="out"/>
+      <arg name="parent_window" type="s" direction="out"/>
+    </method>
+    <method name="ClosePickCard">
+      <arg name="id" type="s" direction="in"/>
+    </method>
+    <signal name="PickCardClosed">
+      <arg name="id" type="s"/>
+    </signal>
   </interface>
 
   <!--

@@ -124,11 +124,13 @@ struct wb_toplevel {
 	struct wlr_scene *capture_scene = nullptr;
 	struct wlr_ext_image_capture_source_v1 *capture_source = nullptr;
 	/* Agent UI (doc/agent-tools.md): opened by a UI provider's process while
-	 * it had a request open. Never focused as it appears, beside the focused
-	 * window, ringed as agent UI; input to it ignored until
+	 * it had a request open, or attached to such a window before it mapped
+	 * (xdg-foreign, as the portal's file chooser is). Never focused as it
+	 * appears, beside the focused window (its parent's center, attached),
+	 * ringed as agent UI; input to it ignored for agent_ui_pause_ms, until
 	 * agent_ui_from_ms (ask_now_ms()'s clock). */
 	bool agent_ui = false;
-	double agent_ui_from_ms = 0;
+	double agent_ui_from_ms = 0, agent_ui_pause_ms = 0;
 	struct wlr_scene_tree *agent_ui_ring = nullptr;
 	/* Tiled to an edge zone (drag to an edge, SnapToEdge); restore_tile is
 	 * the geometry from before, restored when it is dragged away. */
