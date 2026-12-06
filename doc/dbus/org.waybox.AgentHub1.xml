@@ -59,6 +59,7 @@
                        weren't reviewed in (shown untranslated): Propose kind
                        "provider" shows them; only when there are some
         icon (s)       its manifest's Icon= (its own claim), when it has one
+        kinds (as)     a UI provider's: the Agent UI kinds it renders ([UI] Kinds=)
         builtin (b)    the compositor's own or the hub's own: approved by being
                        theirs, nothing to review or refuse; only when true
     -->

@@ -24,6 +24,10 @@ first by Id but never approved: never asked.
 11. Waybox's own window (a stand-in, as WAYBOX_AGENT_UI): never asked
     while an installed provider takes the request; when none does, the
     hub starts it (once) and it answers. Its Id can't be registered.
+12. The user's choice ([Agent UI] in settings.ini): Waybox's window chosen
+    for ask goes before B; a kind turned off is refused, the agent told
+    why, its provider never asked; another kind goes on as before. A UI
+    provider's record lists its kinds.
 
 Usage: agent_ui_providers_test.py <hub> <compositor interface XML> <AgentUI1 XML>
 """
@@ -353,6 +357,33 @@ def main():
         got = fake.line("answer ")
         if got is None or json.loads(got.split(" ", 1)[1]).get("ok") is not False or "reserved" not in got:
             failures.append(f"a provider registered as Waybox's window: {got}")
+        # 12
+        if providers().get("org.example.UiB", {}).get("kinds") != ["ask", "choose", "form", "output", "progress"]:
+            failures.append(f"a UI provider's kinds as listed: {providers().get('org.example.UiB')}")
+        user = os.path.join(work, "config", "agents", "tools")
+        os.makedirs(user, exist_ok=True)
+
+        def choose(text):
+            with open(os.path.join(user, "settings.ini"), "w") as f:
+                f.write(text)
+            time.sleep(1.0)  # (the hub reads it once the file settles)
+
+        b_.line("(nothing: what earlier steps left read)", timeout=0.3)
+        choose("[Agent UI]\nask=org.waybox.AgentUI\n")
+        r = call(ag, "ui__ask", {"prompt": "Q12?"})
+        if sc(r).get("text") != "builtin" or b_.line("call Ask ", timeout=0.5) is not None:
+            failures.append(f"Waybox's window chosen for ask: {json.dumps(r)[:300]}")
+        choose("[Agent UI]\nask=off\nnotify=off\n")
+        asked = builtin_text().count("call Ask")
+        for tool, args in (("ui__ask", {"prompt": "Q12b?"}), ("ui__notify", {"title": "Hi"})):
+            r = call(ag, tool, args)
+            if "turned off" not in json.dumps(r.get("error", {})):
+                failures.append(f"{tool} turned off: {json.dumps(r)[:300]}")
+        if builtin_text().count("call Ask") != asked or b_.line("call Ask ", timeout=0.5) is not None:
+            failures.append("a kind turned off was still asked of a provider")
+        r = call(ag, "ui__choose", {"prompt": "Q12c?", "items": ["x", "y"]}, wait_answer=False)
+        if b_.line("call Choose ") is None:
+            failures.append("choose, not turned off, didn't reach B")
         ag.close()
     finally:
         for s in standins:

@@ -1162,6 +1162,12 @@ json::Array providers_state() {
 		entry(id, k.file.manifest.name, review ? "review" : Approvals::name(k.state),
 				running(id) != nullptr || ui_providers_connected(id), s, k.new_languages, false,
 				k.file.manifest.icon);
+		if (ui) {  /* (the kinds it renders: what the user can pick it for) */
+			json::Array kinds;
+			for (const std::string &kind : k.file.manifest.ui_kinds)
+				kinds.push_back(kind);
+			std::get<json::Object>(out.back().v)["kinds"] = std::move(kinds);
+		}
 	}
 	/* (the hub's own: approved by being the hub's) */
 	if (!desktop_tools().empty())

@@ -39,6 +39,7 @@
 #include "waybox/json.hpp"
 #include "mcp_client.hpp"
 #include "tunables.hpp"
+#include "ui_choice.hpp"
 
 namespace wb::agent {
 
@@ -49,6 +50,11 @@ void ui_providers_start(const Tunables &t);
 /* How often a request waiting on the user says so: well within
  * CallTimeout (a third of it, at most every 10 s). */
 guint ui_keepalive_ms(const Tunables &t);
+
+/* The user's choice of what shows each kind ([Agent UI], ui_choice.hpp):
+ * set by the settings, followed by every request after. */
+void ui_set_choice(UiChoice c);
+const UiChoice &ui_choice();
 void ui_providers_stop();
 
 /* A registered UI provider on its socket (its registration answered).

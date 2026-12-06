@@ -58,7 +58,12 @@ providers = [
     {"id": "org.example.Bad", "name": "Bad", "state": "refused", "connected": False, "tools": 1,
      "highest": "exec"},
     {"id": "org.waybox.Waybox", "name": "Waybox", "state": "approved", "connected": True, "tools": 12,
-     "highest": "input", "builtin": True}]
+     "highest": "input", "builtin": True},
+    # (UI providers: one approved, one not yet: never offered for a kind)
+    {"id": "org.example.Pop", "name": "Pop", "state": "approved", "connected": True, "tools": 1,
+     "highest": "ui", "kinds": ["ask", "choose"]},
+    {"id": "org.example.Wait", "name": "Wait", "state": "pending", "connected": False, "tools": 1,
+     "highest": "ui", "kinds": ["ask"]}]
 # (a program the user muted, until a set time)
 mutes = [{"program": "/usr/bin/pushy-agent", "until": 1795503600}]
 stopped = [False]
