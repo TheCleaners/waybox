@@ -3,14 +3,12 @@
  */
 #include "provider_store.hpp"
 #include "json_schema.hpp"
-#include "peer.hpp"
 
 #include <glib.h>
 #include <glib/gstdio.h>
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <unordered_set>
 
 #include "waybox/glib_ptr.hpp"
@@ -333,70 +331,6 @@ std::vector<std::string> argument_lines(const json::Value &input_schema, size_t 
 	return out;
 }
 
-bool declares_script(const std::string &path) {
-	std::ifstream in(path, std::ios::binary);
-	char head[2] = {};
-	return in.read(head, 2) && head[0] == '#' && head[1] == '!';
-}
-
-std::string mute_identity(const std::string &exe, const std::vector<std::string> &args,
-		const std::function<bool(const std::string &)> &is_script) {
-	if (exe.empty())
-		return {};
-	/* The script it runs, by the script's own say. */
-	for (size_t i = 1; i < args.size(); ++i)
-		if (!args[i].empty() && !args[i].starts_with('-') && args[i].find('=') == std::string::npos &&
-				is_script(args[i]))
-			return exe + " " + args[i];
-	/* Else, by the guess: */
-	if (!interpreter_program(exe))
-		return exe;
-	std::string who = exe;
-	bool env = exe.substr(exe.rfind('/') + 1) == "env";
-	for (size_t i = 1; i < args.size(); ++i) {
-		const std::string &a = args[i];
-		if (env && a.find('=') != std::string::npos && !a.starts_with('-'))
-			continue;  /* (env's VAR=value) */
-		if (a == "-c" || a == "-e" || a == "--eval" || a == "-p" || a == "--print" || a == "-")
-			return {};  /* (code given inline, or on stdin: no script to name) */
-		if (a == "-m" && i + 1 < args.size())
-			return who + " -m " + args[i + 1];
-		if (a.starts_with('-'))
-			continue;
-		if (env) {
-			/* (env's program: an interpreter, or a program of its own) */
-			env = false;
-			if (!interpreter_program(a))
-				return who + " " + a;
-			who += " " + a;
-			continue;
-		}
-		return who + " " + a;
-	}
-	return {};
-}
-
-bool interpreter_program(std::string_view path) {
-	std::string_view base = path.substr(path.rfind('/') + 1);
-	/* (the name, its version digits and dots aside: python3.14, perl5) */
-	while (!base.empty() && (g_ascii_isdigit(base.back()) || base.back() == '.'))
-		base.remove_suffix(1);
-	static constexpr std::string_view kInterpreters[] = {
-		"python", "perl", "ruby", "node", "nodejs", "deno", "bun", "sh", "bash", "dash", "zsh",
-		"ksh", "fish", "lua", "luajit", "php", "tclsh", "wish", "java", "guile", "racket", "Rscript",
-		"pypy", "julia", "gjs", "osascript", "env"};
-	return std::ranges::find(kInterpreters, base) != std::end(kInterpreters);
-}
-
-RegisterAs registration_identity(std::string_view exec_program, std::string_view peer_exe, bool runs_script,
-		bool token_ok) {
-	if (token_ok)
-		return RegisterAs::ByToken;
-	if (!exec_program.empty() && peer_exe == exec_program && !runs_script && !interpreter_program(peer_exe))
-		return RegisterAs::ByExecutable;
-	return RegisterAs::Refused;
-}
-
 const char *Approvals::name(State s) {
 	switch (s) {
 	case State::Approved: return "approved";
@@ -404,14 +338,6 @@ const char *Approvals::name(State s) {
 	case State::Pending: return "pending";
 	}
 	return "pending";
-}
-
-std::function<bool(const std::string &)> script_check(int pid) {
-	return [cwd = working_dir_of(pid)](const std::string &arg) {
-		if (arg.starts_with('/'))
-			return declares_script(arg);
-		return !cwd.empty() && declares_script(cwd + "/" + arg);
-	};
 }
 
 }  // namespace wb::agent

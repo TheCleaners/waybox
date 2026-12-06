@@ -3,10 +3,12 @@
 providers"), with the hub's stand-in compositor (agent_harness.py) and two
 stand-in providers (ui_provider_standin.py), org.example.UiA and
 org.example.UiB ([UI] Kinds=; A before B, by Id), and org.example.Ui0,
-first by Id but never approved: never asked.
+first by Id but never approved: its registration refused (no token yet),
+never asked.
 
 1. A UI provider's manifest is listed as one (its sensitivity ui) and, once
-   registered, connected; its approval card names its kinds.
+   registered with the token its approval made, connected; its approval
+   card names its kinds.
 2. ask goes to A: the agent's claim and a handle_token in its options; the
    answer, given after a wait past CallTimeout, reaches the agent.
 3. choose: the item ids it's given map back to the items; form: the values.
@@ -59,9 +61,9 @@ SCRIPT = os.path.join(HERE, "ui_provider_standin.py")
 
 
 class Standin:
-    def __init__(self, exe, sock, pid, ui_xml):
+    def __init__(self, exe, sock, pid, ui_xml, token="-"):
         code = f"import sys; sys.argv[0] = {SCRIPT!r}; exec(open({SCRIPT!r}).read())"
-        self.p = subprocess.Popen([exe, "-c", code, sock, pid, "-", ui_xml], stdin=subprocess.PIPE,
+        self.p = subprocess.Popen([exe, "-c", code, sock, pid, token, ui_xml], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, text=True)
         self.lines = queue.Queue()
         threading.Thread(target=lambda: [self.lines.put(l.rstrip("\n")) for l in self.p.stdout],
@@ -156,14 +158,19 @@ def main():
                                                  "id": GLib.Variant("s", pid)},)),
                        None, Gio.DBusCallFlags.NONE, 3000, None)
         wait(lambda: len(h.confirms) > n)
+        # (done once it's approved: its token made)
+        wait(lambda: providers().get(pid, {}).get("state") == "approved")
         return h.confirms[n] if len(h.confirms) > n else {}
 
-    def start(pid, state="approved"):
-        s = Standin(uiprov, sock, pid, ui_xml)
+    tokens = os.path.join(work, "config", "agents", "tools", "tokens", "providers")
+
+    def start(pid):
+        token = os.path.join(tokens, pid + ".token")
+        s = Standin(uiprov, sock, pid, ui_xml, token if os.path.exists(token) else "-")
         standins.append(s)
         got = s.line("answer ")
         if got is None or json.loads(got.split(' ', 1)[1]).get('ok') is not True or \
-                json.loads(got.split(' ', 1)[1]).get('state') != state:
+                json.loads(got.split(' ', 1)[1]).get('state') != "approved":
             failures.append(f"{pid} registering: {got}")
         if s.line("ready") is None or not wait(lambda: f"agent UI: {pid} renders" in h.hub_log()):
             failures.append(f"{pid}: no D-Bus with the hub: {h.hub_log()[-600:]}")
@@ -193,7 +200,12 @@ def main():
                    for l in card.get("lines", [])):
             failures.append(f"a UI provider's card doesn't name its kinds: {card.get('lines')}")
         approve("org.example.UiB")
-        z_ = start("org.example.Ui0", "pending")  # (first by Id, never approved: never asked)
+        # (first by Id, never approved: no token, its registration refused)
+        z_ = Standin(uiprov, sock, "org.example.Ui0", ui_xml)
+        standins.append(z_)
+        got = z_.line("answer ")
+        if got is None or "not approved yet" not in got:
+            failures.append(f"an unapproved UI provider registering: {got}")
         a_ = start("org.example.UiA")
         b_ = start("org.example.UiB")
         if not providers().get("org.example.UiA", {}).get("connected"):

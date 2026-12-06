@@ -165,7 +165,7 @@ def main():
                  "assistants:provider_open=org.example.New", "x",
                  "assistants:provider_review=org.example.Bad", "x",
                  "assistants:dump",
-                 "assistants:unmute=/usr/bin/pushy-agent", "x",
+                 "assistants:unmute=0", "x",
                  "assistants:dbus_scan", "x", "x", "x",
                  "assistants:dbus_on=org.mpris.MediaPlayer2.Player", "x", "x",
                  "assistants:dump",
@@ -267,10 +267,10 @@ def main():
             failures.append("turned on: no manifest with its tools")
         if {"Propose": {"kind": "provider", "id": "org.waybox.DBus"}} not in [json.loads(l) for l in open(calls)]:
             failures.append("turned on: its card wasn't asked for")
-        if field(dumps[0], "mutes") != f"pushy-agent  (until {muted_at})":
+        if field(dumps[0], "mutes") != f"pushy-agent  (until {muted_at})  · until it quits":
             failures.append(f"a muted program's row: {field(dumps[0], 'mutes')}")
         if field(dumps[10], "mutes") != "" or \
-                {"Unmute": "/usr/bin/pushy-agent"} not in [json.loads(l) for l in open(calls)]:
+                {"Unmute": ":1.42"} not in [json.loads(l) for l in open(calls)]:
             failures.append(f"Unmute: {field(dumps[10], 'mutes')}")
         if not any("Waybox didn't ask: too many proposals" in (field(d, "status") or "") for d in dumps):
             failures.append(f"a refused review, shown: {[field(d, 'status') for d in dumps]}")

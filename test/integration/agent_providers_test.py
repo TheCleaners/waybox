@@ -334,33 +334,64 @@ def main():
         if echo_state().get("state") != "pending" or '"changed-meanwhile"' not in json.dumps(h.audit()):
             failures.append(f"approved a manifest other than the one shown: {echo_state()}")
         # 6c: a program's own Propose (no click of the user's: RecentInput no):
-        # its card says so; "don't ask again" for a minute: it's refused
-        # meanwhile, listed in Mutes; Unmute: it may ask again
-        n = len([c for c in h.confirms if c.get("kind") == "provider"])
+        # its card says so; "don't ask again" for a minute mutes that program
+        # by its bus connection: refused meanwhile, listed in Mutes (its
+        # executable's name shown), never kept in a file; another program
+        # (another connection) still asks; the program quits: its mute goes;
+        # Unmute: it may ask again
+        def connect():
+            return Gio.DBusConnection.new_for_address_sync(
+                address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+                Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+
+        def propose_from(c, pid="org.example.Echo"):
+            try:
+                c.call_sync(NAME, PATH, IFACE, "Propose", GLib.Variant("(a{sv})", (
+                    {"kind": GLib.Variant("s", "provider"), "id": GLib.Variant("s", pid)},)),
+                    None, Gio.DBusCallFlags.NONE, 3000, None)
+                return "ok"
+            except GLib.Error as e:
+                return e.message
+
+        def provider_cards():
+            return len([c for c in h.confirms if c.get("kind") == "provider"])
+
+        pushy = connect()
+        n = provider_cards()
         h.confirm_answers = [(False, 60)]
-        propose(kind="provider", id="org.example.Echo")
-        wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) > n)
+        propose_from(pushy)
+        wait(lambda: provider_cards() > n)
         if not [c for c in h.confirms if c.get("kind") == "provider"][-1].get("by_program"):
             failures.append("a program's own Propose: its card not marked so")
-        # (an interpreter: muted by its script, never python3 as a whole)
-        me = f"{os.path.realpath(sys.executable)} {sys.argv[0]}"
-        if not wait(lambda: any(m.get("program") == me for m in prop("Mutes"))):
-            failures.append(f"don't ask again: not in Mutes: {prop('Mutes')}")
-        if "muted by the user" not in propose(kind="provider", id="org.example.Echo"):
+        me = pushy.get_unique_name()
+        exe = os.path.basename(os.path.realpath(sys.executable))
+        if not wait(lambda: [(m.get("key"), m.get("program")) for m in prop("Mutes")] == [(me, exe)]):
+            failures.append(f"don't ask again: not in Mutes by its connection: {prop('Mutes')} ({me})")
+        if "muted by the user" not in propose_from(pushy):
             failures.append("a muted program's Propose wasn't refused")
-        # (kept through a restart of the hub, in a file only the user's)
         mutes_ini = os.path.join(h.state_dir, "agents", "tools", "mutes.ini")
-        if not os.path.exists(mutes_ini) or os.stat(mutes_ini).st_mode & 0o077:
-            failures.append("the mute wasn't kept in a file only the user's")
-        published = h.hub_log().count("published as org.waybox.AgentHub1")
-        h.restart()
-        wait(lambda: h.hub_log().count("published as org.waybox.AgentHub1") > published, 10)
-        if not wait(lambda: any(m.get("program") == me for m in prop("Mutes"))):
-            failures.append("the mute didn't survive a restart of the hub")
-        call("Unmute", GLib.Variant("(s)", (me,)))
+        if os.path.exists(mutes_ini) and me in open(mutes_ini).read():
+            failures.append("a program's mute was kept in a file")
+        # (another program, the same executable: not muted)
+        n = provider_cards()
         h.confirm_answers = [False]
-        if propose(kind="provider", id="org.example.Echo") != "ok" or prop("Mutes"):
+        if propose_from(conn) != "ok" or not wait(lambda: provider_cards() > n):
+            failures.append("another program was muted along with it")
+        time.sleep(0.4)
+        pushy.close_sync(None)
+        if not wait(lambda: not prop("Mutes")):
+            failures.append(f"a program's mute outlived it: {prop('Mutes')}")
+        pushy = connect()
+        h.confirm_answers = [(False, 60)]
+        n = provider_cards()
+        propose_from(pushy)
+        wait(lambda: provider_cards() > n)
+        wait(lambda: bool(prop("Mutes")))
+        call("Unmute", GLib.Variant("(s)", (pushy.get_unique_name(),)))
+        h.confirm_answers = [False]
+        if propose_from(pushy) != "ok" or prop("Mutes"):
             failures.append("Unmute: the program still refused")
+        pushy.close_sync(None)
         time.sleep(0.4)
         # (the user's own click: not marked a program's)
         h.recent_input = {os.getpid()}

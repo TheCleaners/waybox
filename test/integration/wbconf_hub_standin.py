@@ -34,7 +34,7 @@ XML = """<node><interface name="org.waybox.AgentHub1">
     <arg name="until" type="x" direction="in"/></method>
   <method name="UnmuteWindows"><arg name="key" type="s" direction="in"/></method>
   <property name="Stopped" type="b" access="read"/>
-  <method name="Unmute"><arg name="program" type="s" direction="in"/></method>
+  <method name="Unmute"><arg name="key" type="s" direction="in"/></method>
   <method name="RefuseProvider"><arg name="id" type="s" direction="in"/></method>
   <method name="ProviderDetails"><arg name="id" type="s" direction="in"/>
     <arg name="details" type="a{sv}" direction="out"/></method>
@@ -72,7 +72,7 @@ providers = [
     {"id": "org.example.Wait", "name": "Wait", "state": "pending", "connected": False, "tools": 1,
      "highest": "ui", "kinds": ["ask"]}]
 # (a program the user muted, until a set time)
-mutes = [{"program": "/usr/bin/pushy-agent", "until": 1795503600}]
+mutes = [{"key": ":1.42", "program": "pushy-agent", "until": 1795503600}]
 stopped = [False]
 conn = None
 next_id = [1]
@@ -137,9 +137,9 @@ def on_call(c, sender, path, iface, method, params, invocation):
         invocation.return_value(GLib.Variant("(a{sv})", (details,)))
         return
     elif method == "Unmute":
-        program = params.unpack()[0]
-        log({"Unmute": program})
-        mutes[:] = [m for m in mutes if m["program"] != program]
+        key = params.unpack()[0]
+        log({"Unmute": key})
+        mutes[:] = [m for m in mutes if m["key"] != key]
         changed("Mutes", mutes)
     elif method == "MuteWindows":
         agent, until = params.unpack()
