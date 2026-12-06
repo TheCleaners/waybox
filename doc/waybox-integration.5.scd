@@ -340,18 +340,15 @@ script. An approval is kept in _$XDG_CONFIG_HOME/waybox/approved-pages_ for
 the page as it is: changing its integration file or script asks again, and
 deleting its line takes the approval back.
 
-What it may touch is shown as routine only when it's plainly the
-program's own: the program itself or a companion named after it, its name
-followed by _ctl_, _msg_, _client_ or _cli_ (*makoctl* for *mako*), and files in its own folder in _~/.config_,
-_~/.local/share_, _~/.local/state_ or _~/.cache_, or _~/.mako_, and its
-system-wide default in _/etc/xdg/mako_. Anything else is "another program" or "not its own
-file": a program runs with the user's access, and many can start others.
-Some are known to be full access to the account, and said so: shells and
-interpreters, programs that run other commands (*env*, *sudo*, *find*,
-terminals, launchers, D-Bus tools, tools typing keys), and files that run
-something later (a shell's startup files, Waybox's own files, autostart,
-_~/.local/bin_). Allowing a page lets it run its programs as the user.
-*waybox-check-integration* warns about full access in *Files* and *Runs*.
+Nothing a page may touch is graded as safe: any program runs with the
+user's access and many can start others, and any file may be one something
+runs later. So a page that runs programs or changes files is said to act
+with the account's access. Only what Waybox knows for certain makes
+something run is said so, file by file: its own files
+(_$XDG_CONFIG_HOME/waybox_), the standards' login folders
+(_$XDG_CONFIG_HOME/autostart_, _systemd/user_, _environment.d_), folders on
+_$PATH_, and executable files. Allowing a page lets it run its programs as
+the user. *waybox-check-integration* warns about such files in *Files*.
 
 A Lua page runs in *wbconf-lua*, a process of its own, without *io*, *os*,
 *require*, *load* or *debug*: it can only reach what its integration file

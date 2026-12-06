@@ -795,42 +795,47 @@ bool writable(const std::string &path) {
 GtkWidget *approval_card(LuaPage *p, Asking why) {
 	const wb::Integration &in = *p->in;
 	const std::string home = home_dir();
-	/* How far each reaches: the integration's own (plain), another program
-	 * or file (a caution), full access (said line by line, and in the
-	 * heading). */
-	std::vector<wb::PageAccess> runs, files;
-	for (const std::string &r : in.runs)
-		runs.push_back(wb::run_access(in, r));
-	/* Graded as written and where it leads (a link): the farther reach. */
-	std::vector<std::string> leads;
+	/* What it may touch. Any program it runs, any file it changes, acts
+	 * with the account's access: no list tells a harmless one, so none is
+	 * graded. Only what Waybox knows for certain runs commands is said so
+	 * (file_runs_commands; an executable file), as written and where it
+	 * leads (a link). */
+	std::vector<std::string> path_dirs;
+	if (const char *path = g_getenv("PATH")) {
+		wb::GStrvPtr dirs(g_strsplit(path, ":", -1));
+		for (char **d = dirs.get(); *d != nullptr; ++d)
+			if (**d != '\0')
+				path_dirs.emplace_back(*d);
+	}
+	const std::string config_home = g_get_user_config_dir();
+	auto runs_commands = [&](const std::string &at) {
+		std::string why = wb::file_runs_commands(at, home, config_home, path_dirs);
+		if (why.empty() && g_file_test(at.c_str(), G_FILE_TEST_IS_REGULAR) && access(at.c_str(), X_OK) == 0)
+			why = "it's a program";
+		return why;
+	};
+	std::vector<std::string> whys, leads;
 	for (const std::string &f : in.files) {
 		std::string at = page::expand_home(f, home);
 		std::string target = page::resolve_path(at);
-		wb::PageAccess a = wb::file_access(in, at, home);
-		if (target != at) {
-			wb::PageAccess b = wb::file_access(in, target, home);
-			if (static_cast<int>(b.reach) > static_cast<int>(a.reach))
-				a = b;
-		}
-		files.push_back(a);
+		std::string why = runs_commands(at);
+		if (why.empty() && target != at)
+			why = runs_commands(target);
+		whys.push_back(why);
 		leads.push_back(target != at ? target : "");
 	}
-	std::optional<wb::PageAccess> reload_run;
 	const auto *reload_command = std::get_if<wb::reload::Command>(&in.reload);
-	if (reload_command != nullptr)
-		reload_run = wb::run_access(in, reload_command->argv[0]);
-	auto is_full = [](const wb::PageAccess &a) { return a.reach == wb::Reach::Full; };
-	bool full = std::ranges::any_of(runs, is_full) ||
-			std::ranges::any_of(files, is_full) ||
-			(reload_run && is_full(*reload_run));
+	bool acts = !in.files.empty() || !in.runs.empty() || reload_command != nullptr;
+	bool full = std::ranges::any_of(whys, [](const std::string &w) { return !w.empty(); });
 	p->approval_full = full;
 	GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	gtk_widget_add_css_class(card, "wb-approval");
 
 	GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	GtkWidget *icon = gtk_image_new_from_icon_name(full ? "dialog-warning-symbolic" : "channel-secure-symbolic");
+	GtkWidget *icon = gtk_image_new_from_icon_name(acts ? "dialog-warning-symbolic" : "channel-secure-symbolic");
 	gtk_box_append(GTK_BOX(head), icon);
-	GtkWidget *title = gtk_label_new(full ? _("This page asks for full access to your account")
+	GtkWidget *title = gtk_label_new(full ? _("This page can change what runs as you")
+			: acts ? _("This page can act with your account's access")
 			: why == Asking::Changed ? _("This page changed since you allowed it")
 			: why == Asking::Writable ? _("A settings page in a folder you can change")
 			: _("A settings page from outside Waybox"));
@@ -856,24 +861,13 @@ GtkWidget *approval_card(LuaPage *p, Asking why) {
 
 	GtkWidget *list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
 	gtk_widget_set_margin_start(list, 4);
-	/* "Run sh: full access, it can run any command." */
-	auto note = [&in](const wb::PageAccess &a, bool file) {
-		if (a.reach == wb::Reach::Own)
-			return std::string();
-		if (a.reach == wb::Reach::Other) {
-			return wb::markup_printf(file ? _(": not %s's own file")
-					: _(": another program, with your account's access"), in.name.c_str());
-		}
-		return std::string(": <b>") + _("full access") + "</b>, " + wb::markup_escape(a.why);
-	};
-	auto line_icon = [](const wb::PageAccess &a, const char *own) {
-		return a.reach == wb::Reach::Own ? own : "dialog-warning-symbolic";
-	};
+	/* "~/.config/autostart/x.desktop: it runs at your next login" */
 	for (size_t i = 0; i < in.files.size(); ++i)
-		gtk_box_append(GTK_BOX(list), permission_line(line_icon(files[i], "document-edit-symbolic"),
+		gtk_box_append(GTK_BOX(list), permission_line(whys[i].empty() ? "document-edit-symbolic"
+				: "dialog-warning-symbolic",
 				std::string(_("Read and change")) + " " + mono(in.files[i]) +
 				(leads[i].empty() ? std::string() : std::string(" \u2192 ") + mono(leads[i])) +
-				note(files[i], true)));
+				(whys[i].empty() ? std::string() : ": <b>" + wb::markup_escape(_(whys[i].c_str())) + "</b>")));
 	/* "Read and change the file its command names (-c, Config file)". */
 	for (const wb::IntegrationOption &o : in.options)
 		if (o.type == wb::OptionType::File || o.type == wb::OptionType::Folder) {
@@ -881,18 +875,17 @@ GtkWidget *approval_card(LuaPage *p, Asking why) {
 					wb::markup_printf(_("Read and change the file you give it with %s "
 					"(%s), if you give one"), o.flag.c_str(), o.label.c_str())));
 		}
-	for (size_t i = 0; i < in.runs.size(); ++i)
-		gtk_box_append(GTK_BOX(list), permission_line(line_icon(runs[i], "system-run-symbolic"),
-				std::string(_("Run")) + " " + mono(in.runs[i]) + note(runs[i], false)));
+	for (const std::string &r : in.runs)
+		gtk_box_append(GTK_BOX(list), permission_line("system-run-symbolic",
+				std::string(_("Run")) + " " + mono(r)));
 	/* Reloading: "Reload it with makoctl reload", "Reload it: send USR2 to
 	 * waybar". */
-	if (reload_run) {
+	if (reload_command != nullptr) {
 		std::string cmd;
 		for (const std::string &w : reload_command->argv)
 			cmd += (cmd.empty() ? "" : " ") + w;
-		gtk_box_append(GTK_BOX(list), permission_line(
-				line_icon(*reload_run, "view-refresh-symbolic"),
-				std::string(_("Reload it with")) + " " + mono(cmd) + note(*reload_run, false)));
+		gtk_box_append(GTK_BOX(list), permission_line("view-refresh-symbolic",
+				std::string(_("Reload it with")) + " " + mono(cmd)));
 	} else if (const auto *signal = std::get_if<wb::reload::Signal>(&in.reload)) {
 		gtk_box_append(GTK_BOX(list), permission_line("view-refresh-symbolic",
 				wb::markup_printf(_("Reload it: send %s to %s"), signal->name.c_str(),
@@ -901,14 +894,19 @@ GtkWidget *approval_card(LuaPage *p, Asking why) {
 		gtk_box_append(GTK_BOX(list), permission_line("view-refresh-symbolic",
 				wb::markup_printf(_("Reload it: Waybox restarts %s"), in.binary.c_str())));
 	}
-	if (in.files.empty() && in.runs.empty() && !reload_run &&
+	if (in.files.empty() && in.runs.empty() && reload_command == nullptr &&
 			!std::holds_alternative<wb::reload::Signal>(in.reload) &&
 			!std::holds_alternative<wb::reload::Restart>(in.reload))
 		gtk_box_append(GTK_BOX(list), permission_line("channel-secure-symbolic",
 				_("Nothing outside the page itself")));
 	gtk_box_append(GTK_BOX(card), list);
 	/* What allowing it is about, and what it isn't. */
-	std::string scope = wb::printf_string(_("This is only about the page: %s starts (or not) as "
+	/* (any file can be one something runs later, a shell's startup file
+	 * say: no list tells which, so it's said of them all) */
+	std::string scope = (acts ? std::string(_("Running programs or changing files acts as you, and a "
+			"changed file can change what runs, at login or later: allow it only if you trust where it "
+			"came from.")) + " " : std::string()) +
+			wb::printf_string(_("This is only about the page: %s starts (or not) as "
 			"set here either way, allowed or not."), in.name.c_str());
 	GtkWidget *scope_label = gtk_label_new(scope.c_str());
 	gtk_label_set_xalign(GTK_LABEL(scope_label), 0);

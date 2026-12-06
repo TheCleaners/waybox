@@ -145,7 +145,8 @@ def main():
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wbtest.reap_on_exit(foot)
         time.sleep(2.0)
-        lines = run("dump;rule-matches:2;rule-matches:5;rule-matches:1", all_lines=True)
+        lines = run("dump;rule-matches:2;rule-matches:5;rule-matches:1", all_lines=True,
+                    wait=0.8 * 4 + 1.5)  # (four steps)
         got = [l[len("rule-matches:"):] for l in lines if l.startswith("rule-matches:")]
         want = ["foot (scratch pad)",
                 "foot (scratch pad), but rule 2 is used first",
