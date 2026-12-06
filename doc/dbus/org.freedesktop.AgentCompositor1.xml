@@ -260,19 +260,21 @@
          Idempotent. -->
     <method name="StopAssistants"/>
 
-    <!-- RecentInput: whether a deliberate act from a physical device went
-         to a window of process `pid` within the last 2 seconds: a click, a
-         touch, or Space or Enter (a button pressed by keyboard; other keys
-         are typing and don't count); the user's own act there (the hub
-         doesn't count a settings page's Review… against ProposeRate). Each
-         act answers yes once (it buys a program one card, never a run);
-         virtual input never counts. False while locked, for
-         a process without a window, and for a window whose process the
-         compositor can't know for certain (X11). A compositor without it:
-         the call fails, taken as false. -->
-    <method name="RecentInput">
+    <!-- RedeemActivation: whether an xdg-activation token was made from
+         the user's own act, by process `pid`. The compositor marks a token
+         so when its serial is that of the last deliberate act from a
+         physical device it gave that client: a click, a touch, or Space or
+         Enter (a button pressed by keyboard; other keys are typing and
+         don't count); the user's own act there (the hub doesn't count a
+         settings page's Review… against ProposeRate). Each token answers
+         yes once, and only while it's valid (the compositor's token
+         lifetime); virtual input never makes one. False while locked, for
+         a token made otherwise, or by another process. A compositor
+         without it: the call fails, taken as false. -->
+    <method name="RedeemActivation">
+      <arg name="token" type="s" direction="in"/>
       <arg name="pid" type="u" direction="in"/>
-      <arg name="recent" type="b" direction="out"/>
+      <arg name="users" type="b" direction="out"/>
     </method>
 
     <!-- What the hub offers that the compositor shows: "asks" (a(ss):

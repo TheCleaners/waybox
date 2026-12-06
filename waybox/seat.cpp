@@ -7,6 +7,7 @@
 #include <csignal>
 #include <ctime>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "script.h"
@@ -1234,15 +1235,12 @@ void wb_keyboard::on_key(void *data) {
 	bool handled = false;
 	uint32_t modifiers = wlr_keyboard_get_modifiers(keyboard);
 	/* Space or Enter from a physical keyboard: a button pressed in the
-	 * focused window, the user's act there as a click is (RecentInput:
-	 * one card each). Other keys are typing, and don't count. */
-	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED && !server->input_virtual)
-		for (int i = 0; i < nsyms; i++)
-			if (syms[i] == XKB_KEY_space || syms[i] == XKB_KEY_Return || syms[i] == XKB_KEY_KP_Enter) {
-				struct wlr_surface *s = seat->keyboard_state.focused_surface;
-				agent_compositor_physical_press(server, s != nullptr ? toplevel_from_surface(server, s) : nullptr);
-				break;
-			}
+	 * focused window, the user's act there as a click is (once given to
+	 * it, below). Other keys are typing, and don't count. */
+	bool act_key = event->state == WL_KEYBOARD_KEY_STATE_PRESSED && !server->input_virtual &&
+			std::ranges::any_of(std::span(syms, nsyms > 0 ? nsyms : 0), [](xkb_keysym_t s) {
+				return s == XKB_KEY_space || s == XKB_KEY_Return || s == XKB_KEY_KP_Enter;
+			});
 
 	/* The agent tools' stop key, before anything else (the lock screen, a
 	 * question up, bindings, clients). From any keyboard: stopping only
@@ -1461,6 +1459,12 @@ void wb_keyboard::on_key(void *data) {
 		wlr_seat_set_keyboard(seat, keyboard);
 		wlr_seat_keyboard_notify_key(seat, event->time_msec,
 			event->keycode, event->state);
+		/* (the key event's serial: the display's last, wlroots having just
+		 * made it for the focused client; a grab sending it elsewhere
+		 * means a serial the client never had, so no act) */
+		if (act_key && seat->keyboard_state.focused_client != nullptr)
+			agent_compositor_physical_act(server, wl_display_get_serial(server->wl_display),
+					seat->keyboard_state.focused_client->client);
 	}
 
 	idle_activity(server, seat);

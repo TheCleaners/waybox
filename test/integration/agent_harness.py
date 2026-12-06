@@ -73,8 +73,9 @@ class Harness:
         # indicator, and Capture answers a 1x1 PNG in a memfd sealed or not;
         # changeable between calls)
         self.capture = capture
-        # (RecentInput: the pids a physical press "just went to"; changeable)
-        self.recent_input = set()
+        # (RedeemActivation: tokens made from the user's own act, each with
+        # the pid that made it; one use each; changeable)
+        self.user_tokens = {}
         # (UiRequest: (conn, pid, open) as called, in order; ui_refuse: refused)
         self.ui_requests = []
         self.ui_titles = {}      # (UiRequest: a conn's "title", when one was given)
@@ -232,9 +233,12 @@ class Harness:
             else:
                 inv.return_value(None)
             return
-        if method == "RecentInput":
-            pid = params.unpack()[0]
-            inv.return_value(GLib.Variant("(b)", (pid in self.recent_input,)))
+        if method == "RedeemActivation":
+            token, pid = params.unpack()
+            users = self.user_tokens.get(token) == pid and pid != 0
+            if users:
+                del self.user_tokens[token]
+            inv.return_value(GLib.Variant("(b)", (users,)))
             return
         if method == "Hello":
             info = {"name": GLib.Variant("s", "harness"),

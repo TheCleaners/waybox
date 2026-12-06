@@ -505,9 +505,6 @@ void wb_cursor::init_touch() {
 			surface = session_lock_surface_at(server, lx, ly, &sx, &sy);
 		} else if (server->menu == nullptr && cursor_mode == wb_cursor_mode::Passthrough) {
 			toplevel = get_toplevel_at(server, lx, ly, &surface, &sx, &sy);
-			/* (a tap from a physical screen: the user's act there, as a click) */
-			if (!server->input_virtual)
-				agent_compositor_physical_press(server, toplevel);
 			/* A frame over the point: Waybox's, so a pointer. */
 			wb::FrameHit fh;
 			if (toplevel_frame_at(server, lx, ly, &fh) != nullptr)
@@ -521,7 +518,10 @@ void wb_cursor::init_touch() {
 			if (toplevel != nullptr && !session_locked(server))
 				focus_toplevel(toplevel);
 			touch_points[e->touch_id] = {lx - sx, ly - sy, false};
-			wlr_seat_touch_notify_down(seat, surface, e->time_msec, e->touch_id, sx, sy);
+			uint32_t serial = wlr_seat_touch_notify_down(seat, surface, e->time_msec, e->touch_id, sx, sy);
+			/* (a tap from a physical screen: the user's act there, as a click) */
+			if (!server->input_virtual)
+				agent_compositor_physical_act(server, serial, wl_resource_get_client(surface->resource));
 			return;
 		}
 		/* Waybox's own UI, or no touch support: the first finger is a
@@ -820,15 +820,6 @@ void wb_cursor::on_button(void *data) {
 void wb_cursor::button_event(struct wlr_pointer_button_event *event) {
 	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
 		server->pressed_ms = wb::ask_now_ms();
-		/* (a physical click: the window under the pointer is the user's
-		 * choice; keys don't count: typing into a chat isn't a click on
-		 * its Review…) */
-		if (!server->input_virtual) {
-			struct wlr_surface *s = nullptr;
-			double sx = 0, sy = 0;
-			agent_compositor_physical_press(server,
-					get_toplevel_at(server, cursor->x, cursor->y, &s, &sx, &sy));
-		}
 	}
 	if (color_pick_button(server, event->button,
 			event->state == WL_POINTER_BUTTON_STATE_PRESSED))
@@ -1094,8 +1085,14 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 	 * either; what follows (ending a move) still happens. */
 	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
 		client_buttons.insert(event->button);
-	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED || owed)
-		wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
+	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED || owed) {
+		uint32_t serial = wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
+		/* (a physical click, given to the client under the pointer: the
+		 * user's act there) */
+		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED && !server->input_virtual &&
+				seat->pointer_state.focused_client != nullptr)
+			agent_compositor_physical_act(server, serial, seat->pointer_state.focused_client->client);
+	}
 	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED && this->buttons_down == 1 &&
 			seat->pointer_state.focused_surface != nullptr) {
 		/* The first button down: the surface under it keeps the pointer

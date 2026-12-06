@@ -962,6 +962,8 @@ if python.found() and not get_option('tests_only')
       'integration' / 'dialog_client.c',
       wayland_scanner_client.process(xdg_shell_client_xml, foreign_xml, dialog_xml),
       wayland_scanner_code.process(xdg_shell_client_xml, foreign_xml, dialog_xml),
+      wayland_scanner_client.process(wl_protocol_dir / 'staging/xdg-activation/xdg-activation-v1.xml'),
+      wayland_scanner_code.process(wl_protocol_dir / 'staging/xdg-activation/xdg-activation-v1.xml'),
     ],
     dependencies: [dependency('wayland-client')],
     )

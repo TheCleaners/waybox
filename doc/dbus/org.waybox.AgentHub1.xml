@@ -190,7 +190,11 @@
       shown on the confirmation, kept with the binding), or "connection"
       (s, an agent's id) to bind that one; "level"
       to ask again for values the user's file raised; "resume" after a
-      stop).
+      stop). "activation_token" (s, optional): an xdg-activation token for
+      the act that asked (a toolkit makes one, as for launching a program);
+      when the compositor says it was made from the user's own physical act
+      by the caller (AgentCompositor1.RedeemActivation), the card is shown,
+      never counted nor muted.
     -->
     <method name="Propose">
       <arg name="change" type="a{sv}" direction="in"/>

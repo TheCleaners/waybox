@@ -9,7 +9,10 @@
  *       before the first commit, as a portal does); with "modal", marked a
  *       modal dialog with xdg-dialog.
  *
- * Prints "configured" when shown; runs until stdin closes.
+ * Prints "configured" when shown; runs until stdin closes. Reads commands:
+ *   token    an xdg-activation token made from the last press given to it
+ *            (a button, a key, a touch: its serial), printed "token NAME"
+ *   token-enter  one made from the pointer's last entering it instead
  */
 #define _GNU_SOURCE
 #include <poll.h>
@@ -25,6 +28,7 @@
 #include "xdg-shell-client-protocol.h"
 #include "xdg-foreign-unstable-v2-client-protocol.h"
 #include "xdg-dialog-v1-client-protocol.h"
+#include "xdg-activation-v1-client-protocol.h"
 
 static int W = 400, H = 300;
 static uint32_t colour = 0xff0000ff;
@@ -36,6 +40,10 @@ static struct zxdg_importer_v2 *importer;
 static struct xdg_wm_dialog_v1 *wm_dialog;
 static struct wl_surface *surface;
 static int configured;
+static struct wl_seat *seat;
+static struct xdg_activation_v1 *activation;
+static uint32_t last_press;  /* the serial of the last press given to it */
+static uint32_t last_enter;  /* the pointer's last entering it */
 
 static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void say(const char *fmt, ...) {
@@ -95,6 +103,65 @@ static const struct xdg_toplevel_listener tl_listener = {
 	.configure = tl_configure, .close = tl_close,
 };
 
+/* ---- input: each press's serial ---- */
+static void p_enter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf, wl_fixed_t x,
+		wl_fixed_t y) {
+	last_enter = s;
+}
+static void p_leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf) {}
+static void p_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {}
+static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t, uint32_t b,
+		uint32_t state) {
+	if (state == WL_POINTER_BUTTON_STATE_PRESSED)
+		last_press = serial;
+}
+static void p_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t v) {}
+static const struct wl_pointer_listener pointer_listener = {
+	.enter = p_enter, .leave = p_leave, .motion = p_motion, .button = p_button, .axis = p_axis,
+};
+static void k_keymap(void *d, struct wl_keyboard *k, uint32_t f, int32_t fd, uint32_t size) { close(fd); }
+static void k_enter(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf, struct wl_array *a) {}
+static void k_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf) {}
+static void k_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t t, uint32_t key, uint32_t state) {
+	if (state == WL_KEYBOARD_KEY_STATE_PRESSED)
+		last_press = serial;
+}
+static void k_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t a, uint32_t b, uint32_t c, uint32_t g) {}
+static void k_repeat(void *d, struct wl_keyboard *k, int32_t r, int32_t delay) {}
+static const struct wl_keyboard_listener keyboard_listener = {
+	.keymap = k_keymap, .enter = k_enter, .leave = k_leave, .key = k_key, .modifiers = k_mods,
+	.repeat_info = k_repeat,
+};
+static void t_down(void *d, struct wl_touch *t, uint32_t serial, uint32_t time, struct wl_surface *sf,
+		int32_t id, wl_fixed_t x, wl_fixed_t y) {
+	last_press = serial;
+}
+static void t_up(void *d, struct wl_touch *t, uint32_t s, uint32_t time, int32_t id) {}
+static void t_motion(void *d, struct wl_touch *t, uint32_t time, int32_t id, wl_fixed_t x, wl_fixed_t y) {}
+static void t_frame(void *d, struct wl_touch *t) {}
+static void t_cancel(void *d, struct wl_touch *t) {}
+static const struct wl_touch_listener touch_listener = {
+	.down = t_down, .up = t_up, .motion = t_motion, .frame = t_frame, .cancel = t_cancel,
+};
+static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
+	static int have;
+	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !(have & 1))
+		wl_pointer_add_listener(wl_seat_get_pointer(s), &pointer_listener, NULL);
+	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !(have & 2))
+		wl_keyboard_add_listener(wl_seat_get_keyboard(s), &keyboard_listener, NULL);
+	if ((caps & WL_SEAT_CAPABILITY_TOUCH) && !(have & 4))
+		wl_touch_add_listener(wl_seat_get_touch(s), &touch_listener, NULL);
+	have |= (int) caps & 7;
+}
+static void seat_name(void *d, struct wl_seat *s, const char *n) {}
+static const struct wl_seat_listener seat_listener = { .capabilities = seat_caps, .name = seat_name };
+
+static void token_done(void *d, struct xdg_activation_token_v1 *t, const char *name) {
+	say("token %s", name);
+	xdg_activation_token_v1_destroy(t);
+}
+static const struct xdg_activation_token_v1_listener token_listener = { .done = token_done };
+
 static void reg_global(void *d, struct wl_registry *r, uint32_t name,
 		const char *iface, uint32_t version) {
 	if (strcmp(iface, wl_compositor_interface.name) == 0)
@@ -109,13 +176,27 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name,
 		importer = wl_registry_bind(r, name, &zxdg_importer_v2_interface, 1);
 	else if (strcmp(iface, xdg_wm_dialog_v1_interface.name) == 0)
 		wm_dialog = wl_registry_bind(r, name, &xdg_wm_dialog_v1_interface, 1);
+	else if (strcmp(iface, wl_seat_interface.name) == 0 && seat == NULL) {
+		seat = wl_registry_bind(r, name, &wl_seat_interface, 1);  /* (v1: only the events handled) */
+		wl_seat_add_listener(seat, &seat_listener, NULL);
+	} else if (strcmp(iface, xdg_activation_v1_interface.name) == 0)
+		activation = wl_registry_bind(r, name, &xdg_activation_v1_interface, 1);
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {}
 static const struct wl_registry_listener reg_listener = {
 	.global = reg_global, .global_remove = reg_remove,
 };
 
-static void command(const char *line) {}
+static void command(const char *line) {
+	int enter = strcmp(line, "token-enter") == 0;
+	if ((enter || strcmp(line, "token") == 0) && activation != NULL && seat != NULL) {
+		struct xdg_activation_token_v1 *t = xdg_activation_v1_get_activation_token(activation);
+		xdg_activation_token_v1_add_listener(t, &token_listener, NULL);
+		xdg_activation_token_v1_set_serial(t, enter ? last_enter : last_press, seat);
+		xdg_activation_token_v1_set_surface(t, surface);
+		xdg_activation_token_v1_commit(t);
+	}
+}
 
 int main(int argc, char **argv) {
 	if (argc < 3 || (strcmp(argv[1], "import") == 0 && argc < 5)) {

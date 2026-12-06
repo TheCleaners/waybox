@@ -202,9 +202,12 @@ def main():
                                 for u in prop("Unconfirmed"))):
             failures.append(f"Unconfirmed: {prop('Unconfirmed')}")
         # 7b
-        def propose(kind):
+        def propose(kind, token=None):
+            change = {"kind": GLib.Variant("s", kind)}
+            if token:
+                change["activation_token"] = GLib.Variant("s", token)
             try:
-                call("Propose", GLib.Variant("(a{sv})", ({"kind": GLib.Variant("s", kind)},)))
+                call("Propose", GLib.Variant("(a{sv})", (change,)))
                 return "ok"
             except GLib.Error as e:
                 return e.message
@@ -221,13 +224,12 @@ def main():
             failures.append("a third Propose refused")
         if "ProposeRate" not in propose("level"):
             failures.append("a fourth Propose within the minute wasn't refused")
-        # (past it, but the user's own act: a physical press just went to
-        # the caller's window, as the compositor says; shown, not counted)
-        h.recent_input = {os.getpid()}
+        # (past it, but the user's own act: its activation token made from a
+        # physical press, as the compositor says; shown, not counted)
+        h.user_tokens = {"act-1": os.getpid()}
         n = len(h.confirms)
-        if propose("resume") != "ok" or not wait(lambda: len(h.confirms) == n + 1):
+        if propose("resume", "act-1") != "ok" or not wait(lambda: len(h.confirms) == n + 1):
             failures.append("past ProposeRate, the user's own click wasn't shown")
-        h.recent_input = set()
         if "ProposeRate" not in propose("level"):
             failures.append("past ProposeRate, a program's own Propose wasn't refused")
         # (the user's own click's card isn't a program's: no "don't ask again")

@@ -30,6 +30,7 @@ Skips (exit 77) without Xvfb, python3-xlib or the Python GObject bindings.
 Usage: agent_ask_test.py <waybox> <lock_client> <dialog_client> <vpointer_client>
 """
 import json
+import queue
 import re
 import os
 import shutil
@@ -38,6 +39,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import wbtest
 
@@ -658,11 +660,14 @@ def main():
         win = subprocess.Popen([dialog_client, "export", "askme"], env=wenv, stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         procs.append(win)
+        win_lines = queue.Queue()
+        threading.Thread(target=lambda: [win_lines.put(l.strip()) for l in win.stdout], daemon=True).start()
         if not wait_for(lambda: "wb-geom mapped" in text() and "askme" in text(), 5):
             failures.append("the window didn't show")
         time.sleep(0.5)
-        # (RecentInput: a physical click on its window: yes, once, for its
-        # process only; a key doesn't count; a moment later, no)
+        # (RedeemActivation: a token the window makes from a physical
+        # click's serial: yes, once, for its process only; another token
+        # from the same act, no; a typing key's, no)
         geo = re.findall(r"wb-geom \S+ (\d+)x(\d+)\+(-?\d+)\+(-?\d+) askme", text())
         if geo and wins:
             gw, gh, gx, gy = map(int, geo[-1])
@@ -675,28 +680,50 @@ def main():
             d.sync()
             time.sleep(0.1)
 
-        def recent(pid):
-            n = len([e for e in events() if e.startswith(f"recent {pid} ")])
+        def token(what="token"):
+            """(the window's activation token, made from its last press's serial;
+            "token-enter": from the pointer's entering it)"""
+            win.stdin.write(what + "\n")
+            win.stdin.flush()
+            end = time.time() + 5
+            while time.time() < end:
+                try:
+                    line = win_lines.get(timeout=max(end - time.time(), 0.01))
+                except queue.Empty:
+                    break
+                if line.startswith("token "):
+                    return line.split()[1]
+            return "none"
+
+        def redeem(t, pid):
+            n = len([e for e in events() if e.startswith(f"redeem {t} {pid} ")])
             with open(cmd, "a") as f:
-                f.write(json.dumps({"recent": pid}) + "\n")
-            wait_for(lambda: len([e for e in events() if e.startswith(f"recent {pid} ")]) > n)
-            got = [e for e in events() if e.startswith(f"recent {pid} ")]
+                f.write(json.dumps({"redeem": [t, pid]}) + "\n")
+            wait_for(lambda: len([e for e in events() if e.startswith(f"redeem {t} {pid} ")]) > n)
+            got = [e for e in events() if e.startswith(f"redeem {t} {pid} ")]
             return got[-1].split()[-1] if got else None
-        if recent(os.getpid()) != "no":
-            failures.append("RecentInput: another process got the window's click")
-        if recent(win.pid) != "yes":
-            failures.append("RecentInput: a physical click on the window wasn't its process's")
-        if recent(win.pid) != "no":
-            failures.append("RecentInput: one click said yes twice")
+        # (the pointer entering it, a serial it was given too: no act)
+        if redeem(token("token-enter"), win.pid) != "no":
+            failures.append("RedeemActivation: a token from the pointer's entering counted as an act")
+        t = token()
+        if redeem(t, os.getpid()) != "no":
+            failures.append("RedeemActivation: another process redeemed the window's token")
+        if redeem(t, win.pid) != "yes":
+            failures.append("RedeemActivation: a token from a physical click wasn't the user's act")
+        if redeem(t, win.pid) != "no":
+            failures.append("RedeemActivation: one token said yes twice")
+        if redeem(token(), win.pid) != "no":
+            failures.append("RedeemActivation: a second token from one click said yes")
         key("F12")
-        if recent(win.pid) != "no":
-            failures.append("RecentInput: a typing key counted as an act")
+        if redeem(token(), win.pid) != "no":
+            failures.append("RedeemActivation: a typing key counted as an act")
         # (Space: a button pressed by keyboard, the user's act, once)
         key("space")
-        if recent(win.pid) != "yes":
-            failures.append("RecentInput: Space on the focused window didn't count")
-        if recent(win.pid) != "no":
-            failures.append("RecentInput: one Space said yes twice")
+        t = token()
+        if redeem(t, win.pid) != "yes":
+            failures.append("RedeemActivation: Space on the focused window didn't count")
+        if redeem(t, win.pid) != "no":
+            failures.append("RedeemActivation: one Space said yes twice")
         # (a tap on the window from a physical touchscreen: the user's act, once)
         if geo:
             outs = ipc(run, sock, {"request": "get_outputs"}).get("outputs", [])
@@ -706,14 +733,14 @@ def main():
                 ipc(run, sock, {"request": "test_touch", "event": event, "id": 0,
                                 "x": (gx + gw / 2) / ow, "y": (gy + gh / 2) / oh})
             time.sleep(0.2)
-            if recent(win.pid) != "yes":
-                failures.append("RecentInput: a tap on the window didn't count")
+            if redeem(token(), win.pid) != "yes":
+                failures.append("RedeemActivation: a tap on the window didn't count")
         # (a virtual keyboard's Space never counts)
         if shutil.which("wtype"):
             subprocess.run(["wtype", "-k", "space"], env=wenv, capture_output=True, timeout=10)
             time.sleep(0.2)
-            if recent(win.pid) != "no":
-                failures.append("RecentInput: a virtual keyboard's Space counted")
+            if redeem(token(), win.pid) != "no":
+                failures.append("RedeemActivation: a virtual keyboard's Space counted")
         if shutil.which("wtype"):
             subprocess.run(["wtype", "-M", "alt", "-k", "space", "-m", "alt", "-k", "Up", "-k", "Up",
                             "-k", "Up", "-k", "Return"], env=wenv, capture_output=True, timeout=10)
