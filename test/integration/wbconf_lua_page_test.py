@@ -94,9 +94,14 @@ Runs=true
 
 MINE_LUA = 'page { switch { "on", label = "On", value = true } }\n'
 
-# Full access: it may run a shell.
+# What Waybox knows runs commands: it may change an XDG autostart entry
+# (CONFIG: the test's XDG_CONFIG_HOME, filled in below). Its Runs= (a shell
+# too) isn't graded: any program acts as the user.
 RISKY = MINE.replace("Name=Mine", "Name=Risky").replace("mine.lua", "risky.lua") \
-    .replace("Runs=true", "Runs=true, sh")
+    .replace("Runs=true", "Runs=true, sh\nFiles=CONFIG/autostart/x.desktop")
+# A program it may change (an executable file: TOOL, filled in below).
+EXE = MINE.replace("Name=Mine", "Name=Exe").replace("mine.lua", "exe.lua") \
+    .replace("Runs=true", "Files=TOOL")
 # In a data folder the user can write.
 LOCAL = MINE.replace("Name=Mine", "Name=Local").replace("mine.lua", "local.lua")
 
@@ -155,7 +160,9 @@ def main():
         with open(os.path.join(packaged, name), "w") as f:
             f.write(text)
     for name, text in (("mine.integration", MINE), ("mine.lua", MINE_LUA),
-                       ("risky.integration", RISKY), ("risky.lua", MINE_LUA)):
+                       ("risky.integration", RISKY.replace("CONFIG", cfg)), ("risky.lua", MINE_LUA),
+                       ("exe.integration", EXE.replace("TOOL", os.path.join(workdir, "tool"))),
+                       ("exe.lua", MINE_LUA)):
         with open(os.path.join(integ, name), "w") as f:
             f.write(text)
     # A package's files can't be changed by the user: trusted. A data folder
@@ -289,14 +296,20 @@ def main():
 
     # Saved while still asking: said for a program in use (Local, started),
     # not for one that isn't (Risky).
-    e_all = dict(wenv, WBCONF_TEST_TOC="luapage:local;luapage:risky;set:program.local=on;"
+    with open(os.path.join(workdir, "tool"), "w") as f:
+        f.write("#!/bin/sh\n")
+    os.chmod(os.path.join(workdir, "tool"), 0o755)
+    e_all = dict(wenv, WBCONF_TEST_TOC="luapage:local;luapage:risky;luapage:exe;set:program.local=on;"
                  "save;status")
     a = subprocess.Popen([wbconf], env=e_all, stdout=subprocess.DEVNULL,
                          stderr=subprocess.PIPE, text=True)
     wbtest.reap_on_exit(a)
-    time.sleep(0.8 * 7 + 1.5)
+    time.sleep(0.8 * 8 + 1.5)
     a.kill()
     _, e = a.communicate()
+    exe_d = [l for l in e.splitlines() if l.startswith("luapage-dump:exe")]
+    if exe_d != ["luapage-dump:exe|approval:waiting:full"]:
+        failures.append(f"an executable file not said to run: {exe_d}")
     local_d = [l for l in e.splitlines() if l.startswith("luapage-dump:local")]
     risky_d = [l for l in e.splitlines() if l.startswith("luapage-dump:risky")]
     if local_d != ["luapage-dump:local|approval:waiting"]:

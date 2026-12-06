@@ -207,34 +207,17 @@ std::optional<Integration> parse_integration(std::string_view id, std::string_vi
  * for a built-in page or none. */
 std::string lua_page_path(const Integration &in);
 
-/* What a Lua page's Runs= and Files= amount to: full access to the account
- * when a program can run any command (a shell, an interpreter, env, sudo,
- * find, an editor...) or a file runs something later (a shell's startup
- * file, Waybox's autostart or rc.xml, ~/.local/bin...). The reason, said
- * after the program or file ("it can run any command"); "" if neither.
- * `home` makes absolute paths under it count as "~/..." too. */
-std::string full_access_run(const std::string &program);
-std::string full_access_file(const std::string &path, const std::string &home = "");
-
-/* How far what a page may touch reaches. A list can't tell which programs
- * are dangerous (any can start others), so only what's plainly the
- * integration's own counts as routine:
- * - Own: its program (Binary=) or a companion named after it: the name
- *   and ctl, msg, client or cli, with or without a '-' (makoctl for mako;
- *   not any name it starts: a page names its program itself); a file in a
- *   folder named after it (~/.config/mako/config; its system-wide default
- *   in /etc/xdg/mako/ too).
- * - Other: anything else: another program, with the account's access, or
- *   another program's file.
- * - Full: known to be full access (full_access_run, full_access_file). */
-enum class Reach { Own, Other, Full };
-struct PageAccess {
-	Reach reach = Reach::Other;
-	std::string why;  /* Full: the reason */
-};
-PageAccess run_access(const Integration &in, const std::string &program);
-PageAccess file_access(const Integration &in, const std::string &path,
-		const std::string &home = "");
+/* Whether changing a file makes something run commands, by what Waybox
+ * knows for certain (never a list of other programs' files): the reason,
+ * said after the file ("it runs at your next login"), or "" if Waybox
+ * can't tell. Its own files (rc.xml, autostart, approved pages...); the
+ * standards' folders that start things at login (XDG autostart,
+ * environment.d, systemd user units); a folder on $PATH (`path_dirs`).
+ * `home` makes absolute paths under it count as "~/..." too; `config_home`
+ * is $XDG_CONFIG_HOME ("~/.config" if empty). Other spellings of a path
+ * ("//", "/./", "..") count as the path they lead to. */
+std::string file_runs_commands(const std::string &path, const std::string &home = "",
+		const std::string &config_home = "", const std::vector<std::string> &path_dirs = {});
 
 /* Every *.integration in `dirs`, the first found of each id winning (pass
  * the user's directory first). Sorted by category, then name. */

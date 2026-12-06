@@ -445,83 +445,39 @@ WB_TEST(shipped_integrations_are_clean) {
 	WB_CHECK(files > 20);
 }
 
-WB_TEST(full_access) {
-	/* Programs that can run anything, versioned names too. */
-	for (const char *p : {"sh", "bash", "python3", "python3.13", "perl5.40", "lua5.4", "env",
-			"xargs", "sudo", "pkexec", "find", "awk", "vim", "systemd-run", "busybox"})
-		WB_CHECK(wb::full_access_run(p) == "it can run any command");
-	for (const char *p : {"makoctl", "notify-send", "dunstctl", "swaync-client", "touch", ""})
-		WB_CHECK(wb::full_access_run(p).empty());
-	/* Files that run something later. */
-	WB_CHECK(wb::full_access_file("~/.bashrc") == "it runs at your next login");
-	WB_CHECK(wb::full_access_file("~/.config/waybox/autostart") == "Waybox runs what it says");
-	WB_CHECK(wb::full_access_file("~/.config/waybox/approved-pages") ==
+WB_TEST(file_runs_commands) {
+	using wb::file_runs_commands;
+	/* Waybox's own files: it runs what they say. */
+	WB_CHECK(file_runs_commands("~/.config/waybox/autostart") == "Waybox runs what it says");
+	WB_CHECK(file_runs_commands("~/.config/waybox/approved-pages") == "Waybox runs what it says");
+	/* The standards' login folders. */
+	for (const char *f : {"~/.config/autostart/x.desktop", "~/.config/systemd/user/x.service",
+			"~/.config/environment.d/x.conf"})
+		WB_CHECK(file_runs_commands(f) == "it runs at your next login");
+	/* $XDG_CONFIG_HOME where it is, not ~/.config. */
+	WB_CHECK(file_runs_commands("/cfg/autostart/x.desktop", "/home/u", "/cfg") == "it runs at your next login");
+	WB_CHECK(file_runs_commands("~/.config/autostart/x.desktop", "/home/u", "/cfg").empty());
+	WB_CHECK(file_runs_commands("/home/u/.config/waybox/rc.xml", "/home/u", "/home/u/.config") ==
 			"Waybox runs what it says");
-	WB_CHECK(wb::full_access_file("~/.config/autostart/x.desktop") ==
-			"it runs at your next login");
-	WB_CHECK(wb::full_access_file("~/.local/bin/makoctl") == "it's run in place of a program");
-	WB_CHECK(!wb::full_access_file("~/.ssh/authorized_keys").empty());
-	/* Absolute, under the home folder. */
-	WB_CHECK(wb::full_access_file("/home/u/.profile", "/home/u") == "it runs at your next login");
-	WB_CHECK(wb::full_access_file("/home/user/.profile", "/home/u").empty());
+	/* A folder on $PATH, as written or absolute under the home folder. */
+	std::vector<std::string> path = {"/home/u/.local/bin", "/usr/bin"};
+	WB_CHECK(file_runs_commands("~/.local/bin/makoctl", "/home/u", "", path) == "it's run in place of a program");
+	WB_CHECK(file_runs_commands("/usr/bin/x", "/home/u", "", path) == "it's run in place of a program");
+	WB_CHECK(file_runs_commands("~/.local/bin/makoctl", "/home/u").empty());  /* (not on PATH) */
 	/* Other spellings of the same files: still said. */
-	WB_CHECK(wb::full_access_file("//home/u/.bashrc", "/home/u") == "it runs at your next login");
-	WB_CHECK(wb::full_access_file("~/.config//waybox/autostart") == "Waybox runs what it says");
-	WB_CHECK(wb::full_access_file("~/.config/./autostart/x.desktop") ==
-			"it runs at your next login");
-	WB_CHECK(wb::full_access_file("~/.cache/../.profile") == "it runs at your next login");
-	/* A program's own config: fine. */
-	for (const char *f : {"~/.config/mako/config", "~/.config/waybar/config.jsonc",
-			"~/.config/foot/foot.ini", "~/.bashrc.d", "/etc/x"})
-		WB_CHECK(wb::full_access_file(f).empty());
-	/* The checker says so. */
+	WB_CHECK(file_runs_commands("~/.config//waybox/autostart") == "Waybox runs what it says");
+	WB_CHECK(file_runs_commands("~/.config/./autostart/x.desktop") == "it runs at your next login");
+	WB_CHECK(file_runs_commands("~/.cache/../.config/autostart/x") == "it runs at your next login");
+	WB_CHECK(file_runs_commands("//home/u/.config/waybox/x", "/home/u") == "Waybox runs what it says");
+	/* The folder itself, a lookalike, anything else: Waybox can't tell. */
+	for (const char *f : {"~/.config/autostart", "~/.config/autostartx/y", "~/.config/mako/config",
+			"~/.bashrc", "/etc/x", "/home/user/.config/waybox/x"})
+		WB_CHECK(file_runs_commands(f, "/home/u").empty());
+	/* The checker says so; Runs= isn't graded. */
 	auto c = wb::check_integration("x", "[Integration]\nName=x\nExec=x\nPage=x.lua\n"
-			"Runs=makoctl, sh\nFiles=~/.config/x/config, ~/.profile\n");
-	WB_CHECK(c.integration && has_problem(c, 0, false, "Runs=sh is full access") &&
-			has_problem(c, 0, false, "Files=~/.profile is full access") &&
-			!has_problem(c, 0, false, "Runs=makoctl"));
-}
-
-WB_TEST(page_access_tiers) {
-	auto mako = *wb::parse_integration("mako", "[Integration]\nName=mako\nExec=mako\n");
-	using wb::Reach;
-	/* Its own program and companions; its own files. */
-	WB_CHECK(wb::run_access(mako, "mako").reach == Reach::Own);
-	WB_CHECK(wb::run_access(mako, "makoctl").reach == Reach::Own);
-	WB_CHECK(wb::file_access(mako, "~/.config/mako/config").reach == Reach::Own);
-	WB_CHECK(wb::file_access(mako, "/home/u/.config/mako/config", "/home/u").reach == Reach::Own);
-	/* Anything else: another program, another's file; not "safe". */
-	WB_CHECK(wb::run_access(mako, "notify-send").reach == Reach::Other);
-	WB_CHECK(wb::run_access(mako, "mak").reach == Reach::Other);
-	WB_CHECK(wb::run_access(mako, "mako-client").reach == Reach::Own);
-	WB_CHECK(wb::run_access(mako, "makoish").reach == Reach::Other);
-	/* A page claiming a short program doesn't make others its own. */
-	auto s = *wb::parse_integration("s", "[Integration]\nName=s\nExec=s\n");
-	WB_CHECK(wb::run_access(s, "s").reach == Reach::Own);
-	WB_CHECK(wb::run_access(s, "sctl").reach == Reach::Own);
-	for (const char *p : {"strace", "steam", "ssh-agent", "scp"})
-		WB_CHECK(wb::run_access(s, p).reach != Reach::Own);
-	/* Files: its folder where programs keep theirs, not any of that name. */
-	WB_CHECK(wb::file_access(mako, "~/.local/share/mako/history").reach == Reach::Own);
-	WB_CHECK(wb::file_access(mako, "~/.mako/x").reach == Reach::Own);
-	WB_CHECK(wb::file_access(mako, "~/src/mako/x").reach == Reach::Other);
-	WB_CHECK(wb::file_access(mako, "/etc/xdg/mako/config").reach == Reach::Own);
-	WB_CHECK(wb::file_access(mako, "/etc/mako/config").reach == Reach::Other);
-	WB_CHECK(wb::file_access(mako, "~/.config/mako/../foot/foot.ini").reach == Reach::Other);
-	auto share = *wb::parse_integration("share", "[Integration]\nName=share\nExec=share\n");
-	WB_CHECK(wb::file_access(share, "~/.local/share/applications/x.desktop").reach !=
-			Reach::Own);
-	WB_CHECK(wb::file_access(mako, "~/.config/makoish/config").reach == Reach::Other);
-	WB_CHECK(wb::file_access(mako, "~/notes.txt").reach == Reach::Other);
-	/* Known full access wins, even if named after the program. */
-	for (const char *p : {"sh", "foot", "kitty", "xdg-open", "gdbus", "busctl", "wtype",
-			"ydotool", "swaymsg"}) {
-		auto a = wb::run_access(mako, p);
-		WB_CHECK(a.reach == Reach::Full && a.why == "it can run any command");
-	}
-	auto bashlike = *wb::parse_integration("b", "[Integration]\nName=b\nExec=bash -c x\n");
-	WB_CHECK(wb::run_access(bashlike, "bash").reach == Reach::Full);
-	WB_CHECK(wb::file_access(mako, "~/.config/waybox/rc.xml").reach == Reach::Full);
+			"Runs=makoctl, sh\nFiles=~/.config/x/config, ~/.config/autostart/x.desktop\n");
+	WB_CHECK(c.integration && has_problem(c, 0, false, "Files=~/.config/autostart/x.desktop: it runs") &&
+			!has_problem(c, 0, false, "Runs=") && !has_problem(c, 0, false, "Files=~/.config/x"));
 }
 
 /* A page edits a file its command names only once the user sets it: Exec=
@@ -560,9 +516,9 @@ WB_TEST(integration_reload) {
 		WB_CHECK(std::holds_alternative<reload::Unset>(c.integration->reload) &&
 				has_problem(c, 5, false, ("Reload=" + std::string(bad) + ": command PROGRAM").c_str()));
 	}
-	/* A command: a program's name; full access said. */
+	/* A command: a program's name; which program isn't graded. */
 	WB_CHECK(has_problem(read("command /usr/bin/makoctl reload"), 0, false, "without a folder"));
-	WB_CHECK(has_problem(read("command sh -c x"), 0, false, "full access"));
+	WB_CHECK(read("command sh -c x").problems.empty());
 	/* Never Waybox. */
 	auto w = wb::check_integration("w", "[Integration]\nName=w\nExec=waybox\nReload=signal USR1\n");
 	WB_CHECK(has_problem(w, 0, true, "not to Waybox itself"));

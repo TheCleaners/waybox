@@ -309,17 +309,12 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 	bool lua_page = in.page.size() > 4 && in.page.compare(in.page.size() - 4, 4, ".lua") == 0;
 	if (!lua_page && (!in.files.empty() || !in.runs.empty()))
 		warn(0, "Files= and Runs= are for a Lua page (Page=NAME.lua): ignored");
-	for (const std::string &r : in.runs) {
+	for (const std::string &r : in.runs)
 		if (wb::contains(r, '/') || wb::contains(r, ' '))
 			warn(0, "Runs=" + r + ": a program's name, without a folder or arguments");
-		else if (std::string why = full_access_run(r); !why.empty())
-			warn(0, "Runs=" + r + " is full access to the account (" + why + "): a page "
-					"shouldn't need it");
-	}
 	for (const std::string &f : in.files)
-		if (std::string why = full_access_file(f); !why.empty())
-			warn(0, "Files=" + f + " is full access to the account (" + why + "): a page "
-					"shouldn't need it");
+		if (std::string why = file_runs_commands(f); !why.empty())
+			warn(0, "Files=" + f + ": " + why + ": a page shouldn't need it");
 	/* A page edits a file its command names only once the user sets it: one
 	 * its own Exec= names isn't (it belongs in Files=, shown and checked). */
 	if (!in.page.empty() && in.page != "wallpaper" && in.page != "location") {
@@ -335,8 +330,6 @@ IntegrationCheck check_integration(std::string_view id, std::string_view text) {
 		const std::string &r = command->argv[0];
 		if (wb::contains(r, '/'))
 			warn(0, "Reload=command " + r + ": a program's name, without a folder");
-		else if (std::string why = full_access_run(r); !why.empty())
-			warn(0, "Reload=command " + r + " is full access to the account (" + why + ")");
 	}
 	if (std::holds_alternative<reload::Signal>(in.reload) &&
 			(in.binary.empty() ? startup_name("", in.exec) : in.binary) == "waybox")
@@ -396,145 +389,52 @@ std::optional<Integration> parse_integration(std::string_view id, std::string_vi
 	return check_integration(id, text).integration;
 }
 
-std::string full_access_run(const std::string &program) {
-	/* python3.13, perl5.40, lua5.4: as python, perl, lua. */
-	std::string name = program;
-	while (!name.empty() && (std::isdigit(static_cast<unsigned char>(name.back())) ||
-			name.back() == '.' || name.back() == '-'))
-		name.pop_back();
-	static const std::unordered_set<std::string> any = {
-		/* shells */
-		"sh", "bash", "dash", "zsh", "fish", "ksh", "mksh", "oksh", "tcsh", "csh", "yash",
-		"busybox", "toybox", "elvish", "nu", "xonsh",
-		/* interpreters */
-		"python", "pypy", "perl", "ruby", "irb", "lua", "luajit", "node", "nodejs", "deno",
-		"bun", "php", "tclsh", "wish", "guile", "racket", "R", "Rscript", "julia", "osascript",
-		"awk", "gawk", "mawk", "nawk", "busybox-awk",
-		/* running another command */
-		"env", "xargs", "nohup", "setsid", "timeout", "nice", "ionice", "stdbuf", "chrt",
-		"taskset", "systemd-run", "flatpak-spawn", "flatpak", "watch", "script", "expect",
-		"parallel", "unshare", "nsenter", "chroot", "dbus-launch", "uwsm", "exec",
-		/* privilege */
-		"sudo", "doas", "pkexec", "su", "runuser", "run0",
-		/* tools that can run commands themselves */
-		"find", "sed", "make", "git", "ssh", "gdb", "vi", "vim", "nvim", "emacs", "nano",
-		"ed", "ex", "less", "more", "man", "tar", "rsync", "crontab", "at", "batch",
-		"systemctl", "waybox-msg",
-		/* terminals: they run the command they're given */
-		"foot", "footclient", "kitty", "alacritty", "wezterm", "xterm", "uxterm", "st",
-		"urxvt", "rxvt", "gnome-terminal", "kgx", "ptyxis", "konsole", "tilix", "terminator",
-		"xfce4-terminal", "lxterminal", "qterminal", "sakura", "termite", "x-terminal-emulator",
-		/* D-Bus: asking other programs (systemd, the session) to start things */
-		"dbus-send", "gdbus", "busctl", "qdbus", "qdbus6", "dbus-update-activation-environment",
-		/* launchers and compositors' own commands */
-		"xdg-open", "gtk-launch", "gio", "kioclient", "kde-open", "swaymsg", "hyprctl",
-		"niri", "labwc", "riverctl",
-		/* typing keys: into a terminal, as anything */
-		"wtype", "ydotool", "xdotool", "kdotool", "dotool", "wlrctl",
-	};
-	return any.contains(name) ? "it can run any command" : "";
-}
-
-std::string full_access_file(const std::string &path, const std::string &home) {
-	/* The path as plainly written: "//", "/./" and ".." steps resolved, so
-	 * no other spelling of ~/.bashrc passes for an ordinary file. */
-	std::string p;
-	{
-		std::string raw = path;
-		std::string prefix;
-		if (raw.starts_with("~/")) {
-			prefix = "~";
-			raw = raw.substr(1);
-		}
-		std::string collapsed;
-		for (char c : raw)
-			if (!(c == '/' && !collapsed.empty() && collapsed.back() == '/'))
-				collapsed += c;
-		std::string norm = std::filesystem::path(collapsed).lexically_normal().string();
-		if (norm.size() > 1 && norm.back() == '/')
-			norm.pop_back();
-		p = prefix + norm;
-	}
-	if (!home.empty() && p.starts_with(home) &&
-			(p.size() == home.size() || p[home.size()] == '/'))
-		p = "~" + p.substr(home.size());
-	if (!p.starts_with("~/"))
-		return "";
-	std::string rel = p.substr(2);
-	static const std::unordered_set<std::string> startup = {
-		".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".zshrc",
-		".zprofile", ".zshenv", ".zlogin", ".kshrc", ".cshrc", ".tcshrc", ".mkshrc",
-		".xinitrc", ".xprofile", ".xsession", ".xsessionrc", ".Xresources",
-		".pam_environment", ".inputrc", ".gitconfig",
-	};
-	if (startup.contains(rel))
-		return "it runs at your next login";
-	static const std::vector<std::pair<std::string, const char *>> dirs = {
-		{".config/waybox/", "Waybox runs what it says"},
-		{".config/autostart/", "it runs at your next login"},
-		{".config/environment.d/", "it runs at your next login"},
-		{".config/fish/", "it runs at your next login"},
-		{".config/systemd/", "it runs at your next login"},
-		{".config/labwc/", "it runs at your next login"},
-		{".local/bin/", "it's run in place of a program"},
-		{"bin/", "it's run in place of a program"},
-		{".ssh/", "it opens access to your account"},
-		{".gnupg/", "it opens access to your account"},
-		{".config/git/", "it runs commands when you use git"},
-	};
-	for (const auto &[dir, why] : dirs)
-		if (rel.starts_with(dir))
-			return why;
-	return "";
-}
-
 namespace {
 
-/* "~/.config/mako/config" for mako: in its own folder in one of the
- * places programs keep theirs (not any folder of that name: a page
- * naming its program "share" doesn't own ~/.local/share). */
-bool own_file(const std::string &tilde_path, const std::string &binary) {
-	if (binary.empty() || wb::contains(binary, '/') || binary[0] == '.')
-		return false;
-	for (const char *base : {"~/.config/", "~/.local/share/", "~/.local/state/", "~/.cache/",
-			"~/.", "/etc/xdg/"}) {
-		std::string dir = std::string(base) + binary + "/";
-		if (tilde_path.size() > dir.size() && tilde_path.starts_with(dir) &&
-				!wb::contains(tilde_path, "/../"))
-			return true;
+/* A path as plainly written, "~/..." for one under `home`: "//", "/./"
+ * and ".." steps resolved, so no other spelling passes for another file. */
+std::string plain_path(const std::string &path, const std::string &home) {
+	std::string raw = path, prefix;
+	if (raw.starts_with("~/")) {
+		prefix = "~";
+		raw = raw.substr(1);
 	}
-	return false;
+	std::string collapsed;
+	for (char c : raw)
+		if (!(c == '/' && !collapsed.empty() && collapsed.back() == '/'))
+			collapsed += c;
+	std::string norm = fs::path(collapsed).lexically_normal().string();
+	if (norm.size() > 1 && norm.back() == '/')
+		norm.pop_back();
+	std::string p = prefix + norm;
+	if (!home.empty() && p.starts_with(home) && (p.size() == home.size() || p[home.size()] == '/'))
+		p = "~" + p.substr(home.size());
+	return p;
+}
+
+/* Whether `p` is inside folder `dir` (both plain). */
+bool inside(const std::string &p, const std::string &dir) {
+	return !dir.empty() && p.size() > dir.size() && p.starts_with(dir) && p[dir.size()] == '/';
 }
 
 }  // namespace
 
-PageAccess run_access(const Integration &in, const std::string &program) {
-	if (std::string why = full_access_run(program); !why.empty())
-		return {Reach::Full, why};
-	/* Its program, or a companion named after it: makoctl, swaymsg,
-	 * footclient. Exactly so: the page names its program itself, and a
-	 * prefix would let "s" cover strace or steam. */
-	const std::string &b = in.binary;
-	if (!b.empty() && program.starts_with(b)) {
-		static const std::unordered_set<std::string> companion = {"", "ctl", "-ctl", "msg", "-msg",
-				"client", "-client", "cli", "-cli"};
-		if (companion.contains(program.substr(b.size())))
-			return {Reach::Own, ""};
-	}
-	return {Reach::Other, ""};
-}
-
-PageAccess file_access(const Integration &in, const std::string &path,
-		const std::string &home) {
-	if (std::string why = full_access_file(path, home); !why.empty())
-		return {Reach::Full, why};
-	std::string p = path;
-	if (!home.empty() && p.starts_with(home) &&
-			(p.size() == home.size() || p[home.size()] == '/'))
-		p = "~" + p.substr(home.size());
-	if (own_file(p, in.binary))
-		return {Reach::Own, ""};
-	return {Reach::Other, ""};
+std::string file_runs_commands(const std::string &path, const std::string &home,
+		const std::string &config_home, const std::vector<std::string> &path_dirs) {
+	std::string p = plain_path(path, home);
+	std::string config = plain_path(config_home.empty() ? "~/.config" : config_home, home);
+	/* Waybox's own: it runs what they say (startup, rc.xml's commands,
+	 * which pages are allowed). */
+	if (inside(p, config + "/waybox"))
+		return "Waybox runs what it says";
+	/* The standards' places that start things at login. */
+	for (const char *dir : {"/autostart", "/systemd/user", "/environment.d"})
+		if (inside(p, config + dir))
+			return "it runs at your next login";
+	for (const std::string &d : path_dirs)
+		if (inside(p, plain_path(d, home)))
+			return "it's run in place of a program";
+	return "";
 }
 
 std::string lua_page_path(const Integration &in) {
