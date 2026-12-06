@@ -408,36 +408,29 @@ establishes a provider's identity in one of two ways:
   This is the strong form, and the default for providers that don't need to
   be running anyway.
 - **Registers:** a program that runs anyway (a panel) connects to the hub's
-  registration socket and names its manifest `Id`. The hub checks the peer's
-  credentials:
-  - the peer runs as the user;
-  - its executable is the manifest's `Exec`, from `/proc/PID/exe` or the
-    BSD equivalent.
-
-  This is weaker, since a process can be anything that executable became,
-  but sound against a confused assistant, which is the threat that matters.
-  **Interpreted providers register with a token.** For an interpreted
-  provider the executable is the interpreter (`/usr/bin/python3`), which any
-  script would match. So approving a registering provider mints a token
-  (256 random bits, the hub keeping its hash), in a file only the user's,
-  `$XDG_CONFIG_HOME/agents/tools/tokens/providers/<Id>.token`, which it
-  reads and presents when registering, as agents do (see "Agent
-  profiles"). An interpreter is never an identity: such a provider
-  registers with its token or not at all. What's an interpreter is told
-  first by the script itself: a process with an argument naming a file
-  that starts with `#!` runs a script, whatever its executable is called
-  (a new runtime, a renamed copy). Only where nothing declares one (code
-  given inline: `python3 -c`) is it a guess, from a list of known
-  interpreters. Activated providers need none:
-  the hub started them itself.
+  registration socket, names its manifest `Id` and presents its token. The
+  peer must run as the user (its credentials).
+  - **The token is its identity, and nothing else is.** Approving a
+    registering provider (from its manifest, in the settings) mints a token
+    (256 random bits, the hub keeping its hash), in a file only the user's,
+    `$XDG_CONFIG_HOME/agents/tools/tokens/providers/<Id>.token`, which it
+    reads and presents when registering, as agents do (see "Agent
+    profiles").
+  - **Why not its executable:** what program a process is says nothing
+    certain. An interpreter (`/usr/bin/python3`) runs any script, and
+    telling one from a program of its own would take a list of
+    interpreters or a guess from its arguments. So a registering provider
+    is approved first, then registers with its token; one not approved yet
+    is refused, told so.
+  - **Activated providers need none:** the hub started them itself.
 - **The registration:** one line, then MCP, the hub its client:
   `{"agent-tools-provider": 1, "id": "org.waybar.Waybar", "token": "…"}`
   (the token when it has one), answered `{"ok": true, "state": "approved"}`
   (or `"pending"`) or `{"ok": false, "error": …}` and closed: an `Id` no
   `Mode=registers` manifest has, one refused, one registered already, or
-  an identity that doesn't hold. One registering while pending is held,
-  nothing offered, until the user approves it, then offered on that
-  connection; one that goes isn't started again (it runs on its own, and
+  no good token (not approved yet, or another). Its tools are shown for
+  review once it registers, as for any provider whose tools the user
+  hasn't seen; one that goes isn't started again (it runs on its own, and
   registers again when it's back).
 
 **Sandboxed providers** (Flatpak, Snap): register through the Agent portal
@@ -1185,14 +1178,13 @@ the session bus (`doc/dbus/org.waybox.AgentHub1.xml` until renamed; see
     them; other keys are typing and don't), one card each.
   - **A program on its own:** counted (`ProposeRate`, the rest refused),
     and its card says a program asked and offers "Not now, and don't ask
-    again: 5 minutes · 1 hour · until tomorrow". That mutes the program:
-    its executable, or for an interpreter (never an identity of its own,
-    told as for providers: the script's `#!`, else the guess) the script it
-    runs (`python3 /home/u/pushy.py`, `python3 -m pkg`); one with no script
-    to name (inline code) can't be muted, and isn't offered it. Its
-    `Propose` is refused meanwhile, with when it ends; mutes are kept
-    through restarts (`$XDG_STATE_HOME/agents/tools/mutes.ini`, mode 0600);
-    the settings list them (`Mutes`) and undo them (`Unmute`).
+    again: 5 minutes · 1 hour · until tomorrow". That mutes the program
+    by its bus connection, the one thing that names it for certain: until
+    then, or until it quits, whichever comes first. Its executable's name
+    is shown, never used to match (an interpreter runs every script, so
+    muting by it would mute others). Its `Propose` is refused meanwhile,
+    with when it ends; the settings list mutes (`Mutes`) and undo them
+    (`Unmute`).
 
 **Who may call:**
 - **Methods:** callable by any process of the user (the session bus already

@@ -91,23 +91,6 @@ WB_TEST(provider_approvals_pinned_to_the_manifest) {
 	WB_CHECK(c.state("org.example.A", "sha256:1") == S::Pending);
 }
 
-WB_TEST(provider_registration_identity) {
-	using wb::agent::RegisterAs;
-	using wb::agent::registration_identity;
-	/* Its own program: known by it. */
-	WB_CHECK(registration_identity("/usr/bin/waybar", "/usr/bin/waybar", false, false) == RegisterAs::ByExecutable);
-	/* Another program, or none named: refused without the token. */
-	WB_CHECK(registration_identity("/usr/bin/waybar", "/usr/bin/evil", false, false) == RegisterAs::Refused);
-	WB_CHECK(registration_identity("", "/usr/bin/waybar", false, false) == RegisterAs::Refused);
-	/* An interpreter matches any script: never an identity. */
-	WB_CHECK(registration_identity("/usr/bin/python3.14", "/usr/bin/python3.14", false, false) == RegisterAs::Refused);
-	WB_CHECK(registration_identity("/bin/sh", "/bin/sh", false, false) == RegisterAs::Refused);
-	/* The token, whatever the program. */
-	WB_CHECK(registration_identity("/usr/bin/python3", "/usr/bin/python3", false, true) == RegisterAs::ByToken);
-	WB_CHECK(wb::agent::interpreter_program("/usr/bin/perl5.40") && wb::agent::interpreter_program("node") &&
-			!wb::agent::interpreter_program("/usr/bin/waybar") && !wb::agent::interpreter_program("/usr/bin/shiny"));
-}
-
 WB_TEST(provider_argument_lines) {
 	auto schema = *wb::json::parse(R"({"type":"object","required":["text"],"properties":{
 		"text":{"type":"string","description":"what to say"},
@@ -166,54 +149,5 @@ WB_TEST(provider_approvals_languages_kept) {
 	WB_CHECK((b.languages("org.x.Y") == std::vector<std::string>{"de_DE", "de"}));
 	WB_CHECK(!b.languages("org.x.Z"));  /* (nothing said of it) */
 	std::remove(path.c_str());
-	rmdir(dir);
-}
-
-WB_TEST(mute_identity_names_the_script) {
-	using wb::agent::mute_identity;
-	auto none = [](const std::string &) { return false; };
-	/* A program of its own: itself. */
-	WB_CHECK(mute_identity("/usr/bin/pushy", {"pushy", "--loud"}, none) == "/usr/bin/pushy");
-	/* An interpreter: its script, or its module; never the interpreter alone. */
-	WB_CHECK(mute_identity("/usr/bin/python3.14", {"python3", "-u", "/home/u/pushy.py", "x"}, none) ==
-			"/usr/bin/python3.14 /home/u/pushy.py");
-	WB_CHECK(mute_identity("/usr/bin/python3", {"python3", "-m", "pushy.main"}, none) == "/usr/bin/python3 -m pushy.main");
-	WB_CHECK(mute_identity("/usr/bin/node", {"node", "server.js"}, none) == "/usr/bin/node server.js");
-	/* Through env: the interpreter env runs, then its script. */
-	WB_CHECK(mute_identity("/usr/bin/env", {"env", "LANG=C", "python3", "/opt/a.py"}, none) ==
-			"/usr/bin/env python3 /opt/a.py");
-	WB_CHECK(mute_identity("/usr/bin/env", {"env", "pushy"}, none) == "/usr/bin/env pushy");
-	/* No script to name: not muted at all. */
-	WB_CHECK(mute_identity("/usr/bin/python3", {"python3", "-c", "print(1)"}, none).empty());
-	WB_CHECK(mute_identity("/usr/bin/node", {"node", "-e", "x"}, none).empty());
-	WB_CHECK(mute_identity("/usr/bin/python3", {"python3"}, none).empty());
-	WB_CHECK(mute_identity("", {}, none).empty());
-}
-
-WB_TEST(scripts_by_their_own_say) {
-	using wb::agent::mute_identity;
-	using wb::agent::registration_identity;
-	using wb::agent::RegisterAs;
-	/* A runtime no list knows: its script says what it is (#!). */
-	auto script = [](const std::string &a) { return a == "/home/u/bot.zr"; };
-	WB_CHECK(mute_identity("/usr/bin/zigrun", {"zigrun", "--fast", "/home/u/bot.zr"}, script) ==
-			"/usr/bin/zigrun /home/u/bot.zr");
-	/* A program of its own given a file that isn't a script: itself. */
-	WB_CHECK(mute_identity("/usr/bin/pushy", {"pushy", "/etc/pushy.conf"}, script) == "/usr/bin/pushy");
-	/* An executable running a script is no identity, guessed or not. */
-	WB_CHECK(registration_identity("/usr/bin/zigrun", "/usr/bin/zigrun", true, false) == RegisterAs::Refused);
-	/* declares_script reads the file's first two bytes. */
-	char dir[] = "/tmp/wb-script-XXXXXX";
-	WB_CHECK(mkdtemp(dir) != nullptr);
-	std::string yes = std::string(dir) + "/a", no = std::string(dir) + "/b";
-	std::ofstream(yes) << "#!/usr/bin/zigrun\nprint 1\n";
-	std::ofstream(no) << "[Section]\n";
-	std::string comment = std::string(dir) + "/c";
-	std::ofstream(comment) << "# a comment, not a script\n";
-	WB_CHECK(wb::agent::declares_script(yes) && !wb::agent::declares_script(no) &&
-			!wb::agent::declares_script(comment) && !wb::agent::declares_script(std::string(dir) + "/missing"));
-	std::remove(yes.c_str());
-	std::remove(no.c_str());
-	std::remove(comment.c_str());
 	rmdir(dir);
 }

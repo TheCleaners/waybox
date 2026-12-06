@@ -14,13 +14,11 @@
 
 #include <algorithm>
 #include <array>
-#include <filesystem>
 #include <chrono>
 #include <deque>
 #include <format>
 #include <map>
 #include <memory>
-#include <span>
 #include <unordered_map>
 
 #include "json_schema.hpp"
@@ -442,20 +440,6 @@ void mint_token(const std::string &id) {
 	persist();
 }
 
-/* The manifest's Exec program, as the system names it (a name searched in
- * PATH, a link followed): "" if there's none. */
-std::string exec_program(const Manifest &m) {
-	wb::GStrvPtr argv;
-	if (m.exec.empty() || !g_shell_parse_argv(m.exec.c_str(), nullptr, wb::out_ptr(argv), nullptr))
-		return {};
-	wb::GCharPtr found(g_find_program_in_path(argv.get()[0]));
-	if (!found)
-		return {};
-	std::error_code ec;
-	std::filesystem::path real = std::filesystem::canonical(found.get(), ec);
-	return ec ? std::string() : real.string();
-}
-
 void reg_read(unsigned id);
 
 void reg_done(unsigned id) {
@@ -490,18 +474,15 @@ void reg_line(Registering &r, std::string_view line) {
 		return refuse(id + ": refused by the user");
 	if (running(id) || g.held.contains(id) || ui_providers_connected(id))
 		return refuse(id + ": registered already");
+	/* Its identity: the token its approval made, and nothing else (what
+	 * program a process is says nothing certain: an interpreter runs any
+	 * script, and any program may be started under any name). */
 	std::string hash = g.approvals.token_hash(id);
-	bool token_ok = !token.empty() && !hash.empty() && manifest_digest(token) == hash;
-	std::string program = exec_program(k->second.file.manifest);
-	std::string peer = executable_of(r.pid);
-	/* (an interpreter is no identity: its script says so, or the guess does) */
-	auto args = arguments_of(r.pid);
-	auto is_script = script_check(r.pid);
-	bool runs_script = std::ranges::any_of(args.size() > 1 ? std::span(args).subspan(1) : std::span<std::string>{},
-			[&](const std::string &a) { return !a.starts_with('-') && is_script(a); });
-	if (registration_identity(program, peer, runs_script, token_ok) == RegisterAs::Refused)
-		return refuse(id + ": not its program (" + (peer.empty() ? "unknown" : peer) + "), and no "
-				"good token: an interpreted provider presents the one its approval made, in " +
+	if (hash.empty())
+		return refuse(id + ": not approved yet: approve it in the settings, and it registers with the "
+				"token its approval makes, in " + token_path(id));
+	if (token.empty() || manifest_digest(token) != hash)
+		return refuse(id + ": no good token: a registering provider presents the one its approval made, in " +
 				token_path(id));
 	bool approved = k->second.state == Approvals::State::Approved;
 	const Manifest &m = k->second.file.manifest;

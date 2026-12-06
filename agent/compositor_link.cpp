@@ -25,7 +25,7 @@ std::function<void(const std::string &, const std::string &, const std::string &
 std::function<void(uint32_t, const std::string &, const AnswerDetails &)> g_answered;
 std::function<void(uint32_t, bool, const std::string &)> g_confirmed;
 /* Who asked for the confirmations being sent now (a program's own Propose:
- * its executable), and each one's, by id, until answered: a "don't ask
+ * its bus connection), and each one's, by id, until answered: a "don't ask
  * again" answer mutes that program. */
 std::string g_asker;
 bool g_by_program = false;
@@ -182,8 +182,8 @@ void compositor_confirm(const json::Object &change, std::function<void(uint32_t 
 		call_for_id("Confirm", change, std::move(asked));
 		return;
 	}
-	/* A program asked: the card says so, and may mute it (if there's one to
-	 * name: an interpreter's script, not the interpreter). */
+	/* A program asked: the card says so, and may mute it (its connection:
+	 * that program, until it quits). */
 	json::Object c = change;
 	c["by_program"] = true;
 	c["can_mute"] = !g_asker.empty();

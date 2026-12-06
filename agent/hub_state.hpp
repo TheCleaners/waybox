@@ -41,9 +41,11 @@ void hub_state_review_provider(const std::string &id);
 /* The assistants stopped: the compositor's cards for the hub dropped. */
 void hub_state_stopped();
 /* The user's "don't ask again" on a program's card: its Propose refused
- * until then. */
-void hub_state_mute(const std::string &program, int64_t until);
-/* The mutes kept at `path` (and kept there from now on): through restarts. */
+ * until then. `key` is its bus connection (unique name): the mute goes
+ * when that program quits. */
+void hub_state_mute(const std::string &key, int64_t until);
+/* The window mutes kept at `path` (and kept there from now on): through
+ * restarts. */
 void hub_state_load_mutes(const std::string &path);
 /* Until when the user muted the windows (agent UI) of the agents with this
  * mute key (agents_mute_key); 0: not muted. */

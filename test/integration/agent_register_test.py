@@ -3,17 +3,16 @@
 programs that run anyway, connecting to the hub's registration socket
 ($XDG_RUNTIME_DIR/agents/tools/hub), with a stand-in compositor
 (agent_harness.py). Two manifests, Mode=registers: org.example.Reg, whose
-Exec is python3 (an interpreter: it needs the token its approval makes),
-and org.example.Bin, whose Exec is a copy of python3 under another name
-(known by its program). Preset=trusted.
+Exec is python3, and org.example.Bin, whose Exec is a copy of python3
+under another name (a program of its own, as a compiled one looks).
+Preset=trusted. A registering provider is known by the token its approval
+makes, and by nothing else: its program says nothing certain.
 
 1. an Id no manifest has, or an activated provider's: refused;
-2. Reg, pending, without a token: refused (an interpreter is no identity);
-3. Bin, pending: run as a script (a renamed interpreter: the script says
-   so), refused; by its program (nothing declares a script): accepted,
-   connected, nothing offered;
-4. Bin approved: one card, its tools' arguments on it (it's running);
-   its tools offered and called;
+2. Reg, pending: refused (not approved yet: no token to present);
+3. Bin, pending, run as its own program: refused just the same;
+4. Bin approved (from its manifest): by its program, no token: refused;
+   with its token: accepted, its tools shown for review, offered, called;
 5. Reg approved (not running: its manifest only): a token in a file only
    the user's; Reg with it: accepted, its tools shown for review, then
    offered and called; with a wrong one: refused;
@@ -115,16 +114,16 @@ def main():
 
     n = [0]
 
-    def register(pid, exe, token=None, inline=False, relative=False):
+    def register(pid, exe, token=None, inline=False):
         """The provider started, registered; its answer (a dict) and process.
         inline: its code given on the command line, no script file (as a
         compiled program of its own looks: nothing declares a script)."""
         n[0] += 1
         out = os.path.join(work, f"answer-{n[0]}")
         lead = ["-c", f"import sys; sys.argv[0] = {SCRIPT!r}; exec(open({SCRIPT!r}).read())"] if inline \
-            else [os.path.basename(SCRIPT)] if relative else [SCRIPT]
+            else [SCRIPT]
         p = subprocess.Popen([exe, *lead, sock, pid, token or "-", out], stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, cwd=HERE if relative else None)
+                             stderr=subprocess.DEVNULL)
         procs.append(p)
         wait(lambda: os.path.exists(out) and open(out).read().endswith("\n"), 8)
         try:
@@ -158,29 +157,30 @@ def main():
             failures.append(f"an activated provider's Id: {got}")
         # 2
         got, _ = register("org.example.Reg", python)
-        if got.get("ok") is not False or "token" not in got.get("error", ""):
-            failures.append(f"an interpreter without a token: {got}")
+        if got.get("ok") is not False or "not approved yet" not in got.get("error", ""):
+            failures.append(f"pending, no token: {got}")
         # 3
-        # (a renamed interpreter running a script: the script says what it
-        # is (#!), so it's no program of its own, whatever its name)
-        got, _ = register("org.example.Bin", regprov)
-        if got.get("ok") is not False or "token" not in got.get("error", ""):
-            failures.append(f"a renamed interpreter running a script: {got}")
-        got, _ = register("org.example.Bin", regprov, relative=True)  # (the script named from its folder)
-        if got.get("ok") is not False or "token" not in got.get("error", ""):
-            failures.append(f"a renamed interpreter running a script by a relative path: {got}")
-        got, bin_proc = register("org.example.Bin", regprov, inline=True)
-        if got != {"ok": True, "state": "pending"}:
-            failures.append(f"Bin by its program, pending: {got}")
+        got, _ = register("org.example.Bin", regprov, inline=True)
+        if got.get("ok") is not False or "not approved yet" not in got.get("error", ""):
+            failures.append(f"pending, by its own program: {got}")
         if any(t.startswith("bin__") for t in offered(a)):
-            failures.append("a pending registered provider's tools offered")
+            failures.append("a pending provider's tools offered")
         # 4
-        cards = len([c for c in h.confirms if c.get("kind") == "provider"])
         approve("org.example.Bin")
-        wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) > cards)
-        shown = [c for c in h.confirms if c.get("kind") == "provider"][cards:]
-        if len(shown) != 1 or "  text (string)" not in shown[0].get("lines", []):
-            failures.append(f"a running provider's card, its arguments on it: {shown}")
+        bin_token = os.path.join(tokens, "org.example.Bin.token")
+        if not wait(lambda: os.path.exists(bin_token)):
+            failures.append("Bin's approval made no token")
+        got, _ = register("org.example.Bin", regprov, inline=True)
+        if got.get("ok") is not False or "no good token" not in got.get("error", ""):
+            failures.append(f"approved, by its program without its token: {got}")
+        cards = len(h.confirms)
+        h.confirm_answers = [True]  # (its tools, as listed once it's running)
+        got, _ = register("org.example.Bin", regprov, bin_token, inline=True)
+        if got != {"ok": True, "state": "approved"}:
+            failures.append(f"Bin with its token: {got}")
+        if not wait(lambda: any("  text (string)" in c.get("lines", [])
+                                for c in h.confirms[cards:] if c.get("kind") == "provider")):
+            failures.append(f"Bin's tools weren't shown for review: {h.confirms[cards:]}")
         if not wait(lambda: "bin__hello" in offered(a)):
             failures.append(f"Bin approved: not offered: {state('org.example.Bin')} {h.hub_log()[-600:]}")
         elif "hello: there" not in hello(a, "bin__hello", "there"):

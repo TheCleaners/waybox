@@ -45,10 +45,20 @@ size_t g_propose_rate = 3;  /* a minute (ProposeRate) */
 
 struct State {
 	Audit *audit = nullptr;
-	/* Programs the user asked not to be asked by again (their executable),
-	 * until when (unix seconds): their Propose refused meanwhile. */
-	std::unordered_map<std::string, int64_t> mutes;
-	std::string mutes_path;  /* where they're kept, through restarts */
+	/* Programs the user asked not to be asked by again: by their bus
+	 * connection (its unique name, the one identity certain for any
+	 * caller), until when (unix seconds), the name shown (its executable's,
+	 * a claim) and the watch that drops it once the program quits. Their
+	 * Propose is refused meanwhile. Not kept: the program is gone by then. */
+	struct ProgramMute {
+		int64_t until = 0;
+		std::string label;
+		guint watch = 0;
+	};
+	std::unordered_map<std::string, ProgramMute> mutes;
+	/* (the name shown for a sender that's asked, for its mute) */
+	std::unordered_map<std::string, std::string> asker_labels;
+	std::string mutes_path;  /* where window mutes are kept, through restarts */
 	/* Agents whose windows (agent UI) the user muted: by agents_mute_key,
 	 * until when, and the name shown. A binding's kept with the mutes; a
 	 * connection's goes with it (hub_state_agent_left). */
@@ -174,9 +184,10 @@ const std::unordered_map<std::string_view, Getter> &properties() {
 		{"Mutes", [] {
 			json::Array list;
 			if (g)
-				for (const auto &[program, until] : g->mutes)
-					if (until > static_cast<int64_t>(time(nullptr)))
-						list.push_back(json::Object{{"program", program}, {"until", static_cast<double>(until)}});
+				for (const auto &[key, m] : g->mutes)
+					if (m.until > static_cast<int64_t>(time(nullptr)))
+						list.push_back(json::Object{{"key", key}, {"program", m.label},
+								{"until", static_cast<double>(m.until)}});
 			return records(list);
 		}},
 		{"WindowMutes", [] {
@@ -242,17 +253,28 @@ std::string str(GVariant *dict, const char *key) {
 
 void save_mutes();
 
-/* Until when the user muted this program (0: not muted; past mutes
- * forgotten). */
-int64_t muted_until(const std::string &program) {
-	auto it = g->mutes.find(program);
+/* A program's mute dropped (its watch with it); whether there was one. */
+bool drop_mute(const std::string &key) {
+	auto it = g->mutes.find(key);
+	if (it == g->mutes.end())
+		return false;
+	if (it->second.watch != 0)
+		g_bus_unwatch_name(it->second.watch);
+	g->mutes.erase(it);
+	return true;
+}
+
+/* Until when the user muted this program, by its connection (0: not
+ * muted; past mutes forgotten). */
+int64_t muted_until(const std::string &key) {
+	auto it = g->mutes.find(key);
 	if (it == g->mutes.end())
 		return 0;
-	if (it->second <= static_cast<int64_t>(time(nullptr))) {
-		g->mutes.erase(it);
+	if (it->second.until <= static_cast<int64_t>(time(nullptr))) {
+		drop_mute(key);
 		return 0;
 	}
-	return it->second;
+	return it->second.until;
 }
 
 /* A surface's call, in the audit (who asked, and what). */
@@ -367,12 +389,10 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 		return;
 	}
 	if (m == "Unmute") {
-		const char *program = nullptr;
-		g_variant_get(params, "(&s)", &program);
-		bool found = g->mutes.erase(program != nullptr ? program : "") > 0;
-		if (found)
-			save_mutes();
-		note("unmute", json::Object{{"program", program != nullptr ? program : ""}, {"found", found}});
+		const char *key = nullptr;
+		g_variant_get(params, "(&s)", &key);
+		bool found = drop_mute(key != nullptr ? key : "");
+		note("unmute", json::Object{{"key", key != nullptr ? key : ""}, {"found", found}});
 		g_dbus_method_invocation_return_value(inv, nullptr);
 		hub_state_changed();
 		return;
@@ -496,11 +516,12 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 			g_dbus_method_invocation_return_value(inv, nullptr);
 			return;
 		}
-		/* Who asked (the bus's process id, its executable) and whether it's
-		 * the user's own act (a physical click just went to its window:
-		 * RecentInput): the user's is shown, never counted nor muted; a
-		 * program's is refused while the user muted it, or past
-		 * ProposeRate, and its card may mute it ("don't ask again"). */
+		/* Who asked (its bus connection; its process, for the user's act
+		 * and the name shown) and whether it's the user's own act (a
+		 * physical click just went to its window: RecentInput): the user's
+		 * is shown, never counted nor muted; a program's is refused while
+		 * the user muted it, or past ProposeRate, and its card may mute it
+		 * ("don't ask again": that program, until it quits). */
 		struct Ctx {
 			GDBusMethodInvocation *inv;
 			wb::GVariantPtr change;
@@ -517,11 +538,13 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 			if (r)
 				g_variant_get(r.get(), "(u)", &pid);
 			auto *c0 = static_cast<Ctx *>(d);
-			/* (who to mute: its program, or the script its interpreter runs;
-			 * "" if there's none to name: not muted rather than every
-			 * program of that interpreter) */
-			c0->program = pid > 0 ? mute_identity(executable_of(static_cast<pid_t>(pid)),
-					arguments_of(static_cast<pid_t>(pid)), script_check(static_cast<pid_t>(pid))) : std::string();
+			/* (who to mute: its connection; the name shown, its executable's) */
+			const char *sender = g_dbus_method_invocation_get_sender(c0->inv);
+			c0->program = sender != nullptr ? sender : "";
+			if (g && !c0->program.empty()) {
+				std::string exe = pid > 0 ? executable_of(static_cast<pid_t>(pid)) : std::string();
+				g->asker_labels[c0->program] = exe.empty() ? c0->program : exe.substr(exe.rfind('/') + 1);
+			}
 			compositor_recent_input(pid, [c0](bool users) {
 				std::unique_ptr<Ctx> c(c0);
 				if (!g)
@@ -643,6 +666,10 @@ State::~State() {
 }
 
 void hub_state_stop() {
+	if (g)
+		for (auto &[key, m] : g->mutes)
+			if (m.watch != 0)
+				g_bus_unwatch_name(m.watch);
 	g.reset();
 }
 
@@ -699,22 +726,14 @@ void hub_state_confirmed(uint32_t id, bool yes) {
 
 namespace {
 
-/* The mutes on disk, the expired ones left out (mode 0600: whose programs
- * the user mutes is theirs). */
+/* The window mutes on disk, the expired ones left out (mode 0600: whose
+ * windows the user mutes is theirs). */
 void save_mutes() {
 	if (!g || g->mutes_path.empty())
 		return;
 	wb::GKeyFilePtr kf(g_key_file_new());
 	int n = 0;
 	int64_t now = time(nullptr);
-	for (const auto &[program, until] : g->mutes) {
-		if (until <= now)
-			continue;
-		std::string group = "Mute " + std::to_string(++n);
-		g_key_file_set_string(kf.get(), group.c_str(), "Program", program.c_str());
-		g_key_file_set_int64(kf.get(), group.c_str(), "Until", until);
-	}
-	n = 0;
 	for (const auto &[key, m] : g->window_mutes) {
 		if (m.until <= now || key.starts_with("connection:"))
 			continue;
@@ -751,11 +770,9 @@ void hub_state_load_mutes(const std::string &path) {
 			if (key && until > now)
 				g->window_mutes[key.get()] = State::WindowMute{std::min<int64_t>(until, now + 7 * 24 * 3600),
 						label ? label.get() : ""};
-			continue;
 		}
-		wb::GCharPtr program(g_key_file_get_string(kf.get(), *gr, "Program", nullptr));
-		if (program && until > now)
-			g->mutes[program.get()] = std::min<int64_t>(until, now + 7 * 24 * 3600);
+		/* (older files' [Mute N] Program=: a program by its executable, no
+		 * identity: left out) */
 	}
 }
 
@@ -773,17 +790,26 @@ int64_t hub_state_windows_muted(const std::string &key) {
 	return it->second.until;
 }
 
-void hub_state_mute(const std::string &program, int64_t until) {
-	if (!g || program.empty())
+void hub_state_mute(const std::string &key, int64_t until) {
+	if (!g || key.empty() || !g->conn)
 		return;
 	/* (a week at most: "until tomorrow" is the longest the card offers) */
 	int64_t now = time(nullptr);
-	g->mutes[program] = std::min(until, now + 7 * 24 * 3600);
-	say("{} muted by the user, for {} s", program, g->mutes[program] - now);
-	save_mutes();
+	drop_mute(key);
+	State::ProgramMute &m = g->mutes[key];
+	m.until = std::min(until, now + 7 * 24 * 3600);
+	auto label = g->asker_labels.find(key);
+	m.label = label != g->asker_labels.end() ? label->second : key;
+	/* (it quits: its mute goes; a name that's gone already: gone at once) */
+	m.watch = g_bus_watch_name_on_connection(g->conn.get(), key.c_str(), G_BUS_NAME_WATCHER_FLAGS_NONE,
+			nullptr, [](GDBusConnection *, const char *name, gpointer) {
+		if (g && drop_mute(name))
+			hub_state_changed();
+	}, nullptr, nullptr);
+	say("{} ({}) muted by the user, for {} s", m.label, key, m.until - now);
 	if (g->audit != nullptr)
-		g->audit->write(json::Object{{"event", "mute"}, {"program", program},
-				{"until", static_cast<double>(g->mutes[program])}}, true);
+		g->audit->write(json::Object{{"event", "mute"}, {"key", key}, {"program", m.label},
+				{"until", static_cast<double>(m.until)}}, true);
 	hub_state_changed();
 }
 

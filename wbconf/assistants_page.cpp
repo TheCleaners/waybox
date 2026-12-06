@@ -456,16 +456,15 @@ void bind_connected(Page *p, const std::string &connection, const std::string &l
 
 /* A muted program as its row names it: its program's name, and until when. */
 std::string mute_name(const Record &m) {
-	std::string program = m.contains("program") ? m.at("program") : "";
-	wb::GCharPtr base(g_path_get_basename(program.c_str()));
-	std::string text = base.get();
+	std::string text = m.contains("program") ? m.at("program") : "";
 	if (m.contains("until"))
 		if (auto until = wb::parse_number<int64_t>(m.at("until"))) {
 			wb::GDateTimePtr t(g_date_time_new_from_unix_local(*until));
 			wb::GCharPtr at(g_date_time_format(t.get(), "%H:%M"));
 			text += std::string("  (") + wb::printf_string(_("until %s"), at.get()) + ")";
 		}
-	return text;
+	/* (that running program only: its mute goes when it quits) */
+	return text + "  · " + _("until it quits");
 }
 
 /* "until 14:30" for unix seconds as a record has them ("" if none). */
@@ -515,9 +514,9 @@ GtkWidget *unmute_windows_button(Page *p, const std::string &key) {
 	return button;
 }
 
-void unmute(Page *p, const std::string &program) {
+void unmute(Page *p, const std::string &key) {
 	if (p->hub)
-		g_dbus_proxy_call(p->hub.get(), "Unmute", g_variant_new("(s)", program.c_str()),
+		g_dbus_proxy_call(p->hub.get(), "Unmute", g_variant_new("(s)", key.c_str()),
 				G_DBUS_CALL_FLAGS_NONE, 5000, nullptr, nullptr, nullptr);
 }
 
@@ -1352,17 +1351,16 @@ void fill_lists(Page *p) {
 	gtk_widget_set_visible(p->shared_box, !p->shared.empty());
 	clear(p->mutes_box);
 	for (const Record &m : p->mutes) {
-		std::string program = m.contains("program") ? m.at("program") : "";
+		std::string key = m.contains("key") ? m.at("key") : "";
 		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
 		GtkWidget *name = row_label(mute_name(m));
-		gtk_widget_set_tooltip_text(name, program.c_str());
 		gtk_widget_set_hexpand(name, TRUE);
 		gtk_box_append(GTK_BOX(row), name);
 		GtkWidget *button = gtk_button_new_with_label(_("Unmute"));
 		gtk_widget_set_tooltip_text(button, _("It may ask you again"));
-		g_object_set_data_full(G_OBJECT(button), "wb-program", g_strdup(program.c_str()), g_free);
+		g_object_set_data_full(G_OBJECT(button), "wb-key", g_strdup(key.c_str()), g_free);
 		g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer data) {
-			unmute(static_cast<Page *>(data), static_cast<const char *>(g_object_get_data(G_OBJECT(b), "wb-program")));
+			unmute(static_cast<Page *>(data), static_cast<const char *>(g_object_get_data(G_OBJECT(b), "wb-key")));
 		}), p);
 		gtk_box_append(GTK_BOX(row), button);
 		gtk_box_append(GTK_BOX(p->mutes_box), row);
@@ -1716,7 +1714,14 @@ std::string assistants_test(const std::string &step) {
 	} else if (step.starts_with("dbus_off=")) {
 		dbus_turn(p, step.substr(9), false);
 	} else if (step.starts_with("unmute=")) {
-		unmute(p, step.substr(7));
+		/* "unmute=N": the Nth muted program's Unmute clicked (from 0) */
+		int n = wb::parse_number<int>(step.substr(7)).value_or(0);
+		for (GtkWidget *row = gtk_widget_get_first_child(p->mutes_box); row != nullptr;
+				row = gtk_widget_get_next_sibling(row))
+			if (n-- == 0) {
+				g_signal_emit_by_name(gtk_widget_get_last_child(row), "clicked");
+				break;
+			}
 	} else if (step.starts_with("provider_refuse=")) {
 		refuse_provider(p, step.substr(16));
 	} else if (step == "stop") {
