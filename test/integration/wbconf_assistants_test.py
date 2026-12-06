@@ -265,6 +265,10 @@ def main():
         manifest = os.path.join(home, ".local", "share", "agents", "tools", "org.waybox.DBus.ini")
         if not os.path.exists(manifest) or "media_player2_player_play_pause" not in open(manifest).read():
             failures.append("turned on: no manifest with its tools")
+        # (each with an xdg-activation token for the act that asked)
+        act_tokens = [json.loads(l)["ProposeToken"] for l in open(calls) if "ProposeToken" in l]
+        if not act_tokens or not all(act_tokens):
+            failures.append(f"a Propose without the act's activation token: {act_tokens}")
         if {"Propose": {"kind": "provider", "id": "org.waybox.DBus"}} not in [json.loads(l) for l in open(calls)]:
             failures.append("turned on: its card wasn't asked for")
         if field(dumps[0], "mutes") != f"pushy-agent  (until {muted_at})  · until it quits":

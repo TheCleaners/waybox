@@ -1170,12 +1170,20 @@ the session bus (`doc/dbus/org.waybox.AgentHub1.xml` until renamed; see
   change that raises power (approve a provider, bind an agent, raise a
   level, resume after a stop). It only asks: the user's physical answer
   decides, so calling it grants nothing. Logged. Who asked matters:
-  - **The user's own click** (a settings page's Review…): the compositor
-    says a physical click just went to the caller's window
-    (`RecentInput`); the card is shown, never counted against
-    `ProposeRate`, never muted. A deliberate act from a physical device
-    counts (a click, a touch, Space or Enter: a button pressed, by any of
-    them; other keys are typing and don't), one card each.
+  - **The user's own click** (a settings page's Review…): the caller
+    passes an xdg-activation token for the act (`activation_token`, as a
+    toolkit makes one to launch a program), and the compositor says it
+    was made from the user's own act (`RedeemActivation`); the card is
+    shown, never counted against `ProposeRate`, never muted.
+    - **What counts, for certain:** a token whose serial is that of the
+      last deliberate act from a physical device the compositor gave that
+      program: a click, a touch, Space or Enter (a button pressed by any of
+      them; other keys are typing and don't). One token per act, each
+      redeemed once, by the process that made it.
+    - **Not a guess from timing:** the protocol alone (wlroots checks only
+      that the program was given the serial) would accept a pointer
+      entering a window or a typed key; the compositor's own record of
+      acts is what makes it the user's.
   - **A program on its own:** counted (`ProposeRate`, the rest refused),
     and its card says a program asked and offers "Not now, and don't ask
     again: 5 minutes · 1 hour · until tomorrow". That mutes the program

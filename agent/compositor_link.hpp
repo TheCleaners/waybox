@@ -59,9 +59,10 @@ void compositor_on_confirmed(
 /* What the window menu offers for "Ask AI about this window" (SetOffers'
  * "asks": id and label each, in order). */
 void compositor_set_offers(const std::vector<std::pair<std::string, std::string>> &asks);
-/* Whether a physical key or button press just went to a window of `pid`
- * (the user's own act there): false if not, or the compositor can't say. */
-void compositor_recent_input(uint32_t pid, std::function<void(bool)> done);
+/* Whether `token` (xdg-activation) was made from the user's own act, by
+ * process `pid` (RedeemActivation: once each): false if not, none given, or
+ * the compositor can't say. */
+void compositor_redeem_activation(const std::string &token, uint32_t pid, std::function<void(bool)> done);
 /* UiRequest: a UI provider's process has a request open (its windows agent
  * UI meanwhile), or (open false) none any more. `done`: whether the
  * compositor took it (not connected: no). */

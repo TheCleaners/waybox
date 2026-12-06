@@ -116,7 +116,10 @@ def bind(profile, label):
 def on_call(c, sender, path, iface, method, params, invocation):
     if method == "Propose":
         change = params.unpack()[0]
+        # (the act's xdg-activation token: whether one came, on a line of its own)
+        token = change.pop("activation_token", "")
         log({"Propose": change})
+        log({"ProposeToken": bool(token)})
         if change.get("id") == "org.example.Bad":
             invocation.return_dbus_error("org.freedesktop.DBus.Error.LimitsExceeded",
                                          "too many proposals: at most 3 a minute (ProposeRate)")

@@ -333,7 +333,7 @@ def main():
         time.sleep(0.6)
         if echo_state().get("state") != "pending" or '"changed-meanwhile"' not in json.dumps(h.audit()):
             failures.append(f"approved a manifest other than the one shown: {echo_state()}")
-        # 6c: a program's own Propose (no click of the user's: RecentInput no):
+        # 6c: a program's own Propose (no activation token from the user's act):
         # its card says so; "don't ask again" for a minute mutes that program
         # by its bus connection: refused meanwhile, listed in Mutes (its
         # executable's name shown), never kept in a file; another program
@@ -393,16 +393,18 @@ def main():
             failures.append("Unmute: the program still refused")
         pushy.close_sync(None)
         time.sleep(0.4)
-        # (the user's own click: not marked a program's)
-        h.recent_input = {os.getpid()}
-        h.confirm_answers = [False]
-        n = len([c for c in h.confirms if c.get("kind") == "provider"])
-        propose(kind="provider", id="org.example.Echo")
-        wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) > n)
-        if [c for c in h.confirms if c.get("kind") == "provider"][-1].get("by_program"):
-            failures.append("the user's own click: its card marked a program's")
-        h.recent_input = set()
-        time.sleep(0.4)
+        # (the user's own click, its activation token passed: not marked a
+        # program's; the same token again, or another process's: a program's)
+        h.user_tokens = {"act-1": os.getpid(), "act-other": os.getpid() + 100000}
+        for token, users in (("act-1", True), ("act-1", False), ("act-other", False)):
+            h.confirm_answers = [False]
+            n = len([c for c in h.confirms if c.get("kind") == "provider"])
+            propose(kind="provider", id="org.example.Echo", activation_token=token)
+            wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) > n)
+            if bool([c for c in h.confirms if c.get("kind") == "provider"][-1].get("by_program")) == users:
+                failures.append(f"activation token {token}: the user's own act should be {users}")
+            time.sleep(0.4)
+        h.user_tokens = {}
         # 7
         call("RefuseProvider", GLib.Variant("(s)", ("org.example.Echo",)))
         if not wait(lambda: echo_state().get("state") == "refused"):

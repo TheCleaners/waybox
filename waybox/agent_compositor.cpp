@@ -69,16 +69,13 @@ constexpr unsigned kCaptureDefaultSize = 1568, kCaptureMinSize = 64, kCaptureMax
 
 /* What the hub may read at any time, from the D-Bus thread: kept by the
  * main thread. */
-/* How recent a physical press counts as the user's act (RecentInput). */
-constexpr double kRecentInputMs = 2000;
-
 struct Snapshot {
 	std::mutex mutex;
 	bool locked = false, away = false, stopped = false, busy = false;
-	/* The last click from a physical pointer (ask_now_ms's clock), and the
-	 * process whose window it went to (RecentInput: one yes per click). */
-	double physical_ms = -1e12;
-	pid_t physical_pid = -1;
+	/* Activation tokens made from the user's own act (RedeemActivation):
+	 * by name, the process that made them; each redeemed once, gone when
+	 * wlroots drops the token (used, or its timeout). */
+	std::unordered_map<std::string, pid_t> user_tokens;
 	wb::GObjectPtr<GDBusConnection> conn;  /* set once connected */
 	std::atomic<uint32_t> next_question{1};
 	std::weak_ptr<wb::MainQueue> queue;  /* where Ask's questions go */
@@ -132,6 +129,11 @@ struct AgentCompositor {
 	bool resume_asked = false;
 	std::unique_ptr<wb::AgentIndicator> indicator;
 	wb::TaskScope restarts;  /* a restart waiting its delay (dropped with this) */
+	/* The last deliberate physical act each client was given (its event's
+	 * serial), until a token is made from it: a token whose serial is that
+	 * one is the user's act (main thread only). */
+	std::unordered_map<struct wl_client *, uint32_t> acts;
+	wb::Listener new_token;
 	/* The last capture, shown for kCaptureShown: who made it (the user's
 	 * label for the assistant, escaped), and the hold's end. */
 	std::string captured_by;
@@ -454,23 +456,25 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		g_dbus_method_invocation_return_value(invocation, g_variant_new("(u)", id));
 		return;
 	}
-	if (g_strcmp0(method, "RecentInput") == 0) {
-		/* Whether a deliberate physical act just went to a window of this
-		 * process: a click, a tap, Space or Enter (a button pressed) from a
-		 * real device (the hub's ProposeRate: the user's own Review… isn't
-		 * counted). Never while locked; one yes per act (an app's own button
-		 * buys it one card, never a run of them). */
+	if (g_strcmp0(method, "RedeemActivation") == 0) {
+		/* Whether this xdg-activation token was made from the user's own
+		 * act, by this process: a click, a tap, Space or Enter from a real
+		 * device, its event's serial the token's (the hub's ProposeRate:
+		 * the user's own Review… isn't counted). Never while locked; each
+		 * token once. */
+		const char *token = nullptr;
 		guint32 pid = 0;
-		g_variant_get(params, "(u)", &pid);
-		bool recent = false;
+		g_variant_get(params, "(&su)", &token, &pid);
+		bool users = false;
 		{
 			std::lock_guard lock(snap->mutex);
-			recent = !snap->locked && pid > 0 && snap->physical_pid == static_cast<pid_t>(pid) &&
-					wb::ask_now_ms() - snap->physical_ms < kRecentInputMs;
-			if (recent)
-				snap->physical_pid = -1;  /* (spent) */
+			auto it = snap->user_tokens.find(token != nullptr ? token : "");
+			if (it != snap->user_tokens.end() && it->second == static_cast<pid_t>(pid)) {
+				users = !snap->locked && pid > 0;
+				snap->user_tokens.erase(it);  /* (spent) */
+			}
 		}
-		g_dbus_method_invocation_return_value(invocation, g_variant_new("(b)", recent));
+		g_dbus_method_invocation_return_value(invocation, g_variant_new("(b)", users));
 		return;
 	}
 	if (g_strcmp0(method, "SetOffers") == 0) {
@@ -1019,6 +1023,39 @@ void agent_compositor_init(struct wb_server *server) {
 		ac->snap->away = ac->snap->locked;
 	}
 	g_ac = ac;
+	/* Tokens made from the user's own act: kept for RedeemActivation. */
+	if (server->xdg_activation != nullptr)
+		ac->new_token.connect(&server->xdg_activation->events.new_token, [ac](void *data) {
+			auto *token = static_cast<struct wlr_xdg_activation_token_v1 *>(data);
+			if (token->seat == nullptr || token->surface == nullptr)
+				return;
+			struct wl_client *client = wl_resource_get_client(token->surface->resource);
+			auto act = ac->acts.find(client);
+			if (act == ac->acts.end() || act->second != token->serial)
+				return;
+			ac->acts.erase(act);  /* (one token per act) */
+			pid_t pid = -1;
+			wl_client_get_credentials(client, &pid, nullptr, nullptr);
+			std::string name = wlr_xdg_activation_token_v1_get_name(token);
+			{
+				std::lock_guard lock(ac->snap->mutex);
+				ac->snap->user_tokens[name] = pid;
+			}
+			/* (gone with the token: used, or timed out) */
+			struct Watch {
+				wb::Listener destroy;
+				std::string name;
+				std::weak_ptr<Snapshot> snap;
+			};
+			auto *w = new Watch{{}, name, ac->snap};
+			w->destroy.connect(&token->events.destroy, [w](void *) {
+				if (auto snap = w->snap.lock()) {
+					std::lock_guard lock(snap->mutex);
+					snap->user_tokens.erase(w->name);
+				}
+				delete w;
+			});
+		});
 	read_stop_key(ac);
 	start_hub(ac);
 	refresh_indicator(ac);
@@ -1346,15 +1383,15 @@ void agent_compositor_local_answer(struct wb_server *, const std::string &kind,
 	refresh_indicator(ac);
 }
 
-void agent_compositor_physical_press(struct wb_server *, struct wb_toplevel *to) {
+void agent_compositor_physical_act(struct wb_server *, uint32_t serial, struct wl_client *client) {
 	AgentCompositor *ac = g_ac;
-	if (ac == nullptr)
+	if (ac == nullptr || client == nullptr || serial == 0)
 		return;
-	uid_t uid = 0;
-	pid_t pid = to != nullptr ? view_pid(to, &uid) : -1;
-	std::lock_guard lock(ac->snap->mutex);
-	ac->snap->physical_ms = wb::ask_now_ms();
-	ac->snap->physical_pid = pid;
+	/* (the last one counts; clients long gone forgotten now and then:
+	 * serials only grow, so a stale one never matches anyway) */
+	if (ac->acts.size() >= 256)
+		ac->acts.clear();
+	ac->acts[client] = serial;
 }
 
 void agent_compositor_busy_changed(struct wb_server *, bool busy) {

@@ -321,7 +321,34 @@ void unconfigure(const wb::AgentClient &c) {
 
 void refresh(Page *p);
 
+/* An xdg-activation token for the act being handled now (the click or
+ * key that asked): the compositor tells the hub whether it came from the
+ * user's own act (RedeemActivation). "" if the toolkit can't make one. */
+std::string activation_token() {
+	GdkDisplay *display = gdk_display_get_default();
+	if (display == nullptr)
+		return {};
+	wb::GObjectPtr<GdkAppLaunchContext> ctx(gdk_display_get_app_launch_context(display));
+	wb::GCharPtr id(g_app_launch_context_get_startup_notify_id(G_APP_LAUNCH_CONTEXT(ctx.get()), nullptr, nullptr));
+	return id ? id.get() : "";
+}
+
 void propose(Page *p, GVariant *change) {
+	/* With the act's token: the user's own act is shown, not counted. */
+	wb::GVariantPtr held(g_variant_ref_sink(change));
+	GVariantBuilder b;
+	g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
+	GVariantIter it;
+	g_variant_iter_init(&it, held.get());
+	const char *key = nullptr;
+	GVariant *value = nullptr;
+	while (g_variant_iter_next(&it, "{&sv}", &key, &value)) {
+		g_variant_builder_add(&b, "{sv}", key, value);
+		g_variant_unref(value);
+	}
+	if (std::string token = activation_token(); !token.empty())
+		g_variant_builder_add(&b, "{sv}", "activation_token", g_variant_new_string(token.c_str()));
+	change = g_variant_builder_end(&b);
 	/* (refused: the hub's reason shown, not a card that never comes) */
 	g_dbus_proxy_call(p->hub.get(), "Propose", g_variant_new("(@a{sv})", change),
 			G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {

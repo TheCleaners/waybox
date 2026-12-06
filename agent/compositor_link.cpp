@@ -272,13 +272,14 @@ void compositor_set_offers(const std::vector<std::pair<std::string, std::string>
 			nullptr, nullptr, nullptr);
 }
 
-void compositor_recent_input(uint32_t pid, std::function<void(bool)> done) {
-	if (g_conn == nullptr || pid == 0) {
+void compositor_redeem_activation(const std::string &token, uint32_t pid, std::function<void(bool)> done) {
+	if (g_conn == nullptr || pid == 0 || token.empty()) {
 		done(false);
 		return;
 	}
 	using Done = std::function<void(bool)>;
-	g_dbus_connection_call(g_conn.get(), nullptr, kPath, kIface, "RecentInput", g_variant_new("(u)", pid),
+	g_dbus_connection_call(g_conn.get(), nullptr, kPath, kIface, "RedeemActivation",
+			g_variant_new("(su)", token.c_str(), pid),
 			G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr,
 			[](GObject *src, GAsyncResult *res, gpointer d) {
 		std::unique_ptr<Done> cb(static_cast<Done *>(d));

@@ -288,7 +288,7 @@ void surface_note(const std::string &sender, const char *what, json::Object extr
 }
 
 /* A proposal past the rate check: shown (the compositor's confirmation),
- * counted unless it's the user's own act (RecentInput). */
+ * counted unless it's the user's own act (RedeemActivation). */
 void propose_now(GDBusMethodInvocation *inv, GVariant *params_change, bool counted,
 		const std::string &asker, bool by_program) {
 	/* (the cards it sends: marked a program's when it is one) */
@@ -517,11 +517,12 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 			return;
 		}
 		/* Who asked (its bus connection; its process, for the user's act
-		 * and the name shown) and whether it's the user's own act (a
-		 * physical click just went to its window: RecentInput): the user's
-		 * is shown, never counted nor muted; a program's is refused while
-		 * the user muted it, or past ProposeRate, and its card may mute it
-		 * ("don't ask again": that program, until it quits). */
+		 * and the name shown) and whether it's the user's own act (the
+		 * activation token it passes was made from a physical act given
+		 * to it: RedeemActivation): the user's is shown, never counted nor
+		 * muted; a program's is refused while the user muted it, or past
+		 * ProposeRate, and its card may mute it ("don't ask again": that
+		 * program, until it quits). */
 		struct Ctx {
 			GDBusMethodInvocation *inv;
 			wb::GVariantPtr change;
@@ -545,7 +546,10 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 				std::string exe = pid > 0 ? executable_of(static_cast<pid_t>(pid)) : std::string();
 				g->asker_labels[c0->program] = exe.empty() ? c0->program : exe.substr(exe.rfind('/') + 1);
 			}
-			compositor_recent_input(pid, [c0](bool users) {
+			/* ("activation_token": the xdg-activation token of the act that
+			 * asked, from the program's own toolkit) */
+			std::string token = str(c0->change.get(), "activation_token");
+			compositor_redeem_activation(token, pid, [c0](bool users) {
 				std::unique_ptr<Ctx> c(c0);
 				if (!g)
 					return;

@@ -113,10 +113,11 @@ def main():
                                GLib.Variant("(a{sv})", ({"asks": asks},)), None,
                                Gio.DBusCallFlags.NONE, 5000, None)
                 say("offered")
-            elif "recent" in c:
-                r = conn.call_sync(None, PATH, IFACE, "RecentInput", GLib.Variant("(u)", (c["recent"],)),
+            elif "redeem" in c:
+                token, pid = c["redeem"]
+                r = conn.call_sync(None, PATH, IFACE, "RedeemActivation", GLib.Variant("(su)", (token, pid)),
                                    GLib.VariantType("(b)"), Gio.DBusCallFlags.NONE, 5000, None)
-                say(f"recent {c['recent']} {'yes' if r.unpack()[0] else 'no'}")
+                say(f"redeem {token} {pid} {'yes' if r.unpack()[0] else 'no'}")
             elif "close" in c:
                 conn.call_sync(None, PATH, IFACE, "CloseQuestion", GLib.Variant("(u)", (c["close"],)),
                                None, Gio.DBusCallFlags.NONE, 5000, None)
