@@ -187,6 +187,11 @@ def main():
                  "assistants:ui=progress,off", "x",
                  "assistants:dump",
                  "assistants:ui=ask,", "x",
+                 "assistants:dump",
+                 # (an assistant's windows muted for an hour; one not connected unmuted)
+                 "assistants:mute_windows=7,3600", "x",
+                 "assistants:dump",
+                 "assistants:unmute_windows=binding:b-77", "x",
                  "assistants:dump"]
         wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                     DBUS_SESSION_BUS_ADDRESS=address, GSETTINGS_BACKEND="memory",
@@ -201,7 +206,7 @@ def main():
         err = app.communicate()[1]
         dumps = [l[len("assistants-dump:"):] for l in err.splitlines()
                  if l.startswith("assistants-dump:")]
-        if len(dumps) != 17:
+        if len(dumps) != 19:
             raise RuntimeError(f"{len(dumps)} dumps: {err[-1500:]}")
 
         def field(dump, name):
@@ -294,6 +299,19 @@ def main():
         if not ui.get("ask", "").startswith("auto/") or "ask=" in chosen or "progress=off" not in chosen or \
                 "choose=org.example.Pop" not in chosen:
             failures.append(f"back to automatic: {ui}, settings: {chosen!r}")
+        # Muted windows: listed (one not connected now, by its binding); a
+        # connected one muted for an hour: MuteWindows, its row says so, listed
+        # as this connection only; Unmute: UnmuteWindows, gone from the list.
+        if field(dumps[16], "window_mutes") != "laptop:binding:b-77" or field(dumps[16], "muted_agents") != "":
+            failures.append(f"muted windows as opened: {field(dumps[16], 'window_mutes')}")
+        muted = [json.loads(l).get("MuteWindows") for l in open(calls) if "MuteWindows" in l]
+        if not muted or muted[0][0] != "7" or abs(muted[0][1] - (time.time() + 3600)) > 120:
+            failures.append(f"MuteWindows: {muted}")
+        if field(dumps[17], "muted_agents") != "7" or "phone:connection:7" not in (field(dumps[17], "window_mutes") or ""):
+            failures.append(f"muted: {field(dumps[17], 'muted_agents')} {field(dumps[17], 'window_mutes')}")
+        if {"UnmuteWindows": "binding:b-77"} not in [json.loads(l) for l in open(calls)] or \
+                "b-77" in (field(dumps[18], "window_mutes") or ""):
+            failures.append(f"unmuted: {field(dumps[18], 'window_mutes')}")
         # Fake Agent: proposed, bound, its commands run.
         proposed = [json.loads(l) for l in open(calls)] if os.path.exists(calls) else []
         kinds = [c.get("Propose", {}) for c in proposed if "Propose" in c]

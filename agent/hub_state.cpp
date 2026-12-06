@@ -9,6 +9,7 @@
 
 #include <cstdio>
 #include <array>
+#include <charconv>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -30,6 +31,7 @@
 #include "provider_store.hpp"
 #include "providers.hpp"
 #include "settings.hpp"
+#include "ui_tools.hpp"
 
 namespace wb::agent {
 
@@ -47,6 +49,14 @@ struct State {
 	 * until when (unix seconds): their Propose refused meanwhile. */
 	std::unordered_map<std::string, int64_t> mutes;
 	std::string mutes_path;  /* where they're kept, through restarts */
+	/* Agents whose windows (agent UI) the user muted: by agents_mute_key,
+	 * until when, and the name shown. A binding's kept with the mutes; a
+	 * connection's goes with it (hub_state_agent_left). */
+	struct WindowMute {
+		int64_t until = 0;
+		std::string label;
+	};
+	std::unordered_map<std::string, WindowMute> window_mutes;
 	size_t recent_max = 100;
 	guint owner = 0, registration = 0, idle = 0;
 	wb::GObjectPtr<GDBusConnection> conn;
@@ -169,6 +179,15 @@ const std::unordered_map<std::string_view, Getter> &properties() {
 						list.push_back(json::Object{{"program", program}, {"until", static_cast<double>(until)}});
 			return records(list);
 		}},
+		{"WindowMutes", [] {
+			json::Array list;
+			if (g)
+				for (const auto &[key, m] : g->window_mutes)
+					if (m.until > static_cast<int64_t>(time(nullptr)))
+						list.push_back(json::Object{{"key", key}, {"label", m.label},
+								{"until", static_cast<double>(m.until)}});
+			return records(list);
+		}},
 		{"Grants", [] { return records(calls_grants_state()); }},
 		{"Active", [] { return records(calls_active_state()); }},
 		{"Pending", [] { return records(calls_pending_state()); }},
@@ -186,8 +205,8 @@ GVariant *property(std::string_view name) {
 	return it != properties().end() ? it->second() : nullptr;
 }
 
-constexpr std::array<std::string_view, 10> kChanging{"Agents", "Providers", "Grants", "Active",
-		"Pending", "Unconfirmed", "Bindings", "Watching", "Mutes", "Stopped"};
+constexpr std::array<std::string_view, 11> kChanging{"Agents", "Providers", "Grants", "Active",
+		"Pending", "Unconfirmed", "Bindings", "Watching", "Mutes", "WindowMutes", "Stopped"};
 
 gboolean send_changes(gpointer) {
 	ask_hub_refresh();  /* (bindings may have come or gone) */
@@ -354,6 +373,46 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 		if (found)
 			save_mutes();
 		note("unmute", json::Object{{"program", program != nullptr ? program : ""}, {"found", found}});
+		g_dbus_method_invocation_return_value(inv, nullptr);
+		hub_state_changed();
+		return;
+	}
+	if (m == "MuteWindows") {
+		const char *agent = nullptr;
+		gint64 until = 0;
+		g_variant_get(params, "(&sx)", &agent, &until);
+		unsigned conn = 0;
+		std::string a = agent != nullptr ? agent : "";
+		auto [end, ec] = std::from_chars(a.data(), a.data() + a.size(), conn);
+		std::string label;
+		std::string key = ec == std::errc() && end == a.data() + a.size() ? agents_mute_key(conn, &label) : "";
+		int64_t now = time(nullptr);
+		if (key.empty() || until <= now) {
+			g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.InvalidArgs",
+					key.empty() ? ("no agent " + a).c_str() : "that time has passed");
+			return;
+		}
+		/* (a week at most, as the other mutes) */
+		g->window_mutes[key] = State::WindowMute{std::min<int64_t>(until, now + 7 * 24 * 3600), label};
+		save_mutes();
+		note("mute_windows", json::Object{{"key", key}, {"until", static_cast<double>(g->window_mutes[key].until)}});
+		say("{}'s windows muted by the user, for {} s", key, g->window_mutes[key].until - now);
+		g_dbus_method_invocation_return_value(inv, nullptr);
+		/* What it has open goes. */
+		for (unsigned c : agents_with_mute_key(key)) {
+			calls_end_ui(c);
+			ui_agent_left(c);  /* (its outputs and progress too) */
+		}
+		hub_state_changed();
+		return;
+	}
+	if (m == "UnmuteWindows") {
+		const char *key = nullptr;
+		g_variant_get(params, "(&s)", &key);
+		bool found = g->window_mutes.erase(key != nullptr ? key : "") > 0;
+		if (found)
+			save_mutes();
+		note("unmute_windows", json::Object{{"key", key != nullptr ? key : ""}, {"found", found}});
 		g_dbus_method_invocation_return_value(inv, nullptr);
 		hub_state_changed();
 		return;
@@ -655,6 +714,15 @@ void save_mutes() {
 		g_key_file_set_string(kf.get(), group.c_str(), "Program", program.c_str());
 		g_key_file_set_int64(kf.get(), group.c_str(), "Until", until);
 	}
+	n = 0;
+	for (const auto &[key, m] : g->window_mutes) {
+		if (m.until <= now || key.starts_with("connection:"))
+			continue;
+		std::string group = "Windows " + std::to_string(++n);
+		g_key_file_set_string(kf.get(), group.c_str(), "Key", key.c_str());
+		g_key_file_set_string(kf.get(), group.c_str(), "Label", m.label.c_str());
+		g_key_file_set_int64(kf.get(), group.c_str(), "Until", m.until);
+	}
 	gsize len = 0;
 	wb::GCharPtr text(g_key_file_to_data(kf.get(), &len, nullptr));
 	wb::GCharPtr dir(g_path_get_dirname(g->mutes_path.c_str()));
@@ -676,11 +744,33 @@ void hub_state_load_mutes(const std::string &path) {
 	int64_t now = time(nullptr);
 	wb::GStrvPtr groups(g_key_file_get_groups(kf.get(), nullptr));
 	for (char **gr = groups.get(); gr != nullptr && *gr != nullptr; ++gr) {
-		wb::GCharPtr program(g_key_file_get_string(kf.get(), *gr, "Program", nullptr));
 		gint64 until = g_key_file_get_int64(kf.get(), *gr, "Until", nullptr);
+		if (g_str_has_prefix(*gr, "Windows ")) {
+			wb::GCharPtr key(g_key_file_get_string(kf.get(), *gr, "Key", nullptr));
+			wb::GCharPtr label(g_key_file_get_string(kf.get(), *gr, "Label", nullptr));
+			if (key && until > now)
+				g->window_mutes[key.get()] = State::WindowMute{std::min<int64_t>(until, now + 7 * 24 * 3600),
+						label ? label.get() : ""};
+			continue;
+		}
+		wb::GCharPtr program(g_key_file_get_string(kf.get(), *gr, "Program", nullptr));
 		if (program && until > now)
 			g->mutes[program.get()] = std::min<int64_t>(until, now + 7 * 24 * 3600);
 	}
+}
+
+void hub_state_agent_left(unsigned conn) {
+	if (g && g->window_mutes.erase("connection:" + std::to_string(conn)) > 0)
+		hub_state_changed();
+}
+
+int64_t hub_state_windows_muted(const std::string &key) {
+	if (!g || key.empty())
+		return 0;
+	auto it = g->window_mutes.find(key);
+	if (it == g->window_mutes.end() || it->second.until <= static_cast<int64_t>(time(nullptr)))
+		return 0;
+	return it->second.until;
 }
 
 void hub_state_mute(const std::string &program, int64_t until) {

@@ -11,7 +11,9 @@
 #include <map>
 #include <memory>
 
+#include "agents.hpp"
 #include "file_chooser.hpp"
+#include "hub_state.hpp"
 #include "say.hpp"
 #include "ui_providers.hpp"
 
@@ -373,6 +375,13 @@ unsigned ui_call(const OfferedTool &t, const json::Object &args, const std::stri
 		auto it = args.find(k);
 		return it != args.end() && it->second.boolean() && *it->second.boolean();
 	};
+	/* (this agent's windows muted by the user: refused, until when said) */
+	if (int64_t until = hub_state_windows_muted(agents_mute_key(conn, nullptr)); until > 0) {
+		wb::GCharPtr at(g_date_time_format(wb::GDateTimePtr(g_date_time_new_from_unix_local(until)).get(), "%H:%M"));
+		done(false, json::Object{{"code", -32603.0}, {"not_sent", true},
+				{"message", std::format("the user muted this assistant's windows until {}", at.get())}});
+		return 0;
+	}
 	/* (a kind the user turned off: refused, the agent told why) */
 	std::string kind = t.tool == "output_open" ? "output" : t.tool;
 	if (ui_choice().off(kind)) {

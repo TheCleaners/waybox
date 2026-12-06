@@ -90,6 +90,9 @@ bool calls_revoke(const std::string &grant);
 size_t calls_revoke_all();
 /* The agent cancelled it. */
 void calls_cancel(const std::string &call);
+/* Its windows muted: its agent UI calls under way (questions, notices,
+ * the file chooser) end, the agent told they were cancelled. */
+void calls_end_ui(unsigned conn);
 /* The agent left: each of its calls as if cancelled, nothing sent to it. */
 void calls_agent_left(unsigned conn);
 /* The sensitivities a connection has had data from (the flow guard's

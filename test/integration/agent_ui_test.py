@@ -13,6 +13,14 @@ stand-in compositor, agent_harness.py), with a stand-in notification daemon
 4. The agent cancels a waiting notice: the notice is closed.
 5. The agent goes away while one waits: the notice is closed.
 6. ask: no UI provider renders it yet, said plainly.
+6b. The user mutes the agent's windows (MuteWindows): its notice waiting
+   for a button closes, its call ends; its next ui request is refused with
+   the time it ends; Agents and WindowMutes say so. It's unbound: only
+   that connection is muted (another agent isn't), not kept in mutes.ini.
+   Unmuted (UnmuteWindows): shown again. An agent that isn't there:
+   InvalidArgs. Muted again, it leaves: that mute goes with it.
+6c. A bound agent muted: by its binding, kept in mutes.ini; connecting
+   again with its token, it's still muted.
 (Agent UI is offered only with a compositor saying agent_ui, as the
 harness does here: the other hub tests see none of it.)
 7. safe: the first ui request is asked about; once allowed, the next shows
@@ -154,7 +162,92 @@ def main():
         r = call(a, "ui__ask", {"prompt": "Your name?"})
         if "no UI provider renders ask" not in json.dumps(r):
             failures.append(f"ask without a provider: {json.dumps(r)[:300]}")
+        # 6b
+        from gi.repository import Gio, GLib
+        dbus = Gio.DBusConnection.new_for_address_sync(
+            address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+            Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+        hub_name, hub_path, hub_iface = "org.waybox.AgentHub1", "/org/waybox/AgentHub1", "org.waybox.AgentHub1"
+
+        def prop(name):
+            r = dbus.call_sync(hub_name, hub_path, "org.freedesktop.DBus.Properties", "Get",
+                               GLib.Variant("(ss)", (hub_iface, name)), None, Gio.DBusCallFlags.NONE, 3000, None)
+            return r.unpack()[0]
+
+        def hub_call(method, sig, args):
+            try:
+                dbus.call_sync(hub_name, hub_path, hub_iface, method, GLib.Variant(sig, args), None,
+                               Gio.DBusCallFlags.NONE, 3000, None)
+                return None
+            except GLib.Error as e:
+                return Gio.DBusError.get_remote_error(e) or e.message
+
+        r6 = call(a, "ui__notify", {"title": "Muted?", "actions": ["OK"]}, wait=False)
+        shown = line_starting("notify ")
+        nid = shown.split()[1] if shown else "0"
+        agent_id = prop("Agents")[0]["id"] if prop("Agents") else ""
+        err = hub_call("MuteWindows", "(sx)", (agent_id, int(time.time()) + 600))
+        if err is not None or line_starting(f"closed {nid}") is None:
+            failures.append(f"muted: its notice wasn't closed ({err})")
+        ans = a.answer(r6, timeout=10) or {}
+        if "error" not in ans:
+            failures.append(f"muted: its waiting call didn't end: {json.dumps(ans)[:200]}")
+        r = call(a, "ui__notify", {"title": "Still muted"})
+        if "muted this assistant's windows until" not in json.dumps(r) or line_starting("notify ", 1) is not None:
+            failures.append(f"muted: a request still shown: {json.dumps(r)[:300]}")
+        mutes = prop("WindowMutes")
+        agents = prop("Agents")
+        if len(mutes) != 1 or mutes[0]["key"] != f"connection:{agent_id}" or mutes[0]["label"] != "harness-agent" or \
+                not agents or agents[0].get("windows_muted") != mutes[0]["until"] or \
+                agents[0].get("mute_key") != mutes[0]["key"]:
+            failures.append(f"muted, as listed: {mutes} {agents}")
+        kept = os.path.join(work, "state", "agents", "tools", "mutes.ini")
+        if os.path.exists(kept) and "[Windows" in open(kept).read():
+            failures.append("a connection's mute was kept in mutes.ini")
+        b2 = h.agent()
+        r = call(b2, "ui__notify", {"title": "Same program"})
+        if result(r).get("structuredContent", {}).get("shown") is not True:
+            failures.append(f"another agent was muted with it: {json.dumps(r)[:200]}")
+        b2.close()
+        if hub_call("UnmuteWindows", "(s)", (mutes[0]["key"] if mutes else "",)) is not None:
+            failures.append("UnmuteWindows failed")
+        r = call(a, "ui__notify", {"title": "Back"})
+        if result(r).get("structuredContent", {}).get("shown") is not True or prop("WindowMutes"):
+            failures.append(f"unmuted: {json.dumps(r)[:200]}")
+        line_starting("notify ", 2)
+        if "InvalidArgs" not in str(hub_call("MuteWindows", "(sx)", ("999", int(time.time()) + 600))):
+            failures.append("MuteWindows for no agent wasn't refused")
+        hub_call("MuteWindows", "(sx)", (agent_id, int(time.time()) + 600))
         a.close()
+        end = time.time() + 5
+        while prop("WindowMutes") and time.time() < end:
+            time.sleep(0.05)
+        if prop("WindowMutes"):
+            failures.append(f"a connection's mute outlived it: {prop('WindowMutes')}")
+        # 6c
+        h.confirm_answers = [True]
+        hub_call("Propose", "(a{sv})", ({"kind": GLib.Variant("s", "binding"), "profile": GLib.Variant("s", "full"),
+                                          "label": GLib.Variant("s", "laptop")},))
+        end = time.time() + 8
+        while not prop("Bindings") and time.time() < end:
+            time.sleep(0.05)
+        binding = prop("Bindings")[0] if prop("Bindings") else {}
+        token = open(binding["token_file"]).read().strip() if binding.get("token_file") else ""
+        bound = h.agent(token)
+        call(bound, "ui__notify", {"title": "hello"})  # (connected, handshaken)
+        line_starting("notify ", 2)
+        bound_id = [x["id"] for x in prop("Agents") if x.get("label") == "laptop" or x.get("profile") == "full"]
+        hub_call("MuteWindows", "(sx)", (bound_id[-1] if bound_id else "", int(time.time()) + 600))
+        bound.close()
+        time.sleep(0.5)
+        again = h.agent(token)
+        r = call(again, "ui__notify", {"title": "Back again"})
+        mutes = prop("WindowMutes")
+        kept = open(kept).read() if os.path.exists(kept) else ""
+        if "muted this assistant's windows" not in json.dumps(r) or len(mutes) != 1 or \
+                mutes[0]["key"] != "binding:" + binding.get("id", "?") or "[Windows 1]" not in kept:
+            failures.append(f"a bound agent's mute: {json.dumps(r)[:200]} {mutes} {kept!r}")
+        again.close()
         h.stop()
         # 7: safe: asked once per connection
         # (a hub of its own, in a folder of its own)

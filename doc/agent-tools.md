@@ -2273,6 +2273,13 @@ injected instructions into it. The rules:
   cancels, as in any dialog.
 - **Rate limits per agent,** and the user can mute an agent's UI. The stop
   key closes all of it.
+  - **Muting** (settings: "Mute Windows…" for 5 minutes, an hour or until
+    tomorrow) closes what the agent has open, ends its waiting requests,
+    and refuses new ones with when the mute ends.
+  - **A mute names only what is certain:** a bound agent by its binding
+    (kept through restarts, in `mutes.ini`); any other agent by its
+    connection only, the mute ending when it disconnects. Nothing is
+    guessed from its program or its name.
 - **The audit records who asked what:** the agent, the kind, the prompt, and
   whether it was answered.
   - **Answers aren't logged:** they're the user's input to that agent, given

@@ -124,6 +124,9 @@ struct Page {
 	GtkWidget *shared_heading = nullptr, *shared_box = nullptr;
 	std::vector<Record> mutes;  /* programs the user said not to be asked by, a while */
 	GtkWidget *mutes_heading = nullptr, *mutes_box = nullptr;
+	std::vector<Record> window_mutes;  /* assistants whose windows the user muted (WindowMutes) */
+	std::vector<std::string> muted_rows;  /* connected agents' ids shown with their windows muted */
+	GtkWidget *window_mutes_heading = nullptr, *window_mutes_box = nullptr;
 	std::vector<Record> providers;  /* programs offering tools (the hub's Providers) */
 	/* Agent UI, per kind ([Agent UI]): its dropdown, and what each of its
 	 * entries writes ("": automatic, "off", a provider's Id). */
@@ -465,6 +468,53 @@ std::string mute_name(const Record &m) {
 	return text;
 }
 
+/* "until 14:30" for unix seconds as a record has them ("" if none). */
+std::string until_text(const Record &r, const char *key) {
+	if (!r.contains(key))
+		return "";
+	auto until = wb::parse_number<int64_t>(r.at(key));
+	if (!until)
+		return "";
+	wb::GDateTimePtr t(g_date_time_new_from_unix_local(*until));
+	wb::GCharPtr at(g_date_time_format(t.get(), "%H:%M"));
+	return wb::printf_string(_("until %s"), at.get());
+}
+
+/* Seconds until the next local midnight (at least a minute): "until
+ * tomorrow", as the compositor's cards have it. */
+int64_t until_tomorrow() {
+	time_t now = time(nullptr);
+	struct tm t {};
+	localtime_r(&now, &t);
+	t.tm_hour = 24;
+	t.tm_min = t.tm_sec = 0;
+	t.tm_isdst = -1;
+	return std::max<int64_t>(60, static_cast<int64_t>(mktime(&t) - now));
+}
+
+void mute_windows(Page *p, const std::string &agent, int64_t seconds) {
+	if (p->hub)
+		g_dbus_proxy_call(p->hub.get(), "MuteWindows", g_variant_new("(sx)", agent.c_str(),
+				static_cast<gint64>(time(nullptr) + seconds)), G_DBUS_CALL_FLAGS_NONE, 5000, nullptr, nullptr, nullptr);
+}
+
+void unmute_windows(Page *p, const std::string &key) {
+	if (p->hub)
+		g_dbus_proxy_call(p->hub.get(), "UnmuteWindows", g_variant_new("(s)", key.c_str()),
+				G_DBUS_CALL_FLAGS_NONE, 5000, nullptr, nullptr, nullptr);
+}
+
+/* An Unmute button for a window mute's key. */
+GtkWidget *unmute_windows_button(Page *p, const std::string &key) {
+	GtkWidget *button = gtk_button_new_with_label(_("Unmute"));
+	gtk_widget_set_tooltip_text(button, _("Its questions, forms and notices show again"));
+	g_object_set_data_full(G_OBJECT(button), "wb-key", g_strdup(key.c_str()), g_free);
+	g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer data) {
+		unmute_windows(static_cast<Page *>(data), static_cast<const char *>(g_object_get_data(G_OBJECT(b), "wb-key")));
+	}), p);
+	return button;
+}
+
 void unmute(Page *p, const std::string &program) {
 	if (p->hub)
 		g_dbus_proxy_call(p->hub.get(), "Unmute", g_variant_new("(s)", program.c_str()),
@@ -559,7 +609,7 @@ ProviderRow provider_row(const Record &r) {
 /* Stop all: what the stop key does (the hub asks the compositor). */
 /* The properties the page shows (the others, calls coming and going, ask
  * for nothing to be redrawn). */
-constexpr std::string_view kShown[] = {"Agents", "Bindings", "Grants", "Providers", "Mutes"};
+constexpr std::string_view kShown[] = {"Agents", "Bindings", "Grants", "Providers", "Mutes", "WindowMutes"};
 
 void show_stopped(Page *p);
 
@@ -1034,6 +1084,7 @@ void fill_connected(Page *p) {
 	p->connected_stale = false;
 	++p->connected_fills;
 	p->bind_forms.clear();
+	p->muted_rows.clear();
 	clear(p->connected);
 	for (const Record &a : p->agents) {
 		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -1088,6 +1139,52 @@ void fill_connected(Page *p) {
 		if (a.contains("id"))
 			p->bind_forms[a.at("id")] = {bind, name_entry};
 		gtk_box_append(GTK_BOX(row), bind);
+		/* Its windows: muted (until when, Unmute), or a way to mute them. */
+		std::string key = a.contains("mute_key") ? a.at("mute_key") : "";
+		if (a.contains("windows_muted")) {
+			p->muted_rows.push_back(a.contains("id") ? a.at("id") : "");
+			gtk_box_append(GTK_BOX(row), row_label(std::string(_("windows muted")) + " " +
+					until_text(a, "windows_muted"), true));
+			gtk_box_append(GTK_BOX(row), unmute_windows_button(p, key));
+		} else if (!key.empty()) {
+			GtkWidget *mute = gtk_menu_button_new();
+			gtk_menu_button_set_label(GTK_MENU_BUTTON(mute), _("Mute Windows…"));
+			gtk_widget_set_tooltip_text(mute, _("Its questions, forms, output and notices aren't shown meanwhile; "
+					"it's told you muted them"));
+			GtkWidget *mpop = gtk_popover_new();
+			GtkWidget *choices = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+			/* (unbound: nothing names it but this connection) */
+			if (key.starts_with("connection:")) {
+				GtkWidget *note = row_label(_("Only while this connection lasts: bind it to keep "
+						"the mute when it connects again."), true);
+				gtk_label_set_wrap(GTK_LABEL(note), TRUE);
+				gtk_label_set_max_width_chars(GTK_LABEL(note), 32);
+				gtk_label_set_ellipsize(GTK_LABEL(note), PANGO_ELLIPSIZE_NONE);
+				gtk_box_append(GTK_BOX(choices), note);
+			}
+			struct Choice {
+				const char *label;
+				int64_t seconds;  /* (-1: until tomorrow) */
+			};
+			for (const Choice &c : {Choice{_("For 5 Minutes"), 300}, Choice{_("For an Hour"), 3600},
+					Choice{_("Until Tomorrow"), -1}}) {
+				GtkWidget *b = gtk_button_new_with_label(c.label);
+				gtk_widget_add_css_class(b, "flat");
+				g_object_set_data_full(G_OBJECT(b), "wb-id", g_strdup(a.contains("id") ? a.at("id").c_str() : ""), g_free);
+				g_object_set_data(G_OBJECT(b), "wb-seconds", GINT_TO_POINTER(static_cast<int>(c.seconds)));
+				g_object_set_data(G_OBJECT(b), "wb-popover", mpop);
+				g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer data) {
+					int s = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "wb-seconds"));
+					mute_windows(static_cast<Page *>(data), static_cast<const char *>(g_object_get_data(G_OBJECT(b), "wb-id")),
+							s < 0 ? until_tomorrow() : s);
+					gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(b), "wb-popover")));
+				}), p);
+				gtk_box_append(GTK_BOX(choices), b);
+			}
+			gtk_popover_set_child(GTK_POPOVER(mpop), choices);
+			gtk_menu_button_set_popover(GTK_MENU_BUTTON(mute), mpop);
+			gtk_box_append(GTK_BOX(row), mute);
+		}
 		gtk_box_append(GTK_BOX(p->connected), row);
 	}
 	if (p->agents.empty())
@@ -1273,6 +1370,22 @@ void fill_lists(Page *p) {
 	/* (only while there's one) */
 	gtk_widget_set_visible(p->mutes_heading, !p->mutes.empty());
 	gtk_widget_set_visible(p->mutes_box, !p->mutes.empty());
+	clear(p->window_mutes_box);
+	for (const Record &m : p->window_mutes) {
+		std::string key = m.contains("key") ? m.at("key") : "";
+		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+		std::string text = (m.contains("label") && !m.at("label").empty() ? m.at("label") : key) + "  (" +
+				until_text(m, "until") + ")";
+		if (key.starts_with("connection:"))
+			text += std::string("  · ") + _("this connection only");
+		GtkWidget *name = row_label(text);
+		gtk_widget_set_hexpand(name, TRUE);
+		gtk_box_append(GTK_BOX(row), name);
+		gtk_box_append(GTK_BOX(row), unmute_windows_button(p, key));
+		gtk_box_append(GTK_BOX(p->window_mutes_box), row);
+	}
+	gtk_widget_set_visible(p->window_mutes_heading, !p->window_mutes.empty());
+	gtk_widget_set_visible(p->window_mutes_box, !p->window_mutes.empty());
 	clear(p->providers_box);
 	p->tools_boxes.clear();
 	for (const Record &r : p->providers)
@@ -1308,6 +1421,8 @@ void refresh(Page *p) {
 			p->hub.get(), "Providers")).get()) : std::vector<Record>{};
 	p->mutes = running ? records(wb::GVariantPtr(g_dbus_proxy_get_cached_property(
 			p->hub.get(), "Mutes")).get()) : std::vector<Record>{};
+	p->window_mutes = running ? records(wb::GVariantPtr(g_dbus_proxy_get_cached_property(
+			p->hub.get(), "WindowMutes")).get()) : std::vector<Record>{};
 	fill_lists(p);
 	gtk_widget_set_sensitive(p->add, running);
 	gtk_widget_set_sensitive(p->stop, running);
@@ -1402,6 +1517,10 @@ GtkWidget *build_assistants_block(Ui *ui) {
 	gtk_box_append(GTK_BOX(p->box), p->mutes_heading);
 	p->mutes_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
 	gtk_box_append(GTK_BOX(p->box), p->mutes_box);
+	p->window_mutes_heading = heading(_("Assistants whose windows you muted"));
+	gtk_box_append(GTK_BOX(p->box), p->window_mutes_heading);
+	p->window_mutes_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+	gtk_box_append(GTK_BOX(p->box), p->window_mutes_box);
 	gtk_box_append(GTK_BOX(p->box), heading(_("Tool providers")));
 	p->providers_box = gtk_list_box_new();
 	gtk_list_box_set_selection_mode(GTK_LIST_BOX(p->providers_box), GTK_SELECTION_NONE);
@@ -1602,6 +1721,14 @@ std::string assistants_test(const std::string &step) {
 		refuse_provider(p, step.substr(16));
 	} else if (step == "stop") {
 		stop_all(p);
+	} else if (step.starts_with("mute_windows=")) {
+		/* "mute_windows=AGENT,SECONDS" (as its menu's choice does) */
+		std::string_view rest = std::string_view(step).substr(13);
+		size_t comma = rest.find(',');
+		mute_windows(p, std::string(rest.substr(0, comma)),
+				wb::parse_number<int64_t>(std::string(rest.substr(comma + 1))).value_or(300));
+	} else if (step.starts_with("unmute_windows=")) {
+		unmute_windows(p, step.substr(15));
 	} else if (step.starts_with("ui=")) {
 		/* "ui=KIND,VALUE": that entry picked in its dropdown */
 		std::string_view rest = std::string_view(step).substr(3);
@@ -1668,6 +1795,14 @@ std::string assistants_test(const std::string &step) {
 		if (GtkPopover *pop = gtk_menu_button_get_popover(GTK_MENU_BUTTON(form.first));
 				pop != nullptr && GTK_WIDGET(pop) == p->bind_open)
 			bind_form = std::string("open:") + gtk_editable_get_text(GTK_EDITABLE(form.second));
+	std::string window_mutes;  /* LABEL:KEY;... */
+	if (gtk_widget_get_visible(p->window_mutes_box))
+		for (const Record &m : p->window_mutes)
+			window_mutes += (window_mutes.empty() ? "" : ";") + (m.contains("label") ? m.at("label") : "") + ":" +
+					(m.contains("key") ? m.at("key") : "");
+	std::string muted_agents;  /* ids of connected agents shown muted */
+	for (const std::string &id : p->muted_rows)
+		muted_agents += (muted_agents.empty() ? "" : ",") + id;
 	std::string ui;  /* KIND:SELECTED/ENTRY,ENTRY;... (entries as written; "" shown as "auto") */
 	for (const std::string &kind : wb::agent::ui_choice_kinds()) {
 		const auto &values = p->ui_values[kind];
@@ -1679,10 +1814,10 @@ std::string assistants_test(const std::string &step) {
 		ui += (ui.empty() ? "" : ";") + kind + ":" + (sel < values.size() ? name(values[sel]) : "?") + "/" + entries;
 	}
 	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}|rows={}|shared={}|providers={}"
-			"|provider_tools={}|mutes={}|interfaces={}|bind_form={}|fills={}|ui={}",
+			"|provider_tools={}|mutes={}|interfaces={}|bind_form={}|fills={}|ui={}|window_mutes={}|muted_agents={}",
 			gtk_switch_get_active(p->enabled) ? "on" : "off", clients, list(p->agents),
 			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)), rows, shared, providers, tools,
-			mutes, ifaces, bind_form, p->connected_fills, ui);
+			mutes, ifaces, bind_form, p->connected_fills, ui, window_mutes, muted_agents);
 }
 
 }  // namespace wbconf

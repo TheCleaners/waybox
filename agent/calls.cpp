@@ -1089,6 +1089,20 @@ void calls_cancel(const std::string &id) {
 	}
 }
 
+void calls_end_ui(unsigned conn) {
+	if (g == nullptr)
+		return;
+	std::vector<unsigned> handles;
+	for (auto &[id, c] : g->calls)
+		if (c->who.conn == conn && c->tool.provider == kUiProvider && c->state == State::Dispatched) {
+			c->state = State::CancellationRequested;
+			handles.push_back(c->handle);
+		}
+	/* (each answers the agent as cancelled) */
+	for (unsigned h : handles)
+		providers_cancel(h);
+}
+
 void calls_agent_left(unsigned conn) {
 	if (g == nullptr)
 		return;
