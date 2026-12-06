@@ -13,6 +13,7 @@
  * what's left, then closes.
  */
 #include <string>
+#include <vector>
 
 #include "tunables.hpp"
 #include "waybox/json.hpp"
@@ -35,6 +36,12 @@ void agents_set_levels(const class LevelSettings &levels);
 /* A binding removed: the connections it bound closed (they come back with
  * the default levels). */
 void agents_drop_binding(const std::string &binding);
+/* What mutes a connection's windows (agent UI): its binding's key,
+ * else only that connection's; "" if it isn't one (not connected yet).
+ * `label`: the name to show it by. */
+std::string agents_mute_key(unsigned conn, std::string *label);
+/* The connections that key mutes. */
+std::vector<unsigned> agents_with_mute_key(const std::string &key);
 /* What the hub knows of a connection's program (its executable, for a
  * binding's confirmation: shown, not trusted). */
 std::string agents_shown(unsigned conn);

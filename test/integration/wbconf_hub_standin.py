@@ -29,6 +29,10 @@ XML = """<node><interface name="org.waybox.AgentHub1">
   <property name="Grants" type="aa{sv}" access="read"/>
   <property name="Providers" type="aa{sv}" access="read"/>
   <property name="Mutes" type="aa{sv}" access="read"/>
+  <property name="WindowMutes" type="aa{sv}" access="read"/>
+  <method name="MuteWindows"><arg name="agent" type="s" direction="in"/>
+    <arg name="until" type="x" direction="in"/></method>
+  <method name="UnmuteWindows"><arg name="key" type="s" direction="in"/></method>
   <property name="Stopped" type="b" access="read"/>
   <method name="Unmute"><arg name="program" type="s" direction="in"/></method>
   <method name="RefuseProvider"><arg name="id" type="s" direction="in"/></method>
@@ -40,10 +44,13 @@ XML = """<node><interface name="org.waybox.AgentHub1">
 </interface></node>"""
 
 log_path, tokens = sys.argv[1], sys.argv[2]
-agents = [{"id": "7", "label": "phone", "client": "Some Agent", "profile": "safe"},
+agents = [{"id": "7", "label": "phone", "client": "Some Agent", "profile": "safe",
+           "mute_key": "connection:7"},
           # (its label and its own name the same; when it connected)
           {"id": "8", "label": "claude-code", "client": "claude-code", "profile": "safe",
-           "since": 1795500000}]
+           "since": 1795500000, "mute_key": "connection:8"}]
+# (an assistant not connected now whose windows the user muted, by its binding)
+window_mutes = [{"key": "binding:b-77", "label": "laptop", "until": 1795507200}]
 bindings = []
 # (a window shared with the connected claude-code by "Ask AI": its grant)
 grants = [{"id": "w-9", "window": "abc123", "app_id": "org.keepassxc.KeePassXC", "ask": "laptop",
@@ -134,6 +141,24 @@ def on_call(c, sender, path, iface, method, params, invocation):
         log({"Unmute": program})
         mutes[:] = [m for m in mutes if m["program"] != program]
         changed("Mutes", mutes)
+    elif method == "MuteWindows":
+        agent, until = params.unpack()
+        log({"MuteWindows": [agent, until]})
+        for a in agents:
+            if a["id"] == agent:
+                a["windows_muted"] = until
+                window_mutes.append({"key": a["mute_key"], "label": a["label"], "until": until})
+        changed("Agents", agents)
+        changed("WindowMutes", window_mutes)
+    elif method == "UnmuteWindows":
+        key = params.unpack()[0]
+        log({"UnmuteWindows": key})
+        window_mutes[:] = [m for m in window_mutes if m["key"] != key]
+        for a in agents:
+            if a.get("mute_key") == key:
+                a.pop("windows_muted", None)
+        changed("Agents", agents)
+        changed("WindowMutes", window_mutes)
     elif method == "RefuseProvider":
         pid = params.unpack()[0]
         log({"RefuseProvider": pid})
@@ -174,7 +199,8 @@ def on_get(c, sender, path, iface, prop):
     if prop == "Stopped":
         return GLib.Variant("b", stopped[0])
     return as_variant(agents if prop == "Agents" else grants if prop == "Grants"
-                      else providers if prop == "Providers" else mutes if prop == "Mutes" else bindings)
+                      else providers if prop == "Providers" else mutes if prop == "Mutes"
+                      else window_mutes if prop == "WindowMutes" else bindings)
 
 
 conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)

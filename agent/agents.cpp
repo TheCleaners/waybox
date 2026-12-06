@@ -117,6 +117,7 @@ void close_conn(unsigned id, const char *why) {
 		g_audit->write(json::Object{{"event", "disconnect"},
 				{"agent", json::Object{{"conn", static_cast<double>(id)}}}, {"why", why}});
 	g_agents->conns.erase(id);
+	hub_state_agent_left(id);  /* (a mute of this connection alone goes) */
 	hub_state_changed();
 }
 
@@ -590,6 +591,31 @@ void agents_drop_binding(const std::string &binding) {
 		close_conn(id, "its binding was removed");  /* (its calls end with it) */
 }
 
+std::string agents_mute_key(unsigned conn, std::string *label) {
+	Conn *c = find(conn);
+	if (c == nullptr || !c->handshaken)
+		return {};
+	std::string name = !c->binding_label.empty() ? c->binding_label
+			: c->label.empty() ? std::string("an assistant") : c->label;
+	if (label != nullptr)
+		*label = display_name(name, 64);
+	/* (bound: its binding, whatever it reconnects as: the one identity the
+	 * hub knows for certain; else only this connection, no guess at who
+	 * else it might be) */
+	if (!c->binding.empty())
+		return "binding:" + c->binding;
+	return "connection:" + std::to_string(conn);
+}
+
+std::vector<unsigned> agents_with_mute_key(const std::string &key) {
+	std::vector<unsigned> out;
+	if (g_agents != nullptr)
+		for (const auto &[id, c] : g_agents->conns)
+			if (agents_mute_key(id, nullptr) == key)
+				out.push_back(id);
+	return out;
+}
+
 std::string agents_shown(unsigned conn) {
 	Conn *c = find(conn);
 	return c != nullptr ? c->peer : std::string();
@@ -608,6 +634,11 @@ json::Array agents_state() {
 			{"label", display_name(c->label, 64)}, {"app_id", ""}, {"remote", false},
 			{"seen", calls_flow_seen(id)}, {"since", static_cast<double>(c->since)},
 		});
+		/* (what mutes its windows, and until when if they are) */
+		std::string key = agents_mute_key(id, nullptr);
+		std::get<json::Object>(out.back().v)["mute_key"] = key;
+		if (int64_t until = hub_state_windows_muted(key); until > 0)
+			std::get<json::Object>(out.back().v)["windows_muted"] = static_cast<double>(until);
 	}
 	return out;
 }

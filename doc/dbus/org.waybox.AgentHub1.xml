@@ -42,6 +42,9 @@
         remote (b)     a bridge for an assistant on another device
         seen (as)      sensitivities it has had data from (the flow guard's record)
         since (x)      connected at
+        mute_key (s)   what muting its windows mutes (WindowMutes' key): "binding:ID" when
+                       it's bound, else "connection:ID" (only this connection)
+        windows_muted (x)  its windows muted until then; only when they are
     -->
     <property name="Agents" type="aa{sv}" access="read"/>
 
@@ -200,6 +203,30 @@
          program (s)   its executable
          until (x)     when the mute ends, unix seconds -->
     <property name="Mutes" type="aa{sv}" access="read"/>
+
+    <!-- Agents whose windows (agent UI: questions, forms, output, progress,
+         notices, the file chooser) the user muted: their ui requests are
+         refused meanwhile, with the time it ends. A bound agent is muted by
+         its binding, whatever it reconnects as (kept through restarts);
+         another, only that connection (gone with it): nothing else names it
+         for certain.
+         key (s)       what it mutes ("binding:ID", "connection:ID")
+         label (s)     the name shown (the binding's, else the agent's own)
+         until (x)     when the mute ends, unix seconds -->
+    <property name="WindowMutes" type="aa{sv}" access="read"/>
+
+    <!-- Mute an agent's windows until `until` (unix seconds, a week at
+         most): what it has open closes. agent: its id, as Agents has it.
+         No such agent, or a time past: InvalidArgs. -->
+    <method name="MuteWindows">
+      <arg name="agent" type="s" direction="in"/>
+      <arg name="until" type="x" direction="in"/>
+    </method>
+
+    <!-- A window mute undone, by its key. -->
+    <method name="UnmuteWindows">
+      <arg name="key" type="s" direction="in"/>
+    </method>
 
     <!-- A mute undone (the settings' Unmute): the program may ask again. -->
     <method name="Unmute">
