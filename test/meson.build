@@ -556,6 +556,12 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 60)
+  # ui__pick_file: the portal's FileChooser (a stand-in), its process told first.
+  test('integration_agent_pick_file', find_program('python3'),
+    args: [files('integration' / 'agent_pick_file_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 60)
   test('integration_agent_state', find_program('python3'),
     args: [files('integration' / 'agent_state_test.py'), agent_hub_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
@@ -605,6 +611,14 @@ agent_catalog_test = executable(
   include_directories: [inc_dir],
   )
 test('agent_catalog', agent_catalog_test, suite: 'unit')
+
+portal_backend_test = executable(
+  'portal_backend_test',
+  ['portal_backend_test.cpp', 'wb_test_main.cpp', meson.project_source_root() / 'agent' / 'portal_backend.cpp'],
+  include_directories: [inc_dir],
+  dependencies: [dependency('glib-2.0')],
+  )
+test('portal_backend', portal_backend_test, suite: 'unit')
 
 
 # "Ask AI about this window": settings, resolution, questions, tickets.
