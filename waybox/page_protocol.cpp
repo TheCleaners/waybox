@@ -4,6 +4,7 @@
 #include "waybox/contains.hpp"
 
 #include <set>
+#include <algorithm>
 
 namespace wb::page {
 
@@ -305,19 +306,15 @@ bool path_allowed(const std::string &path, const std::vector<std::string> &files
 			wb::contains(p, "/./") || wb::contains(p, "//") ||
 			p.ends_with("/.") || p.ends_with("/..") || p.ends_with("/"))
 		return false;
-	for (const std::string &f : files)
-		if (expand_home(f, home) == p)
-			return true;
-	return false;
+	return std::ranges::any_of(files, [&](const std::string &f) {
+		return expand_home(f, home) == p;
+	});
 }
 
 bool run_allowed(const std::vector<std::string> &argv, const std::vector<std::string> &runs) {
 	if (argv.empty() || argv[0].empty() || wb::contains(argv[0], '/'))
 		return false;
-	for (const std::string &r : runs)
-		if (r == argv[0])
-			return true;
-	return false;
+	return std::ranges::find(runs, argv[0]) != runs.end();
 }
 
 std::map<std::string, std::string> parse_approvals(const std::string &text) {

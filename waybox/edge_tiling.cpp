@@ -16,13 +16,9 @@ bool contains(const Rect &r, int x, int y) {
 
 /* Whether a point just across an edge lies on another monitor. */
 bool continues(std::span<const Rect> outputs, const Rect &self, int x, int y) {
-	for (const Rect &o : outputs) {
-		if (o == self)
-			continue;
-		if (contains(o, x, y))
-			return true;
-	}
-	return false;
+	return std::ranges::any_of(outputs, [&](const Rect &o) {
+		return !(o == self) && contains(o, x, y);
+	});
 }
 
 }  // namespace

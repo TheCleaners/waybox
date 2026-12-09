@@ -14,6 +14,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include "waybox/find_ptr.hpp"
 
 #include "waybox/startup.hpp"
 #include "waybox/contains.hpp"
@@ -679,14 +680,10 @@ std::string write_options(const Integration &in, std::string_view command,
 
 const Integration *match_integration(const std::vector<Integration> &all,
 		std::string_view name, std::string_view command) {
-	for (const Integration &in : all)
-		if (in.id == name)
-			return &in;
+	if (const Integration *in = find_ptr(all, name, &Integration::id))
+		return in;
 	std::string program = startup_name("", command);
-	for (const Integration &in : all)
-		if (!program.empty() && in.binary == program)
-			return &in;
-	return nullptr;
+	return program.empty() ? nullptr : find_ptr(all, program, &Integration::binary);
 }
 
 std::string version_from_output(std::string_view output) {

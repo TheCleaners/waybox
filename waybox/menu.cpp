@@ -5,15 +5,12 @@
 #include "waybox/menu.hpp"
 
 #include <algorithm>
+#include "waybox/find_ptr.hpp"
 
 namespace wb {
 
 const Menu *MenuFile::find(std::string_view id) const {
-	for (const Menu &menu : menus) {
-		if (menu.id == id)
-			return &menu;
-	}
-	return nullptr;
+	return find_ptr(menus, id, &Menu::id);
 }
 
 MenuSource menu_source_from_config(std::string_view source) {

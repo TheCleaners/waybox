@@ -1,6 +1,7 @@
 #include "waybox/conditions.hpp"
 
 #include "waybox/applications.hpp"
+#include <algorithm>
 
 namespace wb {
 
@@ -90,10 +91,9 @@ bool query_true(const Query &q, const WindowFacts *w, const DesktopFacts &d) {
 
 bool conditions_true(const std::vector<Query> &queries, const WindowFacts *action_target,
 		const WindowFacts *focus_target, const DesktopFacts &desktops) {
-	for (const Query &q : queries)
-		if (!query_true(q, q.focus_target ? focus_target : action_target, desktops))
-			return false;
-	return true;
+	return std::ranges::all_of(queries, [&](const Query &q) {
+		return query_true(q, q.focus_target ? focus_target : action_target, desktops);
+	});
 }
 
 }  // namespace wb

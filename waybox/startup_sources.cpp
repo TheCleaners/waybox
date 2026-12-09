@@ -182,12 +182,9 @@ std::string simple_start(const std::vector<std::string> &words) {
 	if (wb::contains(run, '=') || run[0] == '\'' || run[0] == '"' ||
 			run[0] == '$' || is_redirection(run))
 		return "";
-	for (const char *k : kOpeners)
-		if (run == k)
-			return "";
-	for (const char *k : kClosers)
-		if (run == k)
-			return "";
+	auto is_run = [&run](const char *k) { return run == k; };
+	if (std::ranges::any_of(kOpeners, is_run) || std::ranges::any_of(kClosers, is_run))
+		return "";
 	if (!guarded.empty() && basename_of(guarded) != basename_of(run))
 		return "";
 	/* Arguments and redirections only, up to the final &. */
@@ -701,10 +698,9 @@ bool parse_autostart(std::string_view text, const std::vector<std::string> &desk
 		return false;
 	e.program = startup_name("", e.exec);
 	auto here = [&desktops](const std::vector<std::string> &list) {
-		for (const std::string &d : list)
-			if (std::ranges::find(desktops, d) != desktops.end())
-				return true;
-		return false;
+		return std::ranges::any_of(list, [&desktops](const std::string &d) {
+			return std::ranges::find(desktops, d) != desktops.end();
+		});
 	};
 	e.for_here = (only.empty() || here(only)) && !here(not_in);
 	return true;

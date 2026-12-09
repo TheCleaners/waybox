@@ -7,6 +7,7 @@
 #include <cstring>
 #include <optional>
 #include <string_view>
+#include <algorithm>
 
 namespace wb {
 
@@ -42,10 +43,7 @@ const char *const kRead[] = {"maximized", "fullscreen", "iconic", "focus", "deco
 		"desktop", "position", "size", "private"};
 
 bool read_here(std::string_view name) {
-	for (const char *k : kRead)
-		if (name == k)
-			return true;
-	return false;
+	return std::ranges::any_of(kRead, [name](const char *k) { return name == k; });
 }
 
 /* A new element at the end of `parent`, on its own line, indented one

@@ -26,6 +26,7 @@
 #include <libxml/parser.h>
 #include <libxml/xmlversion.h>
 #include <libxml/tree.h>
+#include "waybox/find_ptr.hpp"
 
 #include "waybox/theme.hpp"
 #include "waybox/xml_strict.hpp"
@@ -771,10 +772,7 @@ void apply_fields(xmlNode *root, const WayboxSettings &s, const WayboxSettings *
 	auto in_base = [&](const OutputSetting &out) -> const OutputSetting * {
 		if (base == nullptr || out.from.empty())
 			return nullptr;
-		for (const OutputSetting &b : base->outputs)
-			if (b.from == out.from)
-				return &b;
-		return nullptr;
+		return find_ptr(base->outputs, out.from, &OutputSetting::from);
 	};
 	if (base != nullptr || !s.outputs.empty() || find_path(root, {"waybox", "outputs"})) {
 		for (const OutputSetting &out : s.outputs) {
@@ -1176,10 +1174,7 @@ std::vector<BoundAction> read_actions(xmlNode *parent) {
 }
 
 bool any_advanced(const std::vector<BoundAction> &actions) {
-	for (const BoundAction &a : actions)
-		if (a.advanced)
-			return true;
-	return false;
+	return std::ranges::any_of(actions, &BoundAction::advanced);
 }
 
 void write_actions(xmlNode *parent, const std::vector<BoundAction> &actions) {

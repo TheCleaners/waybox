@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <set>
+#include "waybox/find_ptr.hpp"
 
 namespace wb {
 
@@ -51,10 +52,7 @@ StartupPlan plan_startup(const std::vector<StartupProgram> &current,
 		return nullptr;
 	};
 	auto find_current = [&](const std::string &name) -> const StartupProgram * {
-		for (const StartupProgram &p : current)
-			if (p.name == name)
-				return &p;
-		return nullptr;
+		return find_ptr(current, name, &StartupProgram::name);
 	};
 	for (const StartupProgram &p : current) {
 		const StartupProgram *w = find_want(p.name);

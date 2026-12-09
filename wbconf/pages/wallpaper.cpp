@@ -68,10 +68,7 @@ bool is_image_name(const std::string &name) {
 		c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 	static const char *kExts[] = {"png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff",
 			"gif", "jxl", "avif", "svg"};
-	for (const char *e : kExts)
-		if (ext == e)
-			return true;
-	return false;
+	return std::ranges::any_of(kExts, [&ext](const char *e) { return ext == e; });
 }
 
 /* The images in a folder and the folders under it (wallpaper packs nest

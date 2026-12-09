@@ -364,3 +364,25 @@ helper
 	found = wb::programs_in_script(again, {"swaybg", "waybar", "mako"});
 	WB_CHECK(found == (std::vector<std::string>{"mako", "swaybg", "waybar"}));
 }
+
+/* A loop or a block run in the background, as it is or commented out:
+ * its closing line ("done &") isn't a program started on a line of its
+ * own. */
+WB_TEST(script_entries_not_closers) {
+	const char *script = R"SH(#!/bin/sh
+while true; do
+    swaybg -c '#000'
+done &
+{
+    sleep 1
+} &
+if true; then mako; fi &
+#while true; do
+#    wlsunset
+#done &
+#{ sleep 1
+#} &
+)SH";
+	for (const wb::ScriptEntry &e : wb::script_entries(script))
+		WB_CHECK(e.program != "done" && e.program != "}" && e.program != "fi");
+}

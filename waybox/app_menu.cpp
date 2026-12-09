@@ -331,10 +331,9 @@ bool desktop_entry_shown(const DesktopEntry &e, const std::vector<std::string> &
 	if (!e.application || e.exec.empty() || e.name.empty() || e.no_display || e.hidden)
 		return false;
 	auto here = [&desktops](const std::vector<std::string> &list) {
-		for (const std::string &d : list)
-			if (std::ranges::find(desktops, d) != desktops.end())
-				return true;
-		return false;
+		return std::ranges::any_of(list, [&desktops](const std::string &d) {
+			return std::ranges::find(desktops, d) != desktops.end();
+		});
 	};
 	return (e.only_show_in.empty() || here(e.only_show_in)) && !here(e.not_show_in);
 }
