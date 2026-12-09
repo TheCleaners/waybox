@@ -242,6 +242,69 @@ start &
 	WB_CHECK(!s.elsewhere);
 }
 
+/* Runs means a command, by the shell's syntax: an argument never counts,
+ * whatever the program it's given to does with it. */
+WB_TEST(script_starters_only_commands_count) {
+	const char *script = R"SH(#!/bin/sh
+echo waybar
+[ -x /usr/bin/waybar ] && echo ok
+pgrep -x waybar >/dev/null
+nohup waybar &
+systemctl --user restart waybar.service
+if pgrep waybar >/dev/null; then :; else WAYBAR_X=1 /usr/bin/waybar & fi
+)SH";
+	wb::ScriptStarters s = wb::script_starters(script, "waybar");
+	WB_CHECK(s.lines.empty() && s.elsewhere);
+	WB_CHECK(s.elsewhere_lines.size() == 1);
+	WB_CHECK(!s.elsewhere_lines.empty() && s.elsewhere_lines[0].line == 6);
+	WB_CHECK(!s.elsewhere_lines.empty() && s.elsewhere_lines[0].text.starts_with("if pgrep"));
+	/* exec, a command after ||, in backquotes. */
+	WB_CHECK(wb::script_starters("exec waybar\n", "waybar").elsewhere);
+	WB_CHECK(wb::script_starters("pgrep waybar || waybar\n", "waybar").elsewhere);
+	WB_CHECK(wb::script_starters("x=`waybar --version`\n", "waybar").elsewhere);
+	WB_CHECK(!wb::script_starters("echo `which waybar`\n", "waybar").elsewhere);
+}
+
+/* A list the script picks from at run time: which one runs can't be told,
+ * so none is said to. */
+WB_TEST(script_starters_variable_command) {
+	const char *script = R"SH(#!/bin/sh
+start_agent() {
+    for agent in lxqt-policykit-agent lxpolkit; do
+        if command -v "$agent" >/dev/null 2>&1; then
+            "$agent" &
+            return
+        fi
+    done
+}
+start_agent
+)SH";
+	for (const char *p : {"lxqt-policykit-agent", "lxpolkit"}) {
+		wb::ScriptStarters s = wb::script_starters(script, p);
+		WB_CHECK(s.lines.empty() && !s.elsewhere);
+	}
+}
+
+/* Functions on one line, and called through another function at any
+ * depth; a call that switches off (a line of its own) is a start line. */
+WB_TEST(script_starters_function_chains) {
+	const char *script = R"SH(#!/bin/sh
+panel() { waybar & }
+bar() { panel; }
+top() { bar; }
+top
+other() { echo waybar; }
+other &
+)SH";
+	wb::ScriptStarters s = wb::script_starters(script, "waybar");
+	WB_CHECK(s.lines.empty() && s.elsewhere);
+	WB_CHECK(s.elsewhere_lines.size() == 1);
+	WB_CHECK(!s.elsewhere_lines.empty() && s.elsewhere_lines[0].line == 4);
+	std::string switchable = std::string(script) + "top &\n";
+	s = wb::script_starters(switchable, "waybar");
+	WB_CHECK(s.lines.size() == 1 && s.functions == std::vector<std::string>{"top"});
+}
+
 WB_TEST(find_script_entry_after_changes) {
 	auto was = wb::script_entries("#!/bin/sh\nmako &\nwaybar &\n");
 	WB_CHECK(wb::find_script_entry(was, "mako &", 1) == 1);
@@ -259,3 +322,45 @@ WB_TEST(find_script_entry_after_changes) {
 	WB_CHECK(wb::find_script_entry(twice, "foo &", 5) == 4);
 }
 
+WB_TEST(programs_found_in_autostart_script) {
+	const char *script = R"(#!/bin/sh
+# mako is commented out here
+dbus-update-activation-environment --all
+(waybar || yambar) &
+  /usr/bin/swaybg -i x.png & # wallpaper
+echo mako-not-really
+)";
+	auto found = wb::programs_in_script(script,
+			{"mako", "waybar", "yambar", "swaybg", "wlsunset"});
+	WB_CHECK(found == (std::vector<std::string>{"swaybg", "waybar", "yambar"}));
+}
+
+/* A function's programs count only if it's called: one whose call is
+ * commented out (as wbconf's takeover leaves it) doesn't start them. */
+WB_TEST(programs_in_script_functions) {
+	const char *script = R"(#!/bin/sh
+load_wallpaper() {
+    if which swaybg >/dev/null 2>&1; then
+        swaybg -c '#303030' &
+    fi
+}
+
+start_panel()
+{
+    waybar &
+}
+
+function notify { mako & }
+
+helper() { start_panel; }
+
+#load_wallpaper &
+helper
+)";
+	auto found = wb::programs_in_script(script, {"swaybg", "waybar", "mako"});
+	WB_CHECK(found == (std::vector<std::string>{"waybar"}));
+	/* Called again: it's back. */
+	std::string again = std::string(script) + "load_wallpaper &\nnotify\n";
+	found = wb::programs_in_script(again, {"swaybg", "waybar", "mako"});
+	WB_CHECK(found == (std::vector<std::string>{"mako", "swaybg", "waybar"}));
+}

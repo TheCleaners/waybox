@@ -54,13 +54,29 @@ struct AutostartEntry {
  * switched off to stop it (its own start lines, and lines calling a
  * function of the script that runs it), and whether it's also started
  * some way no line switches (an if block, a pipeline, a function no
- * line calls). Lines already commented out don't count. */
+ * line calls). "Runs" is the shell's syntax only: the program's name as
+ * a command, never an argument ("echo waybar", "pgrep waybar" and
+ * "nohup waybar" don't run it as far as this can tell). Nor does a
+ * command the script picks at run time ('"$agent" &' over a list):
+ * which one runs can't be told from the text. Lines already commented
+ * out don't count. */
+struct ScriptLine {
+	int line = 0;      /* 0-based */
+	std::string text;  /* trimmed */
+};
 struct ScriptStarters {
 	std::vector<ScriptEntry> lines;
 	std::vector<std::string> functions;  /* of those lines: the functions */
 	bool elsewhere = false;
+	std::vector<ScriptLine> elsewhere_lines;  /* those other ways, in order */
 };
 ScriptStarters script_starters(std::string_view script, const std::string &program);
+
+/* The programs in `names` that the script starts, as script_starters
+ * tells (a line, or a function a line calls, runs it as a command): to
+ * say that one in the startup list would run twice. Sorted. */
+std::vector<std::string> programs_in_script(std::string_view script,
+		const std::vector<std::string> &names);
 
 /* The command a start line runs, for <startup>: without the final "&" and
  * a "command -v prog >/dev/null 2>&1 &&" guard ("swaybg -c '#000' &" ->
