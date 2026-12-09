@@ -43,7 +43,7 @@ MenuFile build_client_menu(const ClientMenuState &s) {
 	desktops.label = "Send to desktop";
 	for (int i = 0; i < static_cast<int>(s.desktop_names.size()); i++) {
 		MenuItem item = entry(marked(s.desktop_names[i],
-				!s.omnipresent && i == s.desktop), "", ActionType::SendToDesktop);
+				!s.omnipresent && i == s.desktop.index), "", ActionType::SendToDesktop);
 		item.actions.back().to = std::to_string(i + 1);
 		item.actions.back().follow = false;
 		desktops.items.push_back(std::move(item));

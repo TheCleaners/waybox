@@ -44,12 +44,12 @@ bool holds(const std::optional<bool> &want, bool have) {
 }
 
 bool query_true(const Query &q, const WindowFacts *w, const DesktopFacts &d) {
-	if (q.active_desktop != 0 && d.current != q.active_desktop - 1)
+	if (q.active_desktop && d.current != *q.active_desktop)
 		return false;
 	/* No window: false, unless the query asked about the desktop shown,
 	 * which held (as Openbox: its other conditions are then passed over). */
 	if (w == nullptr)
-		return q.active_desktop != 0;
+		return q.active_desktop.has_value();
 	bool here = w->desktop == d.current || w->omnipresent;
 	switch (q.desktop) {
 	case Query::Desktop::Current:
@@ -65,7 +65,7 @@ bool query_true(const Query &q, const WindowFacts *w, const DesktopFacts &d) {
 			return false;
 		break;
 	case Query::Desktop::Number:
-		if (w->desktop != q.desktop_number - 1 && !w->omnipresent)
+		if (w->desktop != q.numbered_desktop && !w->omnipresent)
 			return false;
 		break;
 	case Query::Desktop::Any:

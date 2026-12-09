@@ -4,7 +4,7 @@
 A script that listens to events, binds keys, sets timers, misbehaves on
 purpose, and checks its sandbox:
 - window.new and window.close arrive (a closed window's handle reads nil);
-- desktop.switch arrives;
+- desktop.switch arrives, and wb.desktop() says the same desktop;
 - a bound key runs with the focused window, whose action works (maximize);
 - a one-shot timer fires; a repeating one cancels itself after 3 runs;
 - an error is logged with the file and line, and Waybox goes on;
@@ -46,7 +46,10 @@ end)
 wb.on("window.close", function(w, info)
   wb.log("close " .. info.app_id .. " gone=" .. tostring(w.app_id == nil))
 end)
-wb.on("desktop.switch", function(d) wb.log("desktop " .. d) end)
+wb.on("desktop.switch", function(d)
+  local now = wb.desktop()
+  wb.log("desktop " .. d .. " (current " .. now.current .. " of " .. now.count .. ")")
+end)
 wb.bind("W-y", function(w)
   wb.log("bind " .. (w and w.app_id or "none"))
   if w then w:toggle_maximize() end
@@ -279,6 +282,9 @@ def main():
         time.sleep(0.3)
         if "wb-script: desktop 2" not in logtext():
             failures.append("desktop.switch didn't arrive")
+        elif "wb-script: desktop 2 (current 2 of 2)" not in logtext():
+            failures.append("wb.desktop() doesn't say desktop 2 of 2: "
+                            + re.findall(r"wb-script: desktop 2[^\n]*", logtext())[0])
         ipc(runtime, sock, {"request": "action", "action": "GoToDesktop", "to": "1"})
 
         win.proc.kill()

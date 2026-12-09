@@ -35,7 +35,7 @@ struct WsGroup;
 struct WsHandle {
 	WsGroup *group = nullptr;  /* null once removed or the client is gone */
 	struct wl_resource *resource = nullptr;
-	int index = 0;
+	wb::DesktopIndex desktop;
 	std::string name;
 	uint32_t state = 0;
 	bool sent_state = false;
@@ -64,7 +64,7 @@ struct WsClient {
 	struct wl_resource *manager = nullptr;
 	std::vector<WsGroup *> groups;
 	/* Activations, applied on commit: the group's output ("" all), desktop. */
-	std::vector<std::pair<std::string, int>> pending_activate;
+	std::vector<std::pair<std::string, wb::DesktopIndex>> pending_activate;
 };
 
 /* Watches one wlr_output for wl_output binds and destruction. */
@@ -117,7 +117,7 @@ void handle_destroy(struct wl_client *, struct wl_resource *resource) {
 void handle_activate(struct wl_client *, struct wl_resource *resource) {
 	auto *h = static_cast<WsHandle *>(wl_resource_get_user_data(resource));
 	if (h != nullptr && h->group != nullptr && h->group->client != nullptr)
-		h->group->client->pending_activate.emplace_back(h->group->output, h->index);
+		h->group->client->pending_activate.emplace_back(h->group->output, h->desktop);
 }
 
 /* Not offered (no capability bit), so a well-behaved client never sends
@@ -214,13 +214,13 @@ void manager_commit(struct wl_client *, struct wl_resource *resource) {
 	 * not kept for after. */
 	if (session_locked(server))
 		return;
-	for (const auto &[output, index] : pending) {
-		if (index >= desktop_count(server))
+	for (const auto &[output, desktop] : pending) {
+		if (!desktop.below(desktop_count(server)))
 			continue;
 		if (output.empty())
-			wb_go_to_desktop(server, index);
+			wb_go_to_desktop(server, desktop);
 		else if (struct wb_output *o = output_named(server, output))
-			wb_go_to_desktop_on(server, o, index);
+			wb_go_to_desktop_on(server, o, desktop);
 	}
 }
 
@@ -297,7 +297,7 @@ bool sync_group(WsClient *c, WsGroup *g) {
 	}
 	/* More desktops (or a new group): announce workspaces. */
 	while (static_cast<int>(g->workspaces.size()) < count) {
-		int index = static_cast<int>(g->workspaces.size());
+		wb::DesktopIndex desktop{static_cast<int>(g->workspaces.size())};
 		struct wl_resource *r = wl_resource_create(client,
 				&ext_workspace_handle_v1_interface, version, 0);
 		if (r == nullptr) {
@@ -307,18 +307,18 @@ bool sync_group(WsClient *c, WsGroup *g) {
 		auto *h = new WsHandle{};
 		h->group = g;
 		h->resource = r;
-		h->index = index;
+		h->desktop = desktop;
 		wl_resource_set_implementation(r, &handle_impl, h, handle_resource_destroy);
 		g->workspaces.push_back(h);
 
 		ext_workspace_manager_v1_send_workspace(c->manager, r);
 		/* "2"; per monitor "DP-1/2" (ids are unique across groups). */
-		std::string id = (g->output.empty() ? "" : g->output + "/") + std::to_string(index + 1);
+		std::string id = (g->output.empty() ? "" : g->output + "/") + std::to_string(desktop.number());
 		ext_workspace_handle_v1_send_id(r, id.c_str());
 		struct wl_array coords;
 		wl_array_init(&coords);
 		if (auto *p = static_cast<uint32_t *>(wl_array_add(&coords, sizeof(uint32_t))))
-			*p = static_cast<uint32_t>(index);
+			*p = static_cast<uint32_t>(desktop.index);
 		ext_workspace_handle_v1_send_coordinates(r, &coords);
 		wl_array_release(&coords);
 		ext_workspace_handle_v1_send_capabilities(r,
@@ -331,17 +331,17 @@ bool sync_group(WsClient *c, WsGroup *g) {
 	/* Names and the shown desktop (the group's monitor's, or the shared). */
 	const wb::DesktopConfig empty;
 	const wb::DesktopConfig &desktops = server->config ? server->config->desktops : empty;
-	int shown = mine != nullptr ? mine->desktop : server->current_desktop;
+	wb::DesktopIndex shown = mine != nullptr ? mine->desktop : server->current_desktop;
 	for (WsHandle *h : g->workspaces) {
 		if (h == nullptr)
 			continue;  /* the client destroyed it; nothing to tell */
-		std::string name = wb::desktop_name(desktops, h->index);
+		std::string name = wb::desktop_name(desktops, h->desktop);
 		if (name != h->name) {
 			h->name = name;
 			ext_workspace_handle_v1_send_name(h->resource, name.c_str());
 			changed = true;
 		}
-		uint32_t st = h->index == shown ? EXT_WORKSPACE_HANDLE_V1_STATE_ACTIVE : 0;
+		uint32_t st = h->desktop == shown ? EXT_WORKSPACE_HANDLE_V1_STATE_ACTIVE : 0;
 		/* A window on it asking for attention (Waybar shows it red); per
 		 * monitor, one on that monitor. */
 		struct wb_toplevel *t;
@@ -351,7 +351,7 @@ bool sync_group(WsClient *c, WsGroup *g) {
 			if (mine != nullptr && get_active_output(t) != mine->wlr_output)
 				continue;
 			/* One on every desktop: on the one shown, not all of them. */
-			if (t->omnipresent ? h->index == shown : t->desktop == h->index)
+			if (t->omnipresent ? h->desktop == shown : t->desktop == h->desktop)
 				st |= EXT_WORKSPACE_HANDLE_V1_STATE_URGENT;
 		}
 		if (!h->sent_state || st != h->state) {

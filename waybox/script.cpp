@@ -69,7 +69,7 @@ struct Event {
 	std::string name;        /* "window.new", "desktop.switch", ... */
 	std::string window_id;   /* window events */
 	std::string app_id, title;
-	int desktop = 0;
+	wb::DesktopIndex desktop;
 	std::string output;
 	int skipped = 0;         /* bell */
 };
@@ -474,7 +474,7 @@ int window_index(lua_State *L) {
 	else if (k == "height")
 		lua_pushinteger(L, t->geometry.height);
 	else if (k == "desktop")
-		lua_pushinteger(L, t->desktop + 1);
+		lua_pushinteger(L, t->desktop.number());
 	else if (k == "omnipresent")
 		lua_pushboolean(L, t->omnipresent);
 	else if (k == "minimized")
@@ -587,9 +587,9 @@ int wb_desktop(lua_State *L) {
 	lua_newtable(L);
 	/* The desktop of the monitor desktop actions act on (the focused
 	 * window's, else the pointer's): with shared desktops, the one shown. */
-	int cur = 0, last = 0;
+	wb::DesktopIndex cur, last;
 	desktop_action_state(g->server, &cur, &last);
-	lua_pushinteger(L, cur + 1);
+	lua_pushinteger(L, cur.number());
 	lua_setfield(L, -2, "current");
 	lua_pushinteger(L, desktop_count(g->server));
 	lua_setfield(L, -2, "count");
@@ -599,7 +599,7 @@ int wb_desktop(lua_State *L) {
 	wl_list_for_each(o, &g->server->outputs, link) {
 		if (!o->wlr_output->enabled)
 			continue;
-		lua_pushinteger(L, output_desktop(g->server, o->wlr_output) + 1);
+		lua_pushinteger(L, output_desktop(g->server, o->wlr_output).number());
 		lua_setfield(L, -2, o->wlr_output->name);
 	}
 	lua_setfield(L, -2, "monitors");
@@ -1325,7 +1325,7 @@ int dispatch(void *) {
 					return 2;
 				}
 				if (e.name == "desktop.switch") {
-					lua_pushinteger(L, e.desktop);
+					lua_pushinteger(L, e.desktop.number());
 					return 1;
 				}
 				lua_pushstring(L, e.output.c_str());
@@ -1441,7 +1441,7 @@ void script_desktop_event(struct wb_server *server) {
 	script_request_layout(server);
 	Event e;
 	e.name = "desktop.switch";
-	e.desktop = server->current_desktop + 1;
+	e.desktop = server->current_desktop;
 	enqueue(std::move(e));
 }
 
@@ -1570,7 +1570,8 @@ bool script_rules(struct wb_server *, const ScriptWindow &w, wb::AppRule *out) {
 		if (lua_isstring(L, -1) && strcmp(lua_tostring(L, -1), "all") == 0)
 			out->desktop = wb::AppRule::kAllDesktops;
 		else if (lua_isnumber(L, -1) && lua_tointeger(L, -1) >= 1)
-			out->desktop = static_cast<int>(std::min<lua_Integer>(lua_tointeger(L, -1), 1000)) - 1;
+			out->desktop = wb::DesktopIndex::from_number(
+					static_cast<int>(std::min<lua_Integer>(lua_tointeger(L, -1), 1000)));
 		lua_pop(L, 1);
 		out->maximized = bool_field(L, t, "maximized");
 		out->fullscreen = bool_field(L, t, "fullscreen");
@@ -1648,7 +1649,7 @@ void run_layout(struct wb_server *server) {
 			}
 			push_rect(L, area);
 			lua_pushstring(L, o->wlr_output->name);
-			lua_pushinteger(L, server->current_desktop + 1);
+			lua_pushinteger(L, server->current_desktop.number());
 			return 4;
 		}, 1, [&](lua_State *L) {
 			if (!lua_istable(L, -1))

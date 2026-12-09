@@ -157,7 +157,7 @@ AppRuleXml read_app_rule(xmlNode *app) {
 		if (*d == "all")
 			r.desktop = AppRule::kAllDesktops;
 		else if (auto n = wb::leading_number<int>(*d); n && *n >= 1)
-			r.desktop = *n - 1;
+			r.desktop = DesktopIndex::from_number(*n);
 	}
 	if (xmlNode *pos = child(app, "position")) {
 		/* A plain number, or Openbox's other forms ("center", "50%",
@@ -216,7 +216,7 @@ void write_app_rule(xmlNode *app, const AppRule &r, bool position_kept) {
 	set_attr("match", r.patterns == AppRule::Patterns::Regex ? "regex"
 			: r.patterns == AppRule::Patterns::IRegex ? "iregex" : "");
 	set_text(app, "desktop", r.desktop ? std::optional<std::string>(
-			*r.desktop == AppRule::kAllDesktops ? "all" : std::to_string(*r.desktop + 1))
+			*r.desktop == AppRule::kAllDesktops ? "all" : std::to_string(r.desktop->number()))
 			: std::nullopt);
 	set_text(app, "layer", r.layer ? std::optional<std::string>(
 			*r.layer > 0 ? "above" : *r.layer < 0 ? "below" : "normal") : std::nullopt);

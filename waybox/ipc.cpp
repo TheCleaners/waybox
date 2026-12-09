@@ -215,7 +215,7 @@ Value window_json(struct wb_toplevel *t) {
 	w["app_id"] = view_app_id(t) ? view_app_id(t) : "";
 	w["title"] = view_title(t) ? view_title(t) : "";
 	w["tag"] = t->tag;
-	w["desktop"] = t->desktop + 1;
+	w["desktop"] = t->desktop.number();
 	w["omnipresent"] = t->omnipresent;
 	w["urgent"] = t->urgent;
 	w["layer"] = t->layer > 0 ? "above" : t->layer < 0 ? "below" : "normal";
@@ -237,11 +237,11 @@ Value window_json(struct wb_toplevel *t) {
 	return w;
 }
 
-Value desktop_json(struct wb_server *server, int index) {
+Value desktop_json(struct wb_server *server, wb::DesktopIndex desktop) {
 	const wb::DesktopConfig &cfg = server->config ? server->config->desktops
 			: wb::DesktopConfig{};
-	return Object{{"number", index + 1}, {"name", wb::desktop_name(cfg, index)},
-			{"current", index == server->current_desktop}};
+	return Object{{"number", desktop.number()}, {"name", wb::desktop_name(cfg, desktop)},
+			{"current", desktop == server->current_desktop}};
 }
 
 /* Each monitor and the desktop it shows (with shared desktops, the same
@@ -252,7 +252,7 @@ Value monitors_json(struct wb_server *server) {
 	wl_list_for_each(o, &server->outputs, link)
 		if (o->wlr_output->enabled)
 			list.push_back(Object{{"output", std::string(o->wlr_output->name)},
-					{"desktop", output_desktop(server, o->wlr_output) + 1}});
+					{"desktop", output_desktop(server, o->wlr_output).number()}});
 	return list;
 }
 
@@ -499,7 +499,7 @@ Value handle(Client *c, const Value &req) {
 	if (cmd == "get_desktops") {
 		Array list;
 		for (int i = 0; i < desktop_count(server); ++i)
-			list.push_back(desktop_json(server, i));
+			list.push_back(desktop_json(server, wb::DesktopIndex{i}));
 		return Object{{"ok", true}, {"desktops", list}, {"monitors", monitors_json(server)}};
 	}
 	if (cmd == "get_outputs") {
@@ -833,8 +833,8 @@ void send_event(struct wb_server *server, const std::string &type, Object body) 
 
 /* For the compositor's tools (agent_tools_provider.cpp): the same JSON. */
 wb::json::Value ipc_window_json(struct wb_toplevel *t) { return window_json(t); }
-wb::json::Value ipc_desktop_json(struct wb_server *server, int index) {
-	return desktop_json(server, index);
+wb::json::Value ipc_desktop_json(struct wb_server *server, wb::DesktopIndex desktop) {
+	return desktop_json(server, desktop);
 }
 wb::json::Value ipc_monitors_json(struct wb_server *server) { return monitors_json(server); }
 

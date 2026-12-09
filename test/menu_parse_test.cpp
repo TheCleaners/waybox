@@ -224,6 +224,7 @@ WB_TEST(parse_if_and_foreach) {
   <item label="Each"><action name="ForEach">
     <query target="focus"><class>foot</class></query>
     <query><desktop>current</desktop><shaded>yes</shaded></query>
+    <query><desktop>2</desktop><activedesktop>3</activedesktop></query>
     <then><action name="If"><fullscreen>yes</fullscreen><then><action name="Stop"/></then></action></then>
     <none><action name="Execute"><command>notify-send none</command></action></none>
   </action></item>
@@ -242,10 +243,15 @@ WB_TEST(parse_if_and_foreach) {
 	const wb::Action &e = root->items[1].actions.at(0);
 	WB_CHECK(e.type == wb::ActionType::ForEach && e.conditional != nullptr);
 	const wb::Conditional &ec = *e.conditional;
-	WB_CHECK(ec.queries.size() == 2);
+	WB_CHECK(ec.queries.size() == 3);
 	WB_CHECK(ec.queries[0].focus_target && ec.queries[0].cls.pattern == "foot");
 	WB_CHECK(!ec.queries[1].focus_target);
 	WB_CHECK(ec.queries[1].desktop == wb::Query::Desktop::Current && ec.queries[1].shaded == true);
+	WB_CHECK(!ec.queries[1].active_desktop);  /* not asked */
+	/* rc.xml's numbers are 1-based. */
+	WB_CHECK(ec.queries[2].desktop == wb::Query::Desktop::Number &&
+			ec.queries[2].numbered_desktop == wb::DesktopIndex::from_number(2));
+	WB_CHECK(ec.queries[2].active_desktop == wb::DesktopIndex::from_number(3));
 	/* Nested: an If in a ForEach branch, with a Stop in it. */
 	WB_CHECK(ec.then_actions.size() == 1 && ec.then_actions[0].conditional != nullptr);
 	WB_CHECK(ec.then_actions[0].conditional->then_actions.at(0).type == wb::ActionType::Stop);

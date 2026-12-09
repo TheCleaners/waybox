@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "waybox/desktops.hpp"
 
 namespace wb {
 
@@ -42,9 +43,9 @@ struct AppRule {
 	std::optional<bool> keep_private;
 	std::optional<bool> decor;       /* server-side decorations on/off */
 	std::optional<int> layer;        /* <layer>: -1 below, 0 normal, 1 above */
-	/* Desktop to open on (0-based), or kAllDesktops for every desktop. */
-	static constexpr int kAllDesktops = -1;
-	std::optional<int> desktop;
+	/* Desktop to open on, or kAllDesktops for every desktop. */
+	static constexpr DesktopIndex kAllDesktops{-1};
+	std::optional<DesktopIndex> desktop;
 	std::optional<int> x;
 	std::optional<int> y;
 	/* Openbox's other ways to say where (when x / y isn't a plain number):

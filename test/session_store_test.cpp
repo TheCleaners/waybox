@@ -27,7 +27,7 @@ WB_TEST(store_round_trip) {
 	SessionStore a;
 	SavedWindow w = window(10, 20, 800, 600, "DP-1");
 	w.maximized = true;
-	w.desktop = 2;
+	w.desktop = wb::DesktopIndex{2};
 	w.omnipresent = true;
 	WB_CHECK(a.set_window("abc", "main", w));
 	WB_CHECK(a.set_window("abc", "prefs \"quoted\" \xc3\xa9", window(0, 0, 300, 200, "HDMI-A-1")));

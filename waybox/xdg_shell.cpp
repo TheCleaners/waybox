@@ -396,7 +396,7 @@ void lower_toplevel(struct wb_toplevel *toplevel) {
 	wl_list_insert(toplevel->server->toplevels.prev, &toplevel->link);
 }
 
-static void switch_desktop(struct wb_server *server, int index, bool refocus);
+static void switch_desktop(struct wb_server *server, wb::DesktopIndex desktop, bool refocus);
 
 void toggle_show_desktop(struct wb_server *server, struct wb_output *only) {
 	auto here = [only](struct wb_toplevel *t) {
@@ -652,11 +652,11 @@ int desktop_count(struct wb_server *server) {
 	return server->config ? server->config->desktops.number : 1;
 }
 
-bool toplevel_on_desktop(struct wb_toplevel *toplevel, int desktop) {
+bool toplevel_on_desktop(struct wb_toplevel *toplevel, wb::DesktopIndex desktop) {
 	return toplevel->omnipresent || toplevel->desktop == desktop;
 }
 
-int output_desktop(struct wb_server *server, struct wlr_output *output) {
+wb::DesktopIndex output_desktop(struct wb_server *server, struct wlr_output *output) {
 	auto *o = output != nullptr ? static_cast<struct wb_output *>(output->data) : nullptr;
 	return o != nullptr ? o->desktop : server->current_desktop;
 }
@@ -683,7 +683,8 @@ struct wb_output *desktop_action_output(struct wb_server *server) {
 	return out != nullptr ? static_cast<struct wb_output *>(out->data) : nullptr;
 }
 
-void desktop_action_state(struct wb_server *server, int *current, int *last) {
+void desktop_action_state(struct wb_server *server, wb::DesktopIndex *current,
+		wb::DesktopIndex *last) {
 	struct wb_output *o = desktops_per_monitor(server) ? desktop_action_output(server) : nullptr;
 	*current = o != nullptr ? o->desktop : server->current_desktop;
 	*last = o != nullptr ? o->last_desktop : server->last_desktop;
@@ -717,7 +718,7 @@ static void follow_monitor_desktop(struct wb_toplevel *t) {
 			in_sight) {
 		t->desktop = output_desktop(t->server, out);
 		wlr_log(WLR_INFO, "wb-desktop %s follows %s to %d", view_app_id(t), out->name,
-				t->desktop + 1);
+				t->desktop.number());
 	}
 	bool moved = !t->desktop_output.empty() && name != t->desktop_output;
 	t->desktop_output = name;
@@ -865,7 +866,8 @@ int wb_identify_outputs(struct wb_server *server, const std::string &only, int d
 
 /* Show the desktop's name for a moment (Openbox's <popupTime>): on every
  * monitor (shared, as Openbox), or on the one switched (`on`). */
-static void show_desktop_popup(struct wb_server *server, int index, struct wb_output *on) {
+static void show_desktop_popup(struct wb_server *server, wb::DesktopIndex desktop,
+		struct wb_output *on) {
 	wb::DesktopConfig defaults;
 	const wb::DesktopConfig &desktops =
 			server->config != nullptr ? server->config->desktops : defaults;
@@ -883,32 +885,32 @@ static void show_desktop_popup(struct wb_server *server, int index, struct wb_ou
 	if (server->desktop_popup == nullptr)
 		server->desktop_popup = std::make_unique<wb::DesktopPopup>(server,
 				wb_osd_style(server));
-	server->desktop_popup->show_on_each(outputs, wb::desktop_name(desktops, index),
-			desktops.popup_time_ms, wb::DesktopPopup::Pager{index, desktop_count(server)});
+	server->desktop_popup->show_on_each(outputs, wb::desktop_name(desktops, desktop),
+			desktops.popup_time_ms, wb::DesktopPopup::Pager{desktop, desktop_count(server)});
 }
 
-static void switch_desktop_on(struct wb_server *server, struct wb_output *on, int index,
-		bool refocus);
+static void switch_desktop_on(struct wb_server *server, struct wb_output *on,
+		wb::DesktopIndex desktop, bool refocus);
 
-static void switch_desktop(struct wb_server *server, int index, bool refocus) {
+static void switch_desktop(struct wb_server *server, wb::DesktopIndex desktop, bool refocus) {
 	switch_desktop_on(server, desktops_per_monitor(server) ? desktop_action_output(server)
-			: nullptr, index, refocus);
+			: nullptr, desktop, refocus);
 }
 
-/* Show desktop `index`: on monitor `on` alone (desktops per monitor), or,
+/* Show `desktop`: on monitor `on` alone (desktops per monitor), or,
  * for none, on every monitor (shared). The server's current desktop is
  * the one switched (for what reads it: the pager, IPC, Lua). */
-static void switch_desktop_on(struct wb_server *server, struct wb_output *on, int index,
-		bool refocus) {
-	if (index < 0 || index >= desktop_count(server))
+static void switch_desktop_on(struct wb_server *server, struct wb_output *on,
+		wb::DesktopIndex desktop, bool refocus) {
+	if (!desktop.below(desktop_count(server)))
 		return;
-	int was = on != nullptr ? on->desktop : server->current_desktop;
-	if (index != was) {
+	wb::DesktopIndex was = on != nullptr ? on->desktop : server->current_desktop;
+	if (desktop != was) {
 		server->last_desktop = was;
-		server->current_desktop = index;
+		server->current_desktop = desktop;
 		if (on != nullptr) {
 			on->last_desktop = on->desktop;
-			on->desktop = index;
+			on->desktop = desktop;
 		} else {
 			sync_output_desktops(server);
 		}
@@ -916,60 +918,61 @@ static void switch_desktop_on(struct wb_server *server, struct wb_output *on, in
 		 * progress ends. */
 		if (struct wb_toplevel *grabbed = server->grabbed_toplevel) {
 			if (server->cursor->cursor_mode == wb_cursor_mode::Move)
-				grabbed->desktop = index;
+				grabbed->desktop = desktop;
 			else
 				reset_cursor_mode(server);
 		}
 		struct wb_toplevel *toplevel;
 		wl_list_for_each(toplevel, &server->toplevels, link)
 			update_desktop_visibility(toplevel);
-		wlr_log(WLR_INFO, "wb-desktop %d", index + 1);
+		wlr_log(WLR_INFO, "wb-desktop %d", desktop.number());
 		ipc_desktop_event(server);
 		workspace_schedule_sync(server);
-		show_desktop_popup(server, index, on);
+		show_desktop_popup(server, desktop, on);
 	}
 	if (refocus)
 		focus_current_desktop_on(server, on);
 	cursor_refresh_focus(server);
 }
 
-void wb_go_to_desktop(struct wb_server *server, int index) {
-	switch_desktop(server, index, true);
+void wb_go_to_desktop(struct wb_server *server, wb::DesktopIndex desktop) {
+	switch_desktop(server, desktop, true);
 }
 
-void wb_go_to_desktop_on(struct wb_server *server, struct wb_output *output, int index) {
-	switch_desktop_on(server, desktops_per_monitor(server) ? output : nullptr, index, true);
+void wb_go_to_desktop_on(struct wb_server *server, struct wb_output *output,
+		wb::DesktopIndex desktop) {
+	switch_desktop_on(server, desktops_per_monitor(server) ? output : nullptr, desktop, true);
 }
 
-void wb_go_to_desktop_everywhere(struct wb_server *server, int index) {
+void wb_go_to_desktop_everywhere(struct wb_server *server, wb::DesktopIndex desktop) {
 	if (!desktops_per_monitor(server)) {
-		switch_desktop_on(server, nullptr, index, true);
+		switch_desktop_on(server, nullptr, desktop, true);
 		return;
 	}
 	struct wb_output *o;
 	wl_list_for_each(o, &server->outputs, link)
 		if (o->wlr_output->enabled)
-			switch_desktop_on(server, o, index, false);
+			switch_desktop_on(server, o, desktop, false);
 	focus_current_desktop(server);
 	cursor_refresh_focus(server);
 }
 
-void wb_send_to_desktop(struct wb_toplevel *toplevel, int index, bool follow) {
+void wb_send_to_desktop(struct wb_toplevel *toplevel, wb::DesktopIndex desktop, bool follow) {
 	struct wb_server *server = toplevel->server;
-	if (index < 0 || index >= desktop_count(server))
+	if (!desktop.below(desktop_count(server)))
 		return;
 	bool was_active = first_toplevel(server) == toplevel;
 	toplevel->omnipresent = false;
-	toplevel->desktop = index;
+	toplevel->desktop = desktop;
 	update_desktop_visibility(toplevel);
 	update_toplevel_decoration(toplevel);  /* the D button's look */
 	script_request_layout(server);
 	wlr_log(WLR_INFO, "wb-desktop send %s to %d", view_app_id(toplevel),
-			index + 1);
+			desktop.number());
 	if (follow) {
 		struct wlr_output *out = get_active_output(toplevel);
 		switch_desktop_on(server, desktops_per_monitor(server) && out != nullptr
-				? static_cast<struct wb_output *>(out->data) : nullptr, index, false);
+				? static_cast<struct wb_output *>(out->data) : nullptr, desktop, false);
 		focus_toplevel(toplevel);
 	} else if (was_active && !toplevel_on_current_desktop(toplevel)) {
 		focus_current_desktop(server);
@@ -1002,20 +1005,22 @@ static void remember_runtime_desktops(struct wb_server *server, int count) {
 void add_desktop(struct wb_server *server, bool after_current) {
 	if (server->config == nullptr || server->config->desktops.number >= wb::kMaxDesktops)
 		return;
-	int at = after_current ? server->current_desktop + 1 : server->config->desktops.number;
+	/* (positions: the desktops from `at` on move one up) */
+	int at = after_current ? server->current_desktop.index + 1 : server->config->desktops.number;
 	struct wb_toplevel *t;
 	wl_list_for_each(t, &server->toplevels, link)
-		if (t->desktop >= at)
-			++t->desktop;
-	if (server->last_desktop >= at)
-		++server->last_desktop;
+		if (t->desktop.index >= at)
+			++t->desktop.index;
+	if (server->last_desktop.index >= at)
+		++server->last_desktop.index;
 	/* The names move with their desktops: the new one has none. */
 	auto &names = server->config->desktops.names;
 	if (static_cast<int>(names.size()) > at)
 		names.insert(names.begin() + at, std::string());
 	remember_runtime_desktops(server, server->config->desktops.number + 1);
 	++server->config->desktops.number;
-	wlr_log(WLR_INFO, "wb-desktop add %d (of %d)", at + 1, server->config->desktops.number);
+	wlr_log(WLR_INFO, "wb-desktop add %d (of %d)", wb::DesktopIndex{at}.number(),
+			server->config->desktops.number);
 	desktops_reconfigured(server);
 	workspace_schedule_sync(server);
 	ipc_desktop_event(server);
@@ -1024,31 +1029,32 @@ void add_desktop(struct wb_server *server, bool after_current) {
 void remove_desktop(struct wb_server *server, bool current) {
 	if (server->config == nullptr || server->config->desktops.number <= 1)
 		return;
-	int gone = current ? server->current_desktop : server->config->desktops.number - 1;
+	/* (positions: the desktops after `gone` move one down) */
+	int gone = current ? server->current_desktop.index : server->config->desktops.number - 1;
 	/* Its windows to the one before it (the first's to the next, which
 	 * then becomes the first). */
 	int to = gone > 0 ? gone - 1 : 0;
 	struct wb_toplevel *t;
 	wl_list_for_each(t, &server->toplevels, link) {
-		if (t->desktop == gone)
-			t->desktop = to;
-		else if (t->desktop > gone)
-			--t->desktop;
+		if (t->desktop.index == gone)
+			t->desktop.index = to;
+		else if (t->desktop.index > gone)
+			--t->desktop.index;
 	}
-	if (server->last_desktop > gone)
-		--server->last_desktop;
+	if (server->last_desktop.index > gone)
+		--server->last_desktop.index;
 	/* Its name goes with it; the others stay with their desktops. */
 	auto &names = server->config->desktops.names;
 	if (static_cast<int>(names.size()) > gone)
 		names.erase(names.begin() + gone);
-	int shown = server->current_desktop;
-	if (shown > gone)
-		--shown;
-	else if (shown == gone)
-		shown = to;
+	wb::DesktopIndex shown = server->current_desktop;
+	if (shown.index > gone)
+		--shown.index;
+	else if (shown.index == gone)
+		shown.index = to;
 	remember_runtime_desktops(server, server->config->desktops.number - 1);
 	--server->config->desktops.number;
-	wlr_log(WLR_INFO, "wb-desktop remove %d (of %d)", gone + 1,
+	wlr_log(WLR_INFO, "wb-desktop remove %d (of %d)", wb::DesktopIndex{gone}.number(),
 			server->config->desktops.number + 1);
 	if (shown != server->current_desktop) {
 		switch_desktop(server, shown, true);
@@ -1063,24 +1069,25 @@ void remove_desktop(struct wb_server *server, bool current) {
 
 void desktops_reconfigured(struct wb_server *server) {
 	int count = desktop_count(server);
+	const wb::DesktopIndex last{count - 1};
 	struct wb_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
-		if (toplevel->desktop >= count)
-			toplevel->desktop = count - 1;
+		if (toplevel->desktop > last)
+			toplevel->desktop = last;
 	}
-	if (server->last_desktop >= count)
-		server->last_desktop = count - 1;
+	if (server->last_desktop > last)
+		server->last_desktop = last;
 	if (desktops_per_monitor(server)) {
 		struct wb_output *o;
 		wl_list_for_each(o, &server->outputs, link) {
-			o->desktop = std::min(o->desktop, count - 1);
-			o->last_desktop = std::min(o->last_desktop, count - 1);
+			o->desktop = std::min(o->desktop, last);
+			o->last_desktop = std::min(o->last_desktop, last);
 		}
 	} else {
 		sync_output_desktops(server);
 	}
-	if (server->current_desktop >= count) {
-		switch_desktop(server, count - 1, true);
+	if (server->current_desktop > last) {
+		switch_desktop(server, last, true);
 	} else {
 		wl_list_for_each(toplevel, &server->toplevels, link)
 			update_desktop_visibility(toplevel);
@@ -1442,13 +1449,13 @@ void map_toplevel(struct wb_toplevel *toplevel) {
 		restore.reset();
 	if (restore && toplevel->session_restore_desktop && !(rule != nullptr && rule->desktop)) {
 		toplevel->omnipresent = restore->omnipresent;
-		toplevel->desktop = MIN(restore->desktop, desktop_count(server) - 1);
+		toplevel->desktop = std::min(restore->desktop, wb::DesktopIndex{desktop_count(server) - 1});
 	}
 	if (rule != nullptr && rule->desktop) {
 		if (*rule->desktop == wb::AppRule::kAllDesktops)
 			toplevel->omnipresent = true;
 		else
-			toplevel->desktop = MIN(*rule->desktop, desktop_count(server) - 1);
+			toplevel->desktop = std::min(*rule->desktop, wb::DesktopIndex{desktop_count(server) - 1});
 	}
 	update_desktop_visibility(toplevel);
 

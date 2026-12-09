@@ -161,7 +161,7 @@ std::vector<std::string> app_rule_effects(const AppRule &r) {
 	auto num = [](int n) { return std::to_string(n); };
 	if (r.desktop)
 		out.push_back(*r.desktop == AppRule::kAllDesktops ? "On every desktop"
-				: "On desktop " + num(*r.desktop + 1));
+				: "On desktop " + num(r.desktop->number()));
 	if (r.fullscreen)
 		out.push_back(*r.fullscreen ? "Full screen" : "Not full screen");
 	if (r.maximized)

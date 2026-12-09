@@ -47,7 +47,7 @@ std::string SessionStore::to_json() const {
 			o["output"] = w.output;
 			o["maximized"] = w.maximized;
 			o["fullscreen"] = w.fullscreen;
-			o["desktop"] = w.desktop;
+			o["desktop"] = w.desktop.index;  /* (the file keeps the 0-based index) */
 			o["omnipresent"] = w.omnipresent;
 			windows[name] = json::Value(std::move(o));
 		}
@@ -107,7 +107,7 @@ bool SessionStore::from_json(std::string_view text, bool *newer) {
 				w.output = wo.str("output");
 				w.maximized = flag(wo, "maximized");
 				w.fullscreen = flag(wo, "fullscreen");
-				w.desktop = std::max(0, number(wo, "desktop"));
+				w.desktop.index = std::max(0, number(wo, "desktop"));
 				w.omnipresent = flag(wo, "omnipresent");
 				if (w.width <= 0 || w.height <= 0)
 					continue;

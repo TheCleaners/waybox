@@ -10,6 +10,7 @@
 
 #include "waybox/scene_buffer.h"
 #include "waybox/style.hpp"
+#include "waybox/desktops.hpp"
 
 struct wb_server;
 
@@ -39,7 +40,7 @@ public:
 	/* With `pager`: a square per desktop beside the label, the shown one
 	 * highlighted (Openbox's desktop popup). */
 	struct Pager {
-		int current = 0;  /* 0-based */
+		DesktopIndex current;
 		int count = 0;
 	};
 	void show_on_each(const std::vector<struct wlr_output *> &outputs, const std::string &label,
