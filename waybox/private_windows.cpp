@@ -24,19 +24,16 @@ std::unordered_map<std::string, bool> &wishes() {
 	return by_app;
 }
 
-/* The app's desktop file: by its app id, its last part (a reverse-DNS
- * id's, often the file's name), then by StartupWMClass. A file found by a
- * looser match can only make a window more private, never less. */
+/* The app's desktop file: its app id as the desktop file's ID, then
+ * StartupWMClass (each also case aside). Not a file named as part of the
+ * id: that isn't the app's. */
 bool app_says_private(const std::string &app_id) {
 	if (app_id.empty())
 		return false;
 	auto [it, fresh] = wishes().try_emplace(app_id, false);
 	if (!fresh)
 		return it->second;
-	std::string last = app_id.substr(app_id.rfind('.') + 1);
 	auto text = desktop_file_text(app_id);
-	if (!text && last != app_id)
-		text = desktop_file_text(last);
 	if (!text)
 		text = desktop_file_by_wm_class(app_id);
 	it->second = text && desktop_file_says_private(*text);

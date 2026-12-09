@@ -251,14 +251,12 @@ void desktop_files_forget() {
 std::string desktop_file_icon(std::string_view app_id) {
 	if (app_id.empty() || wb::contains(app_id, '/'))
 		return {};
-	const std::vector<std::string> dirs = data_dirs();
-	for (const std::string &name : {std::string(app_id), lowered(app_id)})
-		for (const std::string &dir : dirs)
-			/* (the name is the window's choice: a regular file only, and not
-			 * a huge one) */
-			if (auto contents = read_regular_file(dir + "/applications/" + name + ".desktop", 256 * 1024))
-				if (std::string icon = desktop_entry_icon(*contents); !icon.empty())
-					return icon;
+	if (auto contents = desktop_file_text(app_id))
+		if (std::string icon = desktop_entry_icon(*contents); !icon.empty())
+			return icon;
+	if (auto contents = desktop_file_by_wm_class(app_id))
+		if (std::string icon = desktop_entry_icon(*contents); !icon.empty())
+			return icon;
 	return {};
 }
 

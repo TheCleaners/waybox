@@ -10,6 +10,9 @@ foot sets its app ID as its icon name (xdg-toplevel-icon), so:
 1. foot -a wbtheme: the titlebar's left end shows the red themed icon.
 2. foot -a wbdesk: there's no "wbdesk" icon, so the desktop file's green
    icon shows.
+2b. foot -a wbclass: its desktop file is named otherwise, found by
+   StartupWMClass=wbclass: its blue icon shows. foot -a org.example.wblast:
+   wblast.desktop (the id's last part) isn't its file: no yellow icon.
 3. Clicking the icon opens the window menu.
 4. With <titleLayout>LIMC</titleLayout> there is no icon.
 
@@ -56,6 +59,15 @@ def main():
     subprocess.run(["magick", "-size", "32x32", "xc:#00ff00", green], check=True)
     with open(os.path.join(data, "applications", "wbdesk.desktop"), "w") as f:
         f.write(f"[Desktop Entry]\nType=Application\nName=Desk\nExec=true\nIcon={green}\n")
+    blue = os.path.join(workdir, "blue.png")
+    subprocess.run(["magick", "-size", "32x32", "xc:#0000ff", blue], check=True)
+    with open(os.path.join(data, "applications", "some-other-name.desktop"), "w") as f:
+        f.write(f"[Desktop Entry]\nType=Application\nName=Class\nExec=true\nStartupWMClass=wbclass\n"
+                f"Icon={blue}\n")
+    yellow = os.path.join(workdir, "yellow.png")
+    subprocess.run(["magick", "-size", "32x32", "xc:#ffff00", yellow], check=True)
+    with open(os.path.join(data, "applications", "wblast.desktop"), "w") as f:
+        f.write(f"[Desktop Entry]\nType=Application\nName=Last\nExec=true\nIcon={yellow}\n")
     foot_ini = os.path.join(workdir, "foot.ini")
     with open(foot_ini, "w") as f:
         f.write("[colors-dark]\nbackground=0000ff\nforeground=0000ff\n")
@@ -148,6 +160,13 @@ def main():
         if app == "wbtheme":
             expect(count(cenv, box, "#ff0000") > 100,
                    "the themed icon isn't in the titlebar")
+        elif app == "wbclass":
+            expect(count(cenv, box, "#0000ff") > 100,
+                   "the icon of the desktop file found by StartupWMClass isn't in the titlebar")
+        elif app == "org.example.wblast":
+            expect(count(cenv, box, "#ffff00") == 0,
+                   "a desktop file named as the id's last part gave the window its icon")
+            return
         else:
             expect(count(cenv, box, "#00ff00") > 100,
                    "the desktop file's icon isn't in the titlebar")
@@ -171,7 +190,7 @@ def main():
         expect(count(cenv, box, "#ff0000") == 0,
                "with LIMC the titlebar still shows an icon")
 
-    session("NLIMC", ["wbtheme", "wbdesk"], with_icon)
+    session("NLIMC", ["wbtheme", "wbdesk", "wbclass", "org.example.wblast"], with_icon)
     session("LIMC", ["wbtheme"], without_icon)
 
     contents = "".join(open(p).read() for p in logs)
