@@ -40,14 +40,6 @@ std::string text(xmlNode *node) {
 	return s.substr(b, e - b + 1);
 }
 
-bool parse_yes(const std::string &s, bool fallback) {
-	if (s == "yes" || s == "true" || s == "on" || s == "1")
-		return true;
-	if (s == "no" || s == "false" || s == "off" || s == "0")
-		return false;
-	return fallback;
-}
-
 /* A yes/no condition: <shaded>yes</shaded>. */
 void condition(xmlNode *c, const char *name, std::optional<bool> &out) {
 	if (is(c, name)) {
@@ -166,27 +158,22 @@ std::optional<Action> parse_action_depth(xmlNode *action_node, int depth) {
 	if (!action)
 		return std::nullopt;
 
+	/* Its options, each as its kind takes it (Action::set_option); the
+	 * rest are ignored, as in Openbox. The command was read above. */
 	for (xmlNode *c = action_node->children; c; c = c->next) {
-		if (is(c, "to") || is(c, "desktop"))  /* <desktop>: Openbox 3.4 */
-			action->to = text(c);
-		else if (is(c, "wrap"))
-			action->wrap = parse_yes(text(c), action->wrap);
-		else if (is(c, "direction") || is(c, "where"))  /* <where>: Add/RemoveDesktop */
-			action->direction = text(c);
-		else if (is(c, "follow"))
-			action->follow = parse_yes(text(c), action->follow);
-		else if (is(c, "position")) {
+		if (c->type != XML_ELEMENT_NODE || is(c, "command") || is(c, "execute") ||
+				is(c, "menu"))
+			continue;
+		if (is(c, "position")) {
 			/* ShowMenu's <position><x/><y/><monitor/></position> (Openbox):
 			 * "default" is as if not given. */
 			for (xmlNode *p = c->children; p; p = p->next)
-				for (const char *k : {"x", "y", "monitor"})
-					if (is(p, k) && text(p) != "default")
-						action->args[std::string("position.") + k] = text(p);
-		} else if (c->type == XML_ELEMENT_NODE)
-			for (const char *k : {"x", "y", "width", "height", "monitor", "left", "right",
-					"top", "bottom", "prompt"})  /* <prompt>: Exit's */
-				if (is(c, k))
-					action->args[k] = text(c);
+				if (p->type == XML_ELEMENT_NODE && text(p) != "default")
+					action->set_option("position." + std::string(
+							reinterpret_cast<const char *>(p->name)), text(p));
+		} else {
+			action->set_option(reinterpret_cast<const char *>(c->name), text(c));
+		}
 	}
 	if (action->type == ActionType::If || action->type == ActionType::ForEach) {
 		if (depth >= kMaxNesting)
@@ -209,7 +196,7 @@ std::optional<Action> parse_action_depth(xmlNode *action_node, int depth) {
 		/* Without <query>, the conditions sit in the action itself. */
 		if (!queries)
 			cond->queries.push_back(parse_query(action_node->children, false));
-		action->conditional = std::move(cond);
+		action->options = BranchOptions{std::move(cond)};
 	}
 	return action;
 }

@@ -51,7 +51,7 @@ WB_TEST(parse_item_kinds_and_actions) {
 	WB_CHECK(root->items[0].label == "Terminal");
 	WB_CHECK(root->items[0].actions.size() == 1);
 	WB_CHECK(root->items[0].actions[0].type == wb::ActionType::Execute);
-	WB_CHECK(root->items[0].actions[0].command == "foot");
+	WB_CHECK(std::get<wb::CommandOptions>(root->items[0].actions[0].options).command == "foot");
 	WB_CHECK(root->items[0].icon == "utilities-terminal");
 
 	WB_CHECK(root->items[1].kind == MenuItem::Kind::Separator);
@@ -134,7 +134,7 @@ WB_TEST(parse_pipe_menu_cdata_command) {
 	const wb::Menu *office = f.find("openbox-Office");
 	WB_CHECK(office != nullptr && office->items.size() == 1);
 	WB_CHECK(office->items[0].actions.size() == 1);
-	WB_CHECK(office->items[0].actions[0].command == "papers --flag");
+	WB_CHECK(std::get<wb::CommandOptions>(office->items[0].actions[0].options).command == "papers --flag");
 }
 
 WB_TEST(parse_desktop_action_options) {
@@ -155,13 +155,16 @@ WB_TEST(parse_desktop_action_options) {
 		return;
 	const wb::Action &two = root->items[0].actions.at(0);
 	WB_CHECK(two.type == wb::ActionType::GoToDesktop);
-	WB_CHECK(two.to == "2" && two.wrap && two.follow);
+	const auto &two_to = std::get<wb::DesktopOptions>(two.options);
+	WB_CHECK(two_to.to == "2" && two_to.wrap && two_to.follow);
 	const wb::Action &right = root->items[1].actions.at(0);
-	WB_CHECK(right.to == "right" && !right.wrap);
+	const auto &right_to = std::get<wb::DesktopOptions>(right.options);
+	WB_CHECK(right_to.to == "right" && !right_to.wrap);
 	const wb::Action &send = root->items[2].actions.at(0);
 	WB_CHECK(send.type == wb::ActionType::SendToDesktop);
-	WB_CHECK(send.to == "3" && !send.follow);
-	WB_CHECK(root->items[3].actions.at(0).to == "last");
+	const auto &send_to = std::get<wb::DesktopOptions>(send.options);
+	WB_CHECK(send_to.to == "3" && !send_to.follow);
+	WB_CHECK(std::get<wb::DesktopOptions>(root->items[3].actions.at(0).options).to == "last");
 	WB_CHECK(root->items[4].actions.at(0).type ==
 			wb::ActionType::ToggleOmnipresent);
 }
@@ -177,8 +180,8 @@ WB_TEST(parse_command_text_is_joined_and_trimmed) {
 </menu></openbox_menu>)");
 	const Menu *root = f.find("root-menu");
 	WB_CHECK(root != nullptr && root->items.size() == 2);
-	WB_CHECK(root->items[0].actions[0].command == "foo && bar");
-	WB_CHECK(root->items[1].actions[0].command == "foo bar");
+	WB_CHECK(std::get<wb::CommandOptions>(root->items[0].actions[0].options).command == "foo && bar");
+	WB_CHECK(std::get<wb::CommandOptions>(root->items[1].actions[0].options).command == "foo bar");
 }
 
 WB_TEST(parse_bare_reference_takes_the_menu_label) {
@@ -232,8 +235,8 @@ WB_TEST(parse_if_and_foreach) {
 	const Menu *root = f.find("root-menu");
 	WB_CHECK(root != nullptr && root->items.size() == 2);
 	const wb::Action &a = root->items[0].actions.at(0);
-	WB_CHECK(a.type == wb::ActionType::If && a.conditional != nullptr);
-	const wb::Conditional &c = *a.conditional;
+	WB_CHECK(a.type == wb::ActionType::If && std::get<wb::BranchOptions>(a.options).conditional != nullptr);
+	const wb::Conditional &c = *std::get<wb::BranchOptions>(a.options).conditional;
 	WB_CHECK(c.queries.size() == 1);  /* the conditions in the action itself */
 	WB_CHECK(c.queries[0].title.set && c.queries[0].title.kind == wb::TextMatch::Kind::Regex);
 	WB_CHECK(c.queries[0].maximized == false);
@@ -241,8 +244,8 @@ WB_TEST(parse_if_and_foreach) {
 	WB_CHECK(c.else_actions.size() == 1 && c.else_actions[0].type == wb::ActionType::Unmaximize);
 
 	const wb::Action &e = root->items[1].actions.at(0);
-	WB_CHECK(e.type == wb::ActionType::ForEach && e.conditional != nullptr);
-	const wb::Conditional &ec = *e.conditional;
+	WB_CHECK(e.type == wb::ActionType::ForEach && std::get<wb::BranchOptions>(e.options).conditional != nullptr);
+	const wb::Conditional &ec = *std::get<wb::BranchOptions>(e.options).conditional;
 	WB_CHECK(ec.queries.size() == 3);
 	WB_CHECK(ec.queries[0].focus_target && ec.queries[0].cls.pattern == "foot");
 	WB_CHECK(!ec.queries[1].focus_target);
@@ -253,9 +256,9 @@ WB_TEST(parse_if_and_foreach) {
 			ec.queries[2].numbered_desktop == wb::DesktopIndex::from_number(2));
 	WB_CHECK(ec.queries[2].active_desktop == wb::DesktopIndex::from_number(3));
 	/* Nested: an If in a ForEach branch, with a Stop in it. */
-	WB_CHECK(ec.then_actions.size() == 1 && ec.then_actions[0].conditional != nullptr);
-	WB_CHECK(ec.then_actions[0].conditional->then_actions.at(0).type == wb::ActionType::Stop);
-	WB_CHECK(ec.none_actions.size() == 1 && ec.none_actions[0].command == "notify-send none");
+	WB_CHECK(ec.then_actions.size() == 1 && std::get<wb::BranchOptions>(ec.then_actions[0].options).conditional != nullptr);
+	WB_CHECK(std::get<wb::BranchOptions>(ec.then_actions[0].options).conditional->then_actions.at(0).type == wb::ActionType::Stop);
+	WB_CHECK(ec.none_actions.size() == 1 && std::get<wb::CommandOptions>(ec.none_actions[0].options).command == "notify-send none");
 }
 
 WB_TEST(parse_if_nesting_is_bounded) {
@@ -272,9 +275,10 @@ WB_TEST(parse_if_nesting_is_bounded) {
 	WB_CHECK(root != nullptr && root->items.size() == 1);
 	int depth = 0;
 	const wb::Action *a = root->items[0].actions.empty() ? nullptr : &root->items[0].actions[0];
-	while (a != nullptr && a->conditional != nullptr) {
+	while (a != nullptr && std::get<wb::BranchOptions>(a->options).conditional != nullptr) {
+		const wb::Conditional &c = *std::get<wb::BranchOptions>(a->options).conditional;
 		++depth;
-		a = a->conditional->then_actions.empty() ? nullptr : &a->conditional->then_actions[0];
+		a = c.then_actions.empty() ? nullptr : &c.then_actions[0];
 	}
 	WB_CHECK(depth == 16);
 }

@@ -69,6 +69,9 @@ end)
 wb.bind("W-d", function(w)
   if w then w:move_to_desktop(2) end
 end)
+wb.bind("W-u", function()
+  wb.action("GoToDesktop", { to = "next", wrap = false })
+end)
 local n, id = 0, nil
 id = wb.every(50, function()
   n = n + 1
@@ -285,7 +288,23 @@ def main():
         elif "wb-script: desktop 2 (current 2 of 2)" not in logtext():
             failures.append("wb.desktop() doesn't say desktop 2 of 2: "
                             + re.findall(r"wb-script: desktop 2[^\n]*", logtext())[0])
+        def current():
+            for d in ipc(runtime, sock, {"request": "get_desktops"}).get("desktops", []):
+                if d.get("current"):
+                    return d["number"]
+            return None
+        # Options from Lua: no wrap past the last desktop.
+        keys("-M", "logo", "-k", "u", "-m", "logo")
+        time.sleep(0.3)
+        if current() != 2:
+            failures.append(f"wb.action's wrap = false wrapped: on desktop {current()}")
         ipc(runtime, sock, {"request": "action", "action": "GoToDesktop", "to": "1"})
+        # And from the IPC: a window sent without following it.
+        ipc(runtime, sock, {"request": "action", "action": "SendToDesktop", "to": "2",
+                            "follow": False, "window": "app_id:touch-no"})
+        time.sleep(0.3)
+        if current() != 1:
+            failures.append(f"the IPC's follow: false followed: on desktop {current()}")
 
         win.proc.kill()
         win.proc.wait()

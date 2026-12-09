@@ -163,7 +163,7 @@ WB_TEST(build_groups_and_sorts) {
 			dev->items[2].label == "zed");
 	WB_CHECK(dev->items[0].actions.size() == 1);
 	WB_CHECK(dev->items[0].actions[0].type == wb::ActionType::Execute);
-	WB_CHECK(dev->items[0].actions[0].command == "code");
+	WB_CHECK(std::get<wb::CommandOptions>(dev->items[0].actions[0].options).command == "code");
 	const wb::Menu *acc = f.find("applications/Utility");
 	WB_CHECK(acc->items[0].label == "calculator" && acc->items[1].label == "Vim");
 	/* Nothing installed: an empty menu, no categories. */

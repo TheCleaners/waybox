@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <array>
+#include "waybox/overloaded.hpp"
+#include "waybox/parse.hpp"
 
 namespace wb {
 
@@ -131,6 +133,129 @@ const ActionSpec *action_spec_from_name(std::string_view name) {
 	return it != kRegistry.end() ? &*it : nullptr;
 }
 
+ActionOptions options_for(ActionType type) {
+	using T = ActionType;
+	switch (type) {
+	case T::Execute:
+		return CommandOptions{};
+	case T::ShowMenu:
+		return MenuOptions{};
+	case T::GoToDesktop:
+	case T::SendToDesktop:
+		return DesktopOptions{};
+	case T::NextWindow:
+	case T::PreviousWindow:
+	case T::ToggleShowDesktop:
+		return MonitorOptions{};
+	case T::ToggleMaximize:
+	case T::Maximize:
+	case T::Unmaximize:
+	case T::SendToLayer:
+	case T::MoveToEdge:
+	case T::GrowToEdge:
+	case T::ShrinkToEdge:
+	case T::DirectionalFocus:
+	case T::AddDesktop:
+	case T::RemoveDesktop:
+	case T::SnapToEdge:
+		return DirectionOptions{};
+	case T::MoveResizeTo:
+	case T::MoveRelative:
+	case T::ResizeRelative:
+		return GeometryOptions{};
+	case T::Exit:
+		return ExitOptions{};
+	case T::AskAbout:
+		return AskOptions{};
+	case T::ScriptCall:
+		return ScriptOptions{};
+	case T::If:
+	case T::ForEach:
+		return BranchOptions{};
+	case T::Close:
+	case T::Fullscreen:
+	case T::Iconify:
+	case T::Shade:
+	case T::Unshade:
+	case T::ToggleShade:
+	case T::Raise:
+	case T::Lower:
+	case T::Reconfigure:
+	case T::ToggleDecorations:
+	case T::ToggleOmnipresent:
+	case T::ToggleAlwaysOnTop:
+	case T::ToggleAlwaysOnBottom:
+	case T::ShowAbout:
+	case T::MoveToCenter:
+	case T::GrowToFill:
+	case T::Kill:
+	case T::Decorate:
+	case T::Undecorate:
+	case T::RaiseLower:
+	case T::ShadeLower:
+	case T::UnshadeRaise:
+	case T::FocusToBottom:
+	case T::Unfocus:
+	case T::FocusFallback:
+	case T::Move:
+	case T::Resize:
+	case T::Focus:
+	case T::Stop:
+		return std::monostate{};
+	}
+	return std::monostate{};
+}
+
+bool Action::set_option(std::string_view name, std::string_view value) {
+	auto yes = [value](bool &b) {
+		b = parse<bool>(value).value_or(b);
+		return true;
+	};
+	auto set = [value](std::string &s) {
+		s = std::string(value);
+		return true;
+	};
+	return std::visit(overloaded{
+		[&](CommandOptions &o) { return name == "command" && set(o.command); },
+		[&](MenuOptions &o) {
+			if (name == "menu" || name == "command")
+				return set(o.menu);
+			if (name == "position.x")
+				return set(o.x);
+			if (name == "position.y")
+				return set(o.y);
+			return name == "position.monitor" && set(o.monitor);
+		},
+		[&](DesktopOptions &o) {
+			if (name == "to" || name == "desktop")  /* <desktop>: Openbox 3.4 */
+				return set(o.to);
+			if (name == "wrap")
+				return yes(o.wrap);
+			if (name == "follow")
+				return yes(o.follow);
+			return name == "monitor" && set(o.monitor);
+		},
+		[&](MonitorOptions &o) { return name == "monitor" && set(o.monitor); },
+		[&](DirectionOptions &o) {
+			return (name == "direction" || name == "where") && set(o.direction);
+		},
+		[&](GeometryOptions &o) {
+			for (std::string_view k : {"x", "y", "width", "height", "monitor", "left", "right",
+					"top", "bottom"})
+				if (name == k) {
+					o.values[std::string(k)] = std::string(value);
+					return true;
+				}
+			return false;
+		},
+		[&](ExitOptions &o) { return name == "prompt" && set(o.prompt); },
+		[&](AskOptions &o) { return name == "id" && set(o.id); },
+		[](ScriptOptions &) { return false; },
+		[](BranchOptions &) { return false; },
+		[](std::monostate &) { return false; },
+	}, options);
+}
+
 std::optional<Action> make_action(std::string_view name, std::string_view command) {
 	const ActionSpec *spec = action_spec_from_name(name);
 	if (spec == nullptr)
@@ -138,8 +263,9 @@ std::optional<Action> make_action(std::string_view name, std::string_view comman
 
 	Action action{spec->type};
 	if (spec->takes_command)
-		action.command = std::string(command);
-	action.direction = std::string(spec->direction);
+		action.set_option("command", command);
+	if (!spec->direction.empty())
+		action.set_option("direction", spec->direction);
 	return action;
 }
 

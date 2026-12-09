@@ -526,25 +526,25 @@ Value handle(Client *c, const Value &req) {
 		if (!action)
 			return error("unknown action: " + name);
 		if (req.get("to"))
-			action->to = req.str("to");
+			action->set_option("to", req.str("to"));
 		if (req.get("direction"))
-			action->direction = req.str("direction");
+			action->set_option("direction", req.str("direction"));
 		if (req.get("where"))
-			action->direction = req.str("where");
+			action->set_option("where", req.str("where"));
 		if (const Value *w = req.get("wrap"); w && w->boolean())
-			action->wrap = *w->boolean();
+			action->set_option("wrap", *w->boolean() ? "yes" : "no");
 		if (const Value *f = req.get("follow"); f && f->boolean())
-			action->follow = *f->boolean();
+			action->set_option("follow", *f->boolean() ? "yes" : "no");
 		for (const char *k : {"x", "y", "width", "height", "monitor", "left", "right", "top",
 				"bottom", "prompt"})  /* prompt: Exit's (a logout script's "no") */
 			if (const Value *v = req.get(k)) {
 				if (v->boolean() != nullptr)
-					action->args[k] = *v->boolean() ? "yes" : "no";
+					action->set_option(k, *v->boolean() ? "yes" : "no");
 				else if (v->string() != nullptr)
-					action->args[k] = v->string()->substr(0, 64);
+					action->set_option(k, v->string()->substr(0, 64));
 				else if (v->number() != nullptr)
-					action->args[k] = std::to_string(static_cast<long>(
-							std::clamp(*v->number(), -1e6, 1e6)));
+					action->set_option(k, std::to_string(static_cast<long>(
+							std::clamp(*v->number(), -1e6, 1e6))));
 			}
 		struct wb_toplevel *target = nullptr;
 		if (req.get("window")) {

@@ -12,7 +12,7 @@ KeyBinding leaf(uint32_t sym, uint32_t mods) {
 	KeyBinding b;
 	b.sym = sym;
 	b.modifiers = mods;
-	b.actions.push_back(wb::Action{wb::ActionType::Close, {}});
+	b.actions.push_back(wb::Action{wb::ActionType::Close});
 	return b;
 }
 

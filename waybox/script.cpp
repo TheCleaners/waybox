@@ -358,17 +358,15 @@ std::optional<wb::Action> make_script_action(lua_State *L, const char *name, int
 	if (!action || !table)
 		return action;
 	if (std::string to = string_field(L, params, "to"); !to.empty())
-		action->to = to;
+		action->set_option("to", to);
 	if (std::string d = string_field(L, params, "direction"); !d.empty())
-		action->direction = d;
-	raw_field(L, params, "wrap");
-	if (lua_isboolean(L, -1))
-		action->wrap = lua_toboolean(L, -1);
-	lua_pop(L, 1);
-	raw_field(L, params, "follow");
-	if (lua_isboolean(L, -1))
-		action->follow = lua_toboolean(L, -1);
-	lua_pop(L, 1);
+		action->set_option("direction", d);
+	for (const char *k : {"wrap", "follow"}) {
+		raw_field(L, params, k);
+		if (lua_isboolean(L, -1))
+			action->set_option(k, lua_toboolean(L, -1) ? "yes" : "no");
+		lua_pop(L, 1);
+	}
 	return action;
 }
 
@@ -917,7 +915,7 @@ void entry_action(lua_State *L, int item, wb::MenuItem &out) {
 		int id = next_menu_callback++;
 		g->menu_callbacks[id] = ref;
 		wb::Action call{wb::ActionType::ScriptCall};
-		call.script_callback = id;
+		call.options = wb::ScriptOptions{id};
 		out.actions.push_back(call);
 	} else if (lua_type(L, a) == LUA_TSTRING) {
 		if (auto action = make_script_action(L, lua_tostring(L, a), 0))
@@ -1762,7 +1760,7 @@ bool script_key_binding(struct wb_server *, uint32_t sym, uint32_t modifiers) {
 		wb::KeyBinding k;
 		k.sym = b.sym;
 		k.modifiers = b.modifiers;
-		k.actions.push_back(wb::Action{});  /* a leaf: fires */
+		k.actions.push_back(wb::Action{wb::ActionType::Execute});  /* a leaf: fires */
 		tree.push_back(std::move(k));
 	}
 	wb::ChainStep step = wb::chain_step(tree, sym, modifiers);

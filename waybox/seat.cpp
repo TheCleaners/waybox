@@ -61,9 +61,7 @@ struct MonitorChoice {
 	struct wb_output *one = nullptr;
 };
 
-static MonitorChoice action_monitor(struct wb_server *server, const wb::Action &action) {
-	auto m = action.args.find("monitor");
-	std::string spec = m != action.args.end() ? m->second : "";
+static MonitorChoice action_monitor(struct wb_server *server, std::string spec) {
 	if (spec.empty())
 		spec = desktops_per_monitor(server) ? "this" : "all";
 	if (spec == "all")
@@ -535,7 +533,8 @@ static struct wb_toplevel *action_target(struct wb_server *server);
  * matched. Like any other action, they never end their own list (a Stop
  * inside a branch ends that branch, and a ForEach loop). */
 static void run_conditional(const wb::Action &action, struct wb_server *server) {
-	const wb::Conditional *c = action.conditional.get();
+	const auto *branches = action.get_if<wb::BranchOptions>();
+	const wb::Conditional *c = branches != nullptr ? branches->conditional.get() : nullptr;
 	if (c == nullptr || conditional_depth >= 16)
 		return;
 	++conditional_depth;
@@ -577,11 +576,15 @@ static void run_geometry_action(const wb::Action &action, struct wb_server *serv
 		struct wb_toplevel *t) {
 	using T = wb::ActionType;
 	struct wlr_output *output = get_active_output(t);
+	/* MoveResizeTo, MoveRelative, ResizeRelative: their values. */
+	static const std::map<std::string, std::string> none;
+	const auto *geometry = action.get_if<wb::GeometryOptions>();
+	const auto &values = geometry != nullptr ? geometry->values : none;
 	if (action.type == T::MoveResizeTo) {
 		/* As window rules count them: left to right (not the order
 		 * they were plugged in), or by name, mouse, active, primary. */
-		auto m = action.args.find("monitor");
-		if (m != action.args.end() && m->second != "current")
+		auto m = values.find("monitor");
+		if (m != values.end() && m->second != "current")
 			if (struct wlr_output *o = rule_output(server, m->second))
 				output = o;
 	}
@@ -596,31 +599,38 @@ static void run_geometry_action(const wb::Action &action, struct wb_server *serv
 		if (o != t && o->mapped && !o->minimized && o->scene_tree != nullptr &&
 				o->scene_tree->node.enabled && toplevel_on_current_desktop(o))
 			others.push_back(toplevel_frame(o));
-	auto dir = wb::edge_dir_from_name(action.direction);
+	/* MoveToEdge, GrowToEdge, ShrinkToEdge: <direction>. */
+	auto edge = [&action]() -> std::optional<wb::EdgeDir> {
+		const auto *o = action.get_if<wb::DirectionOptions>();
+		return o != nullptr ? wb::edge_dir_from_name(o->direction) : std::nullopt;
+	};
 	wb::Rect r = frame;
 	switch (action.type) {
 	case T::MoveResizeTo:
-		r = wb::move_resize_to(frame, area, action.args);
+		if (geometry)
+			r = wb::move_resize_to(frame, area, values);
 		break;
 	case T::MoveRelative:
-		r = wb::move_relative(frame, action.args);
+		if (geometry)
+			r = wb::move_relative(frame, values);
 		break;
 	case T::ResizeRelative:
-		r = wb::resize_relative(frame, action.args);
+		if (geometry)
+			r = wb::resize_relative(frame, values);
 		break;
 	case T::MoveToCenter:
 		r = wb::move_to_center(frame, area);
 		break;
 	case T::MoveToEdge:
-		if (dir)
+		if (auto dir = edge())
 			r = wb::move_to_edge(frame, area, others, *dir);
 		break;
 	case T::GrowToEdge:
-		if (dir)
+		if (auto dir = edge())
 			r = wb::grow_to_edge(frame, area, others, *dir);
 		break;
 	case T::ShrinkToEdge:
-		if (dir)
+		if (auto dir = edge())
 			r = wb::shrink_to_edge(frame, others, *dir);
 		break;
 	case T::GrowToFill:
@@ -706,16 +716,20 @@ static void run_window_action(wb::ActionType type, struct wb_server *server,
 	}
 }
 
+/* Each case reads its type's options (Action::get_if); one that hasn't
+ * them (a bug: every Action has options_for's) does nothing. */
 void wb::run_action(const wb::Action &action, struct wb_server *server) {
 	switch (action.type) {
 	case wb::ActionType::Execute:
-		wb_spawn(action.command.c_str());
+		if (const auto *o = action.get_if<wb::CommandOptions>())
+			wb_spawn(o->command.c_str());
 		break;
 	case wb::ActionType::NextWindow:
 	case wb::ActionType::PreviousWindow:
 		/* A cycle on its way keeps the monitor it started with. */
 		if (server->switcher == nullptr) {
-			struct wb_output *one = action_monitor(server, action).one;
+			const auto *o = action.get_if<wb::MonitorOptions>();
+			struct wb_output *one = action_monitor(server, o ? o->monitor : "").one;
 			server->cycle_monitor = one != nullptr ? one->wlr_output->name : "";
 		}
 		switcher_invoke(server, action.type == wb::ActionType::PreviousWindow);
@@ -733,9 +747,10 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 		 * vertical (vert); a toggle in one direction looks only at that
 		 * direction, a toggle of both at whether it's fully maximized. */
 		struct wb_toplevel *toplevel = action_target(server);
-		if (toplevel == nullptr || !toplevel->scene_tree->node.enabled)
+		const auto *o = action.get_if<wb::DirectionOptions>();
+		if (toplevel == nullptr || !toplevel->scene_tree->node.enabled || o == nullptr)
 			break;
-		const std::string &d = action.direction;
+		const std::string &d = o->direction;
 		bool horz = d == "horizontal" || d == "horz";
 		bool vert = d == "vertical" || d == "vert";
 		bool on = action.type == wb::ActionType::Maximize;
@@ -808,7 +823,11 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 	case wb::ActionType::ShowMenu: {
 		if (server->config == nullptr)
 			break;
-		if (action.command == wb::kClientMenuId) {
+		const auto *options = action.get_if<wb::MenuOptions>();
+		if (options == nullptr)
+			break;
+		const wb::MenuOptions &menu = *options;
+		if (menu.menu == wb::kClientMenuId) {
 			wb_show_client_menu(server);
 			break;
 		}
@@ -829,10 +848,8 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 		/* <position>: x and y both (as Openbox), on <monitor> (the
 		 * primary if none; "all": the whole layout); else at the pointer. */
 		wb::MenuWidget::Placement placement;
-		auto px = action.args.find("position.x"), py = action.args.find("position.y");
-		if (px != action.args.end() && py != action.args.end()) {
-			auto pm = action.args.find("position.monitor");
-			std::string monitor = pm != action.args.end() ? pm->second : "primary";
+		if (!menu.x.empty() && !menu.y.empty()) {
+			std::string monitor = menu.monitor.empty() ? "primary" : menu.monitor;
 			struct wlr_box area = {};
 			if (monitor == "all") {
 				wlr_output_layout_get_box(server->output_layout, nullptr, &area);
@@ -843,9 +860,9 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 				if (out != nullptr)
 					wlr_output_layout_get_box(server->output_layout, out, &area);
 			}
-			placement = {px->second, py->second, area.x, area.y, area.width, area.height};
+			placement = {menu.x, menu.y, area.x, area.y, area.width, area.height};
 		}
-		if (widget->open(action.command, x, y, placement)) {
+		if (widget->open(menu.menu, x, y, placement)) {
 			server->menu = std::move(widget);
 		server->preview_menu.reset();  /* (the old widget, gone, may have shown it) */
 			server->menu_target = nullptr;
@@ -859,7 +876,8 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 	case wb::ActionType::Stop:
 		break;  /* (it ends a list: run_actions) */
 	case wb::ActionType::ScriptCall:
-		script_menu_call(server, action.script_callback);
+		if (const auto *o = action.get_if<wb::ScriptOptions>())
+			script_menu_call(server, o->callback);
 		break;
 	case wb::ActionType::AskAbout:
 		/* The click is the consent, for this window and this ask: only a
@@ -868,14 +886,19 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 			wlr_log(WLR_INFO, "%s", "wb-ask-about refused: not physical input");
 			break;
 		}
-		if (struct wb_toplevel *t = action_target(server))
-			agent_compositor_ask_about(server, t, action.to);
+		if (const auto *o = action.get_if<wb::AskOptions>())
+			if (struct wb_toplevel *t = action_target(server))
+				agent_compositor_ask_about(server, t, o->id);
 		break;
 	case wb::ActionType::GoToDesktop: {
 		/* Desktops per monitor: the monitor <monitor> names (the focused
 		 * window's, else the pointer's, by default), or every one ("all"),
 		 * counting from that one's (or the focused one's) desktop. */
-		MonitorChoice m = action_monitor(server, action);
+		const auto *options = action.get_if<wb::DesktopOptions>();
+		if (options == nullptr)
+			break;
+		const wb::DesktopOptions &to = *options;
+		MonitorChoice m = action_monitor(server, to.monitor);
 		wb::DesktopIndex cur, last;
 		if (m.one != nullptr && desktops_per_monitor(server)) {
 			cur = m.one->desktop;
@@ -883,8 +906,7 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 		} else {
 			desktop_action_state(server, &cur, &last);
 		}
-		if (auto target = wb::desktop_target(action.to, cur, last,
-				desktop_count(server), action.wrap)) {
+		if (auto target = wb::desktop_target(to.to, cur, last, desktop_count(server), to.wrap)) {
 			if (!desktops_per_monitor(server))
 				wb_go_to_desktop(server, *target);
 			else if (m.one == nullptr)
@@ -902,9 +924,11 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 			break;
 		wb::DesktopIndex cur, last;
 		desktop_action_state(server, &cur, &last);
-		if (auto target = wb::desktop_target(action.to, cur, last,
-				desktop_count(server), action.wrap))
-			wb_send_to_desktop(toplevel, *target, action.follow);
+		const auto *to = action.get_if<wb::DesktopOptions>();
+		if (to == nullptr)
+			break;
+		if (auto target = wb::desktop_target(to->to, cur, last, desktop_count(server), to->wrap))
+			wb_send_to_desktop(toplevel, *target, to->follow);
 		break;
 	}
 	case wb::ActionType::SendToLayer:
@@ -918,8 +942,10 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 			layer = toplevel->layer == 1 ? 0 : 1;
 		else if (action.type == wb::ActionType::ToggleAlwaysOnBottom)
 			layer = toplevel->layer == -1 ? 0 : -1;
+		else if (const auto *o = action.get_if<wb::DirectionOptions>())
+			layer = o->direction == "top" ? 1 : o->direction == "bottom" ? -1 : 0;
 		else
-			layer = action.direction == "top" ? 1 : action.direction == "bottom" ? -1 : 0;
+			break;
 		set_toplevel_layer(toplevel, layer);
 		break;
 	}
@@ -940,7 +966,8 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 	case wb::ActionType::DirectionalFocus: {
 		/* From the focused window (else the pointer) to the nearest window
 		 * that way, among those shown on this desktop. */
-		auto dir = wb::dir8_from_name(action.direction);
+		const auto *way = action.get_if<wb::DirectionOptions>();
+		auto dir = way != nullptr ? wb::dir8_from_name(way->direction) : std::nullopt;
 		if (!dir)
 			break;
 		struct wb_toplevel *from = action_target(server);
@@ -978,10 +1005,12 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 		break;
 	}
 	case wb::ActionType::AddDesktop:
-		add_desktop(server, action.direction == "current");
+		if (const auto *o = action.get_if<wb::DirectionOptions>())
+			add_desktop(server, o->direction == "current");
 		break;
 	case wb::ActionType::RemoveDesktop:
-		remove_desktop(server, action.direction == "current");
+		if (const auto *o = action.get_if<wb::DirectionOptions>())
+			remove_desktop(server, o->direction == "current");
 		break;
 	case wb::ActionType::FocusFallback: {
 		struct wb_toplevel *t;
@@ -993,7 +1022,8 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 		break;
 	}
 	case wb::ActionType::ToggleShowDesktop:
-		toggle_show_desktop(server, action_monitor(server, action).one);
+		if (const auto *o = action.get_if<wb::MonitorOptions>())
+			toggle_show_desktop(server, action_monitor(server, o->monitor).one);
 		break;
 	case wb::ActionType::ShowAbout:
 		/* Nothing drawn over the lock screen. */
@@ -1011,15 +1041,17 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 	}
 	case wb::ActionType::SnapToEdge: {
 		struct wb_toplevel *toplevel = action_target(server);
-		if (toplevel == nullptr || !toplevel->scene_tree->node.enabled)
+		const auto *o = action.get_if<wb::DirectionOptions>();
+		if (toplevel == nullptr || !toplevel->scene_tree->node.enabled || o == nullptr)
 			break;
-		if (action.direction == "down") {
+		const std::string &d = o->direction;
+		if (d == "down") {
 			/* Back to how it was before tiling or maximizing. */
 			if (toplevel->tiled)
 				untile_toplevel(toplevel, true);
 			else if (toplevel->max_horz || toplevel->max_vert)
 				set_toplevel_maximized(toplevel, wb::MaxAxes::none());
-		} else if (auto zone = wb::tile_zone_from_name(action.direction)) {
+		} else if (auto zone = wb::tile_zone_from_name(d)) {
 			tile_toplevel(toplevel, *zone, nullptr);
 		}
 		break;
@@ -1042,9 +1074,9 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 	}
 	case wb::ActionType::Exit: {
 		/* As Openbox: asked first (<prompt>no</prompt>: not). */
-		auto p = action.args.find("prompt");
-		if (p != action.args.end() && (p->second == "no" || p->second == "false" ||
-				p->second == "off" || p->second == "0")) {
+		const auto *o = action.get_if<wb::ExitOptions>();
+		const std::string p = o != nullptr ? o->prompt : "";
+		if (p == "no" || p == "false" || p == "off" || p == "0") {
 			wl_display_terminate(server->wl_display);
 			break;
 		}

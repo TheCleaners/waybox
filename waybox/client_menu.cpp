@@ -44,8 +44,10 @@ MenuFile build_client_menu(const ClientMenuState &s) {
 	for (int i = 0; i < static_cast<int>(s.desktop_names.size()); i++) {
 		MenuItem item = entry(marked(s.desktop_names[i],
 				!s.omnipresent && i == s.desktop.index), "", ActionType::SendToDesktop);
-		item.actions.back().to = std::to_string(i + 1);
-		item.actions.back().follow = false;
+		if (auto *to = item.actions.back().get_if<DesktopOptions>()) {
+			to->to = std::to_string(DesktopIndex{i}.number());
+			to->follow = false;
+		}
 		desktops.items.push_back(std::move(item));
 	}
 	desktops.items.push_back(separator());
@@ -59,7 +61,7 @@ MenuFile build_client_menu(const ClientMenuState &s) {
 	for (const auto &[label, value, dir] : {std::tuple{"Always on top", 1, "top"},
 			std::tuple{"Normal", 0, "normal"}, std::tuple{"Always on bottom", -1, "bottom"}}) {
 		MenuItem item = entry(marked(label, s.layer == value), "", ActionType::SendToLayer);
-		item.actions.back().direction = dir;
+		item.actions.back().set_option("direction", dir);
 		layers.items.push_back(std::move(item));
 	}
 
@@ -96,7 +98,7 @@ MenuFile build_client_menu(const ClientMenuState &s) {
 		menu.items.push_back(separator());
 		auto ask = [](const std::string &label, const std::string &id) {
 			MenuItem item = entry(label, "", ActionType::AskAbout);
-			item.actions.front().to = id;
+			item.actions.front().set_option("id", id);
 			return item;
 		};
 		if (s.asks.size() == 1) {
