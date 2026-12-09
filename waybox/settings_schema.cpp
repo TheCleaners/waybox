@@ -84,11 +84,9 @@ bool merge_settings_schema(std::vector<SettingCategory> &into, std::string_view 
 		return false;
 	}
 	auto defined = [&into](const std::string &id) {
-		for (const SettingCategory &c : into)
-			for (const SettingDef &s : c.settings)
-				if (s.id == id)
-					return true;
-		return false;
+		return std::ranges::any_of(into, [&id](const SettingCategory &c) {
+			return std::ranges::find(c.settings, id, &SettingDef::id) != c.settings.end();
+		});
 	};
 	for (guint i = 0; i < json_array_get_length(cats); i++) {
 		JsonObject *co = json_array_get_object_element(cats, i);

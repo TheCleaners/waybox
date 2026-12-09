@@ -12,6 +12,8 @@
 #include "waybox/key_label.hpp"
 #include "waybox/monitor_layout.hpp"
 #include "waybox/contains.hpp"
+#include <algorithm>
+#include "waybox/find_ptr.hpp"
 
 namespace wbconf {
 
@@ -835,10 +837,7 @@ void remember_tree(Ui *ui) {
 }
 
 const Ui::TocEntry *entry_of(Ui *ui, GtkListBoxRow *row) {
-	for (const Ui::TocEntry &e : ui->toc_entries)
-		if (e.row == GTK_WIDGET(row))
-			return &e;
-	return nullptr;
+	return wb::find_ptr(ui->toc_entries, GTK_WIDGET(row), &Ui::TocEntry::row);
 }
 
 void scroll_to(Ui *ui, GtkWidget *heading);
@@ -1059,10 +1058,9 @@ void on_search(GtkSearchEntry *entry, gpointer data) {
 		if (widget == "inputmethod")
 			return now.input_method.has_value();
 		if (widget == "programs-other") {
-			for (auto &p : ui->programs)
-				if (p->in == nullptr && !p->removed)
-					return true;
-			return false;
+			return std::ranges::any_of(ui->programs, [](const auto &p) {
+				return p->in == nullptr && !p->removed;
+			});
 		}
 		return false;
 	};
@@ -1766,10 +1764,7 @@ void rows_saved(Ui *ui) {
 }
 
 bool rows_unsaved(Ui *ui) {
-	for (auto &r : ui->rows)
-		if (r->value != r->saved)
-			return true;
-	return false;
+	return std::ranges::any_of(ui->rows, [](const auto &r) { return r->value != r->saved; });
 }
 
 void reset_all_rows(Ui *ui) {

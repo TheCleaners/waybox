@@ -27,6 +27,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include "waybox/find_ptr.hpp"
 
 #include "waybox/numbers.hpp"
 #include "waybox/agent_clients.hpp"
@@ -214,10 +215,7 @@ void set_status(Page *p, const std::string &text, bool warning = false) {
 }
 
 const wb::AgentClient *client_of(Page *p, const std::string &app_id) {
-	for (const wb::AgentClient &c : p->clients)
-		if (c.app_id == app_id)
-			return &c;
-	return nullptr;
+	return wb::find_ptr(p->clients, app_id, &wb::AgentClient::app_id);
 }
 
 bool installed(const wb::AgentClient &c) {

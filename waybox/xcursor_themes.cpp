@@ -81,10 +81,9 @@ bool check(const std::string &theme, const std::vector<std::string> &path,
 	}
 	if (found)
 		return true;
-	for (const std::string &parent : inherits)
-		if (check(parent, path, visited, nullptr))
-			return true;
-	return false;
+	return std::ranges::any_of(inherits, [&](const std::string &parent) {
+		return check(parent, path, visited, nullptr);
+	});
 }
 
 }  // namespace

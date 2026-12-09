@@ -73,6 +73,10 @@ WB_TEST(startup_programs_match_integrations) {
 	WB_CHECK(wb::match_integration(all, "night", "/usr/bin/wlsunset -l 1") == &all[0]);
 	WB_CHECK(wb::match_integration(all, "waybar", "something else") == &all[1]);
 	WB_CHECK(wb::match_integration(all, "mine", "my-script") == nullptr);
+	/* By the program its command runs, which needn't be its id. */
+	all.push_back(*wb::parse_integration("panel", "[Integration]\nName=Panel\nExec=wbt-bar --top\n"));
+	WB_CHECK(wb::match_integration(all, "mine", "/opt/bin/wbt-bar -b") == &all[2]);
+	WB_CHECK(wb::match_integration(all, "mine", "panel") == nullptr);
 }
 
 WB_TEST(integrations_load_user_first_sorted) {

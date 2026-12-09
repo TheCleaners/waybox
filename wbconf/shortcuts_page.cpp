@@ -1522,18 +1522,16 @@ void populate_shortcuts(Ui *ui, const wb::RcDocument *doc) {
 
 bool shortcuts_dirty(Ui *ui, const std::string &widget) {
 	bool mouse = widget == "mousebindings";
-	for (auto &e : ui->shortcut_edits)
-		if (e->mouse == mouse && dirty(e.get()) && !incomplete(e.get()))
-			return true;
-	return false;
+	return std::ranges::any_of(ui->shortcut_edits, [mouse](const auto &e) {
+		return e->mouse == mouse && dirty(e.get()) && !incomplete(e.get());
+	});
 }
 
 bool shortcuts_problem(Ui *ui, const std::string &widget) {
 	bool mouse = widget == "mousebindings";
-	for (auto &e : ui->shortcut_edits)
-		if (e->mouse == mouse && gtk_widget_get_visible(e->warn))
-			return true;
-	return false;
+	return std::ranges::any_of(ui->shortcut_edits, [mouse](const auto &e) {
+		return e->mouse == mouse && gtk_widget_get_visible(e->warn);
+	});
 }
 
 bool shortcuts_filter(Ui *ui, const std::string &widget, const std::string &q, bool setting_hit) {

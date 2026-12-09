@@ -37,10 +37,9 @@ std::string read_file(const fs::path &p) {
 
 /* "a;b;c;" -> a, b, c */
 bool lists(std::string_view list, std::string_view item) {
-	for (auto part : list | std::views::split(';'))
-		if (std::string_view(part.begin(), part.end()) == item)
-			return true;
-	return false;
+	return std::ranges::any_of(list | std::views::split(';'), [item](auto part) {
+		return std::string_view(part.begin(), part.end()) == item;
+	});
 }
 
 }  // namespace

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 
 namespace wb::jsonc {
 
@@ -364,15 +365,16 @@ bool rewrite_lines(const std::string &t, const Node &old, const Value &value,
 		std::string *out) {
 	if (old.type != Type::Array || value.type != Type::Array || old.items.empty())
 		return false;
-	for (const Value &v : value.items)
-		if (!scalar(v))
-			return false;
+	if (!std::ranges::all_of(value.items, scalar))
+		return false;
 	std::string_view span(t.data() + old.start, old.end - old.start);
 	if (!wb::contains(span, '\n'))
 		return false;
-	for (const Node &it : old.items)
-		if (it.type == Type::Array || it.type == Type::Object || !starts_line(t, it.start))
-			return false;
+	auto own_line = [&t](const Node &it) {
+		return it.type != Type::Array && it.type != Type::Object && starts_line(t, it.start);
+	};
+	if (!std::ranges::all_of(old.items, own_line))
+		return false;
 	size_t close = old.end - 1;  /* ']' */
 	if (!starts_line(t, close))
 		return false;

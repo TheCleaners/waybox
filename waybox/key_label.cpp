@@ -1,6 +1,7 @@
 #include "waybox/key_label.hpp"
 
 #include <utility>
+#include <algorithm>
 
 namespace wb {
 
@@ -119,9 +120,8 @@ std::string rc_key(const HeldModifiers &held, std::string_view k) {
 	static const char *const lone[] = {"Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L",
 			"Alt_R", "Super_L", "Super_R", "Meta_L", "Meta_R", "Hyper_L", "Hyper_R",
 			"ISO_Level3_Shift", "Caps_Lock", "Num_Lock"};
-	for (const char *m : lone)
-		if (k == m)
-			return "";
+	if (std::ranges::any_of(lone, [&k](const char *m) { return k == m; }))
+		return "";
 	if (k.empty())
 		return "";
 	std::string out;

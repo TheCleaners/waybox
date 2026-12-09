@@ -702,11 +702,8 @@ const UiChoice &ui_choice() {
 }
 
 bool ui_providers_render(const std::string &kind) {
-	if (g)
-		for (auto &[id, p] : g->provs)
-			if (p->renders(kind))
-				return true;
-	return builtin_renders(kind);
+	auto renders = [&kind](const auto &e) { return e.second->renders(kind); };
+	return (g && std::ranges::any_of(g->provs, renders)) || builtin_renders(kind);
 }
 
 unsigned ui_prompt(UiPrompt p, McpClient::Done done, McpClient::Progress progress) {

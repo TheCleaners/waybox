@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 
 namespace wb::toml {
 
@@ -584,13 +585,8 @@ std::string quote(const std::string &s) {
 bool holds_null(const Value &v) {
 	if (v.type == Type::Null)
 		return true;
-	for (const Value &i : v.items)
-		if (holds_null(i))
-			return true;
-	for (const auto &m : v.members)
-		if (holds_null(m.second))
-			return true;
-	return false;
+	return std::ranges::any_of(v.items, holds_null) ||
+			std::ranges::any_of(v.members, [](const auto &m) { return holds_null(m.second); });
 }
 
 std::string dotted(const Path &path, size_t from) {
@@ -701,9 +697,11 @@ bool Document::set(const Path &path, const Value &value) {
 			return ok();
 		}
 	/* Through a value that isn't a table: no. */
-	for (const Entry &e : entries_)
-		if (path_prefix(e.path, path) && e.path.size() < path.size() && !e.is_inline_table)
-			return false;
+	auto through_value = [&path](const Entry &e) {
+		return path_prefix(e.path, path) && e.path.size() < path.size() && !e.is_inline_table;
+	};
+	if (std::ranges::any_of(entries_, through_value))
+		return false;
 	/* 2. Inside an inline table: a member added. */
 	for (const Entry &e : entries_) {
 		if (!e.is_inline_table || !path_prefix(e.path, path) || e.path.size() >= path.size())

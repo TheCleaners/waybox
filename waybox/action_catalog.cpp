@@ -1,6 +1,7 @@
 #include "waybox/action_catalog.hpp"
 
 #include "waybox/action.hpp"
+#include "waybox/find_ptr.hpp"
 
 namespace wb {
 
@@ -110,9 +111,8 @@ const std::vector<ActionInfo> &action_catalog() {
 }
 
 const ActionInfo *action_info(std::string_view name) {
-	for (const ActionInfo &a : action_catalog())
-		if (a.name == name)
-			return &a;
+	if (const ActionInfo *a = wb::find_ptr(action_catalog(), name, &ActionInfo::name))
+		return a;
 	/* An alias: the entry of the same kind. */
 	const ActionSpec *spec = action_spec_from_name(name);
 	if (spec == nullptr)
