@@ -15,7 +15,9 @@ An integration file describes a program that goes with Waybox (a panel, a
 notification daemon, a wallpaper setter, a night light, an emoji picker, an
 input method) so that *wbconf* can offer it: start it with the session, bind
 it to a key, show its options and its own settings tool. A program's package
-can ship its own file, and so can anyone else.
+can ship its own file, and so can anyone else. Waybox ships files only for
+its own programs; files for others whose packages don't ship one yet are
+collected at _https://github.com/TheCleaners/waybox-integrations_.
 
 Files are plain text: *[Section]* headers, *Key=value* lines, and comments
 starting with *#*. Unknown sections and keys are ignored, so a file can carry
@@ -376,9 +378,8 @@ directory and edit the copy.
 
 A program's package installs its file as
 _$datadir/waybox/integrations/ID.integration_, _ID_ being the program's
-name (letters, digits, *-*, *\_*, *.* and *+*). Where Waybox ships a file
-for the same program, the package's is read first; Waybox's stays as a
-fallback.
+name (letters, digits, *-*, *\_*, *.* and *+*). When two directories have a
+file for the same _ID_, WHERE FILES ARE READ says which one wbconf uses.
 
 Editors complete and check a page with the Lua Language Server's hints
 Waybox installs to _/usr/share/waybox/lua_ (_waybox-page.lua_): every

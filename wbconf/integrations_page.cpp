@@ -1074,7 +1074,10 @@ std::vector<wb::SettingDef> program_settings(Ui *ui) {
 			list += (list.empty() ? "" : ", ") + m;
 		other.description += std::string(" ") + _("Also supported when installed: ") + list + ".";
 	}
-	other.keywords = "autostart startup command custom";
+	/* (where entries of their own come from: waybox-integration(5)) */
+	other.description += std::string(" ") + _("A program gets an entry of its own from its integration file, "
+			"which its package may install; the waybox-integrations collection has files for many programs.");
+	other.keywords = "autostart startup command custom integration";
 	other.type = wb::SettingType::Custom;
 	other.widget = "programs-other";
 	out.push_back(std::move(other));

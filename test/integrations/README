@@ -1,0 +1,6 @@
+Integration files for tests, never installed. The mako, Waybar and fuzzel
+pages exercise wbconf-lua's helpers (wb.ini, wb.json, fonts, lists,
+wb.reload) the way real pages use them; kanshi and wlsunset give wbconf's
+tests a known program. They are copies from TheCleaners/waybox-integrations
+when it was created (December 2026), kept as they are; that repository
+keeps the current ones.

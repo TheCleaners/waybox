@@ -442,7 +442,7 @@ WB_TEST(shipped_integrations_are_clean) {
 			fprintf(stderr, "%s:%d: %s\n", e.path().c_str(), p.line, p.message.c_str());
 		WB_CHECK(c.problems.empty());
 	}
-	WB_CHECK(files > 20);
+	WB_CHECK(files >= 2);  /* (Waybox's own programs') */
 }
 
 WB_TEST(file_runs_commands) {
