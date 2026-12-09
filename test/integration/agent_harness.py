@@ -65,8 +65,17 @@ Description=Runs.
 
 
 class Harness:
-    def __init__(self, hub, work, xml_path, env_extra=None, capture=None, agent_ui=False):
+    def __init__(self, hub, work, xml_path, env_extra=None, capture=None, agent_ui=False,
+                 hosted=None):
         self.work = work
+        # (hosted: providers it hosts, [(id, manifest)]: Hello says
+        # "providers", ListProviders lists them, OpenProvider serves each
+        # one's tools, hosted_tools[id], as MCP; set_hosted changes them)
+        self.hosted = hosted
+        self.hosted_tools = {}
+        self.hosted_socks = []   # (id, our end), open ones
+        self.opened = []         # OpenProvider's ids, in order
+        self.hosted_calls = []   # (id, tool, arguments) as received
         # (agent_ui: Hello says agent_ui, so the hub offers Agent UI)
         self.agent_ui = agent_ui
         # (None: no capture; "sealed" or "unsealed": Hello says capture and the
@@ -249,7 +258,22 @@ class Harness:
                 info["indicator"] = GLib.Variant("b", True)
             if self.agent_ui:
                 info["agent_ui"] = GLib.Variant("b", True)
+            if self.hosted is not None:
+                info["providers"] = GLib.Variant("b", True)
             inv.return_value(GLib.Variant("(ua{sv})", (1, info)))
+        elif method == "ListProviders" and self.hosted is not None:
+            inv.return_value(GLib.Variant("(a(ss))", (list(self.hosted),)))
+        elif method == "OpenProvider" and self.hosted is not None:
+            pid = params.unpack()[0]
+            self.opened.append(pid)
+            if pid not in [h[0] for h in self.hosted]:
+                inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownObject", "no such provider")
+                return
+            ours, theirs = socket.socketpair()
+            self.hosted_socks.append((pid, ours))
+            threading.Thread(target=self._serve_hosted, args=(pid, ours), daemon=True).start()
+            fds = Gio.UnixFDList.new_from_array([theirs.detach()])
+            inv.return_value_with_unix_fd_list(GLib.Variant("(h)", (0,)), fds)
         elif method == "Capture" and self.capture:
             import fcntl
             fd = os.memfd_create("harness-capture", os.MFD_ALLOW_SEALING)
@@ -400,6 +424,54 @@ class Harness:
                         "params": {"progressToken": token, "progress": 1, "message": args["note"]}})
         time.sleep(args.get("hold_ms", 0) / 1000)
         self._result(rid, {"content": [{"type": "text", "text": "zapped"}]})
+
+    def _serve_hosted(self, pid, sock):
+        def send(obj):
+            try:
+                sock.sendall((json.dumps(obj) + "\n").encode())
+            except OSError:
+                pass
+        for raw in sock.makefile("rb"):
+            try:
+                msg = json.loads(raw)
+            except ValueError:
+                continue
+            method, rid = msg.get("method"), msg.get("id")
+            params = msg.get("params", {})
+            if rid is None:
+                continue
+            if method == "server/discover":
+                result = {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}},
+                          "ttlMs": 0, "cacheScope": "private"}
+            elif method == "tools/list":
+                result = {"tools": self.hosted_tools.get(pid, []), "ttlMs": 0, "cacheScope": "private"}
+            elif method == "tools/call":
+                self.hosted_calls.append((pid, params.get("name"), params.get("arguments", {})))
+                result = {"content": [{"type": "text", "text": "ran " + params.get("name", "")}]}
+            elif method == "subscriptions/listen":
+                continue
+            else:
+                send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "no"}})
+                continue
+            send({"jsonrpc": "2.0", "id": rid, "result": dict(result, resultType="complete")})
+
+    def set_hosted(self, hosted):
+        """What it hosts changed (a script reloaded): their sockets
+        closed, ProvidersChanged sent."""
+        self.hosted = hosted
+        for _, sock in self.hosted_socks:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        self.hosted_socks = []
+
+        def emit():
+            self.conn.emit_signal(None, PATH, IFACE, "ProvidersChanged", None)
+            return False
+        src = GLib.idle_source_new()
+        src.set_callback(lambda *_: emit())
+        src.attach(self.ctx)
 
     def drop_tools(self):
         """The provider goes away (its socket closed)."""

@@ -41,6 +41,14 @@
 #include <vector>
 
 #include <lua.hpp>
+#include <glib.h>
+
+#include "waybox/glib_ptr.hpp"
+
+#include "../agent/json_schema.hpp"
+#include "waybox/agent_compositor.hpp"
+#include "waybox/agent_tools_provider.hpp"
+#include "waybox/json.hpp"
 
 #include "waybox/action.hpp"
 #include "waybox/keychain.hpp"
@@ -55,6 +63,7 @@
 
 #if LUA_VERSION_NUM < 502
 #define lua_rawlen lua_objlen
+#define lua_absindex(L, i) ((i) > 0 || (i) <= LUA_REGISTRYINDEX ? (i) : lua_gettop(L) + (i) + 1)
 #endif
 
 namespace {
@@ -157,6 +166,23 @@ struct Binding {
 	int ref = LUA_NOREF;
 };
 
+/* A tool a script offers agents (wb.mcp_tool), as it declared it. */
+struct ScriptTool {
+	std::string name, title, description, sensitivity, reach;
+	bool untrusted = true;
+	wb::json::Value schema;  /* its arguments' (JSON Schema) */
+	int run = LUA_NOREF;     /* none: turned off (it kept running too long) */
+};
+
+/* A script's tools: a provider of their own (doc/agent-tools.md, "Scripts
+ * as providers"), its manifest built from their declarations and pinned to
+ * the bytes of the file that ran. */
+struct ToolScript {
+	std::string name, path, digest;  /* digest: "sha256:" and the file's */
+	std::string refused;             /* why it can't offer tools ("" if it can) */
+	std::vector<ScriptTool> tools;
+};
+
 struct State {
 	struct wb_server *server = nullptr;
 	lua_State *L = nullptr;
@@ -179,6 +205,8 @@ struct State {
 	std::unordered_map<std::string, int> menu_providers;  /* menu id -> function */
 	std::unordered_map<std::string, std::string> menu_labels;  /* menu id -> label */
 	std::unordered_map<int, int> menu_callbacks;          /* entry id -> function */
+	std::vector<ToolScript> tool_scripts;  /* those with tools, in load order */
+	int loading = -1;                      /* the file loading now (its index), or none */
 };
 
 /* Menu entry ids go on across reloads, so an entry from before one finds
@@ -242,14 +270,19 @@ bool call(int ref, const std::function<int(lua_State *)> &push, const char *what
 	return ok;
 }
 
-/* As call(), with `nresults` results that `read` takes (before they go).
- * During it, actions are refused (a policy decides, it doesn't act). */
-bool call_policy(int ref, const std::function<int(lua_State *)> &push, int nresults,
-		const std::function<void(lua_State *)> &read, const char *what) {
-	if (g == nullptr || g->L == nullptr || ref == LUA_NOREF || g->depth >= kMaxDepth)
+/* As call(), with `nresults` results that `read` takes (before they go);
+ * `deciding`: a policy, during which actions are refused (it decides, it
+ * doesn't act). `error`, if given: the error's message, first line. */
+bool call_results(int ref, const std::function<int(lua_State *)> &push, int nresults,
+		const std::function<void(lua_State *)> &read, const char *what, bool deciding,
+		std::string *error = nullptr) {
+	if (g == nullptr || g->L == nullptr || ref == LUA_NOREF || g->depth >= kMaxDepth) {
+		if (error != nullptr)
+			*error = ref == LUA_NOREF ? "turned off" : "not now (scripts calling scripts too deep)";
 		return false;
+	}
 	lua_State *L = g->L;
-	wb::StallScope timing("script-policy");
+	wb::StallScope timing(deciding ? "script-policy" : "script");
 	lua_pushcfunction(L, traceback);
 	int base = lua_gettop(L);
 	lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
@@ -258,25 +291,34 @@ bool call_policy(int ref, const std::function<int(lua_State *)> &push, int nresu
 		g->deadline = wb::monotonic_ms() + g->budget_ms;
 	++g->depth;
 	bool was = g->in_policy;
-	g->in_policy = true;
+	g->in_policy = was || deciding;
 	int rc = lua_pcall(L, n, nresults, base);
 	g->in_policy = was;
 	--g->depth;
-	if (rc != 0) {
+	bool ok = rc == 0;
+	if (!ok) {
 		const char *msg = lua_tostring(L, -1);
 		std::string m = msg ? msg : "(no message)";
 		wlr_log(WLR_ERROR, "wb-script error in %s: %s", what, m.c_str());
+		if (error != nullptr)
+			*error = m.substr(0, m.find('\n'));  /* (not the traceback) */
 		if (wb::contains(m, kTooLong) && ++g->strikes[ref] >= kStrikes) {
 			wlr_log(WLR_ERROR, "wb-script %s turned off: it kept running too long", what);
 			forget(ref);
 		}
-		lua_settop(L, base - 1);
-		return false;
+	} else {
+		g->strikes.erase(ref);
+		read(L);
 	}
-	g->strikes.erase(ref);
-	read(L);
 	lua_settop(L, base - 1);
-	return true;
+	if (!deciding && g->depth == 0 && g->reload_pending)
+		schedule_reload();
+	return ok;
+}
+
+bool call_policy(int ref, const std::function<int(lua_State *)> &push, int nresults,
+		const std::function<void(lua_State *)> &read, const char *what) {
+	return call_results(ref, push, nresults, read, what, true);
 }
 
 /* A callback that's turned off: out of every list, and released. */
@@ -296,6 +338,10 @@ void forget(int ref) {
 	for (auto it = g->menu_callbacks.begin(); it != g->menu_callbacks.end();)
 		it = it->second == ref ? g->menu_callbacks.erase(it) : std::next(it);
 	std::erase_if(g->bindings, [ref](const Binding &b) { return b.ref == ref; });
+	for (ToolScript &ts : g->tool_scripts)
+		for (ScriptTool &t : ts.tools)
+			if (t.run == ref)
+				t.run = LUA_NOREF;  /* (listed still: its calls answered as turned off) */
 	for (auto it = g->timers.begin(); it != g->timers.end(); ++it)
 		if ((*it)->ref == ref) {
 			wl_event_source_remove((*it)->source);
@@ -864,10 +910,11 @@ int wb_spawn(lua_State *L) {
 	return 1;
 }
 
-/* wb.policy(name, fn): "place", "rules" or "layout"; nil removes it. */
+/* wb.policy(name, fn): "place", "rules", "layout", "bell" or "mcp"; nil
+ * removes it. */
 int wb_policy(lua_State *L) {
 	std::string name = luaL_checkstring(L, 1);
-	if (name != "place" && name != "rules" && name != "layout" && name != "bell")
+	if (name != "place" && name != "rules" && name != "layout" && name != "bell" && name != "mcp")
 		return luaL_error(L, "unknown policy: %s", name.c_str());
 	if (auto old = g->policies.find(name); old != g->policies.end()) {
 		luaL_unref(L, LUA_REGISTRYINDEX, old->second);
@@ -1096,6 +1143,220 @@ int wb_osd(lua_State *L) {
 	return 0;
 }
 
+/* ---- agent tools ----------------------------------------------------- */
+
+constexpr int kMaxJsonDepth = 32;
+constexpr size_t kMaxJsonNodes = 10000;
+constexpr size_t kMaxToolsPerScript = 64;
+constexpr size_t kMaxResult = 1 << 20;
+
+/* A Lua value as JSON: tables with keys 1..n are arrays, those with
+ * string keys objects (an empty one: an object); false and why if it
+ * can't be (a function, a table with both kinds of key, too deep). */
+bool lua_to_json(lua_State *L, int idx, wb::json::Value &out, std::string &why, int depth = 0,
+		size_t *nodes = nullptr) {
+	size_t count = 0;
+	if (nodes == nullptr)
+		nodes = &count;
+	if (++*nodes > kMaxJsonNodes) {
+		why = "more than " + std::to_string(kMaxJsonNodes) + " values";
+		return false;
+	}
+	idx = lua_absindex(L, idx);
+	switch (lua_type(L, idx)) {
+	case LUA_TNIL:
+		out = nullptr;
+		return true;
+	case LUA_TBOOLEAN:
+		out = static_cast<bool>(lua_toboolean(L, idx));
+		return true;
+	case LUA_TNUMBER: {
+		double d = lua_tonumber(L, idx);
+		if (d != d || d == HUGE_VAL || d == -HUGE_VAL) {
+			why = "a number JSON can't hold";
+			return false;
+		}
+		out = d;
+		return true;
+	}
+	case LUA_TSTRING: {
+		size_t len = 0;
+		const char *str = lua_tolstring(L, idx, &len);
+		out = std::string(str, len);
+		return true;
+	}
+	case LUA_TTABLE:
+		break;
+	default:
+		why = std::string("a ") + lua_typename(L, lua_type(L, idx)) + " (only tables, strings, "
+				"numbers and booleans)";
+		return false;
+	}
+	if (depth >= kMaxJsonDepth) {
+		why = "tables nested more than " + std::to_string(kMaxJsonDepth) + " deep";
+		return false;
+	}
+	size_t n = lua_rawlen(L, idx), keys = 0;
+	bool strings = false;
+	lua_pushnil(L);
+	while (lua_next(L, idx) != 0) {
+		++keys;
+		if (lua_type(L, -2) == LUA_TSTRING)
+			strings = true;
+		else if (lua_type(L, -2) != LUA_TNUMBER) {
+			lua_pop(L, 2);
+			why = "a table key that's neither a string nor a number";
+			return false;
+		}
+		lua_pop(L, 1);
+	}
+	if (keys > 0 && !strings && keys == n) {
+		wb::json::Array a;
+		for (size_t i = 1; i <= n; ++i) {
+			lua_rawgeti(L, idx, static_cast<lua_Integer>(i));
+			wb::json::Value v;
+			bool ok = lua_to_json(L, -1, v, why, depth + 1, nodes);
+			lua_pop(L, 1);
+			if (!ok)
+				return false;
+			a.push_back(std::move(v));
+		}
+		out = std::move(a);
+		return true;
+	}
+	if (keys > 0 && keys != n && !strings) {
+		why = "a list with gaps (or keys other than 1, 2, ...)";
+		return false;
+	}
+	wb::json::Object o;
+	lua_pushnil(L);
+	while (lua_next(L, idx) != 0) {
+		if (lua_type(L, -2) != LUA_TSTRING) {
+			lua_pop(L, 2);
+			why = "a table with both list and named keys";
+			return false;
+		}
+		wb::json::Value v;
+		if (!lua_to_json(L, -1, v, why, depth + 1, nodes)) {
+			lua_pop(L, 2);
+			return false;
+		}
+		o[lua_tostring(L, -2)] = std::move(v);
+		lua_pop(L, 1);
+	}
+	out = std::move(o);
+	return true;
+}
+
+void push_json(lua_State *L, const wb::json::Value &v) {
+	luaL_checkstack(L, 4, "deep JSON");
+	if (const bool *b = v.boolean())
+		lua_pushboolean(L, *b);
+	else if (const double *d = v.number()) {
+#if LUA_VERSION_NUM >= 503
+		if (*d == static_cast<double>(static_cast<lua_Integer>(*d)) && *d > -9007199254740992.0 &&
+				*d < 9007199254740992.0)
+			lua_pushinteger(L, static_cast<lua_Integer>(*d));
+		else
+#endif
+			lua_pushnumber(L, *d);
+	} else if (const std::string *s = v.string())
+		lua_pushlstring(L, s->data(), s->size());
+	else if (const wb::json::Array *a = v.array()) {
+		lua_createtable(L, static_cast<int>(a->size()), 0);
+		for (size_t i = 0; i < a->size(); ++i) {
+			push_json(L, (*a)[i]);
+			lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+		}
+	} else if (const wb::json::Object *o = v.object()) {
+		lua_createtable(L, 0, static_cast<int>(o->size()));
+		for (const auto &[k, val] : *o) {
+			push_json(L, val);
+			lua_setfield(L, -2, k.c_str());
+		}
+	} else
+		lua_pushnil(L);  /* (null: the key's left out) */
+}
+
+/* A text a manifest line holds: one line, no control characters. */
+std::string manifest_text(lua_State *L, int t, const char *key, size_t max, bool needed) {
+	std::string v = string_field(L, t, key);
+	if (v.empty() && needed)
+		luaL_error(L, "wb.mcp_tool: %s is needed", key);
+	if (v.size() > max)
+		luaL_error(L, "wb.mcp_tool: %s is longer than %d bytes", key, static_cast<int>(max));
+	if (std::ranges::any_of(v, [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; }))
+		luaL_error(L, "wb.mcp_tool: %s: one line, no control characters", key);
+	return v;
+}
+
+/* wb.mcp_tool{name, title, description, sensitivity, reach, untrusted,
+ * args, run}: while its script loads (what it offers is fixed then, its
+ * manifest built from it). */
+int wb_mcp_tool(lua_State *L) {
+	luaL_checktype(L, 1, LUA_TTABLE);
+	if (g->loading < 0)
+		return luaL_error(L, "wb.mcp_tool: only while its script loads (not from a callback)");
+	ToolScript &ts = g->tool_scripts[static_cast<size_t>(g->loading)];
+	if (!ts.refused.empty())
+		return luaL_error(L, "wb.mcp_tool: %s", ts.refused.c_str());
+	if (ts.tools.size() >= kMaxToolsPerScript)
+		return luaL_error(L, "wb.mcp_tool: at most %d tools a script", static_cast<int>(kMaxToolsPerScript));
+	ScriptTool t;
+	t.name = manifest_text(L, 1, "name", 40, true);
+	if (!std::ranges::all_of(t.name, [](char c) {
+			return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'; }) ||
+			t.name.find("__") != std::string::npos)
+		return luaL_error(L, "wb.mcp_tool: name %s: lowercase letters, digits, _ and - only "
+				"(no __)", t.name.c_str());
+	for (const ScriptTool &o : ts.tools)
+		if (o.name == t.name)
+			return luaL_error(L, "wb.mcp_tool: %s is offered already", t.name.c_str());
+	t.title = manifest_text(L, 1, "title", 120, false);
+	t.description = manifest_text(L, 1, "description", 2000, true);
+	t.sensitivity = manifest_text(L, 1, "sensitivity", 16, true);
+	static const std::set<std::string> kinds = {"read", "content", "act", "destroy", "exec"};
+	if (!kinds.contains(t.sensitivity))
+		return luaL_error(L, "wb.mcp_tool: sensitivity %s: read, content, act, destroy or exec",
+				t.sensitivity.c_str());
+	t.reach = manifest_text(L, 1, "reach", 16, false);
+	if (t.reach.empty())
+		t.reach = "local";
+	if (t.reach != "local" && t.reach != "outside")
+		return luaL_error(L, "wb.mcp_tool: reach %s: local or outside", t.reach.c_str());
+	lua_getfield(L, 1, "untrusted");
+	if (!lua_isnil(L, -1))
+		t.untrusted = lua_toboolean(L, -1);
+	lua_pop(L, 1);
+	lua_getfield(L, 1, "args");
+	if (lua_isnil(L, -1)) {
+		t.schema = wb::json::Object{{"type", "object"}};
+	} else {
+		std::string why;
+		if (!lua_istable(L, -1) || !lua_to_json(L, -1, t.schema, why))
+			return luaL_error(L, "wb.mcp_tool: args: %s", lua_istable(L, -1) ? why.c_str()
+					: "a table (a JSON Schema)");
+		if (t.schema.object() == nullptr || t.schema.str("type") != "object")
+			return luaL_error(L, "wb.mcp_tool: args: a schema of type \"object\"");
+	}
+	lua_pop(L, 1);
+	lua_getfield(L, 1, "run");
+	if (!lua_isfunction(L, -1))
+		return luaL_error(L, "wb.mcp_tool: run: a function");
+	t.run = luaL_ref(L, LUA_REGISTRYINDEX);
+	ts.tools.push_back(std::move(t));
+	return 0;
+}
+
+const ToolScript *tool_script(const std::string &provider) {
+	if (g == nullptr)
+		return nullptr;
+	for (const ToolScript &ts : g->tool_scripts)
+		if (ts.refused.empty() && script_provider_id(ts.name) == provider)
+			return &ts;
+	return nullptr;
+}
+
 const luaL_Reg wb_functions[] = {
 	{"on", wb_on}, {"windows", wb_windows}, {"focused", wb_focused},
 	{"desktop", wb_desktop}, {"outputs", wb_outputs}, {"action", wb_action},
@@ -1103,6 +1364,7 @@ const luaL_Reg wb_functions[] = {
 	{"log", wb_log}, {"spawn", wb_spawn}, {"go_to_desktop", wb_go_to_desktop},
 	{"policy", wb_policy}, {"relayout", wb_relayout},
 	{"menu_provider", wb_menu_provider}, {"show_menu", wb_show_menu}, {"osd", wb_osd},
+	{"mcp_tool", wb_mcp_tool},
 	{nullptr, nullptr},
 };
 
@@ -1152,16 +1414,56 @@ int print_to_log(lua_State *L) {
 	return 0;
 }
 
+/* A file's name as a provider's (`windows-menu.lua`: windows-menu), and
+ * why it can't be one ("" if it can). */
+std::string tool_script_name(const std::string &path, std::string *refused) {
+	std::string base = path.substr(path.rfind('/') + 1);
+	if (base.ends_with(".lua"))
+		base.resize(base.size() - 4);
+	bool ok = !base.empty() && base.size() <= 32 && std::ranges::all_of(base, [](char c) {
+		return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+				c == '_' || c == '-';
+	});
+	if (!ok)
+		*refused = "its file's name (" + base + ") can't name a provider: letters, digits, _ "
+				"and - only, at most 32";
+	return base;
+}
+
 void load_file(const std::string &path) {
 	lua_State *L = g->L;
-	if (luaL_loadfile(L, path.c_str()) != 0) {
+	/* Read once: what's digested (a provider's approval pins it) is what
+	 * runs. */
+	wb::GCharPtr text;
+	gsize len = 0;
+	wb::GErrorPtr err;
+	if (!g_file_get_contents(path.c_str(), wb::out_ptr(text), &len, wb::out_ptr(err))) {
+		wlr_log(WLR_ERROR, "wb-script %s: %s", path.c_str(), err->message);
+		return;
+	}
+	std::string chunk = "@" + path;
+	if (luaL_loadbuffer(L, text.get(), len, chunk.c_str()) != 0) {
 		wlr_log(WLR_ERROR, "wb-script %s: %s", path.c_str(), lua_tostring(L, -1));
 		lua_pop(L, 1);
 		return;
 	}
+	ToolScript ts;
+	ts.path = path;
+	ts.name = tool_script_name(path, &ts.refused);
+	wb::GCharPtr sum(g_compute_checksum_for_data(G_CHECKSUM_SHA256,
+			reinterpret_cast<const guchar *>(text.get()), len));
+	ts.digest = std::string("sha256:") + sum.get();
+	for (const ToolScript &other : g->tool_scripts)
+		if (ts.refused.empty() && other.name == ts.name)
+			ts.refused = "another script (" + other.path + ") has its name";
+	g->tool_scripts.push_back(std::move(ts));
+	g->loading = static_cast<int>(g->tool_scripts.size()) - 1;
 	int ref = luaL_ref(L, LUA_REGISTRYINDEX);
 	call(ref, nullptr, path.c_str());
 	luaL_unref(L, LUA_REGISTRYINDEX, ref);
+	g->loading = -1;
+	if (g->tool_scripts.back().tools.empty())
+		g->tool_scripts.pop_back();  /* (no tools: no provider) */
 }
 
 std::vector<std::string> script_paths(struct wb_server *server) {
@@ -1358,6 +1660,7 @@ void schedule_reload() {
 
 void init_scripts(struct wb_server *server) {
 	open_state(server);
+	agent_compositor_providers_changed(server);
 }
 
 void finish_scripts(struct wb_server *) {
@@ -1397,6 +1700,7 @@ void scripts_reload(struct wb_server *server) {
 	}
 	close_state();
 	open_state(server);
+	agent_compositor_providers_changed(server);
 }
 
 void script_window_event(struct wb_toplevel *t, const char *change) {
@@ -1827,6 +2131,133 @@ void script_menu_reset(struct wb_server *) {
 	g->menu_callbacks.clear();
 }
 
+/* ---- agent tools: the compositor's side ------------------------------- */
+
+std::string script_provider_id(const std::string &script) {
+	return std::string(kCompositorProviderId) + ".script." + script;
+}
+
+std::vector<ScriptToolProvider> script_tool_providers() {
+	std::vector<ScriptToolProvider> out;
+	if (g == nullptr)
+		return out;
+	for (const ToolScript &ts : g->tool_scripts) {
+		if (!ts.refused.empty())
+			continue;
+		/* The hub's manifest format (doc/agent-tools.md, "The manifest"):
+		 * what the user approves, the file's digest in it. */
+		wb::GCharPtr file(g_path_get_basename(ts.path.c_str()));
+		std::string m = "[Provider]\nVersion=1\nId=" + script_provider_id(ts.name) +
+				"\nName=" + ts.name + "\nMode=hosted\nScript=" + ts.path + "\nScriptDigest=" +
+				ts.digest + "\nDescription=Tools from the Lua script " + file.get() + "\n";
+		for (const ScriptTool &t : ts.tools) {
+			m += "\n[Tool " + t.name + "]\n";
+			if (!t.title.empty())
+				m += "Title=" + t.title + "\n";
+			m += "Sensitivity=" + t.sensitivity + "\nReach=" + t.reach + "\nUntrusted=" +
+					(t.untrusted ? "yes" : "no") + "\nDescription=" + t.description + "\n";
+		}
+		out.push_back({script_provider_id(ts.name), std::move(m)});
+	}
+	return out;
+}
+
+wb::json::Array script_tool_list(const std::string &provider) {
+	wb::json::Array out;
+	if (const ToolScript *ts = tool_script(provider))
+		for (const ScriptTool &t : ts->tools)
+			out.push_back(wb::json::Object{{"name", t.name}, {"description", t.description},
+					{"inputSchema", t.schema}});
+	return out;
+}
+
+namespace {
+
+wb::json::Object tool_error(const std::string &why) {
+	return wb::json::Object{
+		{"content", wb::json::Array{wb::json::Object{{"type", "text"}, {"text", why}}}},
+		{"isError", true},
+	};
+}
+
+}  // namespace
+
+std::optional<wb::json::Object> script_tool_call(const std::string &provider, const std::string &tool,
+		const wb::json::Object &args) {
+	const ToolScript *ts = tool_script(provider);
+	if (ts == nullptr)
+		return std::nullopt;
+	auto it = std::ranges::find(ts->tools, tool, &ScriptTool::name);
+	if (it == ts->tools.end())
+		return std::nullopt;
+	/* (the hub checked them against the schema too: checked here as well,
+	 * what the script is handed) */
+	if (auto why = wb::agent::schema_mismatch(it->schema, wb::json::Value(args)))
+		return tool_error("its arguments don't fit its schema: " + *why);
+	if (session_locked(g->server))
+		return tool_error("not while the screen is locked");
+	std::string what = "tool " + tool + " (" + ts->path + ")";
+	wb::json::Value result;
+	std::string failed, why;
+	bool converted = true;
+	bool ok = call_results(it->run, [&args](lua_State *L) {
+		push_json(L, wb::json::Value(args));
+		return 1;
+	}, 2, [&](lua_State *L) {
+		/* (nil, "why"): it failed, and says why */
+		if (lua_isnil(L, -2) && lua_type(L, -1) == LUA_TSTRING) {
+			failed = lua_tostring(L, -1);
+			return;
+		}
+		converted = lua_to_json(L, -2, result, why);
+	}, what.c_str(), false, &failed);
+	if (!ok)
+		return tool_error(failed == "turned off" ? tool + " is turned off: it kept running past "
+				"its time budget" : tool + " failed: " + failed);
+	if (!failed.empty())
+		return tool_error(failed);
+	if (!converted)
+		return tool_error(tool + " returned what JSON can't hold: " + why);
+	std::string text = result.string() != nullptr ? *result.string()
+			: result.is_null() ? std::string() : wb::json::dump(result);
+	if (text.size() > kMaxResult)
+		return tool_error(tool + "'s result is longer than " + std::to_string(kMaxResult) + " bytes");
+	wb::json::Object out{
+		{"content", text.empty() ? wb::json::Array{}
+				: wb::json::Array{wb::json::Object{{"type", "text"}, {"text", text}}}},
+	};
+	if (result.object() != nullptr)
+		out["structuredContent"] = result;
+	return out;
+}
+
+std::optional<std::string> script_mcp_policy(const std::string &provider, const std::string &tool,
+		const wb::json::Object &args) {
+	if (g == nullptr)
+		return std::nullopt;
+	auto p = g->policies.find("mcp");
+	if (p == g->policies.end())
+		return std::nullopt;
+	std::optional<std::string> refused;
+	call_policy(p->second, [&](lua_State *L) {
+		lua_newtable(L);
+		lua_pushstring(L, provider.c_str());
+		lua_setfield(L, -2, "provider");
+		lua_pushstring(L, tool.c_str());
+		lua_setfield(L, -2, "tool");
+		push_json(L, wb::json::Value(args));
+		lua_setfield(L, -2, "arguments");
+		return 1;
+	}, 1, [&](lua_State *L) {
+		/* false, or a string (why): refused; anything else allows it */
+		if (lua_type(L, -1) == LUA_TSTRING)
+			refused = std::string("a script's policy refused it: ") + lua_tostring(L, -1);
+		else if (lua_type(L, -1) == LUA_TBOOLEAN && !lua_toboolean(L, -1))
+			refused = "a script's policy refused it";
+	}, "the mcp policy");
+	return refused;
+}
+
 #else  /* no Lua */
 
 void init_scripts(struct wb_server *server) {
@@ -1852,5 +2283,14 @@ std::unique_ptr<wb::MenuFile> script_build_menu(struct wb_server *, const std::s
 std::string script_menu_label(struct wb_server *, const std::string &) { return ""; }
 void script_menu_call(struct wb_server *, int) {}
 void script_menu_reset(struct wb_server *) {}
+std::string script_provider_id(const std::string &script) {
+	return std::string(kCompositorProviderId) + ".script." + script;
+}
+std::vector<ScriptToolProvider> script_tool_providers() { return {}; }
+wb::json::Array script_tool_list(const std::string &) { return {}; }
+std::optional<wb::json::Object> script_tool_call(const std::string &, const std::string &,
+		const wb::json::Object &) { return std::nullopt; }
+std::optional<std::string> script_mcp_policy(const std::string &, const std::string &,
+		const wb::json::Object &) { return std::nullopt; }
 
 #endif

@@ -105,6 +105,15 @@ again replaces the function; *nil* removes it.
 	reach the policy at all, so a program ringing in a loop can't keep a
 	script busy.
 
+*mcp*: _function(call)_
+	For each call an assistant makes to the compositor's own tools or to
+	a script's (*wb.mcp_tool*), after the agent hub allowed it, before it
+	runs. _call_ is a table: *provider* (its Id: *org.waybox.Waybox* for
+	the compositor's own), *tool*, *arguments* (a table). Return *false*,
+	or a string saying why, to refuse it (the assistant gets an error
+	result: "a script's policy refused it: ..."); anything else lets it
+	run. It can refuse what the hub allowed, never allow what it refused.
+
 ```
 wb.policy("bell", function(w)
   if w and w.app_id == "foot" then
@@ -192,6 +201,9 @@ any action.
 	removes it. The function runs as a policy (no actions); if it fails,
 	the menu shows a note instead.
 
+*wb.mcp_tool(*_tool_*)*
+	Offers assistants a tool: see AGENT TOOLS.
+
 *wb.osd(*_text_*,* _ms_*)*
 	Shows _text_ on the monitor under the pointer for _ms_ milliseconds
 	(default 1500), as the desktop name shows (where rc.xml's *<osd>* puts
@@ -226,6 +238,66 @@ A menu is a list of items, each a table:
 	A separator, labeled if there's a label.
 
 Entry functions run once the menu has closed.
+
+# AGENT TOOLS
+
+With agent tools on (*waybox-agent-hub*), a script can offer assistants
+tools of its own: *wb.mcp_tool{...}*, while the script loads (not from a
+callback: what it offers is fixed then). Its fields:
+
+*name*
+	The tool's name: lowercase letters, digits, *\_* and *-*, at most 40
+	(no *\_\_*). Assistants see it as _script_\_\__name_.
+
+*description*
+	What it does, as assistants and the user read it (one line).
+
+*title*
+	A short title for the user's questions (optional).
+
+*sensitivity*
+	What it does, which decides which assistants may call it and when
+	the user is asked: *read* (reads the desktop's state), *content*
+	(reads what's in windows or files), *act* (changes something),
+	*destroy* (loses something), *exec* (runs programs).
+
+*reach*
+	*local* (the default) or *outside* (it reaches the network or other
+	machines).
+
+*untrusted*
+	Whether its result holds text others control (window titles, web
+	pages): *true* (the default) or *false*.
+
+*args*
+	Its arguments, as a JSON Schema table (*{type = "object", properties
+	= {...}, required = {...}}*); none if left out. Calls whose arguments
+	don't fit are refused before *run*.
+
+*run*
+	_function(args)_: runs the call, under the scripts' time budget (as
+	any callback: past it, the call fails; three in a row, the tool is
+	turned off until the scripts reload). Return a table (the result,
+	as JSON: a table with keys 1..n is a list), a string (text), or
+	*nil, "why"* for a call that failed. Actions may run in it.
+
+Each script's tools are a provider of their own,
+*org.waybox.Waybox.script.*_name_ (_name_: the file's, without *.lua*:
+letters, digits, *\_* and *-* only, at most 32). The user approves it as
+any other provider, seeing each tool's description and arguments; the
+approval is for the script's file as it was then. Once the file or its
+tools change, it waits for the user's approval again.
+
+```
+wb.mcp_tool{
+  name = "scratchpad", title = "Start a scratchpad", sensitivity = "act",
+  description = "Starts a scratchpad terminal",
+  run = function()
+    wb.action("Execute", {command = "foot --app-id scratchpad"})
+    return "started"
+  end,
+}
+```
 
 # SAMPLE SCRIPTS
 

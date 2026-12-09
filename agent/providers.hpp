@@ -36,6 +36,13 @@ void providers_start_external(const std::string &state_dir, const std::string &h
  * name their manifest's Id, and are known by their program or the token
  * their approval made (doc/agent-tools.md, "Identity"). */
 bool providers_listen(const std::string &path);
+/* The providers the compositor hosts (ListProviders: scripts' tools), each
+ * Id and manifest text: known as any other program's provider, pending
+ * until the user approves that manifest; approved ones opened with `open`
+ * (OpenProvider: a socket, or -1 and why). */
+void providers_set_hosted(std::vector<std::pair<std::string, std::string>> hosted);
+void providers_on_open_hosted(
+		std::function<void(const std::string &id, std::function<void(int fd, std::string why)>)> open);
 /* The manifests read again (installed, changed, removed): a changed one
  * pending again, its provider stopped. */
 void providers_rescan();

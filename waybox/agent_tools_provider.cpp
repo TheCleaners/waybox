@@ -29,6 +29,7 @@
 #include "waybox/output.h"
 #include "waybox/server.h"
 #include "waybox/xdg_shell.h"
+#include "script.h"
 
 using wb::json::Array;
 using wb::json::Object;
@@ -630,6 +631,14 @@ public:
 				server.fail(id, -32602, name + ": " + r + " is needed");
 				return;
 			}
+		/* A script's policy may refuse what the hub allowed (wb.policy("mcp")). */
+		if (auto why = script_mcp_policy(kCompositorProviderId, name, args)) {
+			server.complete(id, Object{
+				{"content", Array{Object{{"type", "text"}, {"text", *why}}}},
+				{"isError", true},
+			});
+			return;
+		}
 		if (tool.run_later) {
 			/* (answered through the provider running then: never this
 			 * server by reference, which may be gone) */
@@ -673,18 +682,66 @@ private:
 
 }  // namespace
 
-struct AgentToolsProvider {
+/* An MCP server on a socket to the hub, on the main loop. */
+struct McpEndpoint {
 	struct wb_server *server = nullptr;
 	int fd = -1;
 	struct wl_event_source *source = nullptr;
+	std::string in, out;
+	virtual ~McpEndpoint() = default;
+	virtual wb::agent::McpServer &server_mcp() = 0;
+	/* The hub closed it (or it broke): reading stopped. */
+	virtual void closed() {}
+};
+
+struct AgentToolsProvider : McpEndpoint {
 	Tools tools{nullptr};
 	wb::agent::McpServer mcp{"waybox", WB_BUILD_VERSION, 8, &tools};
-	std::string in, out;
+	wb::agent::McpServer &server_mcp() override { return mcp; }
 };
 
 namespace {
 
-void stop_reading(AgentToolsProvider *p) {
+/* A script's tools (wb.mcp_tool), as a provider of their own: answered at
+ * once, under the scripts' time budget. */
+class ScriptTools : public wb::agent::ToolSource {
+public:
+	explicit ScriptTools(std::string id) : id_(std::move(id)) {}
+	Array list_tools() override { return script_tool_list(id_); }
+	void call(wb::agent::McpServer &server, const Value &id, const std::string &name,
+			const Object &args, const Object &) override {
+		if (auto why = script_mcp_policy(id_, name, args)) {
+			server.complete(id, Object{
+				{"content", Array{Object{{"type", "text"}, {"text", *why}}}},
+				{"isError", true},
+			});
+			return;
+		}
+		auto result = script_tool_call(id_, name, args);
+		if (!result) {
+			server.fail(id, -32602, "unknown tool: " + name);
+			return;
+		}
+		server.complete(id, std::move(*result));
+	}
+
+private:
+	std::string id_;
+};
+
+struct HostedProvider : McpEndpoint {
+	ScriptTools tools;
+	wb::agent::McpServer mcp;
+	explicit HostedProvider(const std::string &id)
+		: tools(id), mcp("waybox", WB_BUILD_VERSION, 8, &tools) {}
+	wb::agent::McpServer &server_mcp() override { return mcp; }
+	void closed() override;
+};
+
+/* The hosted providers' sockets open now. */
+std::vector<std::unique_ptr<HostedProvider>> g_hosted;
+
+void stop_reading(McpEndpoint *p) {
 	if (p->source != nullptr) {
 		wl_event_source_remove(p->source);
 		p->source = nullptr;
@@ -693,7 +750,7 @@ void stop_reading(AgentToolsProvider *p) {
 
 /* What's queued, written as far as the socket takes it; the rest waits for
  * it to be writable. */
-void flush(AgentToolsProvider *p) {
+void flush(McpEndpoint *p) {
 	while (!p->out.empty()) {
 		ssize_t n = write(p->fd, p->out.data(), p->out.size());
 		if (n < 0) {
@@ -704,6 +761,7 @@ void flush(AgentToolsProvider *p) {
 			wlr_log_errno(WLR_ERROR, "agent tools: the hub's tools socket");
 			p->out.clear();
 			stop_reading(p);
+			p->closed();
 			return;
 		}
 		p->out.erase(0, static_cast<size_t>(n));
@@ -714,9 +772,12 @@ void flush(AgentToolsProvider *p) {
 }
 
 int on_fd(int, uint32_t mask, void *data) {
-	auto *p = static_cast<AgentToolsProvider *>(data);
-	if (mask & WL_EVENT_WRITABLE)
+	auto *p = static_cast<McpEndpoint *>(data);
+	if (mask & WL_EVENT_WRITABLE) {
 		flush(p);
+		if (p->source == nullptr)
+			return 0;  /* (closed: `p` may be gone) */
+	}
 	if (mask & WL_EVENT_READABLE) {
 		char buf[65536];
 		for (;;) {
@@ -727,6 +788,7 @@ int on_fd(int, uint32_t mask, void *data) {
 				break;
 			if (n <= 0) {
 				stop_reading(p);  /* the hub went (its supervision sees it) */
+				p->closed();
 				return 0;
 			}
 			p->in.append(buf, static_cast<size_t>(n));
@@ -734,28 +796,79 @@ int on_fd(int, uint32_t mask, void *data) {
 			for (size_t nl; (nl = p->in.find('\n', start)) != std::string::npos; start = nl + 1) {
 				std::string_view line(p->in.data() + start, nl - start);
 				if (!line.empty())
-					for (std::string &o : p->mcp.receive(line))
+					for (std::string &o : p->server_mcp().receive(line))
 						p->out += o + '\n';
 			}
 			p->in.erase(0, start);
 			if (p->in.size() > kMaxFrame) {
 				wlr_log(WLR_ERROR, "agent tools: a message from the hub past MaxFrame");
 				stop_reading(p);
+				p->closed();
 				return 0;
 			}
 		}
 		flush(p);
+		if (p->source == nullptr)
+			return 0;
 	}
-	if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR))
+	if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
 		stop_reading(p);
+		p->closed();
+	}
 	return 0;
+}
+
+/* Closed: its descriptor now, the rest on idle (the handler that saw it
+ * close may still be using it). */
+struct wl_event_source *g_hosted_sweep = nullptr;
+
+void HostedProvider::closed() {
+	if (fd >= 0)
+		close(fd);
+	fd = -1;
+	if (g_hosted_sweep != nullptr)
+		return;
+	g_hosted_sweep = wl_event_loop_add_idle(wl_display_get_event_loop(server->wl_display),
+			[](void *) {
+		g_hosted_sweep = nullptr;
+		std::erase_if(g_hosted, [](const auto &h) { return h->fd < 0; });
+	}, nullptr);
+}
+
+bool nonblocking(int fd) {
+	int flags = fcntl(fd, F_GETFL);
+	return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0;
 }
 
 }  // namespace
 
+bool agent_tools_hosted_start(struct wb_server *server, int fd, const std::string &id) {
+	if (!nonblocking(fd)) {
+		close(fd);
+		return false;
+	}
+	auto h = std::make_unique<HostedProvider>(id);
+	h->server = server;
+	h->fd = fd;
+	h->source = wl_event_loop_add_fd(wl_display_get_event_loop(server->wl_display), fd,
+			WL_EVENT_READABLE, on_fd, h.get());
+	g_hosted.push_back(std::move(h));
+	return true;
+}
+
+void agent_tools_hosted_close_all() {
+	for (auto &h : g_hosted) {
+		stop_reading(h.get());
+		if (h->fd >= 0)
+			close(h->fd);
+		h->fd = -1;
+	}
+	if (g_hosted_sweep == nullptr)
+		g_hosted.clear();  /* (else on the sweep's idle: one may be in its handler) */
+}
+
 AgentToolsProvider *agent_tools_provider_start(struct wb_server *server, int fd) {
-	int flags = fcntl(fd, F_GETFL);
-	if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+	if (!nonblocking(fd)) {
 		close(fd);
 		return nullptr;
 	}
@@ -803,7 +916,7 @@ void deliver_later() {
 	AgentToolsProvider *p = g_provider;
 	if (p == nullptr || p->source == nullptr)
 		return;
-	for (std::string &o : p->mcp.take_output())
+	for (std::string &o : p->server_mcp().take_output())
 		p->out += o + '\n';
 	flush(p);
 }

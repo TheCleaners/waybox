@@ -323,7 +323,8 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 	}
 	int top = y, tx = kPad + kIcon + 12, tw = w - kIcon - 12;
 	put_at(tx, tw, "Approve a tool provider?", normal.fg, title);
-	put_at(tx, tw, "Approve only a program you installed and trust: it runs as you.", dimmed(normal.fg, 0.8), small);
+	put_at(tx, tw, pf.hosted ? "Approve only a script you wrote or trust: Waybox runs it, as you."
+			: "Approve only a program you installed and trust: it runs as you.", dimmed(normal.fg, 0.8), small);
 	y = std::max(y, top + kIcon) + kGap + 4;
 	/* Why it asks again, first: what changed since the user's yes. */
 	if (pf.tools_changed) {
@@ -356,8 +357,9 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 	if (cr != nullptr)
 		paint_text(cr, vx, y, middle_cut(esc(pf.id, 200), small_mono, vw), dimmed(normal.fg, 0.6), small_mono);
 	y += small_h + 6;
-	/* The program: one line, its middle cut; a click unfolds it whole. */
-	label("Program");
+	/* The program (a script's tools: the script): one line, its middle
+	 * cut; a click unfolds it whole. */
+	label(pf.hosted ? "Script" : "Program");
 	std::string arrow = model_.program_open() ? "▾ " : "▸ ";
 	int aw = measure_text(arrow, small).width;
 	program_hit_ = {kPad, y - 2, w, line_h + 4};

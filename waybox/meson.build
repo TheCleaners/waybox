@@ -81,6 +81,7 @@ wb_src = [
     'ask_card.cpp',
     'ask.cpp',
     '../agent/mcp_agent.cpp',
+    '../agent/json_schema.cpp',  # (a script tool's arguments, checked as the hub does)
     'session_lock.cpp',
     'switcher_widget.cpp',
     'view.cpp',
@@ -133,7 +134,7 @@ waybox_exe = executable(
   cpp_args: ['-DWB_ICON_PATH="' + get_option('prefix') / get_option('datadir') / 'icons' /
              'waybox.svg' + '"',
              '-DWB_AGENT_HUB="' + get_option('prefix') / get_option('libexecdir') /
-             'waybox-agent-hub' + '"'],
+             'waybox-agent-hub' + '"', '-DWB_SCHEMA_GREGEX'],
   install: true,
   install_dir: get_option('prefix') / get_option('libexecdir'),
   link_args: ['-Wl,-lm'],

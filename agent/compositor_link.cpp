@@ -20,7 +20,8 @@ constexpr const char *kIface = "org.freedesktop.AgentCompositor1";
 constexpr int kCallTimeoutMs = 5000;
 
 wb::GObjectPtr<GDBusConnection> g_conn;
-guint g_sub = 0, g_sub_confirmed = 0, g_sub_ask_about = 0;
+guint g_sub = 0, g_sub_confirmed = 0, g_sub_ask_about = 0, g_sub_providers = 0;
+std::function<void()> g_providers_changed;
 std::function<void(const std::string &, const std::string &, const std::string &)> g_ask_about;
 std::function<void(uint32_t, const std::string &, const AnswerDetails &)> g_answered;
 std::function<void(uint32_t, bool, const std::string &)> g_confirmed;
@@ -161,6 +162,13 @@ void compositor_link_init(GDBusConnection *conn) {
 			nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_confirmed, nullptr, nullptr);
 	g_sub_ask_about = g_dbus_connection_signal_subscribe(g_conn.get(), nullptr, kIface, "AskAbout",
 			kPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_ask_about, nullptr, nullptr);
+	g_sub_providers = g_dbus_connection_signal_subscribe(g_conn.get(), nullptr, kIface,
+			"ProvidersChanged", kPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
+			[](GDBusConnection *, const char *, const char *, const char *, const char *, GVariant *,
+					gpointer) {
+				if (g_providers_changed)
+					g_providers_changed();
+			}, nullptr, nullptr);
 }
 
 void compositor_link_stop() {
@@ -169,8 +177,9 @@ void compositor_link_stop() {
 	g_dbus_connection_signal_unsubscribe(g_conn.get(), g_sub);
 	g_dbus_connection_signal_unsubscribe(g_conn.get(), g_sub_confirmed);
 	g_dbus_connection_signal_unsubscribe(g_conn.get(), g_sub_ask_about);
+	g_dbus_connection_signal_unsubscribe(g_conn.get(), g_sub_providers);
 	g_conn.reset();
-	g_sub = g_sub_confirmed = g_sub_ask_about = 0;
+	g_sub = g_sub_confirmed = g_sub_ask_about = g_sub_providers = 0;
 }
 
 void compositor_ask(const json::Object &question, std::function<void(uint32_t id)> asked) {
@@ -216,6 +225,67 @@ void compositor_close_question(uint32_t id) {
 		return;
 	g_dbus_connection_call(g_conn.get(), nullptr, kPath, kIface, "CloseQuestion", g_variant_new("(u)", id),
 			nullptr, G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, nullptr, nullptr);
+}
+
+void compositor_list_providers(
+		std::function<void(std::vector<std::pair<std::string, std::string>> providers)> done) {
+	using Done = std::function<void(std::vector<std::pair<std::string, std::string>>)>;
+	if (g_conn == nullptr) {
+		done({});
+		return;
+	}
+	g_dbus_connection_call(g_conn.get(), nullptr, kPath, kIface, "ListProviders", nullptr,
+			G_VARIANT_TYPE("(a(ss))"), G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr,
+			[](GObject *src, GAsyncResult *res, gpointer data) {
+				std::unique_ptr<Done> cb(static_cast<Done *>(data));
+				wb::GVariantPtr r(g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, nullptr));
+				std::vector<std::pair<std::string, std::string>> out;
+				if (r) {
+					GVariantIter *it = nullptr;
+					g_variant_get(r.get(), "(a(ss))", &it);
+					const char *id = nullptr, *manifest = nullptr;
+					while (g_variant_iter_loop(it, "(&s&s)", &id, &manifest))
+						out.emplace_back(id, manifest);
+					g_variant_iter_free(it);
+				}
+				(*cb)(std::move(out));
+			}, new Done(std::move(done)));
+}
+
+void compositor_open_provider(const std::string &id, std::function<void(UniqueFd fd, std::string error)> done) {
+	if (g_conn == nullptr) {
+		done(UniqueFd(), "the compositor isn't connected");
+		return;
+	}
+	using Done = std::function<void(UniqueFd, std::string)>;
+	g_dbus_connection_call_with_unix_fd_list(g_conn.get(), nullptr, kPath, kIface, "OpenProvider",
+			g_variant_new("(s)", id.c_str()), G_VARIANT_TYPE("(h)"), G_DBUS_CALL_FLAGS_NONE,
+			kCallTimeoutMs, nullptr, nullptr,
+			[](GObject *src, GAsyncResult *res, gpointer data) {
+				std::unique_ptr<Done> cb(static_cast<Done *>(data));
+				wb::GErrorPtr err;
+				GUnixFDList *raw_fds = nullptr;
+				wb::GVariantPtr r(g_dbus_connection_call_with_unix_fd_list_finish(G_DBUS_CONNECTION(src),
+						&raw_fds, res, wb::out_ptr(err)));
+				wb::GObjectPtr<GUnixFDList> fds(raw_fds);
+				if (!r) {
+					if (err)
+						g_dbus_error_strip_remote_error(err.get());
+					(*cb)(UniqueFd(), err ? err->message : "no answer");
+					return;
+				}
+				gint32 index = -1;
+				g_variant_get(r.get(), "(h)", &index);
+				UniqueFd fd(fds && index >= 0 ? g_unix_fd_list_get(fds.get(), index, nullptr) : -1);
+				if (!fd)
+					(*cb)(UniqueFd(), "the compositor sent no socket");
+				else
+					(*cb)(std::move(fd), {});
+			}, new Done(std::move(done)));
+}
+
+void compositor_on_providers_changed(std::function<void()> f) {
+	g_providers_changed = std::move(f);
 }
 
 void compositor_capture(const std::string &window, unsigned max_size, const std::string &who,

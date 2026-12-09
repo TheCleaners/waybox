@@ -254,7 +254,8 @@
          id, name (s)       its Id; its Name in the user's language
          icon (s)           its manifest's Icon= (a theme's name or a path:
                             its own claim), when it has one
-         program (s)        its Exec=
+         program (s)        its Exec=; a hosted one's (a script's tools): its
+                            Script=, with hosted (b) true
          description (s)    what it says it does; description_plain (s)
                             what assistants read, where a translation differs
          state (s)          as Providers; builtin (b) as Providers

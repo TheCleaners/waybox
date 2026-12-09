@@ -55,9 +55,12 @@ struct ManifestTool {
 struct Manifest {
 	std::string id, name, error;  /* error: why it can't be used */
 	/* How the hub reaches it: "activated" (the hub starts Exec), "registers"
-	 * (a running program connects), "compositor" (the compositor's own). */
+	 * (a running program connects), "compositor" (the compositor's own),
+	 * "hosted" (one the compositor hosts, its manifest from ListProviders:
+	 * a script's tools). */
 	std::string mode = "activated";
 	std::string exec;         /* Exec=, quoted as desktop files are */
+	std::string script;       /* Script=: a hosted one's file, as the compositor names it */
 	std::string description;  /* the provider's own Description= */
 	Localized names, descriptions;  /* Name=, Description= and their translations */
 	std::string icon;  /* Icon=: an icon theme's name, or a path (its own claim) */

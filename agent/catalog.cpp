@@ -81,6 +81,7 @@ Manifest read_manifest(std::string_view ini_text) {
 	m.name = doc.get("Provider", "Name").value_or(m.id);
 	m.mode = doc.get("Provider", "Mode").value_or("activated");
 	m.exec = doc.get("Provider", "Exec").value_or("");
+	m.script = doc.get("Provider", "Script").value_or("");
 	m.description = doc.get("Provider", "Description").value_or("");
 	m.icon = doc.get("Provider", "Icon").value_or("");
 	read_localized(doc, "Provider", "Name", m.names);
@@ -94,8 +95,8 @@ Manifest read_manifest(std::string_view ini_text) {
 		m.error = "manifest version " + version + " (this hub reads 1)";
 		return m;
 	}
-	if (m.mode != "activated" && m.mode != "registers" && m.mode != "compositor") {
-		m.error = "Mode=" + m.mode + ": activated, registers or compositor";
+	if (m.mode != "activated" && m.mode != "registers" && m.mode != "compositor" && m.mode != "hosted") {
+		m.error = "Mode=" + m.mode + ": activated, registers, compositor or hosted";
 		return m;
 	}
 
