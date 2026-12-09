@@ -139,6 +139,11 @@ def main():
             p = prop("Pending")[0]
             if p.get("tool") != "zap" or p.get("sensitivity") != "destroy":
                 failures.append(f"Pending: {p}")
+        # (the harness has the question, and has taken its answer: Pending is
+        # the hub's, listed before the harness's thread gets to its Ask, and
+        # the next step's answers mustn't go to this one)
+        if not wait(lambda: len(h.questions) == 1):
+            failures.append("the harness never got the question")
         a.cancel(1)
         if not wait(lambda: len(prop("Pending")) == 0):
             failures.append("Pending: a cancelled question still listed")

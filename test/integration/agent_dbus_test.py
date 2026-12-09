@@ -123,6 +123,8 @@ def main():
         if not wait(lambda: state().get("state") == "approved", 15):
             failures.append(f"not approved: {state()} {h.hub_log()[-800:]}")
         a = h.agent()
+        if not a.offers("dbus__list_media_player2_player", 15):
+            failures.append("the provider's tools weren't offered")
         r = call(a, "dbus__list_media_player2_player", {})
         programs = r.get("result", {}).get("structuredContent", {}).get("programs", [])
         if sorted(p.get("service") for p in programs) != ["org.mpris.MediaPlayer2.fakeplayer",
@@ -152,6 +154,8 @@ def main():
         if not wait(lambda: state().get("state") == "approved" and state().get("connected"), 15):
             failures.append(f"after a restart with the players closed: {state()}")
         a = h.agent()
+        if not a.offers("dbus__list_media_player2_player", 15):
+            failures.append("after a restart, the provider's tools weren't offered")
         r = call(a, "dbus__list_media_player2_player", {})
         if r.get("result", {}).get("structuredContent", {}).get("programs") != []:
             failures.append(f"list with the players closed: {json.dumps(r)[:300]}")
