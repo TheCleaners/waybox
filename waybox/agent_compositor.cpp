@@ -35,6 +35,7 @@
 extern char **environ;
 
 #include "agent_compositor_xml.h"
+#include "script.h"
 #include "waybox/server.h"
 #include "waybox/wlroots.hpp"
 #include "waybox/session_lock.h"
@@ -89,6 +90,9 @@ struct Snapshot {
 		double pause_ms = 500;
 	};
 	std::unordered_map<std::string, UiProc> ui_procs;
+	/* The providers it hosts (scripts' tools): Id and manifest, as
+	 * ListProviders gives them; set on the main thread. */
+	std::vector<std::pair<std::string, std::string>> hosted;
 
 	/* The connection, with a reference of the caller's own (it may go on
 	 * another thread meanwhile), or none. */
@@ -203,6 +207,9 @@ wb::ProviderFacts provider_facts(GVariant *c) {
 	gboolean changed = FALSE;
 	g_variant_lookup(c, "tools_changed", "b", &changed);
 	f.tools_changed = changed;
+	gboolean hosted = FALSE;
+	g_variant_lookup(c, "hosted", "b", &hosted);
+	f.hosted = hosted;
 	gboolean known = FALSE;
 	g_variant_lookup(c, "arguments_known", "b", &known);
 	f.arguments_known = known;
@@ -251,6 +258,36 @@ bool capture_supported() {
 	WB_PLATFORM_FALLBACK("Capture (no sealed memfd here)");
 	return false;
 #endif
+}
+
+/* OpenProvider, on the main thread: a socket pair, one end served with
+ * the provider's tools, the other the answer. Only a provider hosted now. */
+void open_provider_on_main(wb::GObjectPtr<GDBusMethodInvocation> inv, const std::string &id) {
+	auto refuse = [&](const char *name, const std::string &why) {
+		wlr_log(WLR_INFO, "agent tools: OpenProvider %s refused: %s", id.c_str(), why.c_str());
+		g_dbus_method_invocation_return_dbus_error(inv.release(), name, why.c_str());
+	};
+	AgentCompositor *ac = g_ac;
+	if (ac == nullptr)
+		return refuse("org.freedesktop.DBus.Error.Failed", "agent tools are off");
+	auto hosted = script_tool_providers();
+	if (std::ranges::none_of(hosted, [&id](const ScriptToolProvider &p) { return p.id == id; }))
+		return refuse("org.freedesktop.DBus.Error.UnknownObject", "no such provider: " + id);
+	int sv[2];
+	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0)
+		return refuse("org.freedesktop.DBus.Error.Failed", std::string("no socket pair: ") +
+				strerror(errno));
+	wb::UniqueFd theirs(sv[1]);
+	if (!agent_tools_hosted_start(ac->server, sv[0], id))
+		return refuse("org.freedesktop.DBus.Error.Failed", "its socket can't be served");
+	wb::GObjectPtr<GUnixFDList> fds(g_unix_fd_list_new());
+	wb::GErrorPtr err;
+	gint index = g_unix_fd_list_append(fds.get(), theirs.get(), wb::out_ptr(err));
+	if (index < 0)
+		return refuse("org.freedesktop.DBus.Error.Failed", err->message);
+	wlr_log(WLR_INFO, "agent tools: %s opened", id.c_str());
+	g_dbus_method_invocation_return_value_with_unix_fd_list(inv.release(),
+			g_variant_new("(h)", index), fds.get());
 }
 
 /* Capture, on the main thread: refused while locked or stopped; the window
@@ -337,6 +374,8 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		 * bring them; absent is no). */
 		g_variant_builder_add(&b, "{sv}", "window_menu", bool_prop(true));
 		g_variant_builder_add(&b, "{sv}", "agent_ui", bool_prop(true));
+		/* (scripts' tools: ListProviders, OpenProvider) */
+		g_variant_builder_add(&b, "{sv}", "providers", bool_prop(true));
 		{
 			std::lock_guard lock(snap->mutex);
 			snap->ui_procs.clear();  /* (a new hub: the last one's are over) */
@@ -499,6 +538,32 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 				}
 			});
 		g_dbus_method_invocation_return_value(invocation, nullptr);
+		return;
+	}
+	if (g_strcmp0(method, "ListProviders") == 0) {
+		GVariantBuilder b;
+		g_variant_builder_init(&b, G_VARIANT_TYPE("a(ss)"));
+		{
+			std::lock_guard lock(snap->mutex);
+			for (const auto &[id, manifest] : snap->hosted)
+				g_variant_builder_add(&b, "(ss)", id.c_str(), manifest.c_str());
+		}
+		g_dbus_method_invocation_return_value(invocation, g_variant_new("(a(ss))", &b));
+		return;
+	}
+	if (g_strcmp0(method, "OpenProvider") == 0) {
+		const char *id = nullptr;
+		g_variant_get(params, "(&s)", &id);
+		auto queue = snap->queue.lock();
+		if (!queue) {
+			g_dbus_method_invocation_return_dbus_error(invocation,
+					"org.freedesktop.DBus.Error.Failed", "the compositor is going away");
+			return;
+		}
+		GDBusMethodInvocation *held = invocation;  /* (as Capture's) */
+		queue->post([held, id = std::string(id != nullptr ? id : "")] {
+			open_provider_on_main(wb::GObjectPtr<GDBusMethodInvocation>(held), id);
+		});
 		return;
 	}
 	if (g_strcmp0(method, "Capture") == 0) {
@@ -890,6 +955,7 @@ void start_hub(AgentCompositor *ac) {
 void end_conn(AgentCompositor *ac, bool wait) {
 	agent_tools_provider_stop(ac->tools);
 	ac->tools = nullptr;
+	agent_tools_hosted_close_all();
 	/* (its questions go with it: no one to answer to) */
 	ask_finish(ac->server);
 	if (!ac->conn)
@@ -1000,6 +1066,15 @@ bool agent_compositor_ui_window(struct wb_server *, struct wb_toplevel *toplevel
 	return true;
 }
 
+/* The providers it hosts now, for ListProviders. */
+static void set_hosted(AgentCompositor *ac) {
+	std::vector<std::pair<std::string, std::string>> hosted;
+	for (ScriptToolProvider &p : script_tool_providers())
+		hosted.emplace_back(std::move(p.id), std::move(p.manifest));
+	std::lock_guard lock(ac->snap->mutex);
+	ac->snap->hosted = std::move(hosted);
+}
+
 void agent_compositor_init(struct wb_server *server) {
 	if (g_ac != nullptr)
 		return;
@@ -1016,6 +1091,7 @@ void agent_compositor_init(struct wb_server *server) {
 		ac->snap->away = ac->snap->locked;
 	}
 	g_ac = ac;
+	set_hosted(ac);
 	/* Tokens made from the user's own act: kept for RedeemActivation. */
 	if (server->xdg_activation != nullptr)
 		ac->new_token.connect(&server->xdg_activation->events.new_token, [ac](void *data) {
@@ -1052,6 +1128,19 @@ void agent_compositor_init(struct wb_server *server) {
 	read_stop_key(ac);
 	start_hub(ac);
 	refresh_indicator(ac);
+}
+
+static void emit_signal(const char *name, GVariant *args);
+
+void agent_compositor_providers_changed(struct wb_server *) {
+	AgentCompositor *ac = g_ac;
+	if (ac == nullptr)
+		return;
+	set_hosted(ac);
+	/* (their Lua is gone: the hub opens the approved ones again, as they
+	 * are now) */
+	agent_tools_hosted_close_all();
+	emit_signal("ProvidersChanged", nullptr);
 }
 
 void agent_compositor_finish(struct wb_server *) {

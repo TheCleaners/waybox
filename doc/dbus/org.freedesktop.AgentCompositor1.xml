@@ -46,7 +46,8 @@
       "input" (b), "indicator" (b; capture and input are offered only with
       it), "processes" (b: AgentProcess, LevelsFor, ForgetAgent,
       ClientCall), "agent_ui" (b: UiRequest), "window_menu" (b: SetOffers,
-      AskAbout, ShareWith). The minimal part (Hello, Ask, Confirm, the stop,
+      AskAbout, ShareWith), "providers" (b: ListProviders, OpenProvider,
+      ProvidersChanged). The minimal part (Hello, Ask, Confirm, the stop,
       Locked) every compositor answers. The hub offers only what the
       compositor says it supports, and calls nothing it didn't.
     -->
@@ -312,6 +313,29 @@
       <arg name="conversation" type="s"/>
       <arg name="details" type="a{sv}"/>
     </signal>
+
+    <!-- Providers the compositor hosts besides its own tools (Waybox: each
+         Lua script's, doc/agent-tools.md, "Scripts as providers"): each
+         one's Id and its manifest's text (the manifest format, Mode=hosted),
+         which the compositor builds from what it hosts. The hub treats each
+         as any other program's provider: pending until the user approves
+         that manifest, the approval pinned to its digest. -->
+    <method name="ListProviders">
+      <arg name="providers" type="a(ss)" direction="out"/>
+    </method>
+
+    <!-- A socket serving one hosted provider's tools as MCP (as an
+         activated provider's standard input and output), open until the hub
+         closes it or the provider changes. Opened only for an approved one;
+         an Id ListProviders doesn't name: UnknownObject. -->
+    <method name="OpenProvider">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="mcp" type="h" direction="out"/>
+    </method>
+
+    <!-- What ListProviders lists changed (a script reloaded): the hub lists
+         them again. Their sockets were closed. -->
+    <signal name="ProvidersChanged"/>
 
     <!-- The user resumed assistants after the stop key (a confirmation the
          compositor drew, from its indicator or after a Propose). -->

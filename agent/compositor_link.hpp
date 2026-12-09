@@ -72,6 +72,16 @@ void compositor_ui_request(const std::string &conn, uint32_t pid, bool open, uin
 void compositor_on_ask_about(
 		std::function<void(const std::string &window, const std::string &ask, const std::string &app_id)> f);
 
+/* Providers the compositor hosts (ListProviders: scripts' tools): each
+ * one's Id and manifest text; none if it hosts none or can't say. */
+void compositor_list_providers(
+		std::function<void(std::vector<std::pair<std::string, std::string>> providers)> done);
+/* A socket serving one hosted provider's tools (OpenProvider), or none and
+ * the compositor's reason. */
+void compositor_open_provider(const std::string &id, std::function<void(UniqueFd fd, std::string error)> done);
+/* What it hosts changed (ProvidersChanged): list them again. */
+void compositor_on_providers_changed(std::function<void()> f);
+
 /* A window drawn by the compositor (Capture): `done` with the memfd it
  * returned, or none and the compositor's reason. `who`: the caller's label
  * for the indicator. Cancelled through `cancel` (then `done` isn't called). */

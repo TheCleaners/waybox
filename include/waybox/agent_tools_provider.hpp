@@ -25,6 +25,13 @@ void agent_tools_provider_stop(AgentToolsProvider *p);
 #include <string>
 std::string agent_tools_kill_note(struct wb_server *server, const std::string &window);
 
+/* A provider the compositor hosts (a script's tools, script_tool_providers)
+ * served on `fd` (taken) until the hub closes it; false if it can't be. */
+bool agent_tools_hosted_start(struct wb_server *server, int fd, const std::string &id);
+/* Every hosted provider's socket closed (their tools changed, or the hub
+ * went): the hub opens the approved ones again. */
+void agent_tools_hosted_close_all();
+
 /* The manifest's Id, which the compositor names to the hub in Hello. */
 inline constexpr const char *kCompositorProviderId = "org.waybox.Waybox";
 

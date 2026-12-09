@@ -216,6 +216,8 @@ Name=Waybar
 # How the hub reaches it: started by the hub (activated), a program
 # already running that connects to the hub (registers), or the
 # compositor's own tools, on the socket it hands the hub (compositor).
+# (A fourth, hosted, is for providers the compositor hosts: their
+# manifests come from it, never from these folders.)
 Mode=registers
 Exec=/usr/bin/waybar
 Description=Battery, network, audio and media state from the panel
@@ -1375,6 +1377,7 @@ consent, bindings and approvals work, and the stop key stops everything.
 | `processes` | `AgentProcess`, `LevelsFor`, `ForgetAgent`, `ClientCall`: the agent's own programs held to its levels | the programs an agent starts aren't held, only the hub's tools; the settings say so |
 | `agent_ui` | `UiRequest`: UI providers' windows framed as agent UI and kept from taking focus | no Agent UI |
 | `window_menu` | `SetOffers`, `AskAbout`, `ShareWith`: asks and shares in its window menu | no asks or shares; the settings say why |
+| `providers` | `ListProviders`, `OpenProvider`, `ProvidersChanged`: providers it hosts besides its own tools (Waybox: Lua scripts', "Scripts as providers") | none hosted |
 
 **Whatever it supports, the user's focus is kept while they type** (for
 its own tools that move focus): a tool never moves the keyboard's focus
@@ -1504,14 +1507,32 @@ and the audit would only see "raw".
 
 ## Scripts as providers
 
-Waybox's Lua scripts offer tools with `wb.mcp_tool(...)`, each declaring
-its sensitivity, reach and schema in the script.
+Waybox's Lua scripts offer tools with `wb.mcp_tool{...}` (waybox-lua(5)),
+each declaring its sensitivity, reach and schema in the script, while the
+script loads.
 - **Each script's tools are a provider of their own** (`Id`
   `<compositor>.script.<script name>`), approved like any other: the
-  compositor builds its manifest from the script's declarations, and the
-  approval pins a digest of that manifest and of the script's file. A
-  script whose tools or file changed is pending again; its tools are
-  offered to no agent until the user approves what they now are.
+  compositor builds its manifest from the script's declarations
+  (`Mode=hosted`, `Script=` its file, `ScriptDigest=` the sha256 of the
+  bytes that ran), and the approval pins that manifest's digest, so the
+  script's file with it, and then its tools' definitions as they're
+  listed. A script whose tools or file changed is pending again; its
+  tools are offered to no agent until the user approves what they now
+  are. (What the script loads in turn, `require` or `dofile`, isn't
+  pinned: the user approves the script.)
+- **How the hub reaches them:** the compositor's `providers` capability.
+  `ListProviders` gives each hosted provider's `Id` and manifest text;
+  `OpenProvider` a socket serving its tools as MCP, which the hub opens
+  only for an approved one, as it starts an activated one; a reload
+  (`ProvidersChanged`) closes the sockets, and the hub lists them again
+  and opens the approved ones anew. A manifest in the data folders with
+  `Mode=hosted` is ignored: only the compositor names those.
+- **Calls** run on the compositor's thread under the scripts' time budget
+  (one running too long fails; three in a row, the tool is turned off
+  until the scripts reload), their arguments checked against the
+  declared schema by the hub and again by the compositor. A table result
+  is the call's structured result, a string its text, `nil, "why"` a
+  failure.
 - **A policy hook,** `wb.policy("mcp", fn)`, sees every call routed through
   the compositor (its own tools and scripts' tools) after the hub has
   allowed it, and can refuse it; it can't allow what the hub refused.

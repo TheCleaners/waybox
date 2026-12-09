@@ -22,6 +22,7 @@
 #include <unordered_map>
 
 #include "json_schema.hpp"
+#include "waybox/unique_fd.hpp"
 #include "peer.hpp"
 #include "provider_store.hpp"
 #include "save_retry.hpp"
@@ -84,6 +85,7 @@ struct Known {
 	std::deque<std::chrono::steady_clock::time_point> restarts;
 	guint restart = 0;
 	bool tools_changed = false;  /* (its approval withdrawn for it: the card says so) */
+	bool opening = false;        /* (a hosted one: OpenProvider under way) */
 	/* Its pinned languages (the user's now, for one not yet approved), and
 	 * those it has translations in that the user reads now but that
 	 * weren't pinned: shown untranslated, until reviewed. */
@@ -125,6 +127,9 @@ struct State {
 	std::map<std::string, wb::GObjectPtr<GSocketConnection>> held;
 	unsigned next_registering = 1;
 	std::vector<std::string> languages;  /* the user's, most preferred first (no "C") */
+	/* Providers the compositor hosts (ListProviders): Id and manifest. */
+	std::vector<std::pair<std::string, std::string>> hosted;
+	std::function<void(const std::string &, std::function<void(int fd, std::string why)>)> open_hosted;
 };
 State g;
 
@@ -313,7 +318,8 @@ void gone(const std::shared_ptr<Provider> &p, std::string_view why) {
 	auto k = g.known.find(id);
 	if (k == g.known.end() || k->second.state != Approvals::State::Approved || k->second.restart != 0)
 		return;
-	if (k->second.file.manifest.mode != "activated")
+	const std::string &mode = k->second.file.manifest.mode;
+	if (mode != "activated" && mode != "hosted")
 		return;  /* (a registering one runs on its own: it registers again when it's back) */
 	auto now = std::chrono::steady_clock::now();
 	auto &r = k->second.restarts;
@@ -330,7 +336,7 @@ void gone(const std::shared_ptr<Provider> &p, std::string_view why) {
 		if (auto k = g.known.find(id); k != g.known.end()) {
 			k->second.restart = 0;
 			if (k->second.state == Approvals::State::Approved && !running(id))
-				start_activated(id);
+				start_activated(id);  /* (or opened, a hosted one) */
 		}
 		return G_SOURCE_REMOVE;
 	}, new std::string(id), [](gpointer d) { delete static_cast<std::string *>(d); });
@@ -572,6 +578,41 @@ void start_activated(const std::string &id) {
 	if (k == g.known.end() || running(id))
 		return;
 	const Manifest &m = k->second.file.manifest;
+	if (m.mode == "hosted") {
+		/* The compositor's socket for it (OpenProvider), for the manifest
+		 * approved: one that changed meanwhile isn't connected. */
+		if (k->second.opening || !g.open_hosted)
+			return;
+		k->second.opening = true;
+		g.open_hosted(id, [id, digest = k->second.file.digest](int fd, std::string why) {
+			UniqueFd held(fd);
+			auto k = g.known.find(id);
+			if (k == g.known.end())
+				return;
+			k->second.opening = false;
+			if (!held) {
+				say("{}: the compositor didn't open it: {}", id, why);
+				return;
+			}
+			if (k->second.file.digest != digest || k->second.state != Approvals::State::Approved ||
+					running(id))
+				return;
+			wb::GErrorPtr err;
+			wb::GObjectPtr<GSocket> sock(g_socket_new_from_fd(held.get(), wb::out_ptr(err)));
+			if (!sock) {
+				say("{}: its socket: {}", id, err->message);
+				return;
+			}
+			held.release();
+			auto p = std::make_shared<Provider>();
+			p->id = id;
+			p->manifest = k->second.file.manifest;
+			p->digest = digest;
+			say("{}: opened (hosted by the compositor)", id);
+			connect(p, std::move(sock));
+		});
+		return;
+	}
 	wb::GStrvPtr argv;
 	wb::GErrorPtr err;
 	if (m.exec.empty() || !g_shell_parse_argv(m.exec.c_str(), nullptr, wb::out_ptr(argv), wb::out_ptr(err))) {
@@ -720,6 +761,16 @@ bool providers_listen(const std::string &path) {
 	return true;
 }
 
+void providers_set_hosted(std::vector<std::pair<std::string, std::string>> hosted) {
+	g.hosted = std::move(hosted);
+	providers_rescan();
+}
+
+void providers_on_open_hosted(
+		std::function<void(const std::string &id, std::function<void(int fd, std::string why)>)> open) {
+	g.open_hosted = std::move(open);
+}
+
 void providers_rescan() {
 	if (!g.started)
 		return;
@@ -732,6 +783,10 @@ void providers_rescan() {
 		}
 		if (m.mode == "compositor")
 			continue;  /* (the compositor's own: its socket, not ours to start) */
+		if (m.mode == "hosted") {
+			say("{}: Mode=hosted: only the compositor names those", f.path);
+			continue;
+		}
 		if (m.mode != "activated" && m.mode != "registers") {
 			say("{}: Mode={}: not one the hub knows", m.id, m.mode);
 			continue;
@@ -759,6 +814,35 @@ void providers_rescan() {
 		}
 		next[id] = std::move(k);
 	}
+	/* The compositor's hosted ones (scripts' tools): approved as any other,
+	 * the approval pinned to their manifest, which holds the script's
+	 * digest. */
+	for (const auto &[hid, text] : g.hosted) {
+		ManifestFile f;
+		f.path = "(hosted by the compositor)";
+		f.text = text;
+		f.manifest = read_manifest(text);
+		const Manifest &m = f.manifest;
+		if (!m.error.empty() || m.mode != "hosted" || m.id != hid) {
+			say("{}: the compositor's manifest for it: {}", hid,
+					!m.error.empty() ? m.error : "not Mode=hosted, or another Id");
+			continue;
+		}
+		if (next.contains(m.id))
+			say("{}: hosted by the compositor: a manifest in the data folders with its Id is "
+					"set aside", m.id);
+		Known k;
+		k.languages = g.approvals.languages(m.id).value_or(g.languages);
+		f.digest = approval_digest(f.text, k.languages);
+		k.state = g.approvals.state(m.id, f.digest);
+		k.file = std::move(f);
+		if (auto old = g.known.find(hid); old != g.known.end() && old->second.file.digest == k.file.digest) {
+			k.restarts = old->second.restarts;
+			k.opening = old->second.opening;
+			k.tools_changed = old->second.tools_changed && k.state == Approvals::State::Pending;
+		}
+		next[hid] = std::move(k);
+	}
 	/* Gone, changed (pending again) or refused: stopped. */
 	for (auto &[id, k] : g.known) {
 		auto n = next.find(id);
@@ -774,7 +858,8 @@ void providers_rescan() {
 	for (auto &[id, k] : g.known) {
 		if (k.state == Approvals::State::Pending)
 			say("{}: pending (the user hasn't approved this manifest)", id);
-		if (k.state == Approvals::State::Approved && !running(id) && k.file.manifest.mode == "activated")
+		if (k.state == Approvals::State::Approved && !running(id) &&
+				(k.file.manifest.mode == "activated" || k.file.manifest.mode == "hosted"))
 			start_activated(id);
 	}
 	changed();
@@ -827,7 +912,10 @@ std::map<std::string, json::Value> listed_schemas(const Provider *p) {
 std::optional<json::Object> providers_details(const std::string &id, const std::vector<std::string> *languages) {
 	std::vector<std::string> shown = languages != nullptr ? *languages : providers_shown_languages(id);
 	auto from_manifest = [&](const Manifest &m, const Provider *p, const char *state, bool builtin) {
-		json::Object o{{"id", m.id}, {"state", state}, {"builtin", builtin}, {"program", m.exec}};
+		json::Object o{{"id", m.id}, {"state", state}, {"builtin", builtin},
+				{"program", m.mode == "hosted" ? m.script : m.exec}};
+		if (m.mode == "hosted")
+			o["hosted"] = true;  /* (a script's tools: run by the compositor) */
 		std::string name = m.names.for_(shown);
 		o["name"] = name.empty() ? m.name : name;
 		if (!m.icon.empty())
@@ -914,7 +1002,10 @@ std::optional<ProviderReview> providers_review(const std::string &id) {
 	if (known.tools_changed)
 		r.lines.push_back("Its tools changed since you approved it (their arguments or texts).");
 	r.lines.push_back("Provider: " + text(m.names, m.name) + " (" + m.id + ")");
-	r.lines.push_back("Program: " + m.exec);
+	if (m.mode == "hosted")
+		r.lines.push_back("Script: " + m.script + " (run by the compositor)");
+	else
+		r.lines.push_back("Program: " + m.exec);
 	if (!m.ui_kinds.empty()) {
 		std::string kinds;
 		for (const std::string &kind : m.ui_kinds)
@@ -1010,7 +1101,8 @@ bool providers_approve(const std::string &id, const std::string &digest,
 	persist();
 	if (p && pinned)
 		offer(p.get());
-	else if (first && k->second.file.manifest.mode == "activated")
+	else if (first && (k->second.file.manifest.mode == "activated" ||
+			k->second.file.manifest.mode == "hosted"))
 		start_activated(id);
 	changed();
 	return first || pinned;

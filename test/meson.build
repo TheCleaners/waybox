@@ -534,6 +534,11 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 90)
+  test('integration_agent_hosted_providers', find_program('python3'),
+    args: [files('integration' / 'agent_hosted_providers_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 90)
   test('integration_agent_bind', find_program('python3'),
     args: [files('integration' / 'agent_bind_test.py'), agent_hub_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
@@ -1330,6 +1335,7 @@ if python.found() and not get_option('tests_only')
     ['robustness', 'robustness_test.py', [layer_client, nested_popup_client], 90],
     ['sandbox', 'sandbox_test.py', [sandbox_client], 60],
     ['agent_compositor', 'agent_compositor_test.py', [lock_client], 60],
+    ['agent_script_tools', 'agent_script_tools_test.py', [], 90],
     ['agent_ui_window', 'agent_ui_window_test.py', [activate_client, vpointer_client], 60],
     ['agent_ask', 'agent_ask_test.py', [lock_client, dialog_client, vpointer_client], 90],
     ['agent_ask_hub', 'agent_ask_hub_test.py', [agent_hub_exe, agent_shim_exe, dialog_client], 120],

@@ -8,7 +8,9 @@
 #include <optional>
 #include <string>
 
+#include <vector>
 #include "waybox/applications.hpp"
+#include "waybox/json.hpp"
 #include "waybox/geometry.hpp"
 #include "waybox/menu.hpp"
 #include "waybox/server.h"
@@ -76,4 +78,22 @@ void script_menu_reset(struct wb_server *server);
 /* A key a script bound (wb.bind): true if one ran. */
 bool script_key_binding(struct wb_server *server, uint32_t sym, uint32_t modifiers);
 
+/* Agent tools from scripts (wb.mcp_tool; doc/agent-tools.md, "Scripts as
+ * providers"): each script's tools a provider of their own, which the
+ * compositor hosts. */
+struct ScriptToolProvider {
+	std::string id;        /* org.waybox.Waybox.script.<the script's name> */
+	std::string manifest;  /* its manifest (the hub's format), the script's digest in it */
+};
+std::string script_provider_id(const std::string &script);
+std::vector<ScriptToolProvider> script_tool_providers();
+/* A provider's tools as MCP lists them (name, description, inputSchema). */
+wb::json::Array script_tool_list(const std::string &provider);
+/* A call, run under the scripts' time budget: MCP's result (content,
+ * structuredContent, isError); nothing if there's no such tool. */
+std::optional<wb::json::Object> script_tool_call(const std::string &provider, const std::string &tool,
+		const wb::json::Object &args);
+/* wb.policy("mcp"): why a call the hub allowed is refused, or nothing. */
+std::optional<std::string> script_mcp_policy(const std::string &provider, const std::string &tool,
+		const wb::json::Object &args);
 #endif

@@ -51,6 +51,7 @@ struct Hub {
 	std::string provider;  /* the compositor's tools' manifest, from Hello */
 	bool capture = false, indicator = false, window_menu = false;  /* what it supports, from Hello */
 	bool agent_ui = false;  /* UiRequest: without it, no Agent UI is offered */
+	bool providers = false;  /* ListProviders, OpenProvider: providers it hosts */
 };
 
 
@@ -217,6 +218,8 @@ bool start(Hub &hub, int fd) {
 	hub.window_menu = g_variant_lookup(info.get(), "window_menu", "b", &yes) && yes;
 	yes = FALSE;
 	hub.agent_ui = g_variant_lookup(info.get(), "agent_ui", "b", &yes) && yes;
+	yes = FALSE;
+	hub.providers = g_variant_lookup(info.get(), "providers", "b", &yes) && yes;
 	say("connected to {} (compositor interface {})", name, version);
 
 	if (!get_bool(hub, "Locked", hub.locked) || !get_bool(hub, "Away", hub.away) ||
@@ -318,6 +321,24 @@ int main() {
 		wb::agent::providers_on_review([](const std::string &id) {
 			wb::agent::hub_state_review_provider(id);
 		});
+		/* The providers the compositor hosts (scripts' tools): listed now
+		 * and whenever they change, the approved ones opened. */
+		if (hub.providers) {
+			wb::agent::providers_on_open_hosted([](const std::string &id,
+					std::function<void(int, std::string)> done) {
+				wb::agent::compositor_open_provider(id, [done](wb::UniqueFd fd, std::string why) {
+					done(fd.release(), std::move(why));
+				});
+			});
+			auto list = [] {
+				wb::agent::compositor_list_providers(
+						[](std::vector<std::pair<std::string, std::string>> hosted) {
+					wb::agent::providers_set_hosted(std::move(hosted));
+				});
+			};
+			wb::agent::compositor_on_providers_changed(list);
+			list();
+		}
 		/* The hub's own tools, as far as the compositor supports them. */
 		wb::agent::providers_start_desktop(hub.capture, hub.indicator, hub.agent_ui, tunables);
 		/* The compositor's own tools, if it offers any. */

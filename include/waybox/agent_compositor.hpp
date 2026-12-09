@@ -38,6 +38,9 @@ bool agent_compositor_ui_window(struct wb_server *server, struct wb_toplevel *to
 		double *pause_ms);
 /* Starts the hub, if agent tools are on. */
 void agent_compositor_init(struct wb_server *server);
+/* The providers scripts offer changed (loaded or reloaded): the hub lists
+ * them again (ProvidersChanged); their sockets are closed. */
+void agent_compositor_providers_changed(struct wb_server *server);
 /* Ends the hub (its connection first: it sees its socket close). */
 void agent_compositor_finish(struct wb_server *server);
 /* Settings may have changed: agent tools turned on or off; a hub given up
