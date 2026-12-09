@@ -67,7 +67,7 @@ void DesktopPopup::show_on_each(const std::vector<struct wlr_output *> &outputs,
 	wl_event_source_timer_update(timer_, duration_ms);
 	if (pager)
 		wlr_log(WLR_INFO, "wb-desktop-popup %s on %d pager %d/%d", label.c_str(), shown,
-				pager->current + 1, pager->count);
+				pager->current.number(), pager->count);
 	else
 		wlr_log(WLR_INFO, "wb-desktop-popup %s on %d", label.c_str(), shown);
 }
@@ -108,7 +108,7 @@ bool DesktopPopup::add_on(struct wlr_output *output, const std::string &label,
 			int cx = x0 + i * (cell + gap);
 			paint_rect(cr, cx, y0, cell, cell, style_.panel.border.color);
 			paint_fill(cr, cx + line, y0 + line, cell - 2 * line, cell - 2 * line,
-					i == pager->current ? style_.pager_on : style_.pager_off);
+					i == pager->current.index ? style_.pager_on : style_.pager_off);
 		}
 	}
 	int text_x = cells > 0 ? pad_x + strip : (w - text.width) / 2;

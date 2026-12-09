@@ -336,7 +336,7 @@ void read_fields(RuleEdit *e) {
 	else if (dv == "all")
 		r.desktop = wb::AppRule::kAllDesktops;
 	else
-		r.desktop = wb::parse_number<int>(dv).value_or(0) - 1;
+		r.desktop = wb::DesktopIndex::from_number(wb::parse_number<int>(dv).value_or(0));
 	r.width = int_of(e->width, false);
 	r.height = int_of(e->height, false);
 	if (r.width && *r.width < 1)
@@ -402,7 +402,7 @@ void show_fields(RuleEdit *e) {
 			r.patterns == wb::AppRule::Patterns::Regex ? 1
 			: r.patterns == wb::AppRule::Patterns::IRegex ? 2 : 0);
 	std::string dv = !r.desktop ? "" : *r.desktop == wb::AppRule::kAllDesktops ? "all"
-			: std::to_string(*r.desktop + 1);
+			: std::to_string(r.desktop->number());
 	for (size_t i = 0; i < e->desktop_values.size(); ++i)
 		if (e->desktop_values[i] == dv)
 			gtk_drop_down_set_selected(GTK_DROP_DOWN(e->desktop), static_cast<guint>(i));
@@ -662,8 +662,8 @@ GtkWidget *build_editor(RuleEdit *e) {
 	gtk_string_list_append(desks, _("Every desktop"));
 	e->desktop_values.push_back("all");
 	int n = desktop_count(e->ui);
-	if (e->now && e->now->desktop && *e->now->desktop + 1 > n)
-		n = *e->now->desktop + 1;
+	if (e->now && e->now->desktop && !e->now->desktop->below(n))
+		n = e->now->desktop->number();
 	for (int i = 1; i <= n; ++i) {
 		gtk_string_list_append(desks, (std::string(_("Desktop ")) + std::to_string(i)).c_str());
 		e->desktop_values.push_back(std::to_string(i));

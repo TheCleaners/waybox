@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "waybox/menu.hpp"
+#include "waybox/desktops.hpp"
 
 namespace wb {
 
@@ -22,7 +23,7 @@ constexpr std::string_view kClientMenuLayerId = "client-menu-layer";
 
 struct ClientMenuState {
 	std::vector<std::string> desktop_names;  /* one per desktop */
-	int desktop = 0;          /* the window's desktop (0-based) */
+	DesktopIndex desktop;     /* the window's desktop */
 	bool omnipresent = false;
 	int layer = 0;            /* -1 always below, 0 normal, 1 always on top */
 	bool maximized = false;

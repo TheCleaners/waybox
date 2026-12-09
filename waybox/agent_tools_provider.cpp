@@ -382,7 +382,7 @@ const std::map<std::string, Tool> &tools() {
 				[](struct wb_server *s, const Object &, std::string *) {
 					Array list;
 					for (int i = 0; i < desktop_count(s); ++i)
-						list.push_back(ipc_desktop_json(s, i));
+						list.push_back(ipc_desktop_json(s, wb::DesktopIndex{i}));
 					return Object{{"desktops", list}, {"monitors", ipc_monitors_json(s)}};
 				}}},
 		{"list_outputs", {"The monitors.", {}, {},
@@ -511,7 +511,8 @@ const std::map<std::string, Tool> &tools() {
 						return {};
 					}
 					/* (sending the focused window away moves the focus) */
-					if (t == focused_toplevel(s) && d - 1 != t->desktop && typing(s)) {
+					if (t == focused_toplevel(s) && wb::DesktopIndex::from_number(d) != t->desktop &&
+							typing(s)) {
 						*e = kTypingError;
 						return {};
 					}
@@ -529,7 +530,7 @@ const std::map<std::string, Tool> &tools() {
 						return {};
 					}
 					/* (another desktop shown: another window focused) */
-					if (typing(s) && d - 1 != s->current_desktop) {
+					if (typing(s) && wb::DesktopIndex::from_number(d) != s->current_desktop) {
 						*e = kTypingError;
 						return {};
 					}
@@ -538,7 +539,7 @@ const std::map<std::string, Tool> &tools() {
 						return {};
 					}
 					run_on(s, nullptr, "GoToDesktop", {{"to", std::to_string(d)}});
-					return Object{{"desktop", static_cast<double>(s->current_desktop + 1)}};
+					return Object{{"desktop", static_cast<double>(s->current_desktop.number())}};
 				}}},
 		{"close_window", {"Asks a window to close, as its close button.",
 				Object{{"window", prop("string", "the window's id, from list_windows")}}, {"window"},

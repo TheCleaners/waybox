@@ -97,10 +97,11 @@ Query parse_query(xmlNode *first, bool focus_target) {
 				q.desktop = Query::Desktop::Last;
 			else if (int n = positive(t); n > 0) {
 				q.desktop = Query::Desktop::Number;
-				q.desktop_number = n;
+				q.numbered_desktop = DesktopIndex::from_number(n);
 			}
 		} else if (is(c, "activedesktop")) {
-			q.active_desktop = positive(text(c));
+			if (int n = positive(text(c)); n > 0)
+				q.active_desktop = DesktopIndex::from_number(n);
 		} else if (is(c, "monitor")) {
 			q.monitor = positive(text(c));
 		} else if (is(c, "title")) {

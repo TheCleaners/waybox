@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "waybox/action.hpp"
+#include "waybox/desktops.hpp"
 
 namespace wb {
 
@@ -48,8 +49,8 @@ struct Query {
 			iconified, fullscreen, focused, focusable, urgent, undecorated, omnipresent;
 	enum class Desktop { Any, Number, Current, Other, Last };
 	Desktop desktop = Desktop::Any;
-	int desktop_number = 0;  /* 1-based, for Desktop::Number */
-	int active_desktop = 0;  /* <activedesktop>: 1-based, 0 = not asked */
+	DesktopIndex numbered_desktop;               /* for Desktop::Number */
+	std::optional<DesktopIndex> active_desktop;  /* <activedesktop> */
 	TextMatch title, cls, name, role, type;
 	int monitor = 0;  /* 1-based, 0 = not asked */
 };
@@ -66,13 +67,13 @@ struct WindowFacts {
 	bool shaded = false, maximized_horizontal = false, maximized_vertical = false;
 	bool iconified = false, fullscreen = false, focused = false, focusable = true;
 	bool urgent = false, decorated = true, omnipresent = false;
-	int desktop = 0;   /* 0-based */
+	DesktopIndex desktop;
 	int monitor = 0;   /* 1-based; 0 = none */
 };
 
 struct DesktopFacts {
-	int current = 0;  /* 0-based */
-	int last = 0;
+	DesktopIndex current;
+	DesktopIndex last;
 };
 
 bool text_matches(const TextMatch &m, std::string_view text);

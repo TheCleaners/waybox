@@ -2,6 +2,7 @@
 #define _WB_XDG_SHELL_H
 
 #include "waybox/cairo_surface.hpp"
+#include "waybox/desktops.hpp"
 #include "waybox/wlroots.hpp"
 
 #include <memory>
@@ -137,9 +138,9 @@ struct wb_toplevel {
 	bool tiled = false;
 	wb::TileZone tile_zone = wb::TileZone::None;
 	struct wlr_box restore_tile = {};
-	/* Virtual desktop (0-based) the window lives on; an omnipresent window
+	/* Virtual desktop the window lives on; an omnipresent window
 	 * shows on every desktop (Openbox's "all desktops"/sticky). */
-	int desktop = 0;
+	wb::DesktopIndex desktop;
 	bool omnipresent = false;
 	/* Desktops per monitor: the monitor whose desktop it's on (by name);
 	 * moved to another, it takes the desktop that one shows. */
@@ -299,10 +300,10 @@ wb::Rect tile_preview_rect(struct wb_server *server, struct wlr_output *output,
 
 /* Virtual desktops. */
 int desktop_count(struct wb_server *server);
-bool toplevel_on_desktop(struct wb_toplevel *toplevel, int desktop);
+bool toplevel_on_desktop(struct wb_toplevel *toplevel, wb::DesktopIndex desktop);
 bool toplevel_on_current_desktop(struct wb_toplevel *toplevel);
 /* The desktop `output` shows (#367); the shared one for none. */
-int output_desktop(struct wb_server *server, struct wlr_output *output);
+wb::DesktopIndex output_desktop(struct wb_server *server, struct wlr_output *output);
 /* Monitors added, removed, switched off or moved: with desktops per
  * monitor, each window's monitor looked at again (a gone one's windows
  * carry over by desktop number). */
@@ -317,7 +318,8 @@ bool desktops_per_monitor(struct wb_server *server);
 struct wb_output *desktop_action_output(struct wb_server *server);
 /* The current and last desktop desktop actions see (that monitor's;
  * shared: the server's). */
-void desktop_action_state(struct wb_server *server, int *current, int *last);
+void desktop_action_state(struct wb_server *server, wb::DesktopIndex *current,
+		wb::DesktopIndex *last);
 /* A window asks to be shown (xdg-activation, X11 _NET_ACTIVE_WINDOW):
  * focused, or marked urgent, as <activation> says; `from_user`: made from
  * input (a click, a key), not by the program on its own. */
@@ -351,13 +353,14 @@ pid_t view_pid(struct wb_toplevel *toplevel, uid_t *uid);
 void unfocus_toplevel(struct wb_toplevel *toplevel);
 /* To the end of the focus order (FocusToBottom). */
 void focus_order_to_bottom(struct wb_toplevel *toplevel);
-/* Show desktop `index` (0-based): hide the other desktops' windows and focus
+/* Show `desktop`: hide the other desktops' windows and focus
  * the most recently used window here (or nothing). */
-void wb_go_to_desktop(struct wb_server *server, int index);
-/* Desktop `index` on monitor `output` (desktops per monitor; shared: on all). */
-void wb_go_to_desktop_on(struct wb_server *server, struct wb_output *output, int index);
-/* Desktop `index` on every monitor (desktops per monitor: each switched). */
-void wb_go_to_desktop_everywhere(struct wb_server *server, int index);
+void wb_go_to_desktop(struct wb_server *server, wb::DesktopIndex desktop);
+/* `desktop` on monitor `output` (desktops per monitor; shared: on all). */
+void wb_go_to_desktop_on(struct wb_server *server, struct wb_output *output,
+		wb::DesktopIndex desktop);
+/* `desktop` on every monitor (desktops per monitor: each switched). */
+void wb_go_to_desktop_everywhere(struct wb_server *server, wb::DesktopIndex desktop);
 /* An output's usable area (less panels' reservations), in layout
  * coordinates; empty for nullptr. */
 struct wlr_box output_usable_area(struct wb_server *server, struct wlr_output *output);
@@ -373,8 +376,8 @@ wb::SwitcherStyle wb_osd_style(struct wb_server *server);
 /* Each monitor's name on it, large (or only `only`'s, if not ""), for
  * `duration_ms`; how many were shown. */
 int wb_identify_outputs(struct wb_server *server, const std::string &only, int duration_ms);
-/* Move a window to desktop `index`; with `follow`, go there with it. */
-void wb_send_to_desktop(struct wb_toplevel *toplevel, int index, bool follow);
+/* Move a window to `desktop`; with `follow`, go there with it. */
+void wb_send_to_desktop(struct wb_toplevel *toplevel, wb::DesktopIndex desktop, bool follow);
 void wb_toggle_omnipresent(struct wb_toplevel *toplevel);
 /* Focus the most recently used visible window on the current desktop, or
  * clear keyboard focus when there is none. */

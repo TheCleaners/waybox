@@ -33,7 +33,7 @@ struct wb_toplevel;
 void ipc_reconfigured(struct wb_server *server);
 /* The JSON the requests answer with, for the compositor's agent tools. */
 wb::json::Value ipc_window_json(struct wb_toplevel *t);
-wb::json::Value ipc_desktop_json(struct wb_server *server, int index);
+wb::json::Value ipc_desktop_json(struct wb_server *server, wb::DesktopIndex desktop);
 wb::json::Value ipc_monitors_json(struct wb_server *server);
 void ipc_finish(struct wb_server *server);
 

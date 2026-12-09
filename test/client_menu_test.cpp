@@ -45,7 +45,7 @@ WB_TEST(entries_follow_the_window_state) {
 WB_TEST(send_to_desktop_submenu) {
 	ClientMenuState s;
 	s.desktop_names = {"web", "code"};
-	s.desktop = 1;
+	s.desktop = wb::DesktopIndex{1};
 	wb::MenuFile f = wb::build_client_menu(s);
 	const wb::Menu *d = f.find(wb::kClientMenuDesktopsId);
 	WB_CHECK(d != nullptr);

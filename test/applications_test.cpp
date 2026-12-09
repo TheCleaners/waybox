@@ -88,7 +88,7 @@ WB_TEST(app_rule_in_words) {
 	WB_CHECK(app_rule_effects(r) == (V{"On every desktop", "Full screen", "At 200, 120",
 			"900 × 600", "No title bar"}));
 	AppRule s;
-	s.desktop = 1;
+	s.desktop = wb::DesktopIndex{1};
 	s.iconic = true;
 	s.layer = 1;
 	s.focus = false;

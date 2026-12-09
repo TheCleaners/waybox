@@ -4,6 +4,7 @@
 
 using wb::Query;
 using wb::WindowFacts;
+using D = wb::DesktopIndex;
 
 namespace {
 
@@ -12,12 +13,12 @@ WindowFacts firefox() {
 	w.title = "Waybox - Mozilla Firefox";
 	w.app_id = "firefox";
 	w.tag = "main";
-	w.desktop = 1;
+	w.desktop = D{1};
 	w.monitor = 2;
 	return w;
 }
 
-bool one(const Query &q, const WindowFacts *w, wb::DesktopFacts d = {1, 0},
+bool one(const Query &q, const WindowFacts *w, wb::DesktopFacts d = {D{1}, D{0}},
 		const WindowFacts *focus = nullptr) {
 	return wb::conditions_true({q}, w, focus, d);
 }
@@ -80,24 +81,24 @@ WB_TEST(desktop_conditions) {
 	WindowFacts w = firefox();  /* on desktop 2 (index 1) */
 	Query q;
 	q.desktop = Query::Desktop::Current;
-	WB_CHECK(one(q, &w, {1, 0}));
-	WB_CHECK(!one(q, &w, {0, 1}));
+	WB_CHECK(one(q, &w, {D{1}, D{0}}));
+	WB_CHECK(!one(q, &w, {D{0}, D{1}}));
 	q.desktop = Query::Desktop::Other;
-	WB_CHECK(one(q, &w, {0, 1}));
+	WB_CHECK(one(q, &w, {D{0}, D{1}}));
 	q.desktop = Query::Desktop::Last;
-	WB_CHECK(one(q, &w, {0, 1}));
-	WB_CHECK(!one(q, &w, {0, 2}));
+	WB_CHECK(one(q, &w, {D{0}, D{1}}));
+	WB_CHECK(!one(q, &w, {D{0}, D{2}}));
 	q.desktop = Query::Desktop::Number;
-	q.desktop_number = 2;
-	WB_CHECK(one(q, &w, {0, 0}));
-	q.desktop_number = 3;
-	WB_CHECK(!one(q, &w, {0, 0}));
+	q.numbered_desktop = D::from_number(2);
+	WB_CHECK(one(q, &w, {D{0}, D{0}}));
+	q.numbered_desktop = D::from_number(3);
+	WB_CHECK(!one(q, &w, {D{0}, D{0}}));
 	w.omnipresent = true;  /* on every desktop */
-	WB_CHECK(one(q, &w, {0, 0}));
+	WB_CHECK(one(q, &w, {D{0}, D{0}}));
 	Query a;
-	a.active_desktop = 2;
-	WB_CHECK(one(a, &w, {1, 0}));
-	WB_CHECK(!one(a, &w, {0, 0}));
+	a.active_desktop = D::from_number(2);
+	WB_CHECK(one(a, &w, {D{1}, D{0}}));
+	WB_CHECK(!one(a, &w, {D{0}, D{0}}));
 }
 
 WB_TEST(no_window_and_focus_target) {
@@ -105,22 +106,22 @@ WB_TEST(no_window_and_focus_target) {
 	q.title = wb::make_text_match("", "*");
 	WB_CHECK(!one(q, nullptr));  /* about a window, and there's none */
 	Query a;
-	a.active_desktop = 2;
+	a.active_desktop = D::from_number(2);
 	a.fullscreen = true;  /* passed over when there's no window, as Openbox */
-	WB_CHECK(one(a, nullptr, {1, 0}));
-	WB_CHECK(!one(a, nullptr, {0, 0}));
+	WB_CHECK(one(a, nullptr, {D{1}, D{0}}));
+	WB_CHECK(!one(a, nullptr, {D{0}, D{0}}));
 	/* target="focus": asks about the focused window, not the action's. */
 	WindowFacts target = firefox(), focused = firefox();
 	focused.app_id = "foot";
 	Query f;
 	f.focus_target = true;
 	f.cls = wb::make_text_match("exact", "foot");
-	WB_CHECK(one(f, &target, {1, 0}, &focused));
-	WB_CHECK(!one(f, &target, {1, 0}, &target));
-	WB_CHECK(!one(f, &target, {1, 0}, nullptr));
+	WB_CHECK(one(f, &target, {D{1}, D{0}}, &focused));
+	WB_CHECK(!one(f, &target, {D{1}, D{0}}, &target));
+	WB_CHECK(!one(f, &target, {D{1}, D{0}}, nullptr));
 	/* All queries must hold. */
 	Query mine;
 	mine.cls = wb::make_text_match("exact", "firefox");
-	WB_CHECK(wb::conditions_true({mine, f}, &target, &focused, {1, 0}));
-	WB_CHECK(!wb::conditions_true({mine, f}, &target, &target, {1, 0}));
+	WB_CHECK(wb::conditions_true({mine, f}, &target, &focused, {D{1}, D{0}}));
+	WB_CHECK(!wb::conditions_true({mine, f}, &target, &target, {D{1}, D{0}}));
 }

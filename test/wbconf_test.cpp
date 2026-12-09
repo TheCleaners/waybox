@@ -1144,7 +1144,7 @@ WB_TEST(app_rules_read_and_edit) {
 	WB_CHECK((rules[1].kept == std::vector<std::string>{"role", "shade"}));
 	WB_CHECK(!rules[1].position_kept);
 	/* "center" read (Openbox's form); "left" isn't one: the position kept. */
-	WB_CHECK(rules[2].position_kept && rules[2].rule.desktop == 1 &&
+	WB_CHECK(rules[2].position_kept && rules[2].rule.desktop == wb::DesktopIndex{1} &&
 			rules[2].rule.x_spec == "center");
 
 	/* Edited in place: what it sets written, the rest kept. */

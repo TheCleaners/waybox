@@ -391,7 +391,7 @@ void wb_show_client_menu(struct wb_server *server) {
 	wb::ClientMenuState state;
 	for (int i = 0; i < desktop_count(server); i++)
 		state.desktop_names.push_back(
-				wb::desktop_name(server->config->desktops, i));
+				wb::desktop_name(server->config->desktops, wb::DesktopIndex{i}));
 	state.desktop = t->desktop;
 	state.omnipresent = t->omnipresent;
 	state.layer = t->layer;
@@ -510,7 +510,7 @@ bool conditions_hold(struct wb_server *server, const wb::Conditional &c,
 		action_facts = window_facts(server, target);
 	if (struct wb_toplevel *f = keyboard_focused(server))
 		focus_facts = window_facts(server, f);
-	wb::DesktopFacts d{0, 0};
+	wb::DesktopFacts d;
 	desktop_action_state(server, &d.current, &d.last);
 	return wb::conditions_true(c.queries, action_facts ? &*action_facts : nullptr,
 			focus_facts ? &*focus_facts : nullptr, d);
@@ -876,7 +876,7 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 		 * window's, else the pointer's, by default), or every one ("all"),
 		 * counting from that one's (or the focused one's) desktop. */
 		MonitorChoice m = action_monitor(server, action);
-		int cur = 0, last = 0;
+		wb::DesktopIndex cur, last;
 		if (m.one != nullptr && desktops_per_monitor(server)) {
 			cur = m.one->desktop;
 			last = m.one->last_desktop;
@@ -900,7 +900,7 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 		struct wb_toplevel *toplevel = action_target(server);
 		if (toplevel == nullptr || !toplevel->mapped)
 			break;
-		int cur = 0, last = 0;
+		wb::DesktopIndex cur, last;
 		desktop_action_state(server, &cur, &last);
 		if (auto target = wb::desktop_target(action.to, cur, last,
 				desktop_count(server), action.wrap))

@@ -10,14 +10,14 @@
 
 namespace wb {
 
-std::optional<int> desktop_target(std::string_view to, int current, int last,
-		int count, bool wrap) {
+std::optional<DesktopIndex> desktop_target(std::string_view to, DesktopIndex current,
+		DesktopIndex last, int count, bool wrap) {
 	if (count <= 0)
 		return std::nullopt;
 	if (to.empty() || to == "current")
 		return current;
 	if (to == "last")
-		return (last >= 0 && last < count) ? last : current;
+		return last.below(count) ? last : current;
 	if (to == "up" || to == "down")
 		return current;
 
@@ -27,9 +27,9 @@ std::optional<int> desktop_target(std::string_view to, int current, int last,
 	else if (to == "previous" || to == "left")
 		step = -1;
 	if (step != 0) {
-		int target = current + step;
-		if (target < 0 || target >= count)
-			target = wrap ? (target + count) % count : current;
+		DesktopIndex target{current.index + step};
+		if (!target.below(count))
+			target = wrap ? DesktopIndex{(target.index + count) % count} : current;
 		return target;
 	}
 
@@ -37,14 +37,14 @@ std::optional<int> desktop_target(std::string_view to, int current, int last,
 	auto [end, ec] = std::from_chars(to.data(), to.data() + to.size(), n);
 	if (ec != std::errc{} || end != to.data() + to.size() || n < 1 || n > count)
 		return std::nullopt;
-	return n - 1;
+	return DesktopIndex::from_number(n);
 }
 
-std::string desktop_name(const DesktopConfig &config, int index) {
-	if (index >= 0 && index < static_cast<int>(config.names.size()) &&
-			!config.names[index].empty())
-		return config.names[index];
-	return "Desktop " + std::to_string(index + 1);
+std::string desktop_name(const DesktopConfig &config, DesktopIndex desktop) {
+	if (desktop.below(static_cast<int>(config.names.size())) &&
+			!config.names[desktop.index].empty())
+		return config.names[desktop.index];
+	return "Desktop " + std::to_string(desktop.number());
 }
 
 int parse_popup_time(std::string_view text, int fallback) {

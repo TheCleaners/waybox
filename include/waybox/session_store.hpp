@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "waybox/geometry.hpp"
+#include "waybox/desktops.hpp"
 
 namespace wb {
 
@@ -26,7 +27,7 @@ struct SavedWindow {
 	int x = 0, y = 0, width = 0, height = 0;
 	std::string output;
 	bool maximized = false, fullscreen = false;
-	int desktop = 0;  /* 0-based */
+	DesktopIndex desktop;
 	bool omnipresent = false;
 	bool operator==(const SavedWindow &) const = default;
 };
