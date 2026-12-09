@@ -182,6 +182,9 @@ found there, it uses the system copy in `<sysconfdir>/xdg/waybox/`, which is
 installed from [`data/`](data). The session script falls back to Openbox's
 files if it finds no Waybox ones.
 
+The [manual and the manual pages](https://github.com/TheCleaners/waybox/wiki)
+are on the wiki too; `waybox(5)` lists every setting.
+
 The format follows Openbox. A `<waybox>` block holds settings specific to this
 fork: menu behavior, switcher options, titlebar sizing, and optionally
 programs to start with the session (restarted if they crash) and switching
@@ -254,6 +257,9 @@ More, in high resolution: the [gallery](doc/gallery.md).
 ## Companion programs
 
 Like Openbox, Waybox leaves most desktop functions to separate programs.
+wbconf sets them up from integration files: a program's package can ship
+one, and [waybox-integrations](https://github.com/TheCleaners/waybox-integrations)
+has files for programs whose packages don't yet.
 
 | Purpose | Programs |
 |---|---|
