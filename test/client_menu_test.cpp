@@ -56,8 +56,9 @@ WB_TEST(send_to_desktop_submenu) {
 	WB_CHECK(web && code);
 	if (web && code) {
 		WB_CHECK(web->actions.at(0).type == ActionType::SendToDesktop);
-		WB_CHECK(web->actions.at(0).to == "1" && !web->actions.at(0).follow);
-		WB_CHECK(code->actions.at(0).to == "2");
+		const auto &web_to = std::get<wb::DesktopOptions>(web->actions.at(0).options);
+		WB_CHECK(web_to.to == "1" && !web_to.follow);
+		WB_CHECK(std::get<wb::DesktopOptions>(code->actions.at(0).options).to == "2");
 	}
 	WB_CHECK(find_label(*d, "All desktops") != nullptr);
 	s.omnipresent = true;
@@ -90,9 +91,9 @@ WB_TEST(layer_submenu) {
 			sub->submenu_id == wb::kClientMenuLayerId);
 	const MenuItem *top = find_label(*l, "\u2022 Always on top");
 	WB_CHECK(top && top->actions.at(0).type == ActionType::SendToLayer &&
-			top->actions.at(0).direction == "top");
+			std::get<wb::DirectionOptions>(top->actions.at(0).options).direction == "top");
 	const MenuItem *bottom = find_label(*l, "Always on bottom");
-	WB_CHECK(bottom && bottom->actions.at(0).direction == "bottom");
+	WB_CHECK(bottom && std::get<wb::DirectionOptions>(bottom->actions.at(0).options).direction == "bottom");
 	WB_CHECK(find_label(*l, "Normal") != nullptr);
 }
 
@@ -113,7 +114,7 @@ WB_TEST(client_menu_offers_the_asks) {
 	wb::MenuFile f1 = wb::build_client_menu(one);
 	const wb::MenuItem *e = has_ask(*f1.find(wb::kClientMenuId));
 	WB_CHECK(e && e->kind == wb::MenuItem::Kind::Entry && e->actions.size() == 1 &&
-			e->actions[0].type == wb::ActionType::AskAbout && e->actions[0].to == "laptop");
+			e->actions[0].type == wb::ActionType::AskAbout && std::get<wb::AskOptions>(e->actions[0].options).id == "laptop");
 	/* Several: a submenu of their labels, in order. */
 	wb::ClientMenuState two;
 	two.asks = {{"pi-local", "pi (local)"}, {"pi-opus", "pi (Opus)"}};
@@ -122,5 +123,5 @@ WB_TEST(client_menu_offers_the_asks) {
 	WB_CHECK(s && s->kind == wb::MenuItem::Kind::Submenu);
 	const wb::Menu *sub = f2.find(wb::kClientMenuAskId);
 	WB_CHECK(sub && sub->items.size() == 2 && sub->items[0].label == "pi (local)" &&
-			sub->items[1].actions[0].to == "pi-opus");
+			std::get<wb::AskOptions>(sub->items[1].actions[0].options).id == "pi-opus");
 }

@@ -2,6 +2,8 @@
 
 #include "waybox/action.hpp"
 
+#include <utility>
+
 using namespace wb;
 
 WB_TEST(registry_lookup_by_name) {
@@ -44,13 +46,13 @@ WB_TEST(make_action_captures_command_only_when_taken) {
 	auto exec = make_action("Execute", "foot --hold");
 	WB_CHECK(exec.has_value());
 	WB_CHECK(exec->type == ActionType::Execute);
-	WB_CHECK_EQ(exec->command, std::string("foot --hold"));
+	WB_CHECK_EQ(std::get<wb::CommandOptions>(exec->options).command, std::string("foot --hold"));
 
 	/* A non-command action ignores any command text. */
 	auto close = make_action("Close", "ignored");
 	WB_CHECK(close.has_value());
 	WB_CHECK(close->type == ActionType::Close);
-	WB_CHECK(close->command.empty());
+	WB_CHECK(std::holds_alternative<std::monostate>(close->options));
 }
 
 WB_TEST(make_action_rejects_unknown_names) {
@@ -112,6 +114,83 @@ WB_TEST(openbox_action_names) {
 		auto a = make_action(c.name, "");
 		WB_CHECK(a.has_value());
 		WB_CHECK(a && a->type == c.type);
-		WB_CHECK(a && a->direction == c.direction);
+		const auto *d = a ? std::get_if<wb::DirectionOptions>(&a->options) : nullptr;
+		WB_CHECK((d != nullptr ? d->direction : std::string()) == c.direction);
 	}
 }
+
+/* Each kind of action takes its own options, by rc.xml's names; the rest
+ * are ignored (false), as Openbox ignores them. */
+WB_TEST(set_option_by_kind) {
+	wb::Action go{ActionType::GoToDesktop};
+	WB_CHECK(go.set_option("to", "next") && std::get<wb::DesktopOptions>(go.options).to == "next");
+	WB_CHECK(go.set_option("desktop", "3") && std::get<wb::DesktopOptions>(go.options).to == "3");
+	WB_CHECK(go.set_option("wrap", "No") && !std::get<wb::DesktopOptions>(go.options).wrap);
+	WB_CHECK(go.set_option("wrap", "maybe") && !std::get<wb::DesktopOptions>(go.options).wrap);  /* kept */
+	WB_CHECK(go.set_option("follow", "off") && !std::get<wb::DesktopOptions>(go.options).follow);
+	WB_CHECK(go.set_option("follow", "True") && std::get<wb::DesktopOptions>(go.options).follow);
+	WB_CHECK(go.set_option("monitor", "2") && std::get<wb::DesktopOptions>(go.options).monitor == "2");
+	WB_CHECK(!go.set_option("direction", "left") && !go.set_option("x", "1"));
+
+	wb::Action snap{ActionType::SnapToEdge};
+	WB_CHECK(snap.set_option("direction", "up-left") &&
+			std::get<wb::DirectionOptions>(snap.options).direction == "up-left");
+	wb::Action add{ActionType::AddDesktop};
+	WB_CHECK(add.set_option("where", "current") &&
+			std::get<wb::DirectionOptions>(add.options).direction == "current");  /* Openbox's <where> */
+
+	wb::Action move{ActionType::MoveResizeTo};
+	for (const char *k : {"x", "y", "width", "height", "monitor"})
+		WB_CHECK(move.set_option(k, "10"));
+	WB_CHECK(std::get<wb::GeometryOptions>(move.options).values.size() == 5);
+	WB_CHECK(!move.set_option("to", "2") && !move.set_option("prompt", "no"));
+	wb::Action rel{ActionType::ResizeRelative};
+	WB_CHECK(rel.set_option("left", "-5") && std::get<wb::GeometryOptions>(rel.options).values.at("left") == "-5");
+
+	wb::Action menu{ActionType::ShowMenu};
+	WB_CHECK(menu.set_option("menu", "root-menu") && menu.set_option("position.x", "center") &&
+			menu.set_option("position.monitor", "all"));
+	const auto &m = std::get<wb::MenuOptions>(menu.options);
+	WB_CHECK(m.menu == "root-menu" && m.x == "center" && m.y.empty() && m.monitor == "all");
+	WB_CHECK(!menu.set_option("x", "5"));  /* ShowMenu's are inside <position> */
+
+	wb::Action next{ActionType::NextWindow};
+	WB_CHECK(next.set_option("monitor", "all") &&
+			std::get<wb::MonitorOptions>(next.options).monitor == "all");
+	wb::Action exit{ActionType::Exit};
+	WB_CHECK(exit.set_option("prompt", "no") && std::get<wb::ExitOptions>(exit.options).prompt == "no");
+	wb::Action exec{ActionType::Execute};
+	WB_CHECK(exec.set_option("command", "foot") &&
+			std::get<wb::CommandOptions>(exec.options).command == "foot");
+	WB_CHECK(!exec.set_option("to", "2"));
+
+	/* Kinds with no options take none. */
+	wb::Action close{ActionType::Close};
+	WB_CHECK(!close.set_option("to", "2") && !close.set_option("direction", "up"));
+	WB_CHECK(std::holds_alternative<std::monostate>(close.options));
+	/* get_if: its own kind's, else nothing (never a throw). */
+	WB_CHECK(close.get_if<wb::DesktopOptions>() == nullptr);
+	WB_CHECK(go.get_if<wb::DesktopOptions>() == &std::get<wb::DesktopOptions>(go.options));
+	WB_CHECK(std::as_const(go).get_if<wb::MenuOptions>() == nullptr);
+	wb::Action branch{ActionType::If};
+	WB_CHECK(!branch.set_option("desktop", "2"));  /* an If's <desktop> is a condition */
+}
+
+/* Every registered action is made with its type's options, and the
+ * directions the name implies land in them. */
+WB_TEST(registry_actions_hold_their_kind) {
+	for (const wb::ActionSpec &spec : wb::action_registry()) {
+		auto a = make_action(spec.name, "x");
+		WB_CHECK(a.has_value());
+		if (!a)
+			continue;
+		WB_CHECK(a->options.index() == wb::options_for(spec.type).index());
+		if (!spec.direction.empty())
+			WB_CHECK(std::get<wb::DirectionOptions>(a->options).direction == spec.direction);
+		if (spec.takes_command)
+			WB_CHECK(std::holds_alternative<wb::CommandOptions>(a->options)
+					? std::get<wb::CommandOptions>(a->options).command == "x"
+					: std::get<wb::MenuOptions>(a->options).menu == "x");
+	}
+}
+

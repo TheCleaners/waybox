@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 struct wb_server;
@@ -102,21 +103,70 @@ enum class ActionType {
 	AskAbout,
 };
 
-/* A parsed action ready to run. `command` is only meaningful for actions whose
- * spec has takes_command == true (Execute, ShowMenu). `to`, `wrap` and
- * `follow` are GoToDesktop/SendToDesktop's options (<to>, <wrap>, <follow>). */
+/* What an action takes besides its type: the options of its kind, by
+ * their rc.xml names (see Action::set_option). */
+struct CommandOptions {    /* Execute */
+	std::string command;
+};
+struct MenuOptions {       /* ShowMenu: <menu>, <position><x/><y/><monitor/> */
+	std::string menu;
+	std::string x, y, monitor;  /* "" = not given */
+};
+struct DesktopOptions {    /* GoToDesktop, SendToDesktop */
+	std::string to;             /* <to>: a number, current, last, next... */
+	bool wrap = true;
+	bool follow = true;         /* SendToDesktop's */
+	std::string monitor;        /* GoToDesktop's (#367) */
+};
+struct MonitorOptions {    /* NextWindow, PreviousWindow, ToggleShowDesktop */
+	std::string monitor;
+};
+struct DirectionOptions {  /* maximizing, layers, edges, directional focus, ... */
+	std::string direction;      /* <direction> (<where>: Add/RemoveDesktop's) */
+};
+struct GeometryOptions {   /* MoveResizeTo, MoveRelative, ResizeRelative */
+	std::map<std::string, std::string> values;  /* x, y, width, ..., monitor */
+};
+struct ExitOptions {
+	std::string prompt;
+};
+struct AskOptions {        /* AskAbout (the client menu's): an assistant's id */
+	std::string id;
+};
+struct ScriptOptions {     /* ScriptCall: a Lua menu callback */
+	int callback = 0;
+};
+struct BranchOptions {     /* If, ForEach: the conditions and each branch */
+	std::shared_ptr<const Conditional> conditional;
+};
+using ActionOptions = std::variant<std::monostate, CommandOptions, MenuOptions,
+		DesktopOptions, MonitorOptions, DirectionOptions, GeometryOptions, ExitOptions,
+		AskOptions, ScriptOptions, BranchOptions>;
+
+/* The options a type of action takes, as they are when not given. */
+ActionOptions options_for(ActionType type);
+
+/* A parsed action ready to run: its type, and the options of its kind
+ * (always the kind options_for gives it). */
 struct Action {
 	ActionType type;
-	std::string command{};
-	std::string to{};
-	bool wrap = true;
-	bool follow = true;
-	std::string direction{};  /* SnapToEdge: left, right, up, down, up-left, ... */
-	/* Other options by name, as given (the geometry actions'). */
-	std::map<std::string, std::string> args{};
-	int script_callback = 0;  /* ScriptCall */
-	/* If and ForEach: the conditions and the actions of each branch. */
-	std::shared_ptr<const Conditional> conditional{};
+	ActionOptions options;
+
+	explicit Action(ActionType t) : type(t), options(options_for(t)) {}
+
+	/* Its options, if they're of kind O: nothing if not (a bug, as its
+	 * type's are always options_for's: the caller skips it). Never
+	 * throws, as no exception may cross wlroots' event loop. */
+	template <class O>
+	const O *get_if() const { return std::get_if<O>(&options); }
+	template <class O>
+	O *get_if() { return std::get_if<O>(&options); }
+
+	/* An option by its rc.xml name (to, wrap, direction, monitor, x, ...;
+	 * Openbox's <desktop> and <where> too), if its kind takes it: false
+	 * if not, and it's ignored, as Openbox does. Yes/no options read
+	 * parse<bool>'s words and keep their value when it's neither. */
+	bool set_option(std::string_view name, std::string_view value);
 };
 
 /* Registry entry describing one action by its rc.xml name. */

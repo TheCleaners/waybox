@@ -232,14 +232,8 @@ void run_on(struct wb_server *server, struct wb_toplevel *t, const char *name,
 	auto action = wb::make_action(name, "");
 	if (!action)
 		return;
-	for (auto &[k, v] : args) {
-		if (k == "to")
-			action->to = v;  /* (fields of their own, as the IPC sets them) */
-		else if (k == "follow")
-			action->follow = v == "yes";
-		else
-			action->args[k] = v;
-	}
+	for (auto &[k, v] : args)
+		action->set_option(k, v);
 	server->action_window = t;
 	wb::run_action(*action, server);
 	server->action_window = nullptr;

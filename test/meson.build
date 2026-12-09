@@ -48,7 +48,7 @@ test('applications', applications_test, suite: 'unit')
 
 keychain_test = executable(
   'keychain_test',
-  ['keychain_test.cpp', 'wb_test_main.cpp', keychain_src],
+  ['keychain_test.cpp', 'wb_test_main.cpp', keychain_src, action_src],
   include_directories: [inc_dir],
   )
 test('keychain', keychain_test, suite: 'unit')

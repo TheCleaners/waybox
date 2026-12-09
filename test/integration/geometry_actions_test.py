@@ -237,6 +237,16 @@ def main():
         ipc({"request": "action", "action": "FocusFallback"})
         time.sleep(0.3)
         expect(focused(), ["a"], "FocusFallback")
+        # Options given as text over the IPC; a layer by its direction.
+        expect(act("MoveResizeTo", "a", x="center", y="30", width="300", height="200"),
+               ((ow - 300) // 2, 30, 300, 200), "MoveResizeTo by text")
+
+        def layer(app_id):
+            return next(w["layer"] for w in ipc({"request": "get_windows"})["windows"]
+                        if w["app_id"] == app_id)
+        for name, want in (("Top", "above"), ("Bottom", "below"), ("Normal", "normal")):
+            act(f"SendTo{name}Layer", "a")
+            expect(layer("a"), want, f"SendTo{name}Layer")
         act("Kill", "b")
         for _ in range(20):
             if children[1].poll() is not None:
