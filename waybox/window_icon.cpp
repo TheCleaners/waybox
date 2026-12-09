@@ -26,7 +26,7 @@ void toplevel_update_icon(struct wb_toplevel *t) {
 		icon = t->client_icon;  /* (another reference) */
 	} else {
 		int size = icon_size(t);
-		std::string theme = wb::detect_icon_theme();
+		std::string theme = wb::icon_theme();
 		std::string app_id = view_app_id(t);
 		/* The client's icon name; its desktop file's Icon= (the app id as
 		 * the file's ID, then StartupWMClass); an icon named as the app id,

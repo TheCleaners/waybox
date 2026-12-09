@@ -83,8 +83,8 @@ shell's, so an entry in _~/.config/autostart_ runs what it says, as you.
 	precedence over *WB_RC_XML*.
 
 *WB_ICON_THEME*
-	The icon theme for menu icons. By default, the GTK icon theme setting
-	is used, then _hicolor_.
+	The icon theme for menus, titlebars and the window switcher, over
+	rc.xml's *<theme><icons>*; mostly for tests.
 
 *XCURSOR_THEME*, *XCURSOR_SIZE*
 	The cursor theme and size.

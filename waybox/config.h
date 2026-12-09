@@ -94,6 +94,10 @@ struct wb_config {
 	 * L title, I iconify, M maximize, C close). */
 	std::string title_layout = "NLIMC";
 
+	/* rc.xml <theme><icons>: the icon theme for menus, titlebars and the
+	 * switcher ("": hicolor only). */
+	std::string icon_theme;
+
 	/* rc.xml <waybox><outputs><output name=... mode=... scale=...
 	 * position=... transform=... enabled=... adaptiveSync=.../></outputs>:
 	 * per-output settings, matched by connector name or make/model/serial. */

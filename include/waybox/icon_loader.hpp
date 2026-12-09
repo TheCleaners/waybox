@@ -23,9 +23,12 @@ namespace wb {
  * the pure icon.hpp.
  */
 
-/* The user's icon theme: $WB_ICON_THEME, else GTK's gtk-icon-theme-name
- * (gtk-4.0/gtk-3.0 settings.ini), else empty (hicolor). */
-std::string detect_icon_theme();
+/* The icon theme Waybox draws with: $WB_ICON_THEME (tests), else rc.xml's
+ * <theme><icons> as set_icon_theme was last given it, else empty (hicolor
+ * only, the icon theme spec's fallback). Nothing guessed from another
+ * desktop's settings: wbconf writes <icons> with the applications' theme. */
+std::string icon_theme();
+void set_icon_theme(std::string theme);
 
 /* Icon `name` from `theme` (then hicolor and pixmaps) at about `size` px;
  * empty when there is none. PNG, and SVG

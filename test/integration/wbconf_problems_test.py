@@ -13,7 +13,11 @@ save: wbconf_reload_test.) Driven step by step
 2. "@problems" in the search: only that category left.
 3. The fix clicked: the note says Save fixes it, no button; the list of
    changes has "Pointer for Waybox".
-4. Saved: no problem left, no marks; rc.xml's <cursor> has the theme.
+4. Saved: rc.xml's <cursor> has the theme. GTK's icon theme is TestIcons,
+   and rc.xml has no <theme><icons>: the note now says Waybox shows only
+   hicolor's icons, with a fix ("Use TestIcons for Waybox Too").
+5. That fix clicked: a change ("Icons for Waybox"); saved: no problem
+   left, no marks; rc.xml's <theme><icons> is TestIcons.
 Skips (exit 77) without a headless display.
 
 Usage: wbconf_problems_test.py <waybox> <wbconf> <schema-dir>
@@ -55,7 +59,13 @@ def main():
     os.makedirs(os.path.join(cfg, "waybox"))
     os.makedirs(os.path.join(cfg, "gtk-4.0"))
     with open(os.path.join(cfg, "gtk-4.0", "settings.ini"), "w") as f:
-        f.write("[Settings]\ngtk-cursor-theme-name=TestCursors\ngtk-cursor-theme-size=24\n")
+        f.write("[Settings]\ngtk-cursor-theme-name=TestCursors\ngtk-cursor-theme-size=24\n"
+                "gtk-icon-theme-name=TestIcons\n")
+    test_icons = os.path.join(datahome, "icons", "TestIcons")
+    os.makedirs(os.path.join(test_icons, "16x16", "apps"))
+    with open(os.path.join(test_icons, "index.theme"), "w") as f:
+        f.write("[Icon Theme]\nName=TestIcons\nInherits=hicolor\nDirectories=16x16/apps\n\n"
+                "[16x16/apps]\nSize=16\n")
     rc_path = os.path.join(cfg, "waybox", "rc.xml")
     with open(rc_path, "w") as f:
         f.write('<?xml version="1.0"?>\n<openbox_config xmlns="http://openbox.org/3.4/rc">'
@@ -89,7 +99,7 @@ def main():
     # Waybox exports the theme it falls back to: wbconf mustn't see it
     # here (the check looks at what Waybox was started with).
     steps = ["problems", "search:@problems", "dump", "search:", "fix:0", "problems", "changes",
-             "save", "problems"]
+             "save", "problems", "fix:0", "changes", "save", "problems"]
     wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                 DBUS_SESSION_BUS_ADDRESS="disabled:", GSETTINGS_BACKEND="memory",
                 GIO_USE_VFS="local", NO_AT_BRIDGE="1", WBCONF_SCHEMA_DIR=schema,
@@ -110,10 +120,10 @@ def main():
     problems = [l for l in lines if l.startswith("problems-dump:")]
     tocs = [l.split("|")[1:] for l in lines if l.startswith("toc-dump:")]
     changes = [l for l in lines if l.startswith("changes-dump:")]
-    if len(problems) != 3:
-        failures.append(f"{len(problems)} problem dumps, not 3: {lines[-12:]}")
+    if len(problems) != 4:
+        failures.append(f"{len(problems)} problem dumps, not 4: {lines[-12:]}")
     else:
-        first, fixed, saved = problems
+        first, fixed, saved, icons_saved = problems
         if not first.startswith("problems-dump:1|"):
             failures.append(f"at the start: {first}")
         # The file, under home shown as "~".
@@ -128,16 +138,24 @@ def main():
         if "Save & Apply fixes it." not in fixed or not fixed.endswith(
                 "=>-|toc:Appearance,Applications (GTK)"):
             failures.append(f"after the fix: {fixed}")
-        if saved != "problems-dump:0|toc:":
-            failures.append(f"after saving: {saved}")
+        for want in ("problems-dump:1|", "only the icons every theme shares (hicolor)",
+                     "\u201cTestIcons\u201d", "=>Use TestIcons for Waybox Too"):
+            if want not in saved:
+                failures.append(f"after saving the pointer, the icons' note lacks {want!r}: {saved}")
+        if icons_saved != "problems-dump:0|toc:":
+            failures.append(f"after saving the icons: {icons_saved}")
     if not tocs or [x for x in tocs[0] if x[0] in "v>"] != ["vAppearance*"] and \
             [x[1:].rstrip("*") for x in tocs[0] if x[0] in "v>"] != ["Appearance"]:
         failures.append(f"@problems: {tocs[:1]}")
     if not changes or "Pointer for Waybox=default → TestCursors" not in changes[0]:
         failures.append(f"the fix isn't a change: {changes}")
+    if len(changes) < 2 or "Icons for Waybox=none → TestIcons" not in changes[1]:
+        failures.append(f"the icons' fix isn't a change: {changes}")
     rc = open(rc_path).read()
     if not re.search(r'<cursor[^>]*theme="TestCursors"', rc):
         failures.append(f"rc.xml's <cursor> has no theme:\n{rc}")
+    if "<icons>TestIcons</icons>" not in rc:
+        failures.append(f"rc.xml has no <theme><icons>TestIcons</icons>:\n{rc}")
     proc.send_signal(signal.SIGTERM)
     try:
         proc.wait(timeout=10)

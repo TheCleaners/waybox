@@ -6,6 +6,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "waybox/icon_loader.hpp"
 #include "waybox/private_windows.hpp"
 #include "waybox/output_state.hpp"
 #include "waybox/output.h"
@@ -147,6 +148,7 @@ bool wb_reconfigure(struct wb_server *server, std::string *problem) {
 			server->runtime_desktops = 0;
 	}
 	server->config = fresh;
+	wb::set_icon_theme(fresh->icon_theme);  /* <theme><icons>: before the frames */
 	seat_reconfigure_input(server);  /* keymap, <libinput> */
 	wb_cursor_apply_theme(server);   /* <cursor> */
 	shortcuts_inhibit_update(server);  /* <shortcutsInhibit allow> */

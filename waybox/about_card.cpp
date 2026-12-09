@@ -135,7 +135,7 @@ AboutCard::AboutCard(struct wb_server *server, const SwitcherStyle &style, About
 	/* The installed icon, else the theme's "waybox". */
 	logo_ = load_themed_icon(WB_ICON_PATH, "", kLogo * 2);
 	if (!logo_)
-		logo_ = load_themed_icon("waybox", detect_icon_theme(), kLogo * 2);
+		logo_ = load_themed_icon("waybox", icon_theme(), kLogo * 2);
 
 	/* The monitor under the pointer. */
 	int cx = static_cast<int>(server_->cursor->cursor->x);

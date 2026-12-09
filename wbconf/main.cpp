@@ -112,6 +112,8 @@ void on_save(GtkButton *, gpointer data) {
 		ui->gtk.rc_cursor_theme = written.cursor_theme;
 		ui->gtk.rc_cursor_size = written.cursor_size;
 		ui->gtk.pointer_to_rc = false;
+		ui->gtk.rc_icon_theme = written.icon_theme;
+		ui->gtk.icons_to_rc = false;
 	}
 	ui->shown = shown_settings(ui);
 	rows_saved(ui);

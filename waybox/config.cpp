@@ -18,6 +18,7 @@
 #include <libxml/xpath.h>
 #include <libxml/xpathInternals.h>
 
+#include "waybox/icon_loader.hpp"
 #include "waybox/parse.hpp"
 #include "waybox/xml_ptr.hpp"
 #include "waybox/numbers.hpp"
@@ -979,6 +980,14 @@ static struct wb_config *load_config_file(const fs::path &rc_file, std::string *
 			config->title_layout = *layout;
 	}
 
+	if (auto icons = parse_xpath_expr("//ob:theme/ob:icons", ctxt)) {
+		/* A theme is a folder's name: no path in it. */
+		if (wb::contains(*icons, '/') || *icons == "." || *icons == "..")
+			wlr_log(WLR_ERROR, "Ignoring the icon theme \"%s\"", icons->c_str());
+		else
+			config->icon_theme = *icons;
+	}
+
 	/* Per-place fonts: <theme><font place="...">. Applied onto the loaded
 	 * theme so they override its defaults. */
 	parse_fonts(config.get(), ctxt);
@@ -1080,6 +1089,7 @@ bool init_config(struct wb_server *server) {
 				? _("Using the default configuration until it is fixed.")
 				: _("Using built-in defaults until it is fixed."), true);
 	server->config = config;
+	wb::set_icon_theme(config != nullptr ? config->icon_theme : std::string());
 	return config != nullptr;
 }
 

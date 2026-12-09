@@ -89,6 +89,28 @@ std::optional<SettingProblem> pointer_problem(const PointerState &s, Translate t
 		p.fixed_on_save = true;
 	else if (shown_ok)
 		p.fix_label = replace(_("Use {theme} for Waybox Too"), "{theme}", s.shown);
+	p.fix_id = "pointer";
+	return p;
+}
+
+std::optional<SettingProblem> icons_problem(const IconsState &s, Translate tr) {
+	auto _ = [tr](const char *msg) { return std::string(tr != nullptr ? tr(msg) : msg); };
+	std::string waybox = s.rc_theme.value_or("");
+	if (s.shown.empty() || s.shown == waybox)
+		return std::nullopt;
+	SettingProblem p;
+	p.text = waybox.empty()
+			? replace(_("Waybox's menus, titlebars and window switcher have no icon theme "
+					"set, so they show only the icons every theme shares (hicolor); GTK "
+					"programs use {gtk}."), "{gtk}", in_quotes(s.shown))
+			: replace(replace(_("Waybox's menus, titlebars and window switcher use the icon "
+					"theme {waybox}, GTK programs {gtk}."), "{waybox}", in_quotes(waybox)),
+					"{gtk}", in_quotes(s.shown));
+	if (s.to_be_written)
+		p.fixed_on_save = true;
+	else
+		p.fix_label = replace(_("Use {theme} for Waybox Too"), "{theme}", s.shown);
+	p.fix_id = "icons";
 	return p;
 }
 

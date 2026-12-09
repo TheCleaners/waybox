@@ -83,6 +83,7 @@ struct WayboxSettings {
 	std::optional<int> titlebar_button_size;        /* waybox/titlebar@buttonSize */
 	std::optional<int> titlebar_resize_grab;        /* waybox/titlebar@resizeGrab */
 	std::optional<std::string> title_layout;        /* theme/titleLayout */
+	std::optional<std::string> icon_theme;          /* theme/icons */
 
 	/* Windows */
 	std::optional<std::string> placement_policy;    /* placement/policy:

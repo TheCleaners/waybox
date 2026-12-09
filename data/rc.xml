@@ -19,6 +19,8 @@
     <name>Clearlooks</name>
     <titleLayout>NLIMC</titleLayout>  (N icon, L title, I iconify, M maximize,
                                        C close, S shade, D all desktops)
+    <icons>Adwaita</icons>  (menus', titlebars' and the switcher's icon theme;
+                             without it, hicolor's icons only)
     <font place="ActiveWindow"><name>Sans</name><size>10</size><weight>bold</weight></font>
     <font place="InactiveWindow"><name>Sans</name><size>10</size><weight>normal</weight></font>
     <font place="MenuItem"><name>Sans</name><size>10</size><weight>normal</weight></font>

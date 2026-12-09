@@ -37,6 +37,7 @@ The root element is *<openbox_config xmlns="http://openbox.org/3.4/rc">*.
 <theme>
   <name>Onyx-Citrus</name>
   <titleLayout>NLIMC</titleLayout>
+  <icons>Papirus</icons>
   <font place="ActiveWindow">
     <name>Sans</name><size>10</size><weight>bold</weight>
   </font>
@@ -57,6 +58,12 @@ is Waybox's own (Openbox ignores it): *condensed*, *semicondensed*,
 down), *D* on all desktops (or only this one); letters before *L* go to its
 left, the rest to its right (default *NLIMC*). The icon is the one
 the program sets, else its desktop file's, else its app ID as an icon name.
+
+*<icons>* is Waybox's own: the icon theme for menus, titlebars and the
+window switcher, a folder's name under _icons_ in the XDG data folders.
+Without it, only _hicolor_'s icons show (the theme every other falls back
+to); Waybox doesn't read other programs' settings for it. wbconf's
+Appearance page sets it with the theme GTK programs use.
 
 ## Desktops
 

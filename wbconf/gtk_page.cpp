@@ -353,6 +353,8 @@ GtkWidget *build_gtk_block(Ui *ui) {
 	int row = 0;
 	grid_label(grid, row, _("Icons"));
 	ui->gtk.icons = names_dropdown(icon_names, ui->gtk.icon_values, ui->gtk.saved.icons);
+	gtk_widget_set_tooltip_text(GTK_WIDGET(ui->gtk.icons), _("For GTK programs, and Waybox's "
+			"menus, titlebars and window switcher (rc.xml <theme><icons>) when changed"));
 	grid_control(grid, row++, GTK_WIDGET(ui->gtk.icons));
 	GtkWidget *health = gtk_label_new("");
 	gtk_label_set_wrap(GTK_LABEL(health), TRUE);
@@ -420,6 +422,10 @@ void gtk_changes(Ui *ui, const std::string &where, GtkWidget *target,
 	if (ui->gtk.pointer_to_rc && was.cursor == now.cursor)
 		out.push_back({{where + " \xE2\x80\xBA " + _("Pointer for Waybox"),
 				ui->gtk.rc_cursor_theme.value_or("default"), now.cursor}, target});
+	/* The icons' fix: the theme shown, for Waybox too. */
+	if (ui->gtk.icons_to_rc && was.icons == now.icons)
+		out.push_back({{where + " \xE2\x80\xBA " + _("Icons for Waybox"),
+				ui->gtk.rc_icon_theme.value_or(_("none")), now.icons}, target});
 	auto one = [&](const char *what, const std::string &a, const std::string &b) {
 		if (a != b)
 			out.push_back({{where + " \xE2\x80\xBA " + what, a, b}, target});
@@ -434,7 +440,8 @@ void gtk_changes(Ui *ui, const std::string &where, GtkWidget *target,
 int gtk_unsaved(Ui *ui) {
 	if (!ui->gtk.built)
 		return 0;
-	return current_look(ui) == ui->gtk.saved && !ui->gtk.pointer_to_rc ? 0 : 1;
+	return current_look(ui) == ui->gtk.saved && !ui->gtk.pointer_to_rc && !ui->gtk.icons_to_rc
+			? 0 : 1;
 }
 
 bool save_gtk(Ui *ui, std::string *error) {

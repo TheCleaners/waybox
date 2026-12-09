@@ -119,6 +119,9 @@ def main():
         if "wb-cursor theme" not in open(log_path).read() or \
                 "size 40" not in open(log_path).read():
             failures.append("Waybox didn't take the new pointer size")
+        # The icons: Waybox's own too (<theme><icons>), as GTK's.
+        if "<icons>TestIcons</icons>" not in rc_text:
+            failures.append(f"rc.xml has no <theme><icons>TestIcons</icons>:\n{rc_text}")
         out = open(ini).read()
         for want in ("gtk-icon-theme-name=TestIcons", "gtk-application-prefer-dark-theme=true",
                      "gtk-enable-animations=true", "gtk-cursor-theme-size=40"):
