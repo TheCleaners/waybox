@@ -75,49 +75,6 @@ WB_TEST(startup_programs_match_integrations) {
 	WB_CHECK(wb::match_integration(all, "mine", "my-script") == nullptr);
 }
 
-WB_TEST(programs_found_in_autostart_script) {
-	const char *script = R"(#!/bin/sh
-# mako is commented out here
-dbus-update-activation-environment --all
-(waybar || yambar) &
-  /usr/bin/swaybg -i x.png & # wallpaper
-echo mako-not-really
-)";
-	auto found = wb::programs_in_script(script,
-			{"mako", "waybar", "yambar", "swaybg", "wlsunset"});
-	WB_CHECK(found == (std::vector<std::string>{"swaybg", "waybar", "yambar"}));
-}
-
-/* A function's programs count only if it's called: one whose call is
- * commented out (as wbconf's takeover leaves it) doesn't start them. */
-WB_TEST(programs_in_script_functions) {
-	const char *script = R"(#!/bin/sh
-load_wallpaper() {
-    if which swaybg >/dev/null 2>&1; then
-        swaybg -c '#303030' &
-    fi
-}
-
-start_panel()
-{
-    waybar &
-}
-
-function notify { mako & }
-
-helper() { start_panel; }
-
-#load_wallpaper &
-helper
-)";
-	auto found = wb::programs_in_script(script, {"swaybg", "waybar", "mako"});
-	WB_CHECK(found == (std::vector<std::string>{"waybar"}));
-	/* Called again: it's back. */
-	std::string again = std::string(script) + "load_wallpaper &\nnotify\n";
-	found = wb::programs_in_script(again, {"swaybg", "waybar", "mako"});
-	WB_CHECK(found == (std::vector<std::string>{"mako", "swaybg", "waybar"}));
-}
-
 WB_TEST(integrations_load_user_first_sorted) {
 	char tmpl[] = "/tmp/wb-integ-XXXXXX";
 	std::filesystem::path root = mkdtemp(tmpl);

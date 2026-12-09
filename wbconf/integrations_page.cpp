@@ -389,9 +389,14 @@ void ask_move(Ui *ui, Ui::ProgramRow *row, const wb::ScriptStarters &starters) {
 			label(note, "dim-label");
 		}
 	}
-	if (starters.elsewhere)
+	if (starters.elsewhere) {
 		label(_("The script also starts it in a way wbconf can't switch off (inside an "
 				"if block, for example): edit the script to stop that too."), "warning");
+		for (const wb::ScriptLine &l : starters.elsewhere_lines) {
+			std::string where = wb::printf_string(_("Line %d:"), l.line + 1);
+			label(where + " " + l.text, "monospace");
+		}
+	}
 
 	/* What Waybox will run instead, which the user can change here. */
 	label(_("Waybox will run:"));

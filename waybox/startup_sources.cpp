@@ -396,43 +396,38 @@ std::vector<ScriptEntry> script_entries(std::string_view script) {
 
 namespace {
 
-/* Whether `line` (code, not a comment) may run `program`: it's a word of
- * its own, not in quotes ("swaybg started"), not a redirection, and not
- * what a check or a kill names (which, command -v, pkill, ...). */
-bool mentions(std::string_view line, const std::string &program) {
+/* Whether `line` runs `program`: its name (or a path ending in it) as a
+ * command, never an argument. A command starts the line, or follows ; & |
+ * && || ( ` or a reserved word (then, do, else, ...), past assignments
+ * (VAR=x), redirections and exec. Only the shell's own syntax: a program
+ * that runs another (nohup, env) has it as an argument, so it doesn't
+ * count ("pgrep waybar", "echo waybar", "[ -x /usr/bin/waybar ]" don't
+ * either). */
+bool runs(std::string_view line, const std::string &program) {
 	std::vector<std::string> words;
 	if (!shell_words(line, words))
 		return false;
-	static const char *const kNames[] = {"which", "type", "hash", "pkill", "killall",
-			"pgrep", "pidof", "kill"};
-	bool skip_next = false;
-	for (size_t i = 0; i < words.size(); ++i) {
-		const std::string &w = words[i];
-		if (skip_next) {
-			skip_next = false;
-			if (!w.empty() && w[0] != '-')
-				continue;
-			skip_next = true;  /* past its options */
+	static const char *const kBefore[] = {"if", "then", "else", "elif", "while", "until",
+			"do", "!", "{", "exec"};
+	bool command_start = true;
+	for (const std::string &w : words) {
+		if (w == ";" || w == "&" || w == "|" || w == "&&" || w == "||" || w == "(" ||
+				w == "`") {
+			command_start = true;
 			continue;
 		}
-		/* (A quoted word keeps its quotes, so "swaybg started" never
-		 * equals a program's name.) */
-		if (w.empty() || is_redirection(w))
+		if (!command_start)
 			continue;
-		size_t slash = w.rfind('/');
-		std::string base = w.substr(slash == std::string::npos ? 0 : slash + 1);
-		if (std::find(std::begin(kNames), std::end(kNames), base) != std::end(kNames)) {
-			skip_next = true;
+		if (w.empty() || is_redirection(w) ||
+				std::find(std::begin(kBefore), std::end(kBefore), w) != std::end(kBefore))
 			continue;
-		}
-		if (base == "command" && i + 1 < words.size() &&
-				(words[i + 1] == "-v" || words[i + 1] == "-V")) {
-			++i;
-			skip_next = true;
+		/* VAR=value before the command (not quoted, not "=x") */
+		size_t eq = w.find('=');
+		if (eq != std::string::npos && eq > 0 && w[0] != '\'' && w[0] != '"')
 			continue;
-		}
-		if (base == program)
+		if (basename_of(w) == program)
 			return true;
+		command_start = false;  /* its arguments follow */
 	}
 	return false;
 }
@@ -472,8 +467,9 @@ ScriptStarters script_starters(std::string_view script, const std::string &progr
 	std::vector<std::string> lines = split_lines(script);
 	std::vector<LineKind> kinds = classify_lines(lines);
 	auto data = [&kinds](size_t n) { return kinds[n] == LineKind::Data; };
-	/* Function bodies: from "name() {" until its braces close. */
-	std::map<std::string, bool> runs;  /* function -> runs the program */
+	/* Function bodies: from "name() {" until its braces close; on the
+	 * definition's line, what follows the name ("f() { prog & }"). */
+	std::map<std::string, std::vector<std::string>> bodies;
 	std::vector<bool> in_body(lines.size(), false);
 	for (size_t n = 0; n < lines.size(); ++n) {
 		if (kinds[n] != LineKind::Code)
@@ -481,8 +477,9 @@ ScriptStarters script_starters(std::string_view script, const std::string &progr
 		std::string name = function_defined(lines[n]);
 		if (name.empty())
 			continue;
+		auto &body = bodies[name];
 		int depth = 0;
-		bool opened = false, found = false;
+		bool opened = false;
 		size_t m = n;
 		for (; m < lines.size(); ++m) {
 			std::string commented;
@@ -491,21 +488,52 @@ ScriptStarters script_starters(std::string_view script, const std::string &progr
 				continue;
 			}
 			in_body[m] = true;
-			if (m > n && mentions(lines[m], program))
-				found = true;
+			if (m > n) {
+				body.push_back(lines[m]);
+			} else {
+				std::string_view l = trim(lines[m]);
+				size_t after = l.find("()");
+				after = after != std::string_view::npos ? after + 2 : l.find(name) + name.size();
+				body.emplace_back(l.substr(std::min(after, l.size())));
+			}
+			/* (its end: braces balanced, "{" and "}" as words of their own,
+			 * wherever on the line: "f() { prog & }", "function f {") */
 			std::vector<std::string> words;
-			if (shell_words(lines[m], words))
-				depth += nesting_change(words);
-			if (depth > 0)
-				opened = true;
+			if (shell_words(lines[m], words)) {
+				for (const std::string &w : words) {
+					if (w == "{") {
+						++depth;
+						opened = true;
+					} else if (w == "}") {
+						--depth;
+					}
+				}
+			}
 			if (opened && depth <= 0)
 				break;
 		}
-		runs[name] = found;
 		n = m;
 	}
-	/* A function that runs it, called from another function that's
-	 * called: one level of calls is enough for an autostart script. */
+	/* Which run the program: their own lines, or a function that does
+	 * (helper() { start_panel; }), however deep. */
+	std::map<std::string, bool> runs_it;
+	for (const auto &[name, body] : bodies)
+		runs_it[name] = std::ranges::any_of(body, [&](const std::string &l) {
+			return runs(l, program);
+		});
+	for (bool more = true; more;) {
+		more = false;
+		for (auto &[name, yes] : runs_it) {
+			if (yes)
+				continue;
+			for (const std::string &l : bodies[name])
+				for (const auto &[other, does] : runs_it)
+					if (does && other != name && runs(l, other))
+						yes = true;
+			more = more || yes;
+		}
+	}
+	/* The lines that start it, or call a function that does. */
 	std::set<int> entry_lines;
 	for (const ScriptEntry &e : script_entries(script)) {
 		if (!e.enabled)
@@ -513,7 +541,7 @@ ScriptStarters script_starters(std::string_view script, const std::string &progr
 		bool direct = !e.function && (e.program == program ||
 				std::ranges::find(e.alternatives, program) !=
 						e.alternatives.end());
-		bool via = e.function && runs.contains(e.program) && runs[e.program];
+		bool via = e.function && runs_it.contains(e.program) && runs_it[e.program];
 		if (direct || via) {
 			out.lines.push_back(e);
 			entry_lines.insert(e.line);
@@ -526,23 +554,39 @@ ScriptStarters script_starters(std::string_view script, const std::string &progr
 		if (in_body[n] || data(n) || entry_lines.contains(static_cast<int>(n)) ||
 				uncomment(lines[n], commented))
 			continue;
-		if (mentions(lines[n], program))
+		if (runs(lines[n], program)) {
 			out.elsewhere = true;
+			out.elsewhere_lines.push_back({static_cast<int>(n), std::string(trim(lines[n]))});
+		}
 	}
 	/* Run by a function, but no line we can switch calls it. */
-	for (const auto &[name, yes] : runs)
+	for (const auto &[name, yes] : runs_it)
 		if (yes && std::ranges::find(out.functions, name) ==
 				out.functions.end()) {
-			bool called = false;
 			for (size_t n = 0; n < lines.size(); ++n) {
 				std::string commented;
 				if (!in_body[n] && !data(n) && !uncomment(lines[n], commented) &&
-						mentions(lines[n], name))
-					called = true;
+						runs(lines[n], name)) {
+					out.elsewhere = true;
+					out.elsewhere_lines.push_back({static_cast<int>(n),
+							std::string(trim(lines[n]))});
+				}
 			}
-			if (called)
-				out.elsewhere = true;
 		}
+	std::ranges::sort(out.elsewhere_lines, {}, &ScriptLine::line);
+	return out;
+}
+
+std::vector<std::string> programs_in_script(std::string_view script,
+		const std::vector<std::string> &names) {
+	std::vector<std::string> out;
+	for (const std::string &n : names) {
+		ScriptStarters st = script_starters(script, n);
+		if (!st.lines.empty() || st.elsewhere)
+			out.push_back(n);
+	}
+	std::ranges::sort(out);
+	out.erase(std::unique(out.begin(), out.end()), out.end());
 	return out;
 }
 
