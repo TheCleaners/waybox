@@ -92,18 +92,13 @@ def main():
         os.replace(settings + ".new", settings)
     write_settings("started")
 
-    rfd, wfd = os.pipe()
-    xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(wfd), "-screen", "0", "1600x1000x24",
-                             "-nolisten", "tcp", "-noreset"], pass_fds=[wfd],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    os.close(wfd)
-    num = os.read(rfd, 16).decode().strip()
-    os.close(rfd)
-    if not num:
+    xvfb, x_display = wbtest.start_xvfb(["-screen", "0", "1600x1000x24", "-nolisten", "tcp",
+                                         "-noreset"], stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL)
+    if x_display is None:
         xvfb.kill()
         print("SKIP: Xvfb did not start", file=sys.stderr)
         return SKIP
-    x_display = f":{num}"
     d = None
     for _ in range(30):
         try:

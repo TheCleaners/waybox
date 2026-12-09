@@ -46,24 +46,17 @@ def main():
     os.makedirs(runtime, 0o700)
     failures = []
 
-    # A private X server; -displayfd reports the display number it picked.
-    rfd, wfd = os.pipe()
+    # A private X server, on the display it picks.
     # (its own output kept: if it dies, both outputs go at once, and why is
     # in there)
     xvfb_log_path = os.path.join(workdir, "xvfb.log")
     xvfb_log = open(xvfb_log_path, "w")
-    xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(wfd), "-screen", "0",
-                             "2200x900x24", "-nolisten", "tcp", "-noreset"],
-                            pass_fds=[wfd], stdout=xvfb_log,
-                            stderr=subprocess.STDOUT)
-    os.close(wfd)
-    num = os.read(rfd, 16).decode().strip()
-    os.close(rfd)
-    if not num:
+    xvfb, x_display = wbtest.start_xvfb(["-screen", "0", "2200x900x24", "-nolisten", "tcp",
+                                         "-noreset"], stdout=xvfb_log, stderr=subprocess.STDOUT)
+    if x_display is None:
         xvfb.kill()
         print("SKIP: Xvfb did not start", file=sys.stderr)
         sys.exit(SKIP)
-    x_display = f":{num}"
 
     # wlroots' X11 backend only looks these atoms up if they already exist;
     # on a fresh Xvfb nothing has created them, so it would ignore the

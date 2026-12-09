@@ -5,6 +5,9 @@ the test does, however it ends: normally, on an exception the test doesn't
 catch, or when meson stops it (SIGTERM on a timeout). Otherwise it would
 keep running, orphaned, after a failed or timed-out test.
 
+start_xvfb(args, **popen): an Xvfb on a display of its own (-displayfd):
+(the process, ":N"), or (the process, None) if it didn't start.
+
 image_data_dir(workdir): data folders with only what gdk-pixbuf needs to
 read images (glycin's loaders, the MIME database), for a test that sets
 XDG_DATA_DIRS to its own folders: append them, or every image is unreadable.
@@ -64,6 +67,29 @@ _BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Confi
   </policy>
 </busconfig>
 """
+
+
+def start_xvfb(args, **popen):
+    """Xvfb with `args`, on the display it picks (-displayfd). The number
+    is read up to its newline before the pipe closes: Xvfb writes the two
+    separately, and a newline written into a closed pipe is fatal to it
+    ("Cannot write display number"), after which another test's X server
+    can take the display this test then connects to."""
+    rfd, wfd = os.pipe()
+    proc = subprocess.Popen(["Xvfb", "-displayfd", str(wfd)] + list(args), pass_fds=[wfd],
+                            **popen)
+    os.close(wfd)
+    said = b""
+    try:
+        while not said.endswith(b"\n"):
+            chunk = os.read(rfd, 64)
+            if not chunk:
+                break  # (it ended without saying)
+            said += chunk
+    finally:
+        os.close(rfd)
+    num = said.decode(errors="replace").strip()
+    return proc, (f":{num}" if said.endswith(b"\n") and num.isdigit() else None)
 
 
 def private_bus(workdir):

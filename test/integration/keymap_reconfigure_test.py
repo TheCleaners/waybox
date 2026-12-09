@@ -56,20 +56,15 @@ def main():
             f.write(RC.format(xkb=xkb))
 
     write_rc("us")
-    rfd, wfd = os.pipe()
-    xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(wfd), "-screen", "0",
-                             "1024x768x24", "-nolisten", "tcp", "-noreset"],
-                            pass_fds=[wfd], stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
-    os.close(wfd)
-    num = os.read(rfd, 16).decode().strip()
-    os.close(rfd)
-    if not num:
+    xvfb, x_display = wbtest.start_xvfb(["-screen", "0", "1024x768x24", "-nolisten", "tcp",
+                                         "-noreset"], stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL)
+    if x_display is None:
         xvfb.kill()
         print("SKIP: Xvfb did not start", file=sys.stderr)
         sys.exit(SKIP)
 
-    env = dict(os.environ, DISPLAY=f":{num}", WLR_BACKENDS="x11", WLR_RENDERER="pixman",
+    env = dict(os.environ, DISPLAY=x_display, WLR_BACKENDS="x11", WLR_RENDERER="pixman",
                XDG_RUNTIME_DIR=runtime, XDG_CONFIG_HOME=cfg, WB_RC_XML="",
                WB_MENU_XML="", ASAN_OPTIONS=("detect_leaks=1:" if sys.platform.startswith("linux") else "") + "exitcode=99")
     for var in ("WAYLAND_DISPLAY", "XKB_DEFAULT_LAYOUT", "XKB_DEFAULT_VARIANT",
