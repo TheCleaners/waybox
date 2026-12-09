@@ -72,38 +72,22 @@ CairoSurface render_svg(const char *path, int size) {
 
 }  // namespace
 
-/* The user's selected icon theme: $WB_ICON_THEME, else the GTK setting
- * (gtk-icon-theme-name in gtk-4.0/gtk-3.0 settings.ini), else empty (the
- * resolver then uses hicolor). hicolor is always searched as the fallback. */
-std::string detect_icon_theme() {
+namespace {
+std::string &configured_icon_theme() {
+	static std::string theme;  /* (the main thread's) */
+	return theme;
+}
+}  // namespace
+
+/* hicolor is always searched as the fallback. */
+std::string icon_theme() {
 	if (const char *t = getenv("WB_ICON_THEME"); t && t[0] != '\0')
 		return t;
-	const char *home = getenv("HOME");
-	const char *xdg = getenv("XDG_CONFIG_HOME");
-	std::string cfg = (xdg && xdg[0]) ? std::string(xdg)
-			: (home ? std::string(home) + "/.config" : std::string());
-	if (cfg.empty())
-		return {};
-	for (const char *rel : {"/gtk-4.0/settings.ini", "/gtk-3.0/settings.ini"}) {
-		std::ifstream f(cfg + rel);
-		std::string line;
-		while (std::getline(f, line)) {
-			auto eq = line.find('=');
-			if (eq == std::string::npos)
-				continue;
-			std::string key = line.substr(0, eq);
-			while (!key.empty() && key.back() == ' ')
-				key.pop_back();
-			if (key == "gtk-icon-theme-name") {
-				std::string val = line.substr(eq + 1);
-				size_t a = val.find_first_not_of(" \t");
-				size_t b = val.find_last_not_of(" \t\r");
-				if (a != std::string::npos)
-					return val.substr(a, b - a + 1);
-			}
-		}
-	}
-	return {};
+	return configured_icon_theme();
+}
+
+void set_icon_theme(std::string theme) {
+	configured_icon_theme() = std::move(theme);
 }
 
 /* A theme's parsed index.theme, read from the first base dir that has one

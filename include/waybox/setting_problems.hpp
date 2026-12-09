@@ -18,6 +18,7 @@ struct SettingProblem {
 	std::string text;       /* what's wrong and why, a sentence or two */
 	std::string fix_label;  /* a button doing the fix; empty: none offered */
 	bool fixed_on_save = false;  /* a change made but not saved yet fixes it */
+	std::string fix_id;     /* which fix the button does ("pointer", "icons") */
 };
 
 /* "nwg-look" from an index.theme whose comment says "written by nwg-look"
@@ -44,6 +45,17 @@ using Translate = const char *(*)(const char *);
  * between them). nullopt: none. */
 std::optional<SettingProblem> pointer_problem(const PointerState &s,
 		Translate tr = nullptr);
+
+struct IconsState {
+	std::string shown;                    /* the theme wbconf shows (GTK's) */
+	std::optional<std::string> rc_theme;  /* rc.xml's <theme><icons>, as saved */
+	bool to_be_written = false;           /* Save will write `shown` to rc.xml */
+};
+
+/* The icons Waybox draws (menus, titlebars, the switcher): no theme set,
+ * so only hicolor's, or another theme than GTK programs use. nullopt:
+ * none, or nothing shown to compare with. */
+std::optional<SettingProblem> icons_problem(const IconsState &s, Translate tr = nullptr);
 
 }  // namespace wb
 

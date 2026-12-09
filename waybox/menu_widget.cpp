@@ -79,7 +79,7 @@ MenuWidget::MenuWidget(struct wb_server *server, const MenuFile &menus,
 	/* Icons are square, sized to the row's text height; the column also gets a
 	 * little padding to the right of the icon. */
 	icon_size_ = menu_icon_size(style_);
-	icon_theme_ = detect_icon_theme();
+	icon_theme_ = icon_theme();
 
 	tree_ = wlr_scene_tree_create(&server_->scene->tree);
 	hover_timer_ = wl_event_loop_add_timer(server_->wl_event_loop, [](void *data) {
@@ -766,7 +766,7 @@ void menu_preload_icons(struct wb_server *server) {
 	if (names.empty())
 		return;
 	wb::MenuStyle style = wb::menu_style_from_theme(server->config->theme);
-	server->icon_cache->preload(names, wb::detect_icon_theme(), wb::menu_icon_size(style),
+	server->icon_cache->preload(names, wb::icon_theme(), wb::menu_icon_size(style),
 			*server->worker_sched, *server->main_sched, [](size_t n) {
 				wlr_log(WLR_INFO, "wb-menu icons preloaded %zu", n);
 			});

@@ -436,6 +436,19 @@ WB_TEST(title_layout_round_trip) {
 			std::optional<std::string>("NLSDIMC"));
 }
 
+WB_TEST(icon_theme_round_trip) {
+	auto doc = RcDocument::from_string(kMinimalRc);
+	WayboxSettings before = doc->read(), s = before;
+	WB_CHECK(!before.icon_theme.has_value());
+	s.icon_theme = "Papirus-Dark";
+	doc->apply(s, before);
+	std::string out = doc->to_string();
+	WB_CHECK(out.find("<icons>Papirus-Dark</icons>") != std::string::npos);
+	WB_CHECK(out.find("<name>Clearlooks</name>") != std::string::npos);
+	WB_CHECK(RcDocument::from_string(out)->read().icon_theme ==
+			std::optional<std::string>("Papirus-Dark"));
+}
+
 WB_TEST(switcher_icons_round_trip) {
 	auto doc = RcDocument::from_string(kMinimalRc);
 	WayboxSettings before = doc->read(), s = before;

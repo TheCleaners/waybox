@@ -23,8 +23,12 @@ const char *translate(const char *msg) {
 /* The problem a row has now, if any. */
 std::optional<wb::SettingProblem> check_row(Ui *ui, const Ui::SettingRow &r) {
 	if (r.def->type == wb::SettingType::Custom && r.def->widget == "gtk-appearance" &&
-			ui->gtk.built)
-		return wb::pointer_problem(pointer_state(ui), translate);
+			ui->gtk.built) {
+		/* (one at a time: the pointer's, then the icons') */
+		if (auto p = wb::pointer_problem(pointer_state(ui), translate))
+			return p;
+		return wb::icons_problem(icons_state(ui), translate);
+	}
 	return std::nullopt;
 }
 
@@ -49,6 +53,17 @@ void show_problem(Ui::SettingRow &r) {
 }
 
 }  // namespace
+
+wb::IconsState icons_state(Ui *ui) {
+	wb::IconsState s;
+	Ui::GtkLook now = gtk_look_now(ui);
+	s.shown = now.icons;
+	s.rc_theme = ui->gtk.rc_icon_theme;
+	/* Save writes the theme shown when the icons changed (or the fix was
+	 * chosen). */
+	s.to_be_written = ui->gtk.icons_to_rc || now.icons != ui->gtk.saved.icons;
+	return s;
+}
 
 wb::PointerState pointer_state(Ui *ui) {
 	wb::PointerState s;
@@ -109,8 +124,13 @@ void on_problem_fix(GtkButton *button, gpointer data) {
 	auto *r = static_cast<Ui::SettingRow *>(g_object_get_data(G_OBJECT(button), "wb-row"));
 	if (r == nullptr)
 		return;
-	if (r->def->widget == "gtk-appearance")
-		ui->gtk.pointer_to_rc = true;  /* a change: Save writes it */
+	if (r->def->widget == "gtk-appearance") {
+		/* a change: Save writes it */
+		if (r->problem && r->problem->fix_id == "icons")
+			ui->gtk.icons_to_rc = true;
+		else
+			ui->gtk.pointer_to_rc = true;
+	}
 	refresh_save_state(ui);
 }
 

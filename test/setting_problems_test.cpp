@@ -136,3 +136,25 @@ WB_TEST(pointer_nothing_to_offer) {
 	p = wb::pointer_problem(s, tr);
 	WB_CHECK(p && has(p->text, "TRANSLATED"));
 }
+
+WB_TEST(icons_without_a_theme_for_waybox) {
+	/* rc.xml has no <icons>: hicolor only, said so, with the fix. */
+	wb::IconsState s{"Papirus", std::nullopt, false};
+	auto none = wb::icons_problem(s);
+	WB_CHECK(none && has(none->text, "hicolor") && has(none->text, "\xE2\x80\x9CPapirus\xE2\x80\x9D"));
+	WB_CHECK(none && none->fix_label == "Use Papirus for Waybox Too" && none->fix_id == "icons");
+	/* Another theme than GTK's: both named. */
+	s.rc_theme = "Adwaita";
+	auto other = wb::icons_problem(s);
+	WB_CHECK(other && has(other->text, "Adwaita") && has(other->text, "Papirus") &&
+			!has(other->text, "hicolor"));
+	/* The fix chosen, not saved: no button, "fixed on save". */
+	s.to_be_written = true;
+	auto pending = wb::icons_problem(s);
+	WB_CHECK(pending && pending->fixed_on_save && pending->fix_label.empty());
+	/* The same theme; or nothing shown (no GTK setting): nothing to say. */
+	s = {"Papirus", "Papirus", false};
+	WB_CHECK(!wb::icons_problem(s));
+	s = {"", std::nullopt, false};
+	WB_CHECK(!wb::icons_problem(s));
+}

@@ -283,9 +283,9 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 	if (!provider_icon_) {
 		std::string icon = pf.icon.empty() ? desktop_file_icon(pf.id) : pf.icon;
 		if (!icon.empty())
-			provider_icon_ = load_themed_icon(icon, detect_icon_theme(), static_cast<int>(kIcon * scale_));
+			provider_icon_ = load_themed_icon(icon, icon_theme(), static_cast<int>(kIcon * scale_));
 		if (!provider_icon_)
-			provider_icon_ = load_themed_icon("application-x-addon", detect_icon_theme(),
+			provider_icon_ = load_themed_icon("application-x-addon", icon_theme(),
 					static_cast<int>(kIcon * scale_));
 	}
 	if (cr != nullptr && !provider_icon_) {

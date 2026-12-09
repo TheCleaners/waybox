@@ -84,6 +84,8 @@ void populate(Ui *ui, const wb::WayboxSettings &s, const wb::RcDocument *doc) {
 	ui->gtk.rc_cursor_theme = s.cursor_theme;
 	ui->gtk.rc_cursor_size = s.cursor_size;
 	ui->gtk.pointer_to_rc = false;
+	ui->gtk.rc_icon_theme = s.icon_theme;
+	ui->gtk.icons_to_rc = false;
 	if (ui->gtk.cursor != nullptr && s.cursor_theme && !s.cursor_theme->empty()) {
 		select_value(ui->gtk.cursor, ui->gtk.cursor_values, *s.cursor_theme);
 		ui->gtk.saved.cursor = *s.cursor_theme;
@@ -126,6 +128,7 @@ wb::WayboxSettings shown_settings(Ui *ui) {
 		s.cursor_theme = ui->gtk.rc_cursor_theme;
 		s.cursor_size = ui->gtk.rc_cursor_size;
 	}
+	s.icon_theme = ui->gtk.rc_icon_theme;
 	return s;
 }
 
@@ -152,6 +155,14 @@ wb::WayboxSettings collect(Ui *ui) {
 		if (!theme.empty())
 			s.cursor_theme = theme;
 		s.cursor_size = std::to_string(gtk_spin_button_get_value_as_int(ui->gtk.size));
+	}
+	/* The Icons control writes <theme><icons> too: when it changed, or its
+	 * fix was chosen (rc.xml's as it is otherwise). */
+	s.icon_theme = ui->gtk.rc_icon_theme;
+	if (ui->gtk.built && ui->gtk.icons != nullptr) {
+		std::string icons = selected_value(ui->gtk.icons, ui->gtk.icon_values);
+		if (!icons.empty() && (ui->gtk.icons_to_rc || icons != ui->gtk.saved.icons))
+			s.icon_theme = icons;
 	}
 
 	std::vector<std::string> hdr;

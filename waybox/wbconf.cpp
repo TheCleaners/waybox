@@ -265,6 +265,7 @@ WayboxSettings RcDocument::read() const {
 	s.titlebar_button_size = to_int(xml::attr(tb, "buttonSize"));
 	s.titlebar_resize_grab = to_int(xml::attr(tb, "resizeGrab"));
 	s.title_layout = xml::text(find_path(root, {"theme", "titleLayout"}));
+	s.icon_theme = xml::text(find_path(root, {"theme", "icons"}));
 
 	s.font_active_window = read_font(root, "ActiveWindow");
 	s.font_inactive_window = read_font(root, "InactiveWindow");
@@ -675,6 +676,8 @@ void apply_fields(xmlNode *root, const WayboxSettings &s, const WayboxSettings *
 				int_str(s.titlebar_button_size));
 	if (WB_CHANGED(title_layout))
 		put_text(root, {"theme", "titleLayout"}, s.title_layout);
+	if (WB_CHANGED(icon_theme))
+		put_text(root, {"theme", "icons"}, s.icon_theme);
 	if (WB_CHANGED(titlebar_resize_grab))
 		put_attr(root, {"waybox", "titlebar"}, "resizeGrab",
 				int_str(s.titlebar_resize_grab));

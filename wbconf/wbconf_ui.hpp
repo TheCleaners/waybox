@@ -315,6 +315,10 @@ struct Ui {
 		 * every program, not only GTK's: applied whichever of the page and
 		 * the settings comes first. */
 		std::optional<std::string> rc_cursor_theme, rc_cursor_size;
+		/* rc.xml's <theme><icons>, the icons Waybox draws: the Icons control
+		 * writes it too when changed, or when its fix was chosen. */
+		std::optional<std::string> rc_icon_theme;
+		bool icons_to_rc = false;
 	} gtk;
 
 	/* Programs started from elsewhere: the autostart script's start lines
@@ -826,6 +830,7 @@ void on_problem_fix(GtkButton *button, gpointer data);
 Ui::GtkLook gtk_look_now(Ui *ui);
 /* The pointer check's inputs, as they are now. */
 wb::PointerState pointer_state(Ui *ui);
+wb::IconsState icons_state(Ui *ui);
 /* Scroll the settings to `w` (clearing a search that hides it). */
 void reveal_in_list(Ui *ui, GtkWidget *w);
 
