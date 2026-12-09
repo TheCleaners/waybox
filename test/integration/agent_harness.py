@@ -491,6 +491,23 @@ class Agent:
         self.send({"jsonrpc": "2.0", "method": "notifications/cancelled",
                    "params": {"requestId": rid}})
 
+    def offers(self, name, timeout=10):
+        """Whether the hub offers tool `name` (asked again until it does: a
+        provider's tools come after its process is up, which the hub's
+        state calls connected)."""
+        end = time.time() + timeout
+        while True:
+            self._lists = getattr(self, "_lists", 0) + 1
+            rid = f"tools-list-{self._lists}"
+            self.send({"jsonrpc": "2.0", "id": rid, "method": "tools/list",
+                       "params": {"_meta": META}})
+            r = self.answer(rid, max(0.1, end - time.time())) or {}
+            if any(t.get("name") == name for t in r.get("result", {}).get("tools", [])):
+                return True
+            if time.time() >= end:
+                return False
+            time.sleep(0.1)
+
     def wait(self, pred, timeout=10):
         end = time.time() + timeout
         with self.cond:
