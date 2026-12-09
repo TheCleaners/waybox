@@ -52,10 +52,10 @@ def main():
     os.makedirs(bindir)
     fake = os.path.join(bindir, "kanshi")
     shutil.copy(daemon, fake)
-    # kanshi's integration file (Manages=outputs), from the source tree.
+    # kanshi's integration file (Manages=outputs), the test's own copy.
     share = os.path.join(workdir, "share")
     os.makedirs(os.path.join(share, "waybox", "integrations"))
-    shutil.copy(os.path.join(os.path.dirname(os.path.abspath(schema)), "integrations",
+    shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "integrations",
                              "kanshi.integration"),
                 os.path.join(share, "waybox", "integrations"))
     failures = []

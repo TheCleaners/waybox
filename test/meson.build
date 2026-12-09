@@ -247,7 +247,7 @@ test('lua_stubs', find_program('python3'),
          meson.project_source_root() / 'wbconf' / 'page_runner.cpp',
          meson.project_source_root() / 'data' / 'lua' / 'waybox-page.lua'], suite: 'unit')
 # waybox-check-integration --strict over the files Waybox ships, as
-# packagers and the community repository's CI will run it.
+# packagers and the community repository's CI run it.
 test('check_integration', find_program('sh'),
   args: ['-c', '"$0" --strict "$1"/*.integration', waybox_check_integration,
          meson.project_source_root() / 'data' / 'integrations'], suite: 'unit')
@@ -1406,15 +1406,15 @@ if python.found() and not get_option('tests_only')
       test('check_pages', python3,
         args: [meson.current_source_dir() / 'integration' / 'check_pages_test.py',
                waybox_check_integration, wbconf_lua_exe,
-               meson.project_source_root() / 'data' / 'integrations'],
+               meson.current_source_dir() / 'integrations'],
         timeout: 120, suite: 'unit')
       integration_tests += [['toml_page', 'toml_page_test.py', [wbconf_lua_exe], 60]]
       integration_tests += [['mako_page', 'mako_page_test.py',
-          [wbconf_lua_exe, meson.project_source_root() / 'data' / 'integrations'], 60]]
+          [wbconf_lua_exe, meson.current_source_dir() / 'integrations'], 60]]
       integration_tests += [['waybar_page', 'waybar_page_test.py',
-          [wbconf_lua_exe, meson.project_source_root() / 'data' / 'integrations'], 60]]
+          [wbconf_lua_exe, meson.current_source_dir() / 'integrations'], 60]]
       integration_tests += [['fuzzel_page', 'fuzzel_page_test.py',
-          [wbconf_lua_exe, meson.project_source_root() / 'data' / 'integrations'], 60]]
+          [wbconf_lua_exe, meson.current_source_dir() / 'integrations'], 60]]
       integration_tests += [['wbconf_lua_page', 'wbconf_lua_page_test.py',
           [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf', wbconf_lua_exe], 150]]
       integration_tests += [['wbconf_page_reload', 'wbconf_page_reload_test.py',

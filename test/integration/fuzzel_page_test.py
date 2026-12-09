@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Integration test: the fuzzel page Waybox ships (data/integrations/fuzzel.lua),
+"""Integration test: a realistic fuzzel page (test/integrations/fuzzel.lua),
 through wbconf-lua, with wb.ini underneath.
 
 1. No config file: fuzzel's defaults shown (its colors with '#').

@@ -95,10 +95,12 @@ install_data(
   install_dir: get_option('prefix') / get_option('datadir') / 'waybox' / 'geo',
 )
 
-# Companion programs wbconf can set up (see #153); users can add their own in
-# $XDG_CONFIG_HOME/waybox/integrations.
-install_subdir('integrations',
-  install_dir: get_option('prefix') / get_option('datadir') / 'waybox',
+# Integration files for Waybox's own companion programs (see #153). Others'
+# come with their packages, or from TheCleaners/waybox-integrations.
+install_data(
+  'integrations' / 'waybox-location-agent.integration',
+  'integrations' / 'waybox-wallpaper.integration',
+  install_dir: get_option('prefix') / get_option('datadir') / 'waybox' / 'integrations',
 )
 
 # Type hints for integrations' Lua pages, for the Lua Language Server

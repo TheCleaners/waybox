@@ -48,7 +48,7 @@ def main():
     os.chmod(os.path.join(bindir, "wlsunset"), 0o755)
     integ = os.path.join(workdir, "share", "waybox", "integrations")
     os.makedirs(integ)
-    shutil.copy(os.path.join(root, "data", "integrations", "wlsunset.integration"), integ)
+    shutil.copy(os.path.join(root, "test", "integrations", "wlsunset.integration"), integ)
     runtime = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",

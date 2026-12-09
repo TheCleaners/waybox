@@ -7,7 +7,7 @@ then saved with their own values:
 2. A syntax error; a page counting on its file being there (nil from
    wb.read); an endless loop; an on_save that fails; a script that isn't
    there: each an error with its line (where there's one), exit 1.
-3. The pages Waybox ships: all ok.
+3. The test's realistic pages (test/integrations: mako, waybar, fuzzel): all ok.
 4. Without the runner: a note, not an error (a build without Lua).
 
 Usage: check_pages_test.py <waybox-check-integration> <wbconf-lua> <integrations-dir>
@@ -83,7 +83,7 @@ def main():
     rc, out = check("loop")
     if "longer" not in out and "didn't answer" not in out:
         failures.append(f"the endless loop not said so: {out}")
-    # 3. The pages Waybox ships.
+    # 3. The realistic pages.
     files = sorted(os.path.join(shipped, f) for f in os.listdir(shipped)
                    if f.endswith(".integration"))
     rc, out = run(checker, ["--strict", "--runner", runner] + files, env)

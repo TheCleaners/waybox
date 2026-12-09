@@ -1,5 +1,0 @@
-[Integration]
-Name=yambar
-Category=Panel
-Comment=Lightweight, scriptable status panel
-Exec=yambar
