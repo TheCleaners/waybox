@@ -163,8 +163,12 @@ def main():
         h.confirm_answers = [None]
         cards = len([c for c in h.confirms if c.get("kind") == "provider"])
         replies = [propose(kind="provider", id="org.example.Echo") for _ in range(5)]
-        if replies != ["ok"] * 5 or len([c for c in h.confirms if c.get("kind") == "provider"]) != cards + 1:
-            failures.append(f"repeated Review… with its card up: {replies}")
+        # (the card reaches the harness on its own thread, after the reply)
+        wait(lambda: len([c for c in h.confirms if c.get("kind") == "provider"]) >= cards + 1)
+        time.sleep(0.4)  # (time for a second one to show, were there one)
+        shown = len([c for c in h.confirms if c.get("kind") == "provider"]) - cards
+        if replies != ["ok"] * 5 or shown != 1:
+            failures.append(f"repeated Review… with its card up: {replies}, {shown} cards")
         if h.hub_log().count("propose provider org.example.Echo: its card is up already") < 4:
             failures.append("repeated Review… with its card up was counted against ProposeRate")
         h.set_stopped(True)
