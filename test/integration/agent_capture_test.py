@@ -9,10 +9,11 @@ hub; the distribution's settings set Preset=full, so calls run unasked.
    ("captured"), the window outlined, both gone once the hold is over;
    minimized, captured all the same, the indicator but no outline;
 2b. private windows: one by the user's rule, one by its own desktop
-   file (X-AgentTools-Sensitive; found by its app id, by StartupWMClass,
-   by a reverse-DNS id's last part): refused, their titles withheld from
-   window_titles; one whose own wish the user's rule overrides
-   (<private>no</private>): captured;
+   file (X-AgentTools-Sensitive; found by its app id, by StartupWMClass):
+   refused, their titles withheld from window_titles; one whose own wish
+   the user's rule overrides (<private>no</private>): captured; a file
+   named as a reverse-DNS id's last part isn't its (nothing guessed):
+   captured;
 3. max_size: the image no longer than it on its longer side;
 4. no such window: refused, nothing captured;
 5. the screen locked: refused (by the hub: the compositor's own refusal
@@ -67,8 +68,8 @@ def start(waybox, hub, root, work, preset, tunables=""):
     for app in ("wb-vendor", "wb-vendor-ok"):
         with open(os.path.join(apps, app + ".desktop"), "w") as f:
             f.write(f"[Desktop Entry]\nType=Application\nName={app}\nExec=true\nX-AgentTools-Sensitive=true\n")
-    # (desktop files named otherwise than the app id: by StartupWMClass, and
-    # by a reverse-DNS id's last part)
+    # (a desktop file named otherwise than the app id: by StartupWMClass;
+    # one named as the id's last part: not the app's)
     with open(os.path.join(apps, "some-other-name.desktop"), "w") as f:
         f.write("[Desktop Entry]\nType=Application\nName=Wm\nExec=true\nStartupWMClass=wb-wmclass\n"
                 "X-AgentTools-Sensitive=true\n")
@@ -210,10 +211,12 @@ def main():
             procs.append(w)
             w.stdout.readline()
             ids[app] = window(agent, app)
-        for app in ("wb-private", "wb-vendor", "wb-wmclass", "org.example.wblast"):
+        for app in ("wb-private", "wb-vendor", "wb-wmclass"):
             r = capture(agent, {"window": ids[app]})
             if image(r) is not None or "private window" not in json.dumps(r):
                 failures.append(f"{app}: captured, or not refused as private: {str(r)[:300]}")
+        if image(capture(agent, {"window": ids["org.example.wblast"]})) is None:
+            failures.append("a desktop file named as the id's last part was taken for the app's")
         if image(capture(agent, {"window": ids["wb-vendor-ok"]})) is None:
             failures.append("the user's <private>no</private> didn't override the app's own wish")
         r = agent([("tools/call", {"name": "waybox__window_titles", "arguments": {}})]).get(0, {})

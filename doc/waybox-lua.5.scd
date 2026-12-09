@@ -240,7 +240,9 @@ prefix); each is used only when listed in *<scripts>*:
 	stacked), or lets it float again.
 
 *pip.lua*
-	Picture-in-picture video windows on every desktop.
+	Picture-in-picture windows on every desktop: those their program tags
+	*pip* or *picture-in-picture* (xdg-toplevel-tag), and any whose titles
+	you list in a copy of it.
 
 *windows-menu.lua*
 	Super+W shows a menu of the open windows, by desktop; menu.xml can

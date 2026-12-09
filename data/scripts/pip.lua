@@ -1,11 +1,17 @@
--- Picture-in-picture video windows (Firefox, Chromium) stay on every
--- desktop. Enable it in rc.xml:
+-- Picture-in-picture windows stay on every desktop. Enable it in rc.xml:
 --   <waybox><scripts><script>/usr/share/waybox/scripts/pip.lua</script></scripts></waybox>
+--
+-- A window counts when the program says so itself: its xdg-toplevel-tag is
+-- "pip" or "picture-in-picture". Programs that don't tag their PiP window
+-- can be added by title: copy this script and fill in `titles` with Lua
+-- patterns for the titles your programs use (they differ by program and
+-- language), such as "^Picture%-in%-Picture$".
 
-local titles = { "Picture%-in%-Picture", "Picture in picture" }
+local tags = { pip = true, ["picture-in-picture"] = true }
+local titles = {}
 
 local function is_pip(w)
-  if w.tag == "pip" or w.tag == "picture-in-picture" then return true end
+  if w.tag and tags[w.tag] then return true end
   for _, t in ipairs(titles) do
     if (w.title or ""):match(t) then return true end
   end
@@ -17,5 +23,5 @@ local function place(w)
 end
 
 wb.on("window.new", place)
--- Some browsers set the title only after the window opens.
+-- Some programs set the title only after the window opens.
 wb.on("window.title", place)

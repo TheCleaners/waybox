@@ -3,7 +3,9 @@
 
 A rule matching tag="player" opens the window on desktop 2. A window
 tagged "player" gets it, one tagged "other" doesn't; IPC reports each
-window's tag. Skips (77) where the protocol isn't offered (wlroots 0.19).
+window's tag. The sample pip.lua puts a window tagged "pip" on every
+desktop, and not an untagged one titled "Picture-in-Picture" (no title
+guessed). Skips (77) where the protocol isn't offered (wlroots 0.19).
 
 Usage: tags_test.py <waybox> <tag_client>
 """
@@ -86,6 +88,8 @@ def main():
         print(__doc__)
         sys.exit(2)
     waybox, client_bin = sys.argv[1:]
+    pip_lua = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                           "data", "scripts", "pip.lua")
     workdir = tempfile.mkdtemp(prefix="waybox-tags-", dir="/tmp")
     cfg = os.path.join(workdir, "config")
     os.makedirs(os.path.join(cfg, "waybox"))
@@ -96,7 +100,7 @@ def main():
   <applications>
     <application class="tagtest" tag="play*"><desktop>2</desktop></application>
   </applications>
-  <waybox><ipc enabled="yes"/></waybox>
+  <waybox><ipc enabled="yes"/><scripts><script>""" + pip_lua + """</script></scripts></waybox>
 </openbox_config>
 """)
     runtime = os.path.join(workdir, "run")
@@ -152,6 +156,22 @@ def main():
                 failures.append(f"the tag rule didn't apply: desktop {wins['player']['desktop']}")
             if wins["other"]["desktop"] != 1:
                 failures.append(f"the tag rule matched another tag: desktop {wins['other']['desktop']}")
+        # pip.lua: by the program's own tag only
+        pip = Client([client_bin, "pip"], cenv)
+        clients.append(pip)
+        titled = Client([client_bin, "-", "Picture-in-Picture"], cenv)
+        clients.append(titled)
+        if not pip.wait_for("configured") or not titled.wait_for("configured"):
+            raise RuntimeError("the pip windows never showed")
+        time.sleep(0.5)
+        wins = [w for w in ipc(runtime, sock, {"request": "get_windows"})["windows"]
+                if w.get("app_id") == "tagtest"]
+        tagged = [w for w in wins if w.get("tag") == "pip"]
+        by_title = [w for w in wins if w.get("title") == "Picture-in-Picture"]
+        if len(tagged) != 1 or not tagged[0].get("omnipresent"):
+            failures.append(f"pip.lua didn't put the window tagged pip on every desktop: {tagged}")
+        if len(by_title) != 1 or by_title[0].get("omnipresent"):
+            failures.append(f"pip.lua went by an untagged window's title: {by_title}")
     except RuntimeError as e:
         if not skip:
             failures.append(str(e))

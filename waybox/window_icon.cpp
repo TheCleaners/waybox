@@ -28,13 +28,10 @@ void toplevel_update_icon(struct wb_toplevel *t) {
 		int size = icon_size(t);
 		std::string theme = wb::detect_icon_theme();
 		std::string app_id = view_app_id(t);
-		std::string lower = app_id;
-		std::transform(lower.begin(), lower.end(), lower.begin(),
-				[](unsigned char c) { return std::tolower(c); });
-		/* Reverse-DNS app IDs (org.example.App) also try their last part,
-		 * which is often the desktop file's or the icon's name, but only
-		 * after the exact names. Desktop files are only read when needed. */
-		std::string last = lower.substr(lower.rfind('.') + 1);
+		/* The client's icon name; its desktop file's Icon= (the app id as
+		 * the file's ID, then StartupWMClass); an icon named as the app id,
+		 * then lowercased. Nothing from part of the id. Desktop files are
+		 * only read when needed. */
 		auto themed = [&](const std::string &name) {
 			if (!icon && !name.empty())
 				icon = wb::load_themed_icon(name, theme, size);
@@ -50,11 +47,10 @@ void toplevel_update_icon(struct wb_toplevel *t) {
 		if (!icon)
 			themed(wb::desktop_file_icon(app_id));
 		from_client(app_id);
-		from_client(lower);
-		if (!icon && last != lower) {
-			themed(wb::desktop_file_icon(last));
-			from_client(last);
-		}
+		std::string lower = app_id;
+		std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return std::tolower(c); });
+		if (lower != app_id)
+			from_client(lower);
 	}
 	if (t->frame)
 		t->frame->set_icon(icon.get());  /* (borrowed: t->icon keeps it) */

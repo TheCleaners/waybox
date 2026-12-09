@@ -72,7 +72,9 @@ static const struct wl_registry_listener reg_listener = {
 };
 
 int main(int argc, char **argv) {
+	/* tag_client [TAG|- [TITLE]]: "-" sets no tag */
 	const char *tag = argc > 1 ? argv[1] : "main";
+	const char *title = argc > 2 ? argv[2] : NULL;
 	struct wl_display *display = wl_display_connect(NULL);
 	if (!display)
 		return 1;
@@ -92,8 +94,12 @@ int main(int argc, char **argv) {
 	struct xdg_toplevel *tl = xdg_surface_get_toplevel(xs);
 	xdg_toplevel_add_listener(tl, &tl_listener, NULL);
 	xdg_toplevel_set_app_id(tl, "tagtest");
-	xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, tl, tag);
-	xdg_toplevel_tag_manager_v1_set_toplevel_description(tags, tl, "a test window");
+	if (title)
+		xdg_toplevel_set_title(tl, title);
+	if (strcmp(tag, "-") != 0) {
+		xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, tl, tag);
+		xdg_toplevel_tag_manager_v1_set_toplevel_description(tags, tl, "a test window");
+	}
 	wl_surface_commit(surface);
 	while (wl_display_dispatch(display) >= 0) {
 	}

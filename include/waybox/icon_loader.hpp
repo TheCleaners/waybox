@@ -74,9 +74,9 @@ private:
 	std::unique_ptr<TaskScope> scope_ = std::make_unique<TaskScope>();
 };
 
-/* The Icon= of the desktop file for application `app_id` (APP_ID.desktop,
- * also lowercased, in $XDG_DATA_HOME and $XDG_DATA_DIRS applications/), or
- * "". */
+/* The Icon= of the desktop file for application `app_id`: the one with it
+ * as its ID (desktop_file_text), else the one whose StartupWMClass is it;
+ * "" if neither has one. */
 std::string desktop_file_icon(std::string_view app_id);
 
 /* An app's desktop file, by a window's app id: "<name>.desktop" in the XDG
@@ -84,7 +84,7 @@ std::string desktop_file_icon(std::string_view app_id);
  * lowercased; its text, or nothing. `name` is the window's choice: never
  * a path, and only a regular file is read. */
 std::optional<std::string> desktop_file_text(std::string_view name);
-/* The one whose StartupWMClass= is `app_id` (an app whose desktop file is
+/* The one whose StartupWMClass= is `app_id`, case aside (an app whose desktop file is
  * named otherwise: many older and Electron apps), from an index of the
  * folders made on first use; dropped by desktop_files_forget. */
 std::optional<std::string> desktop_file_by_wm_class(std::string_view app_id);
