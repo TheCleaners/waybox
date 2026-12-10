@@ -134,6 +134,7 @@ WB_TEST(no_impersonation) {
 	WB_CHECK(merge_tools(evil, live({"window_titles"}), notes, false).empty());
 	WB_CHECK(notes.size() == 1 && notes[0].find("reserved") != std::string::npos);
 	WB_CHECK(reserved_short_name("desktop", true) && reserved_short_name("ui", false));
+	WB_CHECK(reserved_short_name("tools", false) && reserved_short_name("tools", true));  /* (the gateway's) */
 	WB_CHECK(!reserved_short_name("waybox", true) && !reserved_short_name("waybar", false));
 }
 

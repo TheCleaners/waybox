@@ -45,6 +45,10 @@
         mute_key (s)   what muting its windows mutes (WindowMutes' key): "binding:ID" when
                        it's bound, else "connection:ID" (only this connection)
         windows_muted (x)  its windows muted until then; only when they are
+        listed (x)     how many tools it's listed now, the gateway's included
+        through_gateway (x)  how many it reaches only through the gateway's
+                       tools (tools__search, tools__call): its profile's
+                       List= and MaxListedTools decide
     -->
     <property name="Agents" type="aa{sv}" access="read"/>
 

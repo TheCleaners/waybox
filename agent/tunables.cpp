@@ -64,6 +64,7 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 		uint64_t least;  /* a value below this would stop the hub working */
 		uint64_t *value;
 		bool higher_guards = false;  /* (InputPause: a longer pause is the safer) */
+		bool choice = false;         /* (no guard: the user's either way) */
 	};
 	uint64_t frame = t.max_frame, queued = t.max_queued, agents = t.max_agents,
 			listens = t.max_listens, wait = static_cast<uint64_t>(t.handshake_wait.count()),
@@ -77,7 +78,8 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 			timed = static_cast<uint64_t>(t.timed_grant.count()),
 			ticket = static_cast<uint64_t>(t.ask_ticket.count()),
 			ask_grant = static_cast<uint64_t>(t.ask_grant.count()),
-			ui_timeout = static_cast<uint64_t>(t.ui_timeout.count());
+			ui_timeout = static_cast<uint64_t>(t.ui_timeout.count()),
+			listed = t.max_listed_tools;
 	Key keys[] = {
 		{"MaxFrame", Kind::Size, 4096, &frame},
 		{"MaxQueued", Kind::Size, 4096, &queued},
@@ -99,6 +101,7 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 		{"AskTicket", Kind::Duration, 1000, &ticket},
 		{"AskGrant", Kind::Duration, 1000, &ask_grant},
 		{"UiTimeout", Kind::Duration, 100, &ui_timeout},
+		{"MaxListedTools", Kind::Count, 3, &listed, false, true},
 	};
 	for (const Key &k : keys) {
 		auto raw = doc.get("Tunables", k.name);
@@ -112,7 +115,7 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 		}
 		/* Each guards by being low (InputPause by being high): the other
 		 * way weakens it. */
-		if (!system && (k.higher_guards ? *v < *k.value : *v > *k.value)) {
+		if (!system && !k.choice && (k.higher_guards ? *v < *k.value : *v > *k.value)) {
 			notes.push_back(std::string(k.name) + "=" + *raw +
 					": raising a guard needs the compositor's confirmation (not yet); kept " +
 					std::to_string(*k.value));
@@ -130,6 +133,7 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 	t.ask_ticket = std::chrono::milliseconds(ticket);
 	t.ask_grant = std::chrono::milliseconds(ask_grant);
 	t.ui_timeout = std::chrono::milliseconds(ui_timeout);
+	t.max_listed_tools = listed;
 	t.call_timeout = std::chrono::milliseconds(timeout);
 	t.call_deadline = std::chrono::milliseconds(deadline);
 	t.max_in_flight = in_flight;

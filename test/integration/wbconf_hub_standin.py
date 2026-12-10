@@ -45,7 +45,7 @@ XML = """<node><interface name="org.waybox.AgentHub1">
 
 log_path, tokens = sys.argv[1], sys.argv[2]
 agents = [{"id": "7", "label": "phone", "client": "Some Agent", "profile": "safe",
-           "mute_key": "connection:7"},
+           "mute_key": "connection:7", "listed": 7, "through_gateway": 3},
           # (its label and its own name the same; when it connected)
           {"id": "8", "label": "claude-code", "client": "claude-code", "profile": "safe",
            "since": 1795500000, "mute_key": "connection:8"}]

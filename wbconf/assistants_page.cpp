@@ -718,6 +718,17 @@ void clear(GtkWidget *box) {
 	}
 }
 
+/* The tools a connected assistant isn't listed, which it reaches by
+ * searching (left to the gateway: its profile's List=, MaxListedTools):
+ * "3 tools through search", or "" for none. */
+std::string through_search(const Record &a) {
+	auto left = a.contains("through_gateway") ? wb::parse_number<int64_t>(a.at("through_gateway")) : std::nullopt;
+	if (!left || *left <= 0)
+		return {};
+	return wb::printf_string(ngettext("%lld tool through search", "%lld tools through search",
+			static_cast<unsigned long>(*left)), static_cast<long long>(*left));
+}
+
 /* A connected assistant as its row names it: the user's label, and what
  * the agent calls itself when that says more (not the same words twice);
  * when it connected, so two alike are told apart ("since 08:32"). */
@@ -1116,6 +1127,16 @@ void fill_connected(Page *p) {
 		gtk_widget_set_hexpand(name, TRUE);
 		gtk_box_append(GTK_BOX(row), name);
 		gtk_box_append(GTK_BOX(row), row_label(a.contains("profile") ? a.at("profile") : "", true));
+		/* Tools it isn't listed (left to the gateway: its profile's List=,
+		 * MaxListedTools), which it reaches by searching. */
+		if (std::string searched = through_search(a); !searched.empty()) {
+			GtkWidget *more = row_label(searched, true);
+			gtk_widget_set_tooltip_text(more, wb::printf_string(_("Listed %s tools; it finds the rest with "
+					"tools__search and calls them with tools__call, at the same levels. A profile's List= "
+					"and MaxListedTools in settings.ini decide what's listed."),
+					a.contains("listed") ? a.at("listed").c_str() : "?").c_str());
+			gtk_box_append(GTK_BOX(row), more);
+		}
 		GtkWidget *bind = gtk_menu_button_new();
 		gtk_menu_button_set_label(GTK_MENU_BUTTON(bind), _("Bind…"));
 		gtk_widget_set_tooltip_text(bind, _("Give it a name and a profile of its own (Waybox asks you to confirm)"));
@@ -1782,9 +1803,12 @@ std::string assistants_test(const std::string &step) {
 	std::string clients;
 	for (const wb::AgentClient &c : p->clients)
 		clients += (clients.empty() ? "" : ",") + c.app_id;
-	std::string rows, shared;
-	for (const Record &a : p->agents)
+	std::string rows, shared, searched;
+	for (const Record &a : p->agents) {
 		rows += (rows.empty() ? "" : ";") + connected_name(a);
+		if (std::string t = through_search(a); !t.empty())
+			searched += (searched.empty() ? "" : ";") + connected_name(a) + ":" + t;
+	}
 	if (gtk_widget_get_visible(p->shared_box))
 		for (const Record &w : p->shared)
 			shared += (shared.empty() ? "" : ";") + shared_name(p, w);
@@ -1844,10 +1868,11 @@ std::string assistants_test(const std::string &step) {
 		ui += (ui.empty() ? "" : ";") + kind + ":" + (sel < values.size() ? name(values[sel]) : "?") + "/" + entries;
 	}
 	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}|rows={}|shared={}|providers={}"
-			"|provider_tools={}|mutes={}|interfaces={}|bind_form={}|fills={}|ui={}|window_mutes={}|muted_agents={}",
+			"|provider_tools={}|mutes={}|interfaces={}|bind_form={}|fills={}|ui={}|window_mutes={}|muted_agents={}"
+			"|searched={}",
 			gtk_switch_get_active(p->enabled) ? "on" : "off", clients, list(p->agents),
 			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)), rows, shared, providers, tools,
-			mutes, ifaces, bind_form, p->connected_fills, ui, window_mutes, muted_agents);
+			mutes, ifaces, bind_form, p->connected_fills, ui, window_mutes, muted_agents, searched);
 }
 
 }  // namespace wbconf

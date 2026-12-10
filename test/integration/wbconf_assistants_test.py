@@ -226,6 +226,8 @@ def main():
         since = time.strftime("%H:%M", time.localtime(1795500000))
         if field(dumps[0], "rows") != f"phone \u00b7 Some Agent;claude-code  (since {since})":
             failures.append(f"the connected rows: {field(dumps[0], 'rows')}")
+        if field(dumps[0], "searched") != "phone \u00b7 Some Agent:3 tools through search":
+            failures.append(f"tools reached through search: {field(dumps[0], 'searched')!r}")
         if field(dumps[0], "tools") != "on" or field(dumps[0], "connected") != "phone:safe,claude-code:safe" \
                 or field(dumps[0], "bound") != "":
             failures.append(f"as opened: {dumps[0]}")

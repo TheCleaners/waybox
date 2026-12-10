@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "tool_list.hpp"
 #include "tunables.hpp"
 #include "waybox/json.hpp"
 
@@ -49,6 +50,9 @@ std::string agents_shown(unsigned conn);
 json::Array agents_state();
 /* What's offered changed (a provider, the levels): each agent is told. */
 void agents_tools_changed();
+/* What each profile's agents are listed ([Profile NAME] List=); agents
+ * told if theirs changed. */
+void agents_set_list(ListSettings lists);
 
 }  // namespace wb::agent
 
