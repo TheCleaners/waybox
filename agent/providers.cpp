@@ -914,8 +914,15 @@ std::optional<json::Object> providers_details(const std::string &id, const std::
 	auto from_manifest = [&](const Manifest &m, const Provider *p, const char *state, bool builtin) {
 		json::Object o{{"id", m.id}, {"state", state}, {"builtin", builtin},
 				{"program", m.mode == "hosted" ? m.script : m.exec}};
-		if (m.mode == "hosted")
+		if (m.mode == "hosted") {
 			o["hosted"] = true;  /* (a script's tools: run by the compositor) */
+			if (!m.loads.empty()) {
+				json::Array loads;
+				for (const std::string &l : m.loads)
+					loads.push_back(l);
+				o["loads"] = std::move(loads);  /* (the code it loaded, pinned with it) */
+			}
+		}
 		std::string name = m.names.for_(shown);
 		o["name"] = name.empty() ? m.name : name;
 		if (!m.icon.empty())
@@ -1002,10 +1009,13 @@ std::optional<ProviderReview> providers_review(const std::string &id) {
 	if (known.tools_changed)
 		r.lines.push_back("Its tools changed since you approved it (their arguments or texts).");
 	r.lines.push_back("Provider: " + text(m.names, m.name) + " (" + m.id + ")");
-	if (m.mode == "hosted")
+	if (m.mode == "hosted") {
 		r.lines.push_back("Script: " + m.script + " (run by the compositor)");
-	else
+		for (const std::string &l : m.loads)
+			r.lines.push_back("Loads: " + l);  /* (pinned with it) */
+	} else {
 		r.lines.push_back("Program: " + m.exec);
+	}
 	if (!m.ui_kinds.empty()) {
 		std::string kinds;
 		for (const std::string &kind : m.ui_kinds)

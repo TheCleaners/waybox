@@ -121,7 +121,9 @@
       - "digest" (s): of what is shown (the values, the manifest, the
         profile); a yes applies exactly that;
       - "input_pause_ms" (u): as Ask's;
-      - for "provider": "id", "name", "exec" (s), "tools_changed" (b: since
+      - for "provider": "id", "name", "exec" (s; a hosted one's: its script,
+        with "hosted" (b) true and "loads" (as): the code the script loaded,
+        pinned with it), "tools_changed" (b: since
         the user approved it), "description_plain" (s), "icon" (s, its manifest's
         Icon=, when it has one: its own claim), "description" (s), "note"
         (s: what a yes does now: run it, offer its tools, show its

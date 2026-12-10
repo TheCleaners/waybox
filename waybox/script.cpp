@@ -177,10 +177,17 @@ struct ScriptTool {
 /* A script's tools: a provider of their own (doc/agent-tools.md, "Scripts
  * as providers"), its manifest built from their declarations and pinned to
  * the bytes of the file that ran. */
+/* Files by path, each with its digest ("sha256:…"): what a script loaded. */
+using FileDigests = std::map<std::string, std::string>;
+
 struct ToolScript {
 	std::string name, path, digest;  /* digest: "sha256:" and the file's */
 	std::string refused;             /* why it can't offer tools ("" if it can) */
 	std::vector<ScriptTool> tools;
+	/* The code it loaded (require, dofile, loadfile, a C module) as it
+	 * loaded, and since from its tools' runs: in its manifest, so pinned
+	 * with its approval. */
+	FileDigests loads;
 };
 
 struct State {
@@ -207,6 +214,12 @@ struct State {
 	std::unordered_map<int, int> menu_callbacks;          /* entry id -> function */
 	std::vector<ToolScript> tool_scripts;  /* those with tools, in load order */
 	int loading = -1;                      /* the file loading now (its index), or none */
+	/* What's loaded is noted in each of these: the script loading, and
+	 * each module loading within it (nested requires). */
+	std::vector<FileDigests> collecting;
+	std::unordered_map<std::string, FileDigests> module_files;  /* a module's, its requires' too */
+	int running_tool = -1;   /* the script whose tool runs now (its index), or none */
+	struct wl_event_source *providers_idle = nullptr;
 };
 
 /* Menu entry ids go on across reloads, so an entry from before one finds
@@ -1414,6 +1427,245 @@ int print_to_log(lua_State *L) {
 	return 0;
 }
 
+/* ---- the code a script loads --------------------------------------
+ * A script's tools are approved for its file and for what it loads
+ * (doc/agent-tools.md, "Scripts as providers"). Lua makes code of a file
+ * through loadfile, dofile, require (its Lua and C searchers) and
+ * package.loadlib, so those read through here, each file's digest noted.
+ * While a script loads, what it loads is its own; in a tool's run, a file
+ * it didn't load then (or one changed since) is refused, and its provider
+ * waits for the user's approval again. (load() of text, files read as
+ * data, and other scripts in the same state aren't covered: scripts run
+ * as the user; this tracks their changes, it isn't a sandbox.) */
+
+std::string sha256_of(const char *data, size_t len) {
+	wb::GCharPtr sum(g_compute_checksum_for_data(G_CHECKSUM_SHA256,
+			reinterpret_cast<const guchar *>(data), len));
+	return std::string("sha256:") + sum.get();
+}
+
+/* The scripts' providers changed (a tool's run loaded new code): the hub
+ * told, once the call that did it has answered. */
+void providers_changed_later() {
+	if (g == nullptr || g->providers_idle != nullptr)
+		return;
+	g->providers_idle = wl_event_loop_add_idle(g->server->wl_event_loop, [](void *data) {
+		g->providers_idle = nullptr;
+		agent_compositor_providers_changed(static_cast<struct wb_server *>(data));
+	}, g->server);
+}
+
+/* A file about to run as code: noted where it's collected; in a tool's
+ * run, only what its script loaded as approved (anything else noted for
+ * the next approval, and refused). */
+bool admit(const std::string &path, const std::string &digest, std::string &why) {
+	if (std::ranges::any_of(path, [](unsigned char c) { return c < 0x20 || c == 0x7f; })) {
+		why = "a file whose name has control characters isn't loaded";
+		return false;
+	}
+	if (g->running_tool >= 0) {
+		ToolScript &ts = g->tool_scripts[static_cast<size_t>(g->running_tool)];
+		auto it = ts.loads.find(path);
+		if (it != ts.loads.end() && it->second == digest)
+			return true;
+		const char *how = it == ts.loads.end() ? "not loaded then" : "changed since";
+		ts.loads[path] = digest;
+		providers_changed_later();
+		wlr_log(WLR_INFO, "wb-script %s: a tool's run loaded %s (%s): its tools wait for the "
+				"user's approval again", ts.path.c_str(), path.c_str(), how);
+		why = path + " isn't code these tools were approved with (" + how +
+				"): they wait for the user's approval again";
+		return false;
+	}
+	for (FileDigests &c : g->collecting)
+		c[path] = digest;
+	return true;
+}
+
+/* read(path): a Lua file's bytes, its digest noted; nil, why if refused. */
+int code_read(lua_State *L) {
+	std::string path = luaL_checkstring(L, 1);
+	wb::GCharPtr text;
+	gsize len = 0;
+	wb::GErrorPtr err;
+	if (!g_file_get_contents(path.c_str(), wb::out_ptr(text), &len, wb::out_ptr(err))) {
+		lua_pushnil(L);
+		lua_pushfstring(L, "cannot open %s: %s", path.c_str(), err->message);
+		return 2;
+	}
+	std::string why;
+	if (!admit(path, sha256_of(text.get(), len), why)) {
+		lua_pushnil(L);
+		lua_pushstring(L, why.c_str());
+		return 2;
+	}
+	lua_pushlstring(L, text.get(), len);
+	return 1;
+}
+
+/* note(path): a C module about to be opened, its digest noted; true, or
+ * nil, why. (One that can't be read: left to its loader to fail.) */
+int code_note(lua_State *L) {
+	std::string path = luaL_checkstring(L, 1);
+	wb::GCharPtr text;
+	gsize len = 0;
+	std::string why;
+	if (g_file_get_contents(path.c_str(), wb::out_ptr(text), &len, nullptr) &&
+			!admit(path, sha256_of(text.get(), len), why)) {
+		lua_pushnil(L);
+		lua_pushstring(L, why.c_str());
+		return 2;
+	}
+	lua_pushboolean(L, 1);
+	return 1;
+}
+
+/* begin(): a module starts loading; finish(name, ok): loaded, what it
+ * loaded kept as its own (for a script requiring it later, from the
+ * cache). */
+int code_begin(lua_State *) {
+	g->collecting.emplace_back();
+	return 0;
+}
+
+int code_finish(lua_State *L) {
+	if (g->collecting.empty())
+		return 0;
+	FileDigests files = std::move(g->collecting.back());
+	g->collecting.pop_back();
+	if (lua_toboolean(L, 2) && lua_type(L, 1) == LUA_TSTRING)
+		g->module_files[lua_tostring(L, 1)] = std::move(files);
+	return 0;
+}
+
+/* cached(name): a module required again (from the cache): its files the
+ * requiring script's too; true, or nil, why (in a tool's run, code it
+ * wasn't approved with). */
+int code_cached(lua_State *L) {
+	auto it = g->module_files.find(luaL_checkstring(L, 1));
+	if (it != g->module_files.end())
+		for (const auto &[path, digest] : it->second) {
+			std::string why;
+			if (!admit(path, digest, why)) {
+				lua_pushnil(L);
+				lua_pushstring(L, why.c_str());
+				return 2;
+			}
+		}
+	lua_pushboolean(L, 1);
+	return 1;
+}
+
+/* loadfile, dofile, require's searchers and package.loadlib, through the
+ * helpers above (its arguments). Lua 5.1 to 5.4 and LuaJIT. */
+constexpr const char *kLoaders = R"LUA(
+local read, note, begin, finish, cached = ...
+local load_, setfenv_ = loadstring or load, setfenv
+local function compile(s, path, ...)
+  if setfenv_ then
+    local f, e = load_(s, "@" .. path)
+    local env = select(2, ...)
+    if f and env ~= nil then setfenv_(f, env) end
+    return f, e
+  end
+  return load_(s, "@" .. path, ...)
+end
+local orig_loadfile, orig_dofile = loadfile, dofile
+local function lf(path, ...)
+  if path == nil then return orig_loadfile(path, ...) end
+  local s, e = read(path)
+  if not s then return nil, e end
+  return compile(s, path, ...)
+end
+loadfile = lf
+dofile = function(path)
+  if path == nil then return orig_dofile() end
+  local f, e = lf(path)
+  if not f then error(e, 2) end
+  return f()
+end
+local sep = package.config:sub(1, 1)
+local function search(name, path)
+  if package.searchpath then return package.searchpath(name, path) end
+  local file = name:gsub("%.", sep)
+  local tried = {}
+  for t in path:gmatch("[^;]+") do
+    local p = t:gsub("%?", function() return file end)
+    local f = io.open(p, "r")
+    if f then f:close() return p end
+    tried[#tried + 1] = "\n\tno file '" .. p .. "'"
+  end
+  return nil, table.concat(tried)
+end
+local function failed(name, p, why)
+  error("error loading module '" .. name .. "' from file '" .. p .. "': " .. tostring(why), 0)
+end
+local searchers = package.searchers or package.loaders
+searchers[2] = function(name)
+  local p, e = search(name, package.path)
+  if not p then return e end
+  local s, why = read(p)
+  if not s then failed(name, p, why) end
+  local f, ce = compile(s, p)
+  if not f then failed(name, p, ce) end
+  return f, p
+end
+local c3, c4 = searchers[3], searchers[4]
+if c3 then
+  searchers[3] = function(name, ...)
+    local p = search(name, package.cpath)
+    if p then
+      local ok, why = note(p)
+      if not ok then failed(name, p, why) end
+    end
+    return c3(name, ...)
+  end
+end
+if c4 then
+  searchers[4] = function(name, ...)
+    local p = search(name:match("^[^.]*"), package.cpath)
+    if p then
+      local ok, why = note(p)
+      if not ok then failed(name, p, why) end
+    end
+    return c4(name, ...)
+  end
+end
+local loadlib = package.loadlib
+package.loadlib = function(path, fn)
+  local ok, why = note(path)
+  if not ok then return nil, why, "open" end
+  return loadlib(path, fn)
+end
+local require_ = require
+require = function(name)
+  if package.loaded[name] then
+    local ok, why = cached(name)
+    if not ok then error(why, 2) end
+    return require_(name)
+  end
+  begin()
+  local ok, a, b = pcall(require_, name)
+  finish(name, ok)
+  if not ok then error(a, 0) end
+  return a, b
+end
+)LUA";
+
+void install_loaders(lua_State *L) {
+	if (luaL_loadbuffer(L, kLoaders, std::strlen(kLoaders), "=waybox loaders") != 0) {
+		wlr_log(WLR_ERROR, "wb-script: its loaders: %s", lua_tostring(L, -1));
+		lua_pop(L, 1);
+		return;
+	}
+	for (lua_CFunction f : {code_read, code_note, code_begin, code_finish, code_cached})
+		lua_pushcfunction(L, f);
+	if (lua_pcall(L, 5, 0, 0) != 0) {
+		wlr_log(WLR_ERROR, "wb-script: its loaders: %s", lua_tostring(L, -1));
+		lua_pop(L, 1);
+	}
+}
+
 /* A file's name as a provider's (`windows-menu.lua`: windows-menu), and
  * why it can't be one ("" if it can). */
 std::string tool_script_name(const std::string &path, std::string *refused) {
@@ -1450,17 +1702,19 @@ void load_file(const std::string &path) {
 	ToolScript ts;
 	ts.path = path;
 	ts.name = tool_script_name(path, &ts.refused);
-	wb::GCharPtr sum(g_compute_checksum_for_data(G_CHECKSUM_SHA256,
-			reinterpret_cast<const guchar *>(text.get()), len));
-	ts.digest = std::string("sha256:") + sum.get();
+	ts.digest = sha256_of(text.get(), len);
 	for (const ToolScript &other : g->tool_scripts)
 		if (ts.refused.empty() && other.name == ts.name)
 			ts.refused = "another script (" + other.path + ") has its name";
 	g->tool_scripts.push_back(std::move(ts));
 	g->loading = static_cast<int>(g->tool_scripts.size()) - 1;
 	int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+	g->collecting.assign(1, {});
 	call(ref, nullptr, path.c_str());
 	luaL_unref(L, LUA_REGISTRYINDEX, ref);
+	g->tool_scripts.back().loads = std::move(g->collecting.front());
+	g->tool_scripts.back().loads.erase(path);  /* (its own file: ScriptDigest) */
+	g->collecting.clear();
 	g->loading = -1;
 	if (g->tool_scripts.back().tools.empty())
 		g->tool_scripts.pop_back();  /* (no tools: no provider) */
@@ -1517,6 +1771,7 @@ void open_state(struct wb_server *server) {
 	lua_pushinteger(L, 1);
 	lua_setfield(L, -2, "api_version");
 	lua_setglobal(L, "wb");
+	install_loaders(L);
 	lua_sethook(L, budget_hook, LUA_MASKCOUNT, kHookInstructions);
 	for (const std::string &p : paths)
 		load_file(p);
@@ -1572,6 +1827,8 @@ void close_state() {
 		wl_event_source_remove(g->reload_idle);
 	if (g->layout_idle != nullptr)
 		wl_event_source_remove(g->layout_idle);
+	if (g->providers_idle != nullptr)
+		wl_event_source_remove(g->providers_idle);
 	if (g->L != nullptr)
 		lua_close(g->L);
 	delete g;
@@ -2150,6 +2407,13 @@ std::vector<ScriptToolProvider> script_tool_providers() {
 		std::string m = "[Provider]\nVersion=1\nId=" + script_provider_id(ts.name) +
 				"\nName=" + ts.name + "\nMode=hosted\nScript=" + ts.path + "\nScriptDigest=" +
 				ts.digest + "\nDescription=Tools from the Lua script " + file.get() + "\n";
+		/* (the code it loaded: "digest path" each, pinned with it) */
+		if (!ts.loads.empty()) {
+			m += "\n[Loads]\n";
+			int n = 0;
+			for (const auto &[path, digest] : ts.loads)
+				m += "File" + std::to_string(++n) + "=" + digest + " " + path + "\n";
+		}
 		for (const ScriptTool &t : ts.tools) {
 			m += "\n[Tool " + t.name + "]\n";
 			if (!t.title.empty())
@@ -2200,6 +2464,8 @@ std::optional<wb::json::Object> script_tool_call(const std::string &provider, co
 	wb::json::Value result;
 	std::string failed, why;
 	bool converted = true;
+	/* (what its run loads: only the code it was approved with) */
+	int running = std::exchange(g->running_tool, static_cast<int>(ts - g->tool_scripts.data()));
 	bool ok = call_results(it->run, [&args](lua_State *L) {
 		push_json(L, wb::json::Value(args));
 		return 1;
@@ -2211,6 +2477,7 @@ std::optional<wb::json::Object> script_tool_call(const std::string &provider, co
 		}
 		converted = lua_to_json(L, -2, result, why);
 	}, what.c_str(), false, &failed);
+	g->running_tool = running;
 	if (!ok)
 		return tool_error(failed == "turned off" ? tool + " is turned off: it kept running past "
 				"its time budget" : tool + " failed: " + failed);

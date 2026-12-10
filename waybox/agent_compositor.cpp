@@ -210,6 +210,11 @@ wb::ProviderFacts provider_facts(GVariant *c) {
 	gboolean hosted = FALSE;
 	g_variant_lookup(c, "hosted", "b", &hosted);
 	f.hosted = hosted;
+	if (wb::GVariantPtr loads{g_variant_lookup_value(c, "loads", G_VARIANT_TYPE_STRING_ARRAY)})
+		for (size_t i = 0; i < g_variant_n_children(loads.get()) && f.loads.size() < 64; ++i) {
+			wb::GVariantPtr one{g_variant_get_child_value(loads.get(), i)};
+			f.loads.emplace_back(g_variant_get_string(one.get(), nullptr));
+		}
 	gboolean known = FALSE;
 	g_variant_lookup(c, "arguments_known", "b", &known);
 	f.arguments_known = known;

@@ -255,7 +255,8 @@
          icon (s)           its manifest's Icon= (a theme's name or a path:
                             its own claim), when it has one
          program (s)        its Exec=; a hosted one's (a script's tools): its
-                            Script=, with hosted (b) true
+                            Script=, with hosted (b) true and loads (as):
+                            the code the script loaded ([Loads])
          description (s)    what it says it does; description_plain (s)
                             what assistants read, where a translation differs
          state (s)          as Providers; builtin (b) as Providers

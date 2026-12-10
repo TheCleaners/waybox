@@ -61,6 +61,9 @@ struct Manifest {
 	std::string mode = "activated";
 	std::string exec;         /* Exec=, quoted as desktop files are */
 	std::string script;       /* Script=: a hosted one's file, as the compositor names it */
+	/* [Loads]: the code a hosted one's script loaded, each "digest path"
+	 * (its paths here), in the order given */
+	std::vector<std::string> loads;
 	std::string description;  /* the provider's own Description= */
 	Localized names, descriptions;  /* Name=, Description= and their translations */
 	std::string icon;  /* Icon=: an icon theme's name, or a path (its own claim) */
