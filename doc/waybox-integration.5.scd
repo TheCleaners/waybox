@@ -409,6 +409,14 @@ _NAME.lua:LINE: error: message_, and make the file fail; a page that ran
 and saved says _ok_ with how many controls it has. Without *wbconf-lua*
 (Waybox built without Lua) the page isn't run, and a note says so.
 
+It checks an agent integration file too (_APP_ID.ini_, or an agent's
+desktop file with its *org.freedesktop.AgentClient1* group; see "Agent
+integrations" in Waybox's agent tools documentation), as the settings
+read it: one that isn't such a file is an error, and what they'd ignore
+(an unknown key, an *McpEntry* that isn't a JSON object naming
+*"%command"* or *"%argv"*) a warning. That needs Waybox built with glib,
+as it is wherever its agent tools are.
+
 # SEE ALSO
 
 *waybox*(1), *waybox*(5), *waybox-lua*(5)

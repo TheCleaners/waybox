@@ -35,6 +35,20 @@ json::Value error_response(const json::Value &id, int code, const std::string &m
 	return json::Object{{"jsonrpc", "2.0"}, {"id", id}, {"error", std::move(err)}};
 }
 
+/* A method the hub doesn't offer (no capability says it does), refused.
+ * Resources and prompts are asked about anyway by clients that give their
+ * models "list resources" tools of their own: the refusal says where the
+ * desktop is (an empty list instead had a small model conclude there were
+ * no windows at all). */
+json::Value not_offered(const json::Value &id, const std::string &method) {
+	if (method.starts_with("resources/") || method.starts_with("prompts/"))
+		return error_response(id, kMethodNotFound, "not supported: " + method +
+				": this server has no resources or prompts, only tools (tools/list): "
+				"call those to read or act on the desktop");
+	return error_response(id, kMethodNotFound, "not supported: " + method);
+}
+
+
 json::Value result_response(const json::Value &id, json::Object result) {
 	return json::Object{{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(result)}};
 }
@@ -388,7 +402,7 @@ json::Value McpServer::request(const std::string &method, const json::Value &id,
 					{"tools", tools_ != nullptr ? tools_->list_tools() : json::Array{}}});
 		if (method == "tools/call")
 			return begin_call(id, params);
-		return error_response(id, kMethodNotFound, "not supported: " + method);
+		return not_offered(id, method);
 	}
 
 	/* Stateless: each request names its revision. */
@@ -448,7 +462,7 @@ json::Value McpServer::request(const std::string &method, const json::Value &id,
 		}));
 		return nullptr;
 	}
-	return error_response(id, kMethodNotFound, "not supported: " + method);
+	return not_offered(id, method);
 }
 
 }  // namespace wb::agent

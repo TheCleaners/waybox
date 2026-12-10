@@ -8,8 +8,11 @@
  *   $XDG_DATA_DIRS/agents/clients/<app id>.ini            the agent's package
  *   <app id>.desktop, group [org.freedesktop.AgentClient1] the agent's, when
  *                                                         Implements= says so
- *   $XDG_DATA_DIRS/agents/clients/fallback/<app id>.ini   a distribution's,
- *                                                         for agents that
+ *   <data folder>/agents/clients/fallback/<app id>.ini    a distribution's
+ *                                                         (or one installed
+ *                                                         for the user: any
+ *                                                         data folder), for
+ *                                                         agents that
  *                                                         describe themselves
  *                                                         nowhere
  *
@@ -40,6 +43,10 @@ struct AgentClient {
 	std::string mcp_remove;
 	std::string mcp_config;  /* or a JSON file ("~/..."), and the object of its servers */
 	std::string mcp_key;
+	/* The server's entry as its configuration holds it (JSON, "%command",
+	 * "%args", "%argv" filled: assistant::server_entry): McpConfig='s
+	 * entry, McpAdd='s %j. Empty: {"command": …, "args": […]}. */
+	std::string mcp_entry;
 	std::string shell_off;  /* a command turning off its own command tool */
 	std::string ask;        /* a command (%q: the question) or a URL (%u) */
 	bool ask_shared = false;
@@ -74,10 +81,11 @@ std::vector<AgentClient> load_agent_clients(const std::string &data_home,
 std::vector<AgentClient> load_agent_clients();
 
 /* A command's words with its placeholders filled: %s by `shim` (its words,
- * spliced in), %q by `question` (one word). Nothing if it doesn't parse
- * (an unclosed quote). */
+ * spliced in), %q by `question`, %j by `entry` (the server's entry as one
+ * line of JSON). Nothing if it doesn't parse (an unclosed quote). */
 std::optional<std::vector<std::string>> agent_command(std::string_view command,
-		const std::vector<std::string> &shim, std::string_view question = {});
+		const std::vector<std::string> &shim, std::string_view question = {},
+		std::string_view entry = {});
 /* The same, run as the agent runs: a sandboxed app's in its sandbox
  * (flatpak run --command=PROGRAM APPID ARGS...), never on the host;
  * nothing for a Snap (no way to run a given command in it) or if it

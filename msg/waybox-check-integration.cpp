@@ -12,6 +12,11 @@
  * empty home folder (as a new user's, its files not there yet), then
  * saved with its own values; nothing written. Its errors said with their
  * line, "NAME.lua:LINE: error: ...".
+ *
+ * An agent integration file (APP_ID.ini, doc/agent-tools.md "Agent
+ * integrations"; or an app's desktop file with its group), when built with
+ * glib (WB_CHECK_AGENTS): read as the hub and wbconf read it, what they
+ * ignore said as warnings.
  */
 #include <algorithm>
 #include <cstdio>
@@ -28,6 +33,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifdef WB_CHECK_AGENTS
+#include "waybox/agent_clients.hpp"
+#endif
 #include "waybox/integrations.hpp"
 #include "waybox/json.hpp"
 #include "waybox/page_protocol.hpp"
@@ -36,6 +44,36 @@ namespace fs = std::filesystem;
 namespace json = wb::json;
 
 namespace {
+
+/* An agent integration file: 0 ok, 1 a problem (an error, or with
+ * `strict` a warning); nothing if it isn't one (no WB_CHECK_AGENTS: a
+ * .ini or .desktop said not checked). */
+std::optional<int> check_agent_file(const fs::path &p, const std::string &text, bool strict) {
+	bool desktop = p.extension() == ".desktop";
+	if (p.extension() != ".ini" && !desktop)
+		return std::nullopt;
+#ifdef WB_CHECK_AGENTS
+	using Source = wb::AgentClient::Source;
+	auto c = wb::parse_agent_client(p.stem().string(), text, desktop ? Source::DesktopFile : Source::Package);
+	if (!c) {
+		printf("%s: error: not an agent integration file (%s, Version=1)\n", p.c_str(),
+				desktop ? "Implements=org.freedesktop.AgentClient1 and its group" : "[Agent]");
+		return 1;
+	}
+	for (const std::string &pr : c->problems)
+		printf("%s: warning: %s\n", p.c_str(), pr.c_str());
+	if (c->mcp_add.empty() && c->mcp_config.empty() && !c->sandboxed())
+		printf("%s: note: neither McpAdd= nor McpConfig=: the server is added by hand\n", p.c_str());
+	if (c->problems.empty())
+		printf("%s: ok (agent %s)\n", p.c_str(), c->name.c_str());
+	return strict && !c->problems.empty() ? 1 : 0;
+#else
+	(void) text;
+	(void) strict;
+	printf("%s: error: an agent integration file, not checked: built without glib\n", p.c_str());
+	return 1;
+#endif
+}
 
 struct PageRun {
 	bool ran = false;          /* the runner started and answered */
@@ -189,7 +227,7 @@ int main(int argc, char **argv) {
 	bool have_runner = access(runner.c_str(), X_OK) == 0;
 	if (files.empty()) {
 		fprintf(stderr, "usage: waybox-check-integration [--strict] [--runner PATH] "
-				"FILE.integration...\n");
+				"FILE.integration|APP_ID.ini|APP_ID.desktop...\n");
 		return 2;
 	}
 	int status = 0;
@@ -203,6 +241,10 @@ int main(int argc, char **argv) {
 		std::stringstream text;
 		text << in.rdbuf();
 		fs::path p(file);
+		if (auto agent = check_agent_file(p, text.str(), strict)) {
+			status = std::max(status, *agent);
+			continue;
+		}
 		if (p.extension() != ".integration")
 			printf("%s: warning: not named ID.integration: wbconf reads only those\n",
 					file.c_str());

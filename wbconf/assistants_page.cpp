@@ -272,7 +272,8 @@ bool configure(Page *p, const wb::AgentClient &c, const std::string &token_file,
 	}
 	const std::vector<std::string> shim = wb::assistant::shim_words(token_file);
 	if (!c.mcp_add.empty()) {
-		auto argv = wb::agent_command(c.mcp_add, shim);
+		auto argv = wb::agent_command(c.mcp_add, shim, {},
+				wb::assistant::server_entry_line(c.mcp_entry, shim).value_or(""));
 		if (!argv) {
 			*why = "McpAdd=: " + c.mcp_add;
 			return false;
@@ -282,7 +283,7 @@ bool configure(Page *p, const wb::AgentClient &c, const std::string &token_file,
 	} else if (!c.mcp_config.empty()) {
 		std::string path = wb::assistant::expand_home(c.mcp_config, g_get_home_dir());
 		std::string text = wb::read_regular_file(path, 4 << 20).value_or("");
-		auto edited = wb::assistant::add_server(text, c.mcp_key, shim);
+		auto edited = wb::assistant::add_server(text, c.mcp_key, shim, c.mcp_entry);
 		if (!edited) {
 			*why = path + _(": not JSON wbconf can add to");
 			return false;

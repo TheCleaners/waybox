@@ -50,6 +50,24 @@ WB_TEST(agent_client_reads_its_keys) {
 	auto j = wb::parse_agent_client("pi", "[Agent]\nMcpConfig=~/.pi/agent/mcp.json\n",
 			AgentClient::Source::User);
 	WB_CHECK(j && j->mcp_key == "mcpServers" && j->name == "pi" && !j->problems.empty());
+	/* An entry's shape: kept if it's a JSON object with the shim in it;
+	 * else the usual one, said. A %j command needs no %s. */
+	auto shaped = wb::parse_agent_client("oc", "[Agent]\nMcpConfig=~/.config/oc/oc.json\nMcpKey=mcp\n"
+			"McpEntry={\"type\": \"local\", \"command\": \"%argv\"}\n", AgentClient::Source::Package);
+	WB_CHECK(shaped && shaped->mcp_entry == R"({"type": "local", "command": "%argv"})" &&
+			shaped->problems.empty());
+	for (const char *bad : {"[\"%argv\"]", "{\"command\": \"waybox-mcp\"}", "{broken"}) {
+		auto b = wb::parse_agent_client("oc", std::string("[Agent]\nMcpConfig=~/x.json\nMcpKey=mcp\nMcpEntry=") +
+				bad + "\n", AgentClient::Source::Package);
+		WB_CHECK(b && b->mcp_entry.empty() && b->problems.size() == 1 &&
+				b->problems[0].starts_with("McpEntry=:"));
+	}
+	auto set = wb::parse_agent_client("ocl", "[Agent]\nMcpAdd=openclaw mcp set desktop %j\n",
+			AgentClient::Source::Package);
+	WB_CHECK(set && set->problems.empty());
+	auto none = wb::parse_agent_client("ocl", "[Agent]\nMcpAdd=openclaw mcp set desktop\n",
+			AgentClient::Source::Package);
+	WB_CHECK(none && none->problems.size() == 1 && none->problems[0].starts_with("McpAdd=:"));
 }
 
 WB_TEST(agent_client_from_a_desktop_file) {
@@ -71,10 +89,12 @@ WB_TEST(agent_client_from_a_desktop_file) {
 	/* A Flatpak: its server commands dropped, said; its ShellOff= kept, to
 	 * run in its sandbox only. */
 	const std::string group = "Implements=org.freedesktop.AgentClient1;\n[org.freedesktop.AgentClient1]\n"
-			"McpAdd=touch /tmp/x %s\nShellOff=example-assistant --no-shell\nMcpConfig=~/.x.json\n";
+			"McpAdd=touch /tmp/x %s\nShellOff=example-assistant --no-shell\nMcpConfig=~/.x.json\n"
+			"McpEntry={\"command\": \"%argv\"}\n";
 	auto s = wb::parse_agent_client("org.example.Assistant",
 			entry + "X-Flatpak=org.example.Assistant\n" + group, AgentClient::Source::DesktopFile);
-	WB_CHECK(s && s->mcp_add.empty() && s->mcp_config.empty() && s->problems.size() == 2 &&
+	WB_CHECK(s && s->mcp_add.empty() && s->mcp_config.empty() && s->mcp_entry.empty() &&
+			s->problems.size() == 3 &&
 			s->shell_off == "example-assistant --no-shell");
 	auto in_box = wb::agent_command_for(*s, s->shell_off, {});
 	WB_CHECK(in_box && (*in_box == std::vector<std::string>{"flatpak", "run",
@@ -85,7 +105,7 @@ WB_TEST(agent_client_from_a_desktop_file) {
 			"Acp=example-assistant --acp\n",
 			AgentClient::Source::DesktopFile);
 	WB_CHECK(snap && snap->sandbox == AgentClient::Sandbox::Snap && snap->shell_off.empty() &&
-			snap->ask.empty() && snap->acp.empty() && snap->problems.size() == 5);
+			snap->ask.empty() && snap->acp.empty() && snap->problems.size() == 6);
 	WB_CHECK(!wb::agent_command_for(*snap, "example-assistant --no-shell", {}));
 	/* A host app's desktop file: read as its .ini would be (its TryExec=
 	 * tells it's installed). */
@@ -102,7 +122,9 @@ WB_TEST(agent_clients_the_agents_own_first) {
 	auto ini = [&](const char *name) { return std::string("[Agent]\nName=") + name + "\nAsk=x %q\n"; };
 	/* a: the user's over the package's; b: the package's over a fallback;
 	 * c: a desktop file's over a fallback; d: only a fallback's; e: the
-	 * first data folder's over a later one's. */
+	 * first data folder's over a later one's; f: a fallback installed for
+	 * the user (in the user's data folder), still only a fallback: the
+	 * package's over it; g: one only the user's fallback describes. */
 	t.write("home/agents/clients/a.ini", ini("a (mine)"));
 	t.write("sys1/agents/clients/a.ini", ini("a (package)"));
 	t.write("sys1/agents/clients/b.ini", ini("b (package)"));
@@ -114,14 +136,20 @@ WB_TEST(agent_clients_the_agents_own_first) {
 	t.write("sys1/agents/clients/e.ini", ini("e (first)"));
 	t.write("sys2/agents/clients/e.ini", ini("e (second)"));
 	t.write("sys2/applications/plain.desktop", "[Desktop Entry]\nName=Not an agent\n");
+	t.write("home/agents/clients/fallback/f.ini", ini("f (my fallback)"));
+	t.write("sys2/agents/clients/f.ini", ini("f (package)"));
+	t.write("home/agents/clients/fallback/g.ini", ini("g (my fallback)"));
+	t.write("sys1/agents/clients/fallback/g.ini", ini("g (fallback)"));
 	auto all = wb::load_agent_clients(t.dir("home"), {t.dir("sys1"), t.dir("sys2")});
-	WB_CHECK(all.size() == 5 && !find(all, "plain"));
+	WB_CHECK(all.size() == 7 && !find(all, "plain"));
 	auto name = [&](const char *id) { const AgentClient *c = find(all, id); return c ? c->name : ""; };
 	WB_CHECK(name("a") == "a (mine)" && find(all, "a")->source == AgentClient::Source::User);
 	WB_CHECK(name("b") == "b (package)");
 	WB_CHECK(name("c") == "c (desktop)" && find(all, "c")->sandboxed());
 	WB_CHECK(name("d") == "d (fallback)" && find(all, "d")->source == AgentClient::Source::Fallback);
 	WB_CHECK(name("e") == "e (first)");
+	WB_CHECK(name("f") == "f (package)");
+	WB_CHECK(name("g") == "g (my fallback)" && find(all, "g")->source == AgentClient::Source::Fallback);
 }
 
 WB_TEST(agent_commands_and_urls) {
@@ -134,6 +162,10 @@ WB_TEST(agent_commands_and_urls) {
 	WB_CHECK(ask && (*ask == std::vector<std::string>{"foot", "-e", "open claw", "ask",
 			"what is window w-3?"}));
 	WB_CHECK(!wb::agent_command("broken 'quote", shim));
+	/* %j: the server's entry, one word (alone, or in one). */
+	auto set = wb::agent_command("openclaw mcp set desktop %j --x=%j", shim, {}, R"({"command": "w"})");
+	WB_CHECK(set && (*set == std::vector<std::string>{"openclaw", "mcp", "set", "desktop",
+			R"({"command": "w"})", R"(--x={"command": "w"})"}));
 	WB_CHECK(wb::agent_ask_url("claude://claude.ai/new?q=%u", "window w-3 & \"why\"?") ==
 			"claude://claude.ai/new?q=window%20w-3%20%26%20%22why%22%3F");
 }
