@@ -26,7 +26,10 @@ on a headless Waybox with a stand-in hub (agent_hosted_standin.py).
    making the provider change (ProvidersChanged, the file in its
    manifest); once listed, the same module loads;
 8. a Reconfigure with the script changed: ProvidersChanged, the old socket
-   closed, the new manifest (another digest, its new tool) listed.
+   closed, the new manifest (another digest, its new tool) listed, with
+   the files its tools loaded in their runs (kept for the next start, in
+   $XDG_STATE_HOME/waybox/script-loads.json): loading them again asks
+   for nothing.
 
 Usage: agent_script_tools_test.py <waybox>
 """
@@ -138,6 +141,7 @@ def run(waybox, work):
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
                XDG_RUNTIME_DIR=runtime, XDG_CONFIG_HOME=cfg,
                XDG_DATA_HOME=os.path.join(work, "data"),
+               XDG_STATE_HOME=os.path.join(work, "state"),
                XDG_DATA_DIRS=os.path.join(work, "data-dirs"),
                WB_RC_XML="", WB_MENU_XML="", STANDIN_OUT=out, STANDIN_CMDS=cmds,
                WAYBOX_AGENT_HUB=f"{sys.executable} {os.path.join(HERE, 'agent_hosted_standin.py')}")
@@ -362,6 +366,24 @@ def run(waybox, work):
             failures.append(f"the manifest after the change: {manifest2}")
         if not ask(do="open", id=ID).get("ok") or text_of(call(ID, "added")) != "new":
             failures.append("the changed script's new tool, opened again")
+        # (what its tools loaded in their runs: listed as it loads again,
+        # kept for the next start, so the same files ask for nothing more)
+        late = [f"{sha(n)} {os.path.join(lib, n + '.lua')}" for n in ("lazy", "shared")]
+        if not all(l in loads_of(manifest2) for l in late):
+            failures.append(f"reloaded: the files its tools loaded aren't listed: {loads_of(manifest2)}")
+        try:
+            kept = json.load(open(os.path.join(work, "state", "waybox", "script-loads.json")))
+        except (OSError, ValueError) as e:
+            kept = str(e)
+        if not isinstance(kept, dict) or sorted(kept.get(init, [])) != sorted(
+                os.path.join(lib, n + ".lua") for n in ("lazy", "shared")):
+            failures.append(f"what its tools loaded, kept for the next start: {kept}")
+        before = changes[0]
+        if text_of(call(ID, "lazy")) != "lazy" or text_of(call(ID, "shared")) != "shared":
+            failures.append("reloaded: a file its tools loaded before refused")
+        time.sleep(0.5)
+        if len([x for x in answers() if x.get("event") == "ProvidersChanged"]) != before:
+            failures.append("reloaded: the same files changed its provider again")
 
         proc.send_signal(signal.SIGTERM)
         try:

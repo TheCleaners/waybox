@@ -30,6 +30,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <sys/wait.h>
+#include <filesystem>
 #include <set>
 #include <unistd.h>
 #include <deque>
@@ -48,6 +49,7 @@
 #include "../agent/json_schema.hpp"
 #include "waybox/agent_compositor.hpp"
 #include "waybox/agent_tools_provider.hpp"
+#include "waybox/atomic_file.hpp"
 #include "waybox/json.hpp"
 
 #include "waybox/action.hpp"
@@ -1444,6 +1446,84 @@ std::string sha256_of(const char *data, size_t len) {
 	return std::string("sha256:") + sum.get();
 }
 
+/* Files tools loaded in their runs, by script, kept across reloads and
+ * restarts ($XDG_STATE_HOME/waybox/script-loads.json): a script loads
+ * with them listed, hashed as they are then, so an approval that took
+ * them in holds (else each start would drop them, and the first call
+ * bring them back: two approvals each time). Which files, never trust:
+ * what they hold is hashed anew each time. */
+using LateLoads = std::map<std::string, std::set<std::string>>;
+
+std::string late_loads_path() {
+	const char *state = getenv("XDG_STATE_HOME");
+	if (state != nullptr && state[0] == '/')
+		return std::string(state) + "/waybox/script-loads.json";
+	if (const char *home = getenv("HOME"); home != nullptr && home[0] == '/')
+		return std::string(home) + "/.local/state/waybox/script-loads.json";
+	return {};
+}
+
+LateLoads &late_loads() {
+	static LateLoads loads;
+	static bool read = false;
+	if (!read) {
+		read = true;
+		std::string path = late_loads_path();
+		wb::GCharPtr text;
+		gsize len = 0;
+		if (!path.empty() && g_file_get_contents(path.c_str(), wb::out_ptr(text), &len, nullptr))
+			if (auto v = wb::json::parse(std::string_view(text.get(), len)); v && v->object() != nullptr)
+				for (const auto &[script, files] : *v->object())
+					if (const wb::json::Array *a = files.array())
+						for (const wb::json::Value &f : *a)
+							if (f.string() != nullptr)
+								loads[script].insert(*f.string());
+	}
+	return loads;
+}
+
+void save_late_loads() {
+	std::string path = late_loads_path();
+	if (path.empty())
+		return;
+	wb::json::Object o;
+	for (const auto &[script, files] : late_loads()) {
+		wb::json::Array a;
+		for (const std::string &f : files)
+			a.push_back(f);
+		o[script] = std::move(a);
+	}
+	std::error_code ec;
+	std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+	std::string err;
+	if (!wb::write_file_atomic(path, wb::json::dump(o) + "\n", &err, 0600))
+		wlr_log(WLR_ERROR, "wb-script: can't keep what tools loaded: %s", err.c_str());
+}
+
+/* A script loaded: the files its tools loaded before, hashed as they are
+ * now, into its list (one gone: forgotten). */
+void add_late_loads(ToolScript &ts) {
+	auto it = late_loads().find(ts.path);
+	if (it == late_loads().end())
+		return;
+	bool forgot = false;
+	for (auto f = it->second.begin(); f != it->second.end();) {
+		wb::GCharPtr text;
+		gsize len = 0;
+		if (!g_file_get_contents(f->c_str(), wb::out_ptr(text), &len, nullptr)) {
+			f = it->second.erase(f);
+			forgot = true;
+			continue;
+		}
+		ts.loads.try_emplace(*f, sha256_of(text.get(), len));
+		++f;
+	}
+	if (it->second.empty())
+		late_loads().erase(it);
+	if (forgot)
+		save_late_loads();
+}
+
 /* The scripts' providers changed (a tool's run loaded new code): the hub
  * told, once the call that did it has answered. */
 void providers_changed_later() {
@@ -1468,8 +1548,12 @@ bool admit(const std::string &path, const std::string &digest, std::string &why)
 		auto it = ts.loads.find(path);
 		if (it != ts.loads.end() && it->second == digest)
 			return true;
-		const char *how = it == ts.loads.end() ? "not loaded then" : "changed since";
+		bool late = it == ts.loads.end();
+		const char *how = late ? "not loaded then" : "changed since";
 		ts.loads[path] = digest;
+		/* (one it didn't load as it loaded: listed when it loads next, too) */
+		if (late && late_loads()[ts.path].insert(path).second)
+			save_late_loads();
 		providers_changed_later();
 		wlr_log(WLR_INFO, "wb-script %s: a tool's run loaded %s (%s): its tools wait for the "
 				"user's approval again", ts.path.c_str(), path.c_str(), how);
@@ -1714,6 +1798,8 @@ void load_file(const std::string &path) {
 	luaL_unref(L, LUA_REGISTRYINDEX, ref);
 	g->tool_scripts.back().loads = std::move(g->collecting.front());
 	g->tool_scripts.back().loads.erase(path);  /* (its own file: ScriptDigest) */
+	if (!g->tool_scripts.back().tools.empty())
+		add_late_loads(g->tool_scripts.back());
 	g->collecting.clear();
 	g->loading = -1;
 	if (g->tool_scripts.back().tools.empty())

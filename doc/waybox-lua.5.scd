@@ -290,7 +290,9 @@ loaded (*require*, *dofile*, *loadfile*, a C module). Once one of those
 files or its tools change, it waits for the user's approval again. In a
 tool's *run*, loading code it didn't load then (or a file changed since)
 fails, and it waits for the user's approval with that file; load what a
-tool needs as the script loads. (Code made with *load* from text, files
+tool needs as the script loads. (A file a tool loaded that way is
+remembered, in _$XDG_STATE_HOME/waybox/script-loads.json_, and listed
+whenever the script loads again, so it isn't asked about twice.) (Code made with *load* from text, files
 read as data, and other scripts aren't tracked: an approval follows your
 changes, it doesn't sandbox a script.)
 

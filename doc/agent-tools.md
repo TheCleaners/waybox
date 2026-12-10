@@ -1541,7 +1541,10 @@ script loads.
   tool's run, a file it didn't load as approved, or one changed since
   (a module another script loaded included), is refused, and the
   provider changes (`ProvidersChanged`, the file in its manifest): pending
-  until the user approves it with that file. What this doesn't cover:
+  until the user approves it with that file. Such a file is remembered
+  (`$XDG_STATE_HOME/waybox/script-loads.json`, its path only) and hashed
+  into the manifest whenever the script loads again, so a restart doesn't
+  drop it and ask anew. What this doesn't cover:
   code made with `load()` from text, files read as data, and other
   scripts in the same Lua state. Scripts run as the user, approved or
   not; the pin tracks what they are, it isn't a sandbox.
