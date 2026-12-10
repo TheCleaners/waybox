@@ -6,8 +6,8 @@ session bus. Preset=trusted.
 
 1. listed (ListProviders): pending; not opened; its tools offered to no
    agent; a manifest in the data folders with Mode=hosted is ignored;
-2. Propose: the confirmation names the script (run by the compositor) and
-   each tool; approved to run: opened (OpenProvider); its tools shown for
+2. Propose: the confirmation names the script (run by the compositor), the
+   code it loaded ([Loads]) and each tool; approved to run: opened (OpenProvider); its tools shown for
    review, then approved: offered (`<script>__<tool>`) and called;
 3. approved across a hub restart (pinned to the manifest's digest: the
    script's digest is in it): opened again, offered;
@@ -46,6 +46,7 @@ def manifest(digest):
     return (f"[Provider]\nVersion=1\nId={HID}\nName=tidy\nMode=hosted\n"
             f"Script=/home/someone/.config/waybox/tidy.lua\nScriptDigest=sha256:{digest}\n"
             "Description=Tools from the Lua script tidy.lua\n\n"
+            "[Loads]\nFile1=sha256:cc /home/someone/.config/waybox/lib/a b.lua\n\n"
             "[Tool hello]\nTitle=Say hello\nSensitivity=read\nReach=local\nUntrusted=no\n"
             "Description=Says hello to someone\n")
 
@@ -155,9 +156,11 @@ def run(hub, xml, work):
         first = cards()[0] if cards() else {}
         lines = first.get("lines", [])
         if "Script: /home/someone/.config/waybox/tidy.lua (run by the compositor)" not in lines or \
+                "Loads: /home/someone/.config/waybox/lib/a b.lua" not in lines or \
                 "Tool hello (read): Says hello to someone" not in lines:
             failures.append(f"the confirmation: {lines}")
-        if first.get("hosted") is not True or first.get("exec") != "/home/someone/.config/waybox/tidy.lua":
+        if first.get("hosted") is not True or first.get("exec") != "/home/someone/.config/waybox/tidy.lua" or \
+                first.get("loads") != ["/home/someone/.config/waybox/lib/a b.lua"]:
             failures.append(f"the confirmation's fields: {first}")
         if h.opened[:1] != [HID]:
             failures.append(f"approved: not opened: {h.opened}")

@@ -19,7 +19,13 @@ on a headless Waybox with a stand-in hub (agent_hosted_standin.py).
 5. wb.policy("mcp"): it refuses a script's call and one of the
    compositor's own tools (with or without a reason); others pass;
 6. wb.mcp_tool from a callback (not while its script loads): refused;
-7. a Reconfigure with the script changed: ProvidersChanged, the old socket
+7. the code it loads: what init.lua loaded as it loaded (require, nested,
+   and dofile) in its manifest's [Loads], with their digests; in a tool's
+   run, a module not loaded then (require), one another script loaded
+   (from the cache), and a file changed since (dofile) refused, each
+   making the provider change (ProvidersChanged, the file in its
+   manifest); once listed, the same module loads;
+8. a Reconfigure with the script changed: ProvidersChanged, the old socket
    closed, the new manifest (another digest, its new tool) listed.
 
 Usage: agent_script_tools_test.py <waybox>
@@ -42,6 +48,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ID = "org.waybox.Waybox.script.init"
 
 INIT_LUA = r"""
+package.path = "@LIB@/?.lua;" .. package.path
+local helper = require("helper")
+dofile("@LIB@/extra.lua")
+wb.mcp_tool{ name = "lazy", description = "Requires a module in its run", sensitivity = "read",
+  run = function() return require("lazy").word end }
+wb.mcp_tool{ name = "redo", description = "Runs extra.lua again", sensitivity = "read",
+  run = function() return dofile("@LIB@/extra.lua") end }
+wb.mcp_tool{ name = "shared", description = "Requires what another script loaded", sensitivity = "read",
+  run = function() return require("shared").word end }
 wb.mcp_tool{
   name = "echo", title = "Echo some text", sensitivity = "read",
   description = "Echoes its text, with the current desktop",
@@ -105,11 +120,18 @@ def run(waybox, work):
                 '<desktops><number>2</number></desktops><waybox><ipc enabled="yes"/>'
                 '<scripts budget="20"><script>notools.lua</script><script>bad name.lua</script>'
                 '</scripts></waybox></openbox_config>\n')
+    lib = os.path.join(work, "lib")
+    os.makedirs(lib)
+    for name, text in (("helper", 'local d = require("deep")\nreturn { word = "helper" }\n'),
+                       ("deep", "return {}\n"), ("extra", 'return "extra"\n'),
+                       ("lazy", 'return { word = "lazy" }\n'), ("shared", 'return { word = "shared" }\n')):
+        with open(os.path.join(lib, name + ".lua"), "w") as f:
+            f.write(text)
     init = os.path.join(cfg, "waybox", "init.lua")
     with open(init, "w") as f:
-        f.write(INIT_LUA)
+        f.write(INIT_LUA.replace("@LIB@", lib))
     with open(os.path.join(cfg, "waybox", "notools.lua"), "w") as f:
-        f.write('wb.log("notools loaded")\n')
+        f.write('wb.log("notools loaded")\nrequire("shared")\n')
     with open(os.path.join(cfg, "waybox", "bad name.lua"), "w") as f:
         f.write('wb.mcp_tool{ name = "x", description = "x", sensitivity = "read", '
                 'run = function() end }\n')
@@ -221,7 +243,7 @@ def run(waybox, work):
             failures.append(f"OpenProvider: {r}")
         listed = ask(do="mcp", id=ID, method="tools/list").get("reply", {}).get("result", {})
         tools = {t["name"]: t for t in listed.get("tools", [])}
-        if sorted(tools) != ["boom", "echo", "fail", "go-two", "huge", "spin", "text"]:
+        if sorted(tools) != ["boom", "echo", "fail", "go-two", "huge", "lazy", "redo", "shared", "spin", "text"]:
             failures.append(f"tools/list: {sorted(tools)}")
         schema = tools.get("echo", {}).get("inputSchema", {})
         if schema.get("required") != ["text"] or schema.get("properties", {}).get("text") != {"type": "string"}:
@@ -279,12 +301,56 @@ def run(waybox, work):
         if "late false" not in logtext() or "only while its script loads" not in logtext():
             failures.append("wb.mcp_tool from a timer wasn't refused")
 
-        # 7. changed and reloaded
+        # 7. the code it loads
+        def sha(name):
+            return "sha256:" + hashlib.sha256(open(os.path.join(lib, name + ".lua"), "rb").read()).hexdigest()
+
+        def loads_of(m):
+            sec = m.split("[Loads]\n")[1].split("\n\n")[0] if "[Loads]\n" in m else ""
+            return [l.split("=", 1)[1] for l in sec.splitlines() if l.startswith("File")]
+
+        want = [f"{sha(n)} {os.path.join(lib, n + '.lua')}" for n in ("deep", "extra", "helper")]
+        if loads_of(manifest) != want:
+            failures.append(f"[Loads] as init.lua loaded: {loads_of(manifest)}")
+        changes = [0]
+
+        def changed():
+            n = changes[0]
+            if not wait_for(lambda a: len([x for x in a if x.get("event") == "ProvidersChanged"]) > n):
+                return False
+            changes[0] = len([x for x in answers() if x.get("event") == "ProvidersChanged"])
+            return True
+
+        def refused_then_listed(tool, name, how):
+            r = call(ID, tool)
+            if not r.get("isError") or f"isn't code these tools were approved with ({how})" not in text_of(r):
+                failures.append(f"{tool}: {name}.lua, {how}, not refused: {r}")
+            if not changed():
+                failures.append(f"{tool}: no ProvidersChanged after it loaded {name}.lua")
+            m = ask(do="list").get("providers", [[None, ""]])[0][1]
+            if f"{sha(name)} {os.path.join(lib, name + '.lua')}" not in loads_of(m):
+                failures.append(f"{tool}: {name}.lua not in the manifest: {loads_of(m)}")
+            if not ask(do="open", id=ID).get("ok"):
+                failures.append(f"{tool}: not opened again")
+
+        if text_of(call(ID, "redo")) != "extra":
+            failures.append("redo: extra.lua, loaded as approved, refused")
+        refused_then_listed("lazy", "lazy", "not loaded then")
+        if text_of(call(ID, "lazy")) != "lazy":
+            failures.append("lazy: once listed, not loaded")
+        refused_then_listed("shared", "shared", "not loaded then")
+        with open(os.path.join(lib, "extra.lua"), "w") as f:
+            f.write('return "extra, changed"\n')
+        refused_then_listed("redo", "extra", "changed since")
+        if text_of(call(ID, "redo")) != "extra, changed":
+            failures.append("redo: once listed, the changed file not loaded")
+
+        # 8. changed and reloaded
         with open(init, "a") as f:
             f.write('wb.mcp_tool{ name = "added", description = "New", sensitivity = "read", '
                     'run = function() return "new" end }\n')
         ipc(display, {"request": "action", "action": "Reconfigure"})
-        if not wait_for(lambda a: any(x.get("event") == "ProvidersChanged" for x in a)):
+        if not changed():
             failures.append("no ProvidersChanged after the scripts reloaded")
         if not ask(do="eof", id=ID).get("eof"):
             failures.append("the old socket wasn't closed")

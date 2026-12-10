@@ -285,8 +285,14 @@ Each script's tools are a provider of their own,
 *org.waybox.Waybox.script.*_name_ (_name_: the file's, without *.lua*:
 letters, digits, *\_* and *-* only, at most 32). The user approves it as
 any other provider, seeing each tool's description and arguments; the
-approval is for the script's file as it was then. Once the file or its
-tools change, it waits for the user's approval again.
+approval is for the script's file as it was then, and for the code it
+loaded (*require*, *dofile*, *loadfile*, a C module). Once one of those
+files or its tools change, it waits for the user's approval again. In a
+tool's *run*, loading code it didn't load then (or a file changed since)
+fails, and it waits for the user's approval with that file; load what a
+tool needs as the script loads. (Code made with *load* from text, files
+read as data, and other scripts aren't tracked: an approval follows your
+changes, it doesn't sandbox a script.)
 
 ```
 wb.mcp_tool{

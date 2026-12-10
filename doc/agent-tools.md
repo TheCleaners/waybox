@@ -1514,12 +1514,21 @@ script loads.
   `<compositor>.script.<script name>`), approved like any other: the
   compositor builds its manifest from the script's declarations
   (`Mode=hosted`, `Script=` its file, `ScriptDigest=` the sha256 of the
-  bytes that ran), and the approval pins that manifest's digest, so the
-  script's file with it, and then its tools' definitions as they're
-  listed. A script whose tools or file changed is pending again; its
-  tools are offered to no agent until the user approves what they now
-  are. (What the script loads in turn, `require` or `dofile`, isn't
-  pinned: the user approves the script.)
+  bytes that ran, `[Loads]` the code it loaded), and the approval pins
+  that manifest's digest, so the script's files with it, and then its
+  tools' definitions as they're listed. A script whose tools or files
+  changed is pending again; its tools are offered to no agent until the
+  user approves what they now are.
+- **What a script loads** (`require`, `dofile`, `loadfile`, a C module)
+  is read through the compositor, each file's digest noted: as it loads,
+  in its manifest (`[Loads]`, `File1=sha256:… /path`), on the card. In a
+  tool's run, a file it didn't load as approved, or one changed since
+  (a module another script loaded included), is refused, and the
+  provider changes (`ProvidersChanged`, the file in its manifest): pending
+  until the user approves it with that file. What this doesn't cover:
+  code made with `load()` from text, files read as data, and other
+  scripts in the same Lua state. Scripts run as the user, approved or
+  not; the pin tracks what they are, it isn't a sandbox.
 - **How the hub reaches them:** the compositor's `providers` capability.
   `ListProviders` gives each hosted provider's `Id` and manifest text;
   `OpenProvider` a socket serving its tools as MCP, which the hub opens

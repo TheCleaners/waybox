@@ -82,6 +82,9 @@ Manifest read_manifest(std::string_view ini_text) {
 	m.mode = doc.get("Provider", "Mode").value_or("activated");
 	m.exec = doc.get("Provider", "Exec").value_or("");
 	m.script = doc.get("Provider", "Script").value_or("");
+	for (const auto &[k, v] : doc.entries("Loads"))
+		if (size_t sp = v.find(' '); k.starts_with("File") && sp != std::string::npos && sp + 1 < v.size())
+			m.loads.push_back(v.substr(sp + 1));
 	m.description = doc.get("Provider", "Description").value_or("");
 	m.icon = doc.get("Provider", "Icon").value_or("");
 	read_localized(doc, "Provider", "Name", m.names);

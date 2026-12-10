@@ -370,6 +370,23 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 	y += line_h + 4;
 	if (model_.program_open())
 		put_at(vx + aw, vw - aw, esc(pf.exec, 4096), dimmed(normal.fg, 0.75), small_mono);
+	/* What the script loaded, pinned with it: a line each, their middles
+	 * cut (at most 8 shown, then how many more). */
+	if (!pf.loads.empty()) {
+		if (cr != nullptr)
+			paint_text(cr, kPad, y, "Loads", tint, small);  /* (on its first line's) */
+		size_t shown = std::min<size_t>(pf.loads.size(), 8);
+		for (size_t i = 0; i < shown; ++i) {
+			if (cr != nullptr)
+				paint_text(cr, vx + aw, y, middle_cut(esc(pf.loads[i], 4096), small_mono, vw - aw),
+						normal.fg, small_mono);
+			y += small_h + 2;
+		}
+		if (pf.loads.size() > shown)
+			put_at(vx + aw, vw - aw, "and " + std::to_string(pf.loads.size() - shown) + " more",
+					dimmed(normal.fg, 0.75), small);
+		y += 2;
+	}
 	if (!pf.description.empty()) {
 		label("Says");
 		put_at(vx, vw, esc(pf.description, 400), normal.fg, font);

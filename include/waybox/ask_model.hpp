@@ -46,6 +46,7 @@ struct ProviderFacts {
 	bool arguments_known = false;
 	bool tools_changed = false;  /* since the user approved it: why it asks again */
 	bool hosted = false;  /* a script's tools: `exec` is the script, run by the compositor */
+	std::vector<std::string> loads;  /* a script's: the code it loaded (paths), pinned with it */
 	std::vector<ProviderTool> tools;
 	/* Its riskiest tool's sensitivity ("" without tools). */
 	std::string highest() const;
