@@ -14,6 +14,7 @@
 
 #include "waybox/glib_ptr.hpp"
 #include "waybox/ini_doc.hpp"
+#include "waybox/json.hpp"
 #include "waybox/parse.hpp"
 #include "waybox/contains.hpp"
 
@@ -26,13 +27,24 @@ namespace {
 constexpr std::string_view kInterface = "org.freedesktop.AgentClient1";
 
 const std::unordered_set<std::string_view> kKeys = {"Version", "Name", "Icon", "Binary",
-		"McpAdd", "McpRemove", "McpConfig", "McpKey", "ShellOff", "Ask", "AskShared", "Acp"};
+		"McpAdd", "McpRemove", "McpConfig", "McpKey", "McpEntry", "ShellOff", "Ask", "AskShared", "Acp"};
 
 std::string read_file(const fs::path &p) {
 	std::ifstream in(p, std::ios::binary);
 	std::ostringstream s;
 	s << in.rdbuf();
 	return s.str();
+}
+
+/* A string value exactly `word`, anywhere in `v`. */
+bool holds(const json::Value &v, std::string_view word) {
+	if (const std::string *s = v.string())
+		return *s == word;
+	if (const json::Array *a = v.array())
+		return std::ranges::any_of(*a, [word](const json::Value &i) { return holds(i, word); });
+	if (const json::Object *o = v.object())
+		return std::ranges::any_of(*o, [word](const auto &m) { return holds(m.second, word); });
+	return false;
 }
 
 /* "a;b;c;" -> a, b, c */
@@ -97,6 +109,7 @@ std::optional<AgentClient> parse_agent_client(std::string_view app_id, std::stri
 	c.mcp_remove = get("McpRemove");
 	c.mcp_config = get("McpConfig");
 	c.mcp_key = get("McpKey");
+	c.mcp_entry = get("McpEntry");
 	c.shell_off = get("ShellOff");
 	c.ask = get("Ask");
 	c.acp = get("Acp");
@@ -119,6 +132,9 @@ std::optional<AgentClient> parse_agent_client(std::string_view app_id, std::stri
 				field->clear();
 			}
 		c.mcp_key.clear();
+		if (!c.mcp_entry.empty())
+			c.problems.push_back("McpEntry=: a sandboxed app connects through the Agent portal; ignored");
+		c.mcp_entry.clear();
 		/* A Snap's commands can't be run in its sandbox, and never on the
 		 * host: dropped (a URL Ask= is kept). */
 		if (c.sandbox == AgentClient::Sandbox::Snap) {
@@ -140,8 +156,18 @@ std::optional<AgentClient> parse_agent_client(std::string_view app_id, std::stri
 		c.mcp_key = "mcpServers";
 		c.problems.push_back("McpConfig= without McpKey=: mcpServers is used");
 	}
-	if (!c.mcp_add.empty() && !wb::contains(c.mcp_add, "%s"))
-		c.problems.push_back("McpAdd=: no %s, where the hub's command goes");
+	if (!c.mcp_entry.empty()) {
+		auto entry = json::parse(c.mcp_entry);
+		const char *bad = !entry || entry->object() == nullptr ? "not a JSON object"
+				: !holds(*entry, "%command") && !holds(*entry, "%argv") ? "no \"%command\" or \"%argv\""
+				: nullptr;
+		if (bad != nullptr) {
+			c.problems.push_back(std::string("McpEntry=: ") + bad + "; the usual entry is used");
+			c.mcp_entry.clear();
+		}
+	}
+	if (!c.mcp_add.empty() && !wb::contains(c.mcp_add, "%s") && !wb::contains(c.mcp_add, "%j"))
+		c.problems.push_back("McpAdd=: no %s or %j, where the hub's command goes");
 	if (!c.ask.empty() && !c.ask_is_url() && !wb::contains(c.ask, "%q"))
 		c.problems.push_back("Ask=: no %q, where the question goes");
 	return c;
@@ -185,7 +211,7 @@ std::vector<AgentClient> load_agent_clients(const std::string &data_home,
 	for (const std::string &dir : app_dirs)
 		each_file(fs::path(dir) / "applications", ".desktop",
 				[&](const fs::path &f, const std::string &id) { offer(f, id, Source::DesktopFile); });
-	for (const std::string &dir : data_dirs)
+	for (const std::string &dir : app_dirs)  /* (the data folders, as for desktop files) */
 		each_file(fs::path(dir) / "agents" / "clients" / "fallback", ".ini",
 				[&](const fs::path &f, const std::string &id) { offer(f, id, Source::Fallback); });
 
@@ -204,7 +230,7 @@ std::vector<AgentClient> load_agent_clients() {
 }
 
 std::optional<std::vector<std::string>> agent_command(std::string_view command,
-		const std::vector<std::string> &shim, std::string_view question) {
+		const std::vector<std::string> &shim, std::string_view question, std::string_view entry) {
 	GStrvPtr argv;
 	if (!g_shell_parse_argv(std::string(command).c_str(), nullptr, out_ptr(argv), nullptr))
 		return std::nullopt;
@@ -220,6 +246,7 @@ std::optional<std::vector<std::string>> agent_command(std::string_view command,
 			if (word[i] == '%' && i + 1 < word.size()) {
 				char c = word[i + 1];
 				if (c == 'q') { filled += question; ++i; continue; }
+				if (c == 'j') { filled += entry; ++i; continue; }
 				if (c == '%') { filled += '%'; ++i; continue; }
 			}
 			filled += word[i];

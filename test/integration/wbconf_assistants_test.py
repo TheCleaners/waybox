@@ -4,8 +4,9 @@ A private session bus with a stand-in hub (wbconf_hub_standin.py): one
 agent connected, no bindings; a binding proposed is taken as confirmed,
 with a token file. Two agents described by agent integration files:
 - fakeagent: McpAdd=/McpRemove=/ShellOff= commands (a script that
-  records how it was run);
-- jsonagent: McpConfig= (its JSON file, holding another server already);
+  records how it was run), its McpAdd= with %s and %j;
+- jsonagent: McpConfig= (its JSON file, holding another server already),
+  with McpEntry= (its own shape of an entry);
 and notinstalled, whose Binary= isn't on PATH: not offered.
 
 Steps: the page shows the connected agent and none bound; "Add" fakeagent
@@ -71,7 +72,7 @@ def main():
     os.makedirs(clients)
     with open(os.path.join(clients, "org.example.FakeAgent.ini"), "w") as f:
         f.write("[Agent]\nVersion=1\nName=Fake Agent\nBinary=fakeagent\n"
-                "McpAdd=fakeagent mcp add desktop -- %s\nMcpRemove=fakeagent mcp remove desktop\n"
+                "McpAdd=fakeagent mcp add desktop --json %j -- %s\nMcpRemove=fakeagent mcp remove desktop\n"
                 "ShellOff=fakeagent shell off\n")
     jsonfile = os.path.join(home, ".jsonagent", "mcp.json")
     os.makedirs(os.path.dirname(jsonfile))
@@ -79,7 +80,8 @@ def main():
         f.write('{\n  "mcpServers": {\n    "files": {"command": "fs-mcp"}\n  }\n}\n')
     with open(os.path.join(clients, "org.example.JsonAgent.ini"), "w") as f:
         f.write("[Agent]\nVersion=1\nName=Json Agent\nBinary=jsonagent\n"
-                "McpConfig=~/.jsonagent/mcp.json\nMcpKey=mcpServers\n")
+                "McpConfig=~/.jsonagent/mcp.json\nMcpKey=mcpServers\n"
+                'McpEntry={"type": "local", "command": "%argv", "enabled": true}\n')
     # A sandboxed app (a Flatpak: its desktop file's group) whose McpAdd=
     # would make a marker on the host: never run; its ShellOff= runs in its
     # sandbox only (flatpak run, here a stub that records it).
@@ -330,16 +332,22 @@ def main():
             failures.append(f"a second assistant of the same name was proposed: {kinds}")
         ran = open(runs).read().splitlines() if os.path.exists(runs) else []
         token = os.path.join(tokens, "laptop.token")
-        want_add = f"fakeagent|mcp|add|desktop|--|waybox-mcp|--token-file|{token}|"
+        entry = '{"command": "waybox-mcp","args": ["--token-file", "%s"]}' % token
+        want_add = f"fakeagent|mcp|add|desktop|--json|{entry}|--|waybox-mcp|--token-file|{token}|"
         if want_add not in ran or "fakeagent|shell|off|" not in ran:
             failures.append(f"Fake Agent's commands: {ran}")
         if "Fake Agent is set up" not in (field(dumps[1], "status") or ""):
             failures.append(f"after adding Fake Agent: {dumps[1]}")
-        # Json Agent: its file has the server, the other kept, a backup.
+        # Json Agent: its file has the server, in its McpEntry= shape, the
+        # other kept, a backup.
         text = open(jsonfile).read()
-        if '"desktop"' not in text or '"fs-mcp"' not in text or \
-                os.path.join(tokens, "local.token") not in text or \
-                not os.path.exists(jsonfile + ".bak"):
+        try:
+            servers = json.loads(text)["mcpServers"]
+        except (ValueError, KeyError):
+            servers = {}
+        if servers.get("desktop") != {"type": "local", "enabled": True, "command": [
+                "waybox-mcp", "--token-file", os.path.join(tokens, "local.token")]} or \
+                servers.get("files") != {"command": "fs-mcp"} or not os.path.exists(jsonfile + ".bak"):
             failures.append(f"Json Agent's file: {text}")
         # The sandboxed one: bound, nothing of its run on the host.
         if os.path.exists(marker):

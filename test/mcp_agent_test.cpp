@@ -84,7 +84,17 @@ WB_TEST(older_era) {
 	WB_CHECK(result_of(list)->get("resultType") == nullptr);
 	WB_CHECK(code_of(one(ep, req(4, "tools/call", R"({"name":"list_windows"})"))) == -32602);
 	WB_CHECK(result_of(one(ep, req(5, "ping"))) != nullptr);
-	WB_CHECK(code_of(one(ep, req(6, "resources/list"))) == -32601);
+	/* Resources and prompts (a client's own "list resources" tool asks
+	 * anyway): refused, saying the tools are where the desktop is. */
+	auto res = one(ep, req(6, "resources/list"));
+	WB_CHECK(code_of(res) == -32601 &&
+			res.get("error")->str("message").find("only tools") != std::string::npos);
+	auto read = one(ep, req(61, "resources/read", R"({"uri":"x:y"})"));
+	WB_CHECK(code_of(read) == -32601 &&
+			read.get("error")->str("message").find("only tools") != std::string::npos);
+	auto other = one(ep, req(62, "completion/complete"));
+	WB_CHECK(code_of(other) == -32601 &&
+			other.get("error")->str("message") == "not supported: completion/complete");
 	WB_CHECK(code_of(one(ep, req(7, "initialize", R"({"protocolVersion":"2025-11-25"})"))) == -32600);
 }
 
@@ -142,6 +152,9 @@ WB_TEST(stateless_era) {
 			R"({"_meta":{"io.modelcontextprotocol/protocolVersion":"2027-01-01"}})"));
 	WB_CHECK(code_of(bad) == -32022);
 	WB_CHECK(bad.get("error")->get("data")->str("requested") == "2027-01-01");
+	auto res = one(ep, req(41, "prompts/list", "{" + kMeta2026 + "}"));
+	WB_CHECK(code_of(res) == -32601 &&
+			res.get("error")->str("message").find("only tools") != std::string::npos);
 	/* initialize isn't of this era. */
 	WB_CHECK(code_of(one(ep, req(5, "initialize", "{" + kMeta2026 + "}"))) == -32601);
 }

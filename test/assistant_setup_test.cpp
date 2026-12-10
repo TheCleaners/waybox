@@ -40,6 +40,31 @@ WB_TEST(assistant_json_config_edited_in_place) {
 	WB_CHECK(!as::add_server("{\"mcpServers\": [1]}", "mcpServers", shim));
 }
 
+WB_TEST(assistant_server_entry_shapes) {
+	auto shim = as::shim_words("/t/tok");
+	/* The usual entry, and as one line (a command's %j). */
+	WB_CHECK(as::server_entry_line("", shim) ==
+			R"({"command": "waybox-mcp","args": ["--token-file", "/t/tok"]})");
+	/* An agent's own shape: its other members as written, in its order;
+	 * only strings that are exactly a placeholder filled. */
+	auto local = as::server_entry_line(R"({"type": "local", "command": "%argv", "note": "%args!"})", shim);
+	WB_CHECK(local == R"({"type": "local","command": ["waybox-mcp", "--token-file", "/t/tok"],"note": "%args!"})");
+	auto nested = as::server_entry_line(R"({"type": "stdio", "run": {"cmd": "%command", "with": "%args"}})", shim);
+	WB_CHECK(nested ==
+			R"({"type": "stdio","run": {"cmd": "waybox-mcp","with": ["--token-file", "/t/tok"]}})");
+	/* Not an object: nothing (and nothing added with it). */
+	WB_CHECK(!as::server_entry("[\"%argv\"]", shim));
+	WB_CHECK(!as::server_entry("{broken", shim));
+	WB_CHECK(!as::server_entry("", {}));
+	WB_CHECK(!as::add_server("{}", "mcp", shim, "\"%argv\""));
+	/* Written in place under its key, in that shape. */
+	auto after = as::add_server("{\n  // mine\n  \"mcp\": {}\n}\n", "mcp", shim,
+			R"({"type": "local", "command": "%argv"})");
+	WB_CHECK(after && after->find("// mine") != std::string::npos &&
+			after->find("\"type\": \"local\"") != std::string::npos &&
+			after->find("\"args\"") == std::string::npos);
+}
+
 WB_TEST(assistant_home_spelled_out) {
 	WB_CHECK(as::expand_home("~/.pi/agent/mcp.json", "/home/me") == "/home/me/.pi/agent/mcp.json");
 	WB_CHECK(as::expand_home("$HOME/x", "/home/me") == "/home/me/x");

@@ -21,32 +21,82 @@ std::string shim_line(const std::string &token_file) {
 	return line;
 }
 
-std::optional<std::string> add_server(std::string_view text, std::string_view key,
+namespace {
+
+jsonc::Value string_value(const std::string &s) {
+	jsonc::Value v;
+	v.type = jsonc::Value::Type::String;
+	v.string = s;
+	return v;
+}
+
+jsonc::Value array_value(std::vector<std::string>::const_iterator from,
+		std::vector<std::string>::const_iterator to) {
+	jsonc::Value v;
+	v.type = jsonc::Value::Type::Array;
+	for (auto it = from; it != to; ++it)
+		v.items.push_back(string_value(*it));
+	return v;
+}
+
+void fill(jsonc::Value &v, const std::vector<std::string> &shim) {
+	using Type = jsonc::Value::Type;
+	if (v.type == Type::String) {
+		if (v.string == "%command")
+			v = string_value(shim.front());
+		else if (v.string == "%args")
+			v = array_value(std::next(shim.begin()), shim.end());
+		else if (v.string == "%argv")
+			v = array_value(shim.begin(), shim.end());
+	}
+	for (jsonc::Value &item : v.items)
+		fill(item, shim);
+	for (jsonc::Value::Member &m : v.members)
+		fill(m.second, shim);
+}
+
+/* One line: what serialize() puts on lines, joined (its strings never hold
+ * a raw newline: escaped). */
+std::string one_line(const jsonc::Value &v) {
+	std::string text = jsonc::serialize(v, "", "");
+	std::string out;
+	for (char c : text)
+		if (c != '\n')
+			out += c;
+	return out;
+}
+
+}  // namespace
+
+std::optional<jsonc::Value> server_entry(std::string_view entry, const std::vector<std::string> &shim) {
+	if (shim.empty())
+		return std::nullopt;
+	jsonc::Document doc = jsonc::Document::parse(entry.empty() ? kDefaultEntry : entry);
+	std::optional<jsonc::Value> v = doc.ok() ? doc.get({}) : std::nullopt;
+	if (!v || v->type != jsonc::Value::Type::Object)
+		return std::nullopt;
+	fill(*v, shim);
+	return v;
+}
+
+std::optional<std::string> server_entry_line(std::string_view entry,
 		const std::vector<std::string> &shim) {
+	auto v = server_entry(entry, shim);
+	if (!v)
+		return std::nullopt;
+	return one_line(*v);
+}
+
+std::optional<std::string> add_server(std::string_view text, std::string_view key,
+		const std::vector<std::string> &shim, std::string_view entry) {
 	jsonc::Document doc = jsonc::Document::parse(text);
-	if (!doc.ok() || shim.empty())
+	if (!doc.ok())
 		return std::nullopt;
 	if (auto servers = doc.get({std::string(key)});
 			servers && servers->type != jsonc::Value::Type::Object)
 		return std::nullopt;  /* (not the servers' object: left alone) */
-	/* {"command": "waybox-mcp", "args": ["--token-file", "..."]}, as MCP
-	 * clients write a stdio server */
-	jsonc::Value server;
-	server.type = jsonc::Value::Type::Object;
-	jsonc::Value command;
-	command.type = jsonc::Value::Type::String;
-	command.string = shim.front();
-	jsonc::Value args;
-	args.type = jsonc::Value::Type::Array;
-	for (size_t i = 1; i < shim.size(); ++i) {
-		jsonc::Value a;
-		a.type = jsonc::Value::Type::String;
-		a.string = shim[i];
-		args.items.push_back(std::move(a));
-	}
-	server.members.emplace_back("command", std::move(command));
-	server.members.emplace_back("args", std::move(args));
-	if (!doc.set({std::string(key), std::string(kServerName)}, server))
+	auto server = server_entry(entry, shim);
+	if (!server || !doc.set({std::string(key), std::string(kServerName)}, *server))
 		return std::nullopt;
 	return doc.text();
 }

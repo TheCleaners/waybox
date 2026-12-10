@@ -261,6 +261,17 @@ test('check_integration_strict', waybox_check_integration,
   args: ['--strict', check_files / 'warning.integration'], should_fail: true, suite: 'unit')
 test('check_integration_newer', waybox_check_integration,
   args: [check_files / 'newer.integration'], should_fail: true, suite: 'unit')
+# Agent integration files (APP_ID.ini), where it's built with glib.
+if check_glib.found()
+  test('check_agent_file', waybox_check_integration,
+    args: ['--strict', check_files / 'org.example.Agent.ini'], suite: 'unit')
+  test('check_agent_file_warning', waybox_check_integration,
+    args: [check_files / 'org.example.Warned.ini'], suite: 'unit')
+  test('check_agent_file_strict', waybox_check_integration,
+    args: ['--strict', check_files / 'org.example.Warned.ini'], should_fail: true, suite: 'unit')
+  test('check_agent_file_not_one', waybox_check_integration,
+    args: [check_files / 'org.example.NotAgent.ini'], should_fail: true, suite: 'unit')
+endif
 
 # wbconf's color fields: their tint and text.
 color_text_test = executable(

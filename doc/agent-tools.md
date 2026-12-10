@@ -191,7 +191,7 @@ way):
 |---|---|---|
 | Provider manifests | `/usr/share/agents/tools/` | `$XDG_DATA_HOME/agents/tools/` |
 | Agent integration files | `/usr/share/agents/clients/` | `$XDG_DATA_HOME/agents/clients/` |
-| Fallback integration files | `/usr/share/agents/clients/fallback/` | |
+| Fallback integration files | `/usr/share/agents/clients/fallback/` | `$XDG_DATA_HOME/agents/clients/fallback/` (still a fallback) |
 | Skills (Agent Skills) | `/usr/share/agents/skills/` | `$XDG_DATA_HOME/agents/skills/` |
 | Settings, tunables | `/etc/xdg/agents/tools/settings.ini` | `$XDG_CONFIG_HOME/agents/tools/settings.ini` |
 | Token files | | `$XDG_CONFIG_HOME/agents/tools/tokens/` |
@@ -1617,6 +1617,11 @@ McpRemove=openclaw mcp remove desktop
 # …or a JSON file and the object holding its servers:
 # McpConfig=~/.pi/agent/mcp.json
 # McpKey=mcpServers
+# The server's entry as the agent writes one, where it isn't the usual
+# {"command": …, "args": […]}: a JSON object, its strings "%command" (the
+# shim's program), "%args" (its arguments, an array) and "%argv" (both)
+# filled; used in McpConfig='s file, and as %j (one JSON word) in McpAdd=
+# McpEntry={"type": "local", "command": "%argv"}
 # How to turn off the agent's own command tool, where it has a way
 # (a command, as McpAdd), offered by the settings when adding it:
 # ShellOff=…
@@ -1637,16 +1642,29 @@ Acp=openclaw acp
   `$XDG_DATA_HOME/agents/clients/`.
 - **The agent's own description is the authority.** Until an agent ships
   one, a distribution or desktop may describe it in the fallback folder
-  (`agents/clients/fallback/`), read only for app ids described nowhere
-  else: once the agent ships its own, it's used instead, no package owns
-  the same path twice, and a fallback can't override what the agent says.
+  (`agents/clients/fallback/` in a data folder: `$XDG_DATA_DIRS`', or
+  `$XDG_DATA_HOME`'s for files installed for one user), read only for app
+  ids described nowhere else: once the agent ships its own, it's used
+  instead, no package owns the same path twice, and a fallback can't
+  override what the agent says.
 - **Which is used, for an app id:** the user's file; the agent's own
   (a file from its package, or its desktop file's group, below); a
   fallback file.
 - **The shim's command** (`%s`) is the desktop's (`waybox-mcp --token-file
   …`), so one file serves every desktop.
+- **An agent that takes its server as JSON** (`openclaw mcp set desktop
+  '{…}'`) gets it with `%j`: the entry, `McpEntry=`'s shape or the usual
+  one, as one word.
+- **An entry of another shape** (`McpEntry=`) is the agent's own way of
+  writing a server (a `"type"` it requires, the command as one array):
+  only strings that are exactly a placeholder are filled, the rest kept
+  as written. One that isn't a JSON object, or names neither `"%command"`
+  nor `"%argv"`, is ignored (the settings say so), and the usual entry
+  used.
 - **A JSON file is edited in place,** the rest of it left as it was, and
   backed up first; a command is run without a shell.
+- **Checked before shipping** by `waybox-check-integration APP_ID.ini`
+  (waybox-integration(5)): what the settings would ignore is said.
 - **Unknown agents** still work: the settings show the command to add by
   hand.
 - **A desktop app** is described the same way: its `McpConfig=` is its own

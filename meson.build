@@ -148,8 +148,8 @@ change_list_src = files('waybox/change_list.cpp')
 setting_problems_src = files('waybox/setting_problems.cpp')
 page_protocol_src = files('waybox/page_protocol.cpp')
 ini_doc_src = files('waybox/ini_doc.cpp')
-# Agent integration files (the hub, wbconf): needs glib and ini_doc.
-agent_clients_src = files('waybox/agent_clients.cpp')
+# Agent integration files (the hub, wbconf): needs glib and ini_doc (json in it).
+agent_clients_src = files('waybox/agent_clients.cpp', 'waybox/json.cpp', 'waybox/numbers.cpp')
 # wbconf's "Add assistant": an agent's configuration written (glib, jsonc_doc).
 assistant_setup_src = files('waybox/assistant_setup.cpp')
 jsonc_doc_src = files('waybox/jsonc_doc.cpp', 'waybox/numbers.cpp')
@@ -240,13 +240,16 @@ if not tests_only
 endif
 
 # waybox-check-integration: an integration file checked as wbconf reads it,
-# for packagers and CI. Pure C++ (built in tests_only too).
+# for packagers and CI. Pure C++ (built in tests_only too); agent
+# integration files too where glib is there.
+check_glib = dependency('glib-2.0', required: false)
 waybox_check_integration = executable('waybox-check-integration',
   ['msg/waybox-check-integration.cpp', integrations_src, startup_src, page_protocol_src,
-   json_src],
+   json_src] + (check_glib.found() ? [agent_clients_src, ini_doc_src] : []),
   include_directories: [inc_dir],
+  dependencies: check_glib.found() ? [check_glib] : [],
   cpp_args: ['-DWB_PAGE_RUNNER="' + get_option('prefix') / get_option('libexecdir') /
-             'wbconf-lua' + '"'],
+             'wbconf-lua' + '"'] + (check_glib.found() ? ['-DWB_CHECK_AGENTS'] : []),
   install: not get_option('tests_only'),
 )
 
