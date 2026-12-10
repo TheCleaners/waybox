@@ -181,7 +181,7 @@ std::string offered_name(const std::string &short_name, const std::string &tool)
 }
 
 bool reserved_short_name(const std::string &shrt, bool compositor) {
-	if (shrt == "desktop" || shrt == "ui")
+	if (shrt == "desktop" || shrt == "ui" || shrt == "tools")  /* (the hub's own; tools: the gateway's) */
 		return true;
 	return shrt == "waybox" && !compositor;
 }

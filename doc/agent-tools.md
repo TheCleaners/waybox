@@ -492,18 +492,32 @@ worst for small local models. Clients differ: some cap the list, some
 load tools on demand (by search), many do neither. So the hub bounds
 what it lists, and the rest stays one step away:
 - **Listed (the first layer):** the compositor's tools, the hub's own
-  (`desktop`), and three gateway tools: `tools__search` (a query: matching
-  tools' names and one-line descriptions), `tools__describe` (a tool's
-  full definition) and `tools__call` (a tool by name, with its arguments).
+  (`desktop`, `ui`), and three gateway tools whenever a tool is left to
+  them: `tools__search` (words, any case, in the names, titles and
+  descriptions: matching tools' names, one-line descriptions, and whether
+  each is listed; an empty query, every tool; at most `limit`, how many
+  matched said), `tools__describe` (a tool's full definition, as
+  `tools/list` gives it) and `tools__call` (a tool by name, with its
+  `arguments`). The short name `tools` is the hub's, as `desktop` and
+  `ui` are.
 - **Reached through the gateway:** every other approved provider's tools.
   A call through `tools__call` is the call itself for the hub: its level,
   its question, the flow guard, the grant and the audit are the tool's,
-  never the gateway's. The gateway grants nothing.
-- **Per profile:** `List=` says what a profile's agents are listed:
-  `first` (the default), `all` (for clients that load tools on demand
-  themselves), or providers by `Id` added to the first layer.
-- **A cap on any list:** `MaxListedTools` (tunable); past it, the rest are
-  left to the gateway, and the settings say so.
+  never the gateway's. The gateway grants nothing, and shows nothing an
+  agent couldn't call: a tool at `off` is unknown to search, describe and
+  call alike. A tool left to the gateway may also be called by its name
+  directly, the same call.
+- **Per profile:** `List=` in `[Profile NAME]` says what a profile's
+  agents are listed: `first` (the default), `all` (for clients that load
+  tools on demand themselves), or providers by `Id`, `;` between, added
+  to the first layer in that order. An agent with no binding has the
+  preset's profile (`[Profile safe]`). It's a choice, not a raise: listing
+  grants nothing, so the user's file takes effect without a confirmation.
+- **A cap on any list:** `MaxListedTools` (tunable, the gateway's three
+  counted); past it, the rest are left to the gateway, in the order
+  above (the first layer's own, if it must), and the settings say how many
+  each agent reaches only through it (`Agents`: `listed`,
+  `through_gateway`). The user's file may set it either way.
 - **Changes:** an agent's list changes (a provider approved, a profile's
   `List=` edited) with MCP's `tools/list_changed`, as for any change.
 
@@ -769,6 +783,8 @@ Audit=on
 Preset=full
 # Levels while the user is away (idle or locked)
 Away=read
+# Its agents' tool list: first (the default), all, or providers by Id
+List=org.example.Notes
 
 [Provider org.waybar.Waybar]
 State=approved
@@ -2464,7 +2480,7 @@ interoperability, not taste.
 | `ProgressInterval` | 10 s | progress sent for a call waiting on a question: shorter keeps more clients waiting, at a little traffic |
 | `AwayAfter` | the compositor's idle time | when the user counts as away (questions not shown) |
 | `UiTimeout` | 5 s | a UI provider that doesn't answer gives way to the next one |
-| `MaxListedTools` | 40 | the most tools an agent is listed; past it, the rest through the gateway tools: more lets clients that cope see everything at once, but floods the context of those that don't |
+| `MaxListedTools` | 40 | the most tools an agent is listed (the gateway's three counted; at least 3); past it, the rest through the gateway tools: more lets clients that cope see everything at once, but floods the context of those that don't. A choice, not a guard: the user's file sets it either way |
 | `MaxResult` | 1 MiB | a provider's result larger than this is refused: larger allows big outputs, but floods the agent's context and memory |
 | `QuestionRate` | 6 a minute per agent | more questions than this are refused unasked: higher suits busy agents, but lets one wear the user down |
 | `ProposeRate` | 3 a minute | `Propose` calls a program makes on its own shown, the rest refused (the user's own clicks aren't counted) |

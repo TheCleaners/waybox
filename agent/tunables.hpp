@@ -45,6 +45,10 @@ struct Tunables {
 	/* Agent UI (doc/agent-tools.md, "UI providers"): a UI provider that
 	 * doesn't answer in this long gives way to the next. */
 	std::chrono::milliseconds ui_timeout{5000};
+	/* How many tools an agent is listed (doc/agent-tools.md, "How many
+	 * tools an agent sees"): past it, the rest through the gateway. A
+	 * choice, not a guard: the user's file sets it either way. */
+	size_t max_listed_tools = 40;
 	/* The audit (a distribution's to set: what's evidence isn't the user's
 	 * to weaken unconfirmed, and the file is theirs either way). */
 	size_t audit_cut = 4096;

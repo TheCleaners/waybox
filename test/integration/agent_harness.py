@@ -66,7 +66,7 @@ Description=Runs.
 
 class Harness:
     def __init__(self, hub, work, xml_path, env_extra=None, capture=None, agent_ui=False,
-                 hosted=None):
+                 hosted=None, list_all=True):
         self.work = work
         # (hosted: providers it hosts, [(id, manifest)]: Hello says
         # "providers", ListProviders lists them, OpenProvider serves each
@@ -109,12 +109,22 @@ class Harness:
         os.makedirs(data, exist_ok=True)
         with open(os.path.join(data, "org.test.Harness.ini"), "w") as f:
             f.write(MANIFEST)
+        # (list_all: every profile's agents listed every tool (List=all),
+        # from a system folder below the test's own, which may say other;
+        # False: as installed, the first layer and the gateway)
+        etc_dirs = os.path.join(work, "etc")
+        if list_all:
+            lists = os.path.join(work, "etc-list", "agents", "tools")
+            os.makedirs(lists, exist_ok=True)
+            with open(os.path.join(lists, "settings.ini"), "w") as f:
+                f.write("".join(f"[Profile {p}]\nList=all\n\n" for p in ("safe", "trusted", "full")))
+            etc_dirs += ":" + os.path.join(work, "etc-list")
         self.run_dir = os.path.join(work, "run")
         os.makedirs(self.run_dir, 0o700, exist_ok=True)
         self.state_dir = os.path.join(work, "state")
         self.env = dict(os.environ, XDG_RUNTIME_DIR=self.run_dir,
                         XDG_CONFIG_HOME=os.path.join(work, "config"),
-                        XDG_CONFIG_DIRS=os.path.join(work, "etc"),
+                        XDG_CONFIG_DIRS=etc_dirs,
                         XDG_DATA_HOME=os.path.join(work, "data"),
                         XDG_DATA_DIRS=os.path.join(work, "data-dirs"),
                         XDG_STATE_HOME=self.state_dir, LC_ALL="C", LANGUAGE="")

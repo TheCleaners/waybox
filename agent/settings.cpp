@@ -144,6 +144,7 @@ void load() {
 		system.emplace_back(*d);
 	AskSettings asks;
 	UiChoice ui;
+	ListSettings lists;
 	for (auto it = system.rbegin(); it != system.rend(); ++it) {
 		bool found = false;
 		std::string text = read_file(*it + "/agents/tools/settings.ini", &found);
@@ -151,6 +152,7 @@ void load() {
 			next.apply(text, true, notes);
 			asks.apply(text, notes);
 			ui.apply(text, notes);
+			lists.apply(text, notes);
 		}
 	}
 	std::string on_disk = read_file(g->confirmed_path);
@@ -166,6 +168,10 @@ void load() {
 	/* (what shows Agent UI: a choice, never a raise; turning off lowers) */
 	ui.apply(user_text, notes);
 	ui_set_choice(std::move(ui));
+	/* (what each profile's agents are listed: listing grants nothing, the
+	 * gateway reaching the same tools at the same levels) */
+	lists.apply(user_text, notes);
+	agents_set_list(std::move(lists));
 	for (const std::string &n : notes)
 		say("settings: {}", n.c_str());
 	g->levels = std::move(next);

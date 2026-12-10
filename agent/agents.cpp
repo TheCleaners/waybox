@@ -21,7 +21,9 @@
 #include <cstring>
 #include <deque>
 #include <format>
+#include <algorithm>
 #include <map>
+#include <optional>
 #include <memory>
 #include <unordered_map>
 
@@ -94,6 +96,7 @@ struct Agents {
 std::unique_ptr<Agents> g_agents;
 Audit *g_audit = nullptr;
 LevelSettings g_levels;  /* what the settings give tools */
+ListSettings g_lists;    /* what each profile's agents are listed */
 
 /* What agents are told of the hub, in MCP's instructions. */
 constexpr const char *kInstructions =
@@ -151,39 +154,63 @@ void flush_endpoint(Conn *c) {
 		write_next(c);
 }
 
+/* A tool result the gateway answers itself. */
+json::Object gateway_result(const std::string &text, json::Value structured = nullptr, bool error = false) {
+	json::Object r{{"content", json::Array{json::Object{{"type", "text"}, {"text", text}}}}};
+	if (structured.object() != nullptr)
+		r["structuredContent"] = std::move(structured);
+	if (error)
+		r["isError"] = true;
+	return r;
+}
+
 /* One agent's tools: what its level allows of what's offered, called
- * through the providers. */
+ * through the providers; listed as tool_list.hpp says (the first layer,
+ * its profile's List=, the cap), the rest through the gateway. */
 class HubTools : public ToolSource {
 public:
 	explicit HubTools(Conn *c)
 		: conn_id_(c->id), profile_(c->profile), binding_(c->binding), bound_(!c->binding.empty()) {}
 	json::Array list_tools() override {
+		std::vector<const OfferedTool *> tools = allowed_tools();
+		Listing l = listing(tools);
 		json::Array out;
-		for (const OfferedTool &t : offered_tools()) {
-			if (!allowed(t))
-				continue;
-			Level l = level(t);
-			json::Object def = t.definition;
-			/* Tools the hub asks about are marked, so a frontend may skip
-			 * its own question for them (the compositor asks anyway). */
-			if (l == Level::Ask)
-				def["_meta"] = json::Object{{"org.freedesktop.agent/asks", true}};
-			out.push_back(std::move(def));
-		}
+		for (size_t i : l.listed)
+			out.push_back(definition(*tools[i]));
+		if (l.gateway)
+			for (json::Value &d : gateway_definitions())
+				out.push_back(std::move(d));
 		return out;
+	}
+	/* What it's listed now: (listed, left to the gateway), for the settings. */
+	std::pair<size_t, size_t> counts() {
+		std::vector<const OfferedTool *> tools = allowed_tools();
+		Listing l = listing(tools);
+		return {l.listed.size() + (l.gateway ? 3 : 0), l.left};
 	}
 	void call(McpServer &server, const json::Value &id, const std::string &name,
 			const json::Object &args, const json::Object &meta) override {
-		const OfferedTool *tool = nullptr;
-		for (const OfferedTool &t : offered_tools())
-			if (t.name == name && allowed(t))
-				tool = &t;
+		if (gateway_tool(name)) {
+			gateway(server, id, name, args, meta);
+			return;
+		}
+		/* (one left to the gateway, called by name: the same call) */
+		const OfferedTool *tool = find_allowed(name);
 		/* Not offered, or not at this level: the same answer (an agent
 		 * doesn't learn what it's denied). */
 		if (tool == nullptr) {
 			server.fail(id, -32602, "unknown tool: " + name);
 			return;
 		}
+		begin(server, id, *tool, args, meta);
+	}
+
+private:
+	/* A tool's call, through the providers: its level, question, flow
+	 * guard, grant and audit (whether called directly or by tools__call). */
+	void begin(McpServer &, const json::Value &id, const OfferedTool &t, const json::Object &args,
+			const json::Object &meta) {
+		const OfferedTool *tool = &t;
 		Conn *c = find(conn_id_);
 		Caller who;
 		who.conn = conn_id_;
@@ -242,6 +269,75 @@ public:
 		if (calls_.contains(key))
 			calls_[key] = call;
 	}
+
+	/* The gateway's tools: search and describe read what it may call;
+	 * tools__call is that tool's own call. */
+	void gateway(McpServer &server, const json::Value &id, const std::string &name, const json::Object &args,
+			const json::Object &meta) {
+		auto text_arg = [&](const char *key) -> std::optional<std::string> {
+			auto it = args.find(key);
+			if (it == args.end() || it->second.is_null())
+				return std::string();
+			if (it->second.string() == nullptr)
+				return std::nullopt;
+			return it->second.string()->substr(0, 200);
+		};
+		if (name == kSearchTool) {
+			auto query = text_arg("query");
+			size_t limit = 10;
+			if (auto it = args.find("limit"); it != args.end() && it->second.number() != nullptr)
+				limit = static_cast<size_t>(std::clamp(*it->second.number(), 1.0, 50.0));
+			if (!query) {
+				server.complete(id, gateway_result("query: a string of words", nullptr, true));
+				return;
+			}
+			std::vector<const OfferedTool *> tools = allowed_tools();
+			Listing l = listing(tools);
+			size_t matched = 0;
+			json::Array found;
+			std::string text;
+			for (size_t i : search_tools(tools, *query, limit, &matched)) {
+				const OfferedTool &t = *tools[i];
+				json::Object o{{"name", t.name}, {"description", short_description(t.manifest.description)},
+						{"listed", std::ranges::find(l.listed, i) != l.listed.end()}};
+				if (auto ti = t.manifest.titles.find(""); ti != t.manifest.titles.end())
+					o["title"] = ti->second;
+				text += t.name + ": " + short_description(t.manifest.description) + "\n";
+				found.push_back(std::move(o));
+			}
+			if (found.empty())
+				text = "No tool matches. Try other words, or an empty query for every tool.\n";
+			else if (matched > found.size())
+				text += std::to_string(matched - found.size()) + " more match: narrow the query, or raise limit.\n";
+			server.complete(id, gateway_result(text, json::Object{{"tools", std::move(found)},
+					{"matched", static_cast<double>(matched)}}));
+			return;
+		}
+		auto target = text_arg("name");
+		const OfferedTool *tool = target && !gateway_tool(*target) ? find_allowed(*target) : nullptr;
+		if (tool == nullptr) {
+			/* (not offered, or not at this level: the same answer) */
+			server.complete(id, gateway_result("unknown tool: " + target.value_or("") +
+					" (tools__search finds the tools you may call)", nullptr, true));
+			return;
+		}
+		if (name == kDescribeTool) {
+			json::Object def = definition(*tool);
+			server.complete(id, gateway_result(json::dump(def), def));
+			return;
+		}
+		json::Object call_args;
+		if (auto it = args.find("arguments"); it != args.end() && !it->second.is_null()) {
+			if (it->second.object() == nullptr) {
+				server.complete(id, gateway_result("arguments: an object, as the tool's schema says", nullptr, true));
+				return;
+			}
+			call_args = *it->second.object();
+		}
+		begin(server, id, *tool, call_args, meta);
+	}
+
+public:
 	void cancel(const json::Value &id) override {
 		auto it = calls_.find(json::dump(id));
 		if (it == calls_.end())
@@ -254,6 +350,32 @@ public:
 	std::unordered_map<std::string, std::string> calls_;  /* the agent's call id → the hub's */
 
 private:
+	std::vector<const OfferedTool *> allowed_tools() const {
+		std::vector<const OfferedTool *> out;
+		for (const OfferedTool &t : offered_tools())
+			if (allowed(t))
+				out.push_back(&t);
+		return out;
+	}
+	const OfferedTool *find_allowed(const std::string &name) const {
+		const OfferedTool *tool = nullptr;
+		for (const OfferedTool &t : offered_tools())
+			if (t.name == name && allowed(t))
+				tool = &t;
+		return tool;
+	}
+	Listing listing(const std::vector<const OfferedTool *> &tools) const {
+		size_t cap = g_agents != nullptr ? g_agents->t.max_listed_tools : Tunables{}.max_listed_tools;
+		return list_for(tools, g_lists.for_profile(profile_), cap);
+	}
+	json::Object definition(const OfferedTool &t) const {
+		json::Object def = t.definition;
+		/* Tools the hub asks about are marked, so a frontend may skip its
+		 * own question for them (the compositor asks anyway). */
+		if (level(t) == Level::Ask)
+			def["_meta"] = json::Object{{"org.freedesktop.agent/asks", true}};
+		return def;
+	}
 	/* Offered at allow and at ask (asked when called); off isn't offered:
 	 * the model never sees what it's denied. While a window grant lasts
 	 * (the user asked about a window), the tools that read one window are
@@ -637,10 +759,24 @@ json::Array agents_state() {
 		/* (what mutes its windows, and until when if they are) */
 		std::string key = agents_mute_key(id, nullptr);
 		std::get<json::Object>(out.back().v)["mute_key"] = key;
+		/* (how many tools it's listed, and how many only through the
+		 * gateway: the settings say so) */
+		if (c->tools) {
+			auto [listed, left] = c->tools->counts();
+			std::get<json::Object>(out.back().v)["listed"] = static_cast<double>(listed);
+			std::get<json::Object>(out.back().v)["through_gateway"] = static_cast<double>(left);
+		}
 		if (int64_t until = hub_state_windows_muted(key); until > 0)
 			std::get<json::Object>(out.back().v)["windows_muted"] = static_cast<double>(until);
 	}
 	return out;
+}
+
+void agents_set_list(ListSettings lists) {
+	if (lists == g_lists)
+		return;
+	g_lists = std::move(lists);
+	agents_tools_changed();  /* (an agent whose list is the same is told too: harmless) */
 }
 
 void agents_tools_changed() {

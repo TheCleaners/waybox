@@ -534,6 +534,11 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 90)
+  test('integration_agent_gateway', find_program('python3'),
+    args: [files('integration' / 'agent_gateway_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 90)
   test('integration_agent_hosted_providers', find_program('python3'),
     args: [files('integration' / 'agent_hosted_providers_test.py'), agent_hub_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
@@ -626,6 +631,15 @@ ui_choice_test = executable(
   include_directories: [inc_dir],
   )
 test('ui_choice', ui_choice_test, suite: 'unit')
+
+# How many tools an agent sees: the first layer, List=, the cap, search (pure).
+tool_list_test = executable(
+  'tool_list_test',
+  ['tool_list_test.cpp', 'wb_test_main.cpp', json_src, ini_doc_src,
+   meson.project_source_root() / 'agent' / 'tool_list.cpp'],
+  include_directories: [inc_dir],
+  )
+test('tool_list', tool_list_test, suite: 'unit')
 
 
 # "Ask AI about this window": settings, resolution, questions, tickets.
