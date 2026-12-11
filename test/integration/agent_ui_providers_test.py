@@ -232,10 +232,16 @@ def main():
         a_.send(f"respond {token(got)} 0 " + json.dumps({"chosen": ["1", "7"]}))
         if sc(ag.answer(r, timeout=10) or {}).get("chosen") != ["green"]:
             failures.append("choose's ids weren't mapped back to its items")
-        r = call(ag, "ui__form", {"title": "Size", "schema": {"type": "object",
-                                                                "properties": {"n": {"type": "integer"}}}},
+        # (its fields in the agent's order, not sorted: #571)
+        r = call(ag, "ui__form", {"title": "Size", "schema": {"type": "object", "properties": {
+                     "n": {"type": "integer"}, "email": {"type": "string"},
+                     "about": {"type": "object", "properties": {"z": {}, "a": {}}}}}},
                  wait_answer=False)
         got = a_.line("call Form ")
+        sent = json.loads(json.loads(got.split(" ", 3)[3])[1]) if got else {}
+        props = sent.get("properties", {})
+        if list(props) != ["n", "email", "about"] or list(props.get("about", {}).get("properties", {})) != ["z", "a"]:
+            failures.append(f"form's fields not in the agent's order: {got}")
         a_.send(f"respond {token(got)} 0 " + json.dumps({"values": '{"n": 3}'}))
         if sc(ag.answer(r, timeout=10) or {}).get("values") != {"n": 3}:
             failures.append(f"form's values: {got}")
