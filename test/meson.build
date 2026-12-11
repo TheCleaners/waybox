@@ -787,6 +787,18 @@ if not get_option('tests_only')
     )
 endif
 
+# wb::Listener on real signals: a callback replacing or destroying its own
+# listener (libwayland-server: full build only).
+if not get_option('tests_only')
+  listener_test = executable(
+    'listener_test',
+    ['listener_test.cpp', 'wb_test_main.cpp'],
+    include_directories: [inc_dir],
+    dependencies: [wayland_server],
+    )
+  test('listener', listener_test, suite: 'unit')
+endif
+
 # Drawing titlebars (Waybox's frames and wbconf's previews); Cairo and Pango.
 if not get_option('tests_only')
   titlebar_draw_test = executable(
