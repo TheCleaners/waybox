@@ -126,6 +126,30 @@ bool call(int nargs, int ms) {
 	return true;
 }
 
+/* ---- Numbers: Lua 5.3+ has integers, and prints a float as "30.0" ---- */
+
+/* A number where the format doesn't tell integers apart (wbconf's JSON):
+ * an integer when it's one, so a script reading it as text gets "30". */
+void push_number(lua_State *L, double d) {
+#if LUA_VERSION_NUM >= 503
+	if (d == std::floor(d) && std::fabs(d) < 9007199254740992.0) {
+		lua_pushinteger(L, static_cast<lua_Integer>(d));
+		return;
+	}
+#endif
+	lua_pushnumber(L, d);
+}
+
+/* An integer the file says is one (JSON "30", TOML 30). (Before 5.3
+ * every number is a double; an integer too long for one rounds.) */
+void push_integer(lua_State *L, int64_t i) {
+#if LUA_VERSION_NUM >= 503
+	lua_pushinteger(L, static_cast<lua_Integer>(i));
+#else
+	lua_pushnumber(L, static_cast<lua_Number>(i));
+#endif
+}
+
 /* ---- Lua values to JSON ---- */
 
 json::Value to_json(lua_State *L, int idx, int depth) {
@@ -168,7 +192,7 @@ void push_json(lua_State *L, const json::Value &v) {
 	if (const std::string *s = v.string())
 		lua_pushlstring(L, s->data(), s->size());
 	else if (const double *d = v.number())
-		lua_pushnumber(L, *d);
+		push_number(L, *d);
 	else if (const bool *b = v.boolean())
 		lua_pushboolean(L, *b);
 	else if (const json::Object *o = v.object()) {
@@ -467,7 +491,7 @@ void push_json(lua_State *L, const wb::jsonc::Value &v) {
 	switch (v.type) {
 	case T::Null: lua_pushlightuserdata(L, &json_null_tag); break;
 	case T::Bool: lua_pushboolean(L, v.boolean); break;
-	case T::Integer: lua_pushnumber(L, static_cast<lua_Number>(v.integer)); break;
+	case T::Integer: push_integer(L, v.integer); break;
 	case T::Number: lua_pushnumber(L, v.number); break;
 	case T::String: lua_pushlstring(L, v.string.data(), v.string.size()); break;
 	case T::Array:
@@ -507,6 +531,13 @@ wb::jsonc::Value lua_to_jsonc(lua_State *L, int at, int depth) {
 		break;
 	case LUA_TBOOLEAN: v.type = T::Bool; v.boolean = lua_toboolean(L, at); break;
 	case LUA_TNUMBER: {
+#if LUA_VERSION_NUM >= 503
+		if (lua_isinteger(L, at)) {  /* (exactly, past a double's 2^53 too) */
+			v.type = T::Integer;
+			v.integer = static_cast<int64_t>(lua_tointeger(L, at));
+			break;
+		}
+#endif
 		lua_Number n = lua_tonumber(L, at);
 		if (n == std::floor(n) && std::fabs(n) < 9007199254740992.0) {
 			v.type = T::Integer;
@@ -746,6 +777,15 @@ const char *kPrelude = R"LUA(
 local described, buttons, settings, values, nbuttons = nil, {}, {}, {}, 0
 local update, ini, json, toml = ...
 
+-- A value as text, a whole number without ".0": Lua 5.3+ prints the float
+-- 30.0 so, LuaJIT doesn't; every build writes "30".
+local function text_of(v)
+  if math.type and math.type(v) == "float" and v == math.floor(v) and v > -2^53 and v < 2^53 then
+    return string.format("%d", v)
+  end
+  return tostring(v)
+end
+
 -- wb.ini: an INI file edited without disturbing it (comments, order and
 -- spacing kept; new keys at the end of their section).
 local Section = {}
@@ -757,7 +797,7 @@ function Section:get(key, default)
 end
 function Section:set(key, value)
   if value == nil then ini.remove(self.doc, self.name, key)
-  else ini.set(self.doc, self.name, key, tostring(value)) end
+  else ini.set(self.doc, self.name, key, text_of(value)) end
 end
 function Section:entries() return ini.entries(self.doc, self.name) end
 function Section:set_all(values)
@@ -880,10 +920,10 @@ local function sections_value(fields, v, level)
       local t
       if x == nil then t = ""
       elseif kind == "switch" and type(x) == "boolean" then t = x and "on" or ""
-      else t = tostring(x) end
+      else t = text_of(x) end
       if t ~= "" then vals[k] = t end
     end
-    out[i] = { name = tostring(type(s) == "table" and s.name or s), values = vals }
+    out[i] = { name = text_of(type(s) == "table" and s.name or s), values = vals }
   end
   return json.wire_encode(out)
 end
@@ -899,10 +939,10 @@ local function as_value(kind, v, key)
   if kind == "list" then
     if type(v) ~= "table" then error("a list's value is a table of names", 3) end
     local names = {}
-    for i, name in ipairs(v) do names[i] = tostring(name) end
+    for i, name in ipairs(v) do names[i] = text_of(name) end
     return table.concat(names, "\n")
   end
-  return tostring(v)
+  return text_of(v)
 end
 
 -- What a page gets: a list's names as a table, the rest as text.
