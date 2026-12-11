@@ -287,6 +287,13 @@ Description=Play or pause the current media player
   never covered by a grant, and its question offers "once" only (as
   `exec`'s does). For a step stronger than the tool's usual call, such as
   `kill_window`'s `force`.
+- **Replaces:** a string argument's name and the user's file it is the
+  whole new content of (`Replaces=rc_xml $XDG_CONFIG_HOME/waybox/rc.xml`;
+  the path starts `~/`, `$HOME/`, `$XDG_CONFIG_HOME/`, `$XDG_DATA_HOME/`
+  or `$XDG_STATE_HOME/`, the hub spelling the folder out from its own
+  environment). Its question shows the change to that file, and the call
+  is refused if the file changes before it runs (see "A file replaced is
+  shown as the change"). Approved with the manifest like the rest.
 - **Untrusted:** `yes` (the default) or `no`: whether its results can carry
   text an application or another party controls; the flow guard keys on
   it (see "Where data comes from").
@@ -1042,12 +1049,17 @@ literal text, visibly apart from the compositor's own words.
 - **Secrets** (each tool's `Secret`) show as a placeholder with their
   length, the rest of the call (where it goes) shown in full.
 - **A file replaced is shown as the change:** for a tool whose argument
-  is a file's new content and whose file the hub can read (`write_config`:
-  rc.xml), the summary and the full view show the difference from the
-  file as it is (a unified diff, escaped like any argument), not the
-  whole new file. The file is read when the question is made; if it
-  changed before the call runs, the call is refused, not run against
-  what wasn't shown.
+  is a file's new content (its manifest's `Replaces`) and whose file the
+  hub can read (`write_config`: rc.xml), the summary and the full view
+  show the difference from the file as it is (a unified diff, three lines
+  of context, control characters escaped), not the whole new file; no
+  file yet, every line shows as added. The file is read when the question
+  is made; if it changed before the call runs, the call is refused
+  (`why`: `file-changed`), not run against what wasn't shown. The
+  question's digest is still the canonical arguments'; the audit's
+  question and call lines name the file and its SHA-256 as shown
+  (`replaced`). A call no question was asked about (its level `allow`)
+  shows nothing, and checks nothing.
 - **Too long to show** (what the question would show beyond
   `MaxShownArgs`: the arguments, or a file's change): the call isn't asked
   about; it's refused, "too long to show the user". A change that large
@@ -1278,11 +1290,15 @@ The hub appends one JSON line per event to
 - **Arguments** with secrets redacted (each tool's `Secret`); a string
   longer than `AuditCut` is cut, marked so (`"cut": true` and its full
   length).
-- **Kept in full where the spec promises it:** `run_lua`'s code and
-  `run_command`'s command line go into a file of their own beside the
-  audit (`audit.d/<call id>`, mode 0600, at most `AuditKeepMax` each), its
-  SHA-256 in the line; rotated with the audit. One larger than that is
-  kept cut, and the line says the record is incomplete.
+- **Kept in full for `exec`:** an `exec` call's arguments that `AuditCut`
+  would cut (`run_lua`'s code, `run_command`'s command line,
+  `write_config`'s rc.xml) go, whole and with their secrets still
+  redacted, into a file of their own beside the audit (`audit.d/<call
+  id>`, mode 0600 in a 0700 folder, at most `AuditKeepMax` each), named in
+  each of the call's lines with its SHA-256 and size (`kept`: `file`,
+  `sha256`, `bytes`); removed with the oldest log file that names it. One
+  larger than that is kept cut, and the line says the record is
+  incomplete (`kept`: `incomplete`).
 - **For `capture`:** what was captured (window or output, size). **For
   `input`:** the target window, the kind of input (text, keys, clicks) and
   how much (characters, keys), never the text typed: the compositor can't
@@ -1482,9 +1498,9 @@ as an example:
 | `focus_window`, `move_window`, `resize_window`, `set_window_state`, `send_to_desktop`, `switch_desktop` | act | as their actions do |
 | `close_window` | destroy | asks the window to close, as its close button |
 | `kill_window` | destroy | ends the process that owns a window (Waybox's Kill), for one that doesn't answer: every window of that process goes, with any unsaved work; the question names them. A first call asks the process to end (`SIGTERM`); calling it again within a few seconds with `force` ends it (`SIGKILL`), which always asks afresh, whatever grant covered the first (`OnceOnly=force`). Not for X11 windows, whose connection's process can be a proxy's (`ssh -X`): Waybox's own Kill cuts an X11 program off from the X server instead |
-| `run_action` | exec | any rc.xml action by name (Execute among them) |
-| `run_command` | exec | a command, as Execute runs it |
-| `write_config` | exec | rc.xml replaced (backed up, checked first, then Reconfigure; its question shows the change): it can run commands |
+| `run_action` | exec | any rc.xml action by name, its options by their rc.xml names (strings), on a window if one is named; Execute runs as `run_command` does |
+| `run_command` | exec | a command, as Execute runs it (`/bin/sh -c`, no output), in a process group of its own that the stop key ends; returns its process id |
+| `write_config` | exec | the user's rc.xml replaced (`Replaces=`: its question shows the change, and it's refused if the file changed since; checked first, the old one kept as `rc.xml.bak`, a link's file written, then Reconfigure): it can run commands. Refused when Waybox reads another file (`--config-file`, or `$WB_RC_XML` naming another while the user's exists) |
 | `run_lua` | exec | Lua run in Waybox (when built with Lua), the code kept in full beside the audit (see "The audit log") |
 
 ### The hub's own tools: capture and input

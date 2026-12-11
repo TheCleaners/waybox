@@ -50,7 +50,16 @@ struct ManifestTool {
 	/* OnceOnly=ARG: a call with this boolean argument true is allowed once
 	 * at a time, never by a grant (kill_window's force). */
 	std::string once_only;
+	/* Replaces=ARG PATH: the string argument ARG is the whole new content
+	 * of the user's file PATH ("~/", "$HOME/", "$XDG_CONFIG_HOME/",
+	 * "$XDG_DATA_HOME/" or "$XDG_STATE_HOME/" and the rest): its question
+	 * shows the change (write_config's rc.xml). Empty: none. */
+	std::string replaces_arg, replaces_path;
 };
+
+/* Replaces='s path with its folder spelled out from this process's
+ * environment (the XDG folders' defaults under $HOME); "" if it can't be. */
+std::string replaces_file(const ManifestTool &t);
 
 struct Manifest {
 	std::string id, name, error;  /* error: why it can't be used */

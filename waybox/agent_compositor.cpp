@@ -50,6 +50,7 @@ extern char **environ;
 #include "waybox/agent_indicator.hpp"
 #include "waybox/cycle_outline.hpp"
 #include "waybox/private_windows.hpp"
+#include "waybox/process_groups.hpp"
 #include "waybox/xdg_shell.h"
 
 namespace {
@@ -159,6 +160,21 @@ struct AgentCompositor {
 };
 
 AgentCompositor *g_ac = nullptr;  /* one per compositor */
+/* Commands run for agents (run_command, run_action's Execute): each in a
+ * process group of its own, ended at the stop key and when agent tools
+ * are turned off, through the event loop (SIGKILL on its timer): never
+ * waited for, but at Waybox's exit. Outlives the agent tools that ran
+ * them, so what's still ending is still seen to its end. */
+wb::ProcessGroups *g_commands = nullptr;  /* (no static destructor: after the loop, it mustn't run) */
+
+/* The commands run for agents end: SIGTERM to each group now, SIGKILL to
+ * what's left in a moment, on the event loop's timer. */
+void end_commands(const char *why) {
+	if (g_commands == nullptr || g_commands->leaders().empty())
+		return;
+	wlr_log(WLR_INFO, "wb-agents ending %zu commands (%s)", g_commands->leaders().size(), why);
+	g_commands->end_all();
+}
 
 /* The indicator's state: stopped first, then a hub that isn't there (down,
  * between restarts, given up on), else nothing. */
@@ -1149,12 +1165,21 @@ void agent_compositor_providers_changed(struct wb_server *) {
 }
 
 void agent_compositor_finish(struct wb_server *) {
+	/* (their end not waited for: turning agent tools off mustn't stall
+	 * the compositor) */
+	end_commands("agent tools off");
 	AgentCompositor *ac = g_ac;
 	if (ac == nullptr)
 		return;
 	g_ac = nullptr;
 	stop_hub(ac);
 	delete ac;  /* (a restart waiting its delay is dropped with it) */
+}
+
+void agent_compositor_exit(struct wb_server *) {
+	/* (the one place their end is waited for, a bounded moment) */
+	delete g_commands;
+	g_commands = nullptr;
 }
 
 void agent_compositor_reconfigure(struct wb_server *server) {
@@ -1264,8 +1289,7 @@ void agent_compositor_stop(struct wb_server *server) {
 	ac->pending_private.reset();
 	wlr_log(WLR_INFO, "wb-agents stopped");
 	emit_changed(ac->snap.get(), "AssistantsStopped", true);
-	/* (capture, input and commands run for agents end here too, once
-	 * Waybox offers them) */
+	end_commands("stopped");
 	ask_drop_hubs(server, "stopped");
 	emit_signal("Stopped", nullptr);
 	refresh_indicator(ac);
@@ -1517,7 +1541,26 @@ void agent_compositor_state_changed(struct wb_server *server) {
 		emit_changed(ac->snap.get(), "Away", away);
 }
 
+pid_t agent_compositor_run_command(struct wb_server *, const std::string &command) {
+	AgentCompositor *ac = g_ac;
+	if (ac == nullptr)
+		return -1;
+	{
+		std::lock_guard lock(ac->snap->mutex);
+		if (ac->snap->stopped)
+			return -1;
+	}
+	if (g_commands == nullptr)
+		g_commands = new wb::ProcessGroups(ac->server->wl_event_loop);
+	pid_t pid = g_commands->spawn(command);
+	if (pid > 0)
+		wlr_log(WLR_INFO, "wb-agents command %d", pid);
+	return pid;
+}
+
 void agent_compositor_reap(struct wb_server *) {
+	if (g_commands != nullptr)
+		g_commands->reap();  /* (agent tools on or not: what's still ending) */
 	AgentCompositor *ac = g_ac;
 	if (ac == nullptr || ac->hub <= 0)
 		return;

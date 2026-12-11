@@ -45,8 +45,15 @@ public:
 	size_t recover();
 
 	/* Arguments as the audit keeps them: each `secrets` name's value
-	 * redacted, strings past AuditCut cut and marked. */
-	json::Value audit_args(const json::Value &args, const std::unordered_set<std::string> &secrets) const;
+	 * redacted, strings past AuditCut cut and marked (`cut` false: none). */
+	json::Value audit_args(const json::Value &args, const std::unordered_set<std::string> &secrets,
+			bool cut = true) const;
+	/* `content` kept in full beside the audit, in audit.d (0600, in a 0700
+	 * folder), named for `call`: its path from the audit's folder
+	 * ("audit.d/c-…"), or "" if it's larger than AuditKeepMax or can't be
+	 * written. Never over another's: a name taken gets a suffix. Removed
+	 * with the oldest log that names it (a line's "kept": {"file"}). */
+	std::string keep(const std::string &call, const std::string &content);
 
 	/* "2026-11-28T10:01:02.123Z" (UTC). */
 	static std::string now_iso();

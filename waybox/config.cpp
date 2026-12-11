@@ -1114,6 +1114,29 @@ struct wb_config *reload_config(struct wb_server *server, std::string *problem_o
 	return config;
 }
 
+std::string agent_rc_file(struct wb_server *server, std::string *why) {
+	std::vector<fs::path> candidates = rc_file_candidates();
+	if (candidates.empty() || candidates.front().empty()) {
+		*why = "there's no home folder to keep the user's rc.xml in";
+		return {};
+	}
+	const fs::path &user = candidates.front();
+	fs::path chosen = chosen_rc_file(server);
+	std::error_code ec;
+	if (chosen.lexically_normal() == user.lexically_normal() || fs::equivalent(chosen, user, ec))
+		return user.string();
+	if (server->config_file != nullptr) {
+		*why = "Waybox was started with --config-file " + chosen.string() +
+				": that file is the user's choice, not the rc.xml an assistant replaces";
+		return {};
+	}
+	if (fs::exists(user, ec) || fs::is_symlink(user, ec)) {
+		*why = "Waybox reads " + chosen.string() + " ($WB_RC_XML), not the user's " + user.string();
+		return {};
+	}
+	return user.string();  /* (none yet: written, it's the one read) */
+}
+
 bool check_config_text(const std::string &text, std::string *problem) {
 	struct wb_config *config = load_config_file("rc.xml (proposed)", problem, &text);
 	if (config == nullptr)

@@ -618,6 +618,7 @@ bool wb_terminate(struct wb_server* server) {
 	/* Async work ends here, in order; whatever is still pending at each
 	 * step is dropped, which destroys the tasks waiting on it. */
 	agent_compositor_finish(server);  /* (waits for its end on the GLib thread) */
+	agent_compositor_exit(server);  /* (the agents' commands, ended) */
 	server->glib.reset();
 	server->menu.reset();  /* (before the icons it holds references to) */
 	server->icon_cache.reset();

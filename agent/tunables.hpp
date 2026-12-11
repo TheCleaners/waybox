@@ -52,6 +52,9 @@ struct Tunables {
 	/* The audit (a distribution's to set: what's evidence isn't the user's
 	 * to weaken unconfirmed, and the file is theirs either way). */
 	size_t audit_cut = 4096;
+	/* The largest an exec call's arguments are kept in full beside the
+	 * audit (audit.d), when AuditCut would cut them. */
+	size_t audit_keep_max = 1024 * 1024;
 	size_t audit_rotate = 10 * 1024 * 1024;
 	size_t audit_keep = 3;
 	std::string audit_sync = "important";  /* important, all, none */

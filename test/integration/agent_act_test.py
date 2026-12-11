@@ -121,8 +121,8 @@ def main():
         if sock is None:
             print("SKIP: headless backend did not bring up a display", file=sys.stderr)
             return SKIP
-        if not wait_for(lambda: "org.waybox.Waybox: 16 tools" in text()):
-            failures.append("the hub didn't take the compositor's 16 tools")
+        if not wait_for(lambda: "org.waybox.Waybox: 19 tools" in text()):
+            failures.append("the hub didn't take the compositor's 19 tools")
         clients = {}
         for app in ("wb-act-a", "wb-act-b"):
             w = subprocess.Popen([activate_client, app], env=dict(env, WAYLAND_DISPLAY=sock),
@@ -346,7 +346,7 @@ def main():
             pw = os.path.join(work, preset)
             extra.append(pw)
             p2, l2, lp2, e2, run2 = start(waybox, hub, root, pw, preset)
-            wait_for(lambda: "org.waybox.Waybox: 16 tools" in text(lp2))
+            wait_for(lambda: "org.waybox.Waybox: 19 tools" in text(lp2))
             tools = {t["name"]: t for t in agent([("tools/list", {})], e2).get(0, {})
                      .get("result", {}).get("tools", [])}
             close = tools.get("waybox__close_window")

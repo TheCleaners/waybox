@@ -183,6 +183,12 @@ void deinit_config(struct wb_config *config);
 /* A proposed rc.xml, read as Reconfigure would read it, without applying
  * anything: true if it would load; else why not in `problem`. */
 bool check_config_text(const std::string &text, std::string *problem);
+/* The rc.xml an agent's write_config replaces: the user's own
+ * ($XDG_CONFIG_HOME/waybox/rc.xml), when it's the one Waybox reads or
+ * there's none yet (the session script's choice once there is); else ""
+ * and why not (--config-file, or $WB_RC_XML naming another file while the
+ * user's exists). */
+std::string agent_rc_file(struct wb_server *server, std::string *why);
 /* "W-S-Return" (rc.xml's key syntax) into a keysym and modifier mask;
  * sym 0 if it isn't one. */
 void wb_parse_key_combo(const char *spec, uint32_t *sym, uint32_t *modifiers);

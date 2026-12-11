@@ -4,6 +4,7 @@
 #include "catalog.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <set>
 
 #include "waybox/ini_doc.hpp"
@@ -120,6 +121,18 @@ Manifest read_manifest(std::string_view ini_text) {
 		t.untrusted = yes(doc.get(section, "Untrusted").value_or(""), true);
 		t.reach = doc.get(section, "Reach").value_or("local");
 		t.once_only = doc.get(section, "OnceOnly").value_or("");
+		if (auto r = doc.get(section, "Replaces")) {
+			size_t sp = r->find(' ');
+			std::string arg = r->substr(0, sp), path = sp == std::string::npos ? "" : r->substr(sp + 1);
+			bool under_home = false;
+			for (const char *start : {"~/", "$HOME/", "$XDG_CONFIG_HOME/", "$XDG_DATA_HOME/", "$XDG_STATE_HOME/"})
+				under_home = under_home || (path.starts_with(start) && path.size() > std::string_view(start).size());
+			if (arg.empty() || !under_home || path.find("/../") != std::string::npos || path.ends_with("/.."))
+				m.error = "[" + section + "] Replaces=" + *r + ": an argument's name and the user's "
+						"file it replaces (~/…, $XDG_CONFIG_HOME/…, $XDG_DATA_HOME/…, $XDG_STATE_HOME/…)";
+			t.replaces_arg = arg;
+			t.replaces_path = path;
+		}
 		std::string secret = doc.get(section, "Secret").value_or("");
 		for (size_t at = 0; at <= secret.size();) {
 			size_t comma = secret.find(',', at);
@@ -161,6 +174,34 @@ Manifest read_manifest(std::string_view ini_text) {
 			m.error = "[UI]: a UI provider offers no tools (its tools: a manifest of their own)";
 	}
 	return m;
+}
+
+std::string replaces_file(const ManifestTool &t) {
+	if (t.replaces_path.empty())
+		return {};
+	const char *home = getenv("HOME");
+	auto folder = [&](const char *var, const char *under_home) -> std::string {
+		if (const char *v = getenv(var); v != nullptr && v[0] == '/')
+			return v;
+		return home != nullptr && home[0] == '/' ? std::string(home) + under_home : std::string();
+	};
+	const std::string &p = t.replaces_path;
+	std::string base;
+	size_t rest = 0;
+	if (p.starts_with("~/") || p.starts_with("$HOME/")) {
+		base = home != nullptr && home[0] == '/' ? home : "";
+		rest = p.find('/');
+	} else if (p.starts_with("$XDG_CONFIG_HOME/")) {
+		base = folder("XDG_CONFIG_HOME", "/.config");
+		rest = p.find('/');
+	} else if (p.starts_with("$XDG_DATA_HOME/")) {
+		base = folder("XDG_DATA_HOME", "/.local/share");
+		rest = p.find('/');
+	} else if (p.starts_with("$XDG_STATE_HOME/")) {
+		base = folder("XDG_STATE_HOME", "/.local/state");
+		rest = p.find('/');
+	}
+	return base.empty() ? std::string() : base + p.substr(rest);
 }
 
 bool ui_kind(std::string_view kind) {
