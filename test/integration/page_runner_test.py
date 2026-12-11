@@ -8,6 +8,8 @@ Driven over its protocol (JSON lines on stdin and stdout), as wbconf does:
 3. A button: its request to run a program (Runs=); one not in Runs= is an
    error, said with its line.
 4. Save: on_save's write (the new file's text) and run, as requests.
+   Whole numbers computed as floats (Lua 5.3+'s 30.0) become "30" in an
+   INI file, a list's names and a section's name and fields, on every Lua.
 5. The sandbox: no io, os or require; reading or writing a file not in
    Files= is an error; an endless loop is stopped within its time budget,
    and the page still answers after it.
@@ -59,6 +61,16 @@ page {
   button { "Global", key = "global", on_click = function()
     counter = 1
   end },
+  -- Whole numbers computed as floats (Lua 5.3+'s 30.0) written as "30" on
+  -- every Lua: an INI value, a list's names, a section's name and fields.
+  button { "Whole", key = "whole", on_click = function()
+    local doc = wb.ini.parse("")
+    doc:set("height", 60 / 2)
+    wb.write("~/.config/demo/config", doc:text())
+  end },
+  list { "sizes", label = "Sizes", value = { 4 / 2, "b" } },
+  sections { "rules", label = "Rules", value = { { name = 6 / 2, values = { t = 8 / 2 } } },
+             fields = { number { "t", label = "Time" } } },
 }
 
 function on_change(key, value)
@@ -141,6 +153,10 @@ def main():
             if kinds[:3] != ["group", "number", "switch"] or cs[1]["value"] != "7000" or \
                     cs[2]["value"] != "on" or cs[0]["children"][0]["key"] != "anchor":
                 failures.append(f"the page as described: {cs[:3]}")
+            by_key = {c.get("key"): c.get("value") for c in cs}
+            if by_key.get("sizes") != "2\nb" or \
+                    json.loads(by_key.get("rules") or "null") != [{"name": "3", "values": {"t": "4"}}]:
+                failures.append(f"whole numbers in a list and sections: {by_key}")
         # 2. A change: a problem.
         replies = r.ask({"change": {"key": "timeout", "value": "500"}})
         if replies != [{"update": {"timeout": {"problem": "Under a second: hard to read"}}}]:
@@ -154,12 +170,21 @@ def main():
         if not e or "isn't in the integration's Runs=" not in e[0]["message"] or \
                 e[0]["line"] != 17 or any("run" in m for m in replies):
             failures.append(f"a run not in Runs=: {replies}")
+        replies = r.ask({"click": "whole"})
+        if replies != [{"write": {"path": os.path.join(home, ".config", "demo", "config"),
+                                  "text": "height=30\n"}}]:
+            failures.append(f"a whole number written to an INI file: {replies}")
         # 4. Save.
         replies = r.ask({"save": {"timeout": "3000", "anchor": "top-left", "icons": ""}})
         want_path = os.path.join(home, ".config", "demo", "config")
         if replies != [{"write": {"path": want_path, "text": "timeout=3000\n"}},
                        {"run": ["makoctl", "reload"]}]:
             failures.append(f"save: {replies}")
+        # A number in the message (not wbconf's way, but JSON): "3000" too.
+        replies = r.ask({"save": {"timeout": 3000, "anchor": "top-left", "icons": ""}})
+        if replies != [{"write": {"path": want_path, "text": "timeout=3000\n"}},
+                       {"run": ["makoctl", "reload"]}]:
+            failures.append(f"save with a number: {replies}")
         # Files= bound to where they led when opened (and approved): one
         # that leads elsewhere now (a link changed) isn't read.
         moved = Runner(exe, env)

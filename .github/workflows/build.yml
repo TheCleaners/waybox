@@ -30,25 +30,29 @@ jobs:
     # gcc (release) and clang (debug) side by side: two jobs at once rather
     # than one after the other. Neither cancels the other on failure.
     build:
-        name: build (${{ matrix.compiler }})
+        name: build (${{ matrix.compiler }}, ${{ matrix.lua }})
         runs-on: ubuntu-latest
         container: alpine:edge
         strategy:
             fail-fast: false
             matrix:
                 include:
+                    # (LuaJIT on one, Lua 5.4 on the other: Lua 5.3+ has
+                    # integers, and prints a float as "30.0")
                     - compiler: gcc
                       cc: gcc
                       cxx: g++
                       buildtype: release
+                      lua: luajit-dev
                     - compiler: clang
                       cc: clang
                       cxx: clang++
                       buildtype: debug
+                      lua: lua5.4-dev
         steps:
             - name: packages
               run: |
-                apk add tar zstd ccache clang g++ gcc luajit-dev cairo-dev pango-dev font-dejavu fontconfig libevdev-dev libinput-dev libxkbcommon-dev libxml2-dev meson musl-dev wayland-dev wayland-protocols wlroots wlroots-dev xwayland foot wtype wlrctl python3 grim imagemagick xvfb py3-xlib wlr-randr wayland-utils scdoc texinfo
+                apk add tar zstd ccache clang g++ gcc ${{ matrix.lua }} cairo-dev pango-dev font-dejavu fontconfig libevdev-dev libinput-dev libxkbcommon-dev libxml2-dev meson musl-dev wayland-dev wayland-protocols wlroots wlroots-dev xwayland foot wtype wlrctl python3 grim imagemagick xvfb py3-xlib wlr-randr wayland-utils scdoc texinfo
                 fc-cache -f || true
             # actions/checkout@v7 clones the repository
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
