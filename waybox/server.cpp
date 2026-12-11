@@ -36,6 +36,7 @@
 #include "waybox/sandbox.h"
 #include "waybox/window_icon.h"
 #include "waybox/desktop_popup.hpp"
+#include "waybox/notifier.hpp"
 #include "waybox/input_method.h"
 #include "waybox/server.h"
 #include "waybox/session_lock.h"
@@ -618,6 +619,7 @@ bool wb_terminate(struct wb_server* server) {
 	/* Async work ends here, in order; whatever is still pending at each
 	 * step is dropped, which destroys the tasks waiting on it. */
 	agent_compositor_finish(server);  /* (waits for its end on the GLib thread) */
+	server->notifier.reset();  /* (likewise) */
 	server->glib.reset();
 	server->menu.reset();  /* (before the icons it holds references to) */
 	server->icon_cache.reset();

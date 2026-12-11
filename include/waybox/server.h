@@ -37,7 +37,7 @@
 #include "waybox/xdg_shell.h"
 #include "waybox/seat.h"
 
-namespace wb { class MenuWidget; class SwitcherWidget; class DesktopPopup; class AboutCard; class ConfirmCard; }
+namespace wb { class MenuWidget; class SwitcherWidget; class DesktopPopup; class AboutCard; class ConfirmCard; class Notifier; }
 struct wb_session_lock_state;
 struct wb_startup_state;
 struct wb_shortcuts_inhibit_state;
@@ -234,6 +234,9 @@ struct wb_server {
 	std::unique_ptr<wb::MainScheduler> main_sched;
 	std::unique_ptr<wb::WorkerScheduler> worker_sched;
 	std::unique_ptr<wb::GLibThread> glib;
+	/* The notification daemon's client (notifier.hpp), made when first
+	 * used; it goes before the GLib thread. */
+	std::unique_ptr<wb::Notifier> notifier;
 	/* main_sched's timers not fired yet (freed at shutdown). */
 	std::unordered_set<struct wb_main_timer *> main_timers;
 	struct wl_event_source *main_queue_source = nullptr;

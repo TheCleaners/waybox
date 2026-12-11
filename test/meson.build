@@ -361,6 +361,16 @@ bell_style_test = executable(
   )
 test('bell_style', bell_style_test, suite: 'unit')
 
+# Scripts' level bar and card field (script_ui.hpp).
+script_ui_test = executable(
+  'script_ui_test',
+  ['script_ui_test.cpp', 'wb_test_main.cpp',
+   meson.project_source_root() / 'waybox' / 'script_ui.cpp'],
+  include_directories: [inc_dir],
+  dependencies: [dependency('xkbcommon')],
+  )
+test('script_ui', script_ui_test, suite: 'unit')
+
 # wbconf's monitor arranger: sizes, snapping, placing.
 monitor_layout_test = executable(
   'monitor_layout_test',
@@ -431,6 +441,17 @@ if glib_for_tests.found()
     dependencies: [threads_dep, glib_for_tests],
     )
   test('glib_thread', glib_thread_test, suite: 'unit')
+
+  # The notification daemon's client, against a stand-in on a private bus.
+  notifier_test = executable(
+    'notifier_test',
+    ['notifier_test.cpp', 'wb_test_main.cpp', threads_src, stall_src,
+     meson.project_source_root() / 'waybox' / 'glib_thread.cpp',
+     meson.project_source_root() / 'waybox' / 'notifier.cpp'],
+    include_directories: [inc_dir],
+    dependencies: [threads_dep, glib_for_tests, dependency('gio-2.0')],
+    )
+  test('notifier', notifier_test, suite: 'unit', timeout: 60)
 endif
 
 # The icon cache's preload as tasks: kept, cleared mid-way, dropped (its
@@ -1333,6 +1354,8 @@ if python.found() and not get_option('tests_only')
     ['lua_policy', 'lua_policy_test.py', [touch_client, meson.project_source_root() / 'data' / 'scripts'], 60],
     ['lua_spawn', 'lua_spawn_test.py', [], 60],
     ['lua_menu', 'lua_menu_test.py', [touch_client, meson.project_source_root() / 'data' / 'scripts'], 60],
+    ['lua_ui', 'lua_ui_test.py', [touch_client, vpointer_client,
+        meson.project_source_root() / 'data' / 'scripts'], 90],
     ['menu', 'menu_test.py', [], 60],
     ['menu_hover_delay', 'menu_hover_delay_test.py', [], 60],
     ['minimize', 'minimize_test.py', [touch_client, layer_client], 60],
