@@ -14,10 +14,13 @@
 #include <unordered_map>
 #include <algorithm>
 #include <ctime>
+#include <cerrno>
+#include <sys/stat.h>
 
 #include "asks.hpp"
 #include "json_schema.hpp"
 #include "hub_state.hpp"
+#include "line_diff.hpp"
 #include "providers.hpp"
 #include "ui_tools.hpp"
 
@@ -46,6 +49,17 @@ struct Call {
 	std::string decision = "allowed", why = "level";
 	uint32_t question = 0;     /* the compositor's id, while asking */
 	guint q_timeout = 0, q_progress = 0;
+	/* A Replaces= tool's file as its question showed it: its digest, and
+	 * the change shown ("read" false: not read, the arguments shown). */
+	struct Replaced {
+		bool read = false;
+		std::string path, digest, diff;
+		size_t added = 0, removed = 0;
+	} replaced;
+	/* An exec call's arguments kept in full beside the audit (made with
+	 * its first line): the lines' "kept", or null. */
+	mutable bool kept_done = false;
+	mutable json::Value kept;
 	void stop_question_timers() {
 		if (q_timeout != 0)
 			g_source_remove(q_timeout);
@@ -130,6 +144,27 @@ json::Object meta_of(const Call &c) {
 	};
 }
 
+std::string sha256_of(const std::string &data) {
+	wb::GCharPtr d(g_compute_checksum_for_data(G_CHECKSUM_SHA256,
+			reinterpret_cast<const guchar *>(data.data()), data.size()));
+	return d.get();
+}
+
+/* An exec call's arguments, kept in full beside the audit where AuditCut
+ * would cut them (doc/agent-tools.md, "Kept in full"): what its lines
+ * say of them ("kept"), or null when nothing was cut. */
+json::Value kept_for(const Call &c, const std::unordered_set<std::string> &secrets) {
+	json::Value full = g->audit->audit_args(c.args, secrets, false);
+	if (g->audit->audit_args(c.args, secrets) == full)
+		return {};
+	std::string content = json::dump(full);
+	auto bytes = static_cast<double>(content.size());
+	std::string file = g->audit->keep(c.id, content);
+	if (file.empty())
+		return json::Object{{"incomplete", true}, {"bytes", bytes}};
+	return json::Object{{"file", file}, {"sha256", sha256_of(content)}, {"bytes", bytes}};
+}
+
 json::Object line_for(const Call &c, const char *event) {
 	std::unordered_set<std::string> secrets(c.tool.manifest.secret.begin(), c.tool.manifest.secret.end());
 	json::Object agent{{"conn", static_cast<double>(c.who.conn)}, {"profile", c.who.profile}};
@@ -137,12 +172,25 @@ json::Object line_for(const Call &c, const char *event) {
 		agent["label"] = c.who.label;
 	if (!c.who.claim.empty())
 		agent["claim"] = c.who.claim;
-	return json::Object{
+	json::Object line{
 		{"event", event}, {"call", c.id}, {"agent", std::move(agent)},
 		{"provider", c.tool.provider}, {"tool", c.tool.tool}, {"name", c.tool.name},
 		{"sensitivity", c.tool.manifest.sensitivity},
 		{"args", g->audit != nullptr ? g->audit->audit_args(c.args, secrets) : json::Value()},
 	};
+	if (g->audit != nullptr && c.tool.manifest.sensitivity == "exec") {
+		if (!c.kept_done) {
+			c.kept_done = true;
+			c.kept = kept_for(c, secrets);
+		}
+		if (!c.kept.is_null())
+			line["kept"] = c.kept;
+	}
+	if (c.replaced.read)
+		line["replaced"] = json::Object{{"file", c.replaced.path}, {"sha256", c.replaced.digest},
+				{"added", static_cast<double>(c.replaced.added)},
+				{"removed", static_cast<double>(c.replaced.removed)}};
+	return line;
 }
 
 double ms_since(std::chrono::steady_clock::time_point t) {
@@ -256,8 +304,35 @@ void arm_timeout(Call &c) {
 
 void deny(Call &c, const std::string &text, const char *outcome, const char *why);
 
+/* A Replaces= tool's file now: its digest ("absent": no file), or "" if
+ * it can't be read. Its content in `text`. */
+std::string replaced_digest(const std::string &path, std::string *text = nullptr) {
+	struct stat st;
+	if (stat(path.c_str(), &st) != 0)
+		return errno == ENOENT ? "absent" : "";
+	/* (a file far past what could be shown: not read) */
+	if (!S_ISREG(st.st_mode) || static_cast<uint64_t>(st.st_size) > 16 * 1024 * 1024)
+		return "";
+	gchar *data = nullptr;
+	gsize len = 0;
+	if (!g_file_get_contents(path.c_str(), &data, &len, nullptr))
+		return "";
+	std::string s(data, len);
+	g_free(data);
+	if (text != nullptr)
+		*text = s;
+	return sha256_of(s);
+}
+
 void dispatch(Call &c) {
 	c.high_impact = high_impact(c.tool);
+	/* Run against what its question showed, or not at all. */
+	if (c.replaced.read && replaced_digest(c.replaced.path) != c.replaced.digest) {
+		deny(c, "Refused: " + c.replaced.path + " changed after the user was shown the change, so "
+				"what they approved isn't what this would do. Nothing was done; read the file again "
+				"if you still mean to change it.", "refused", "file-changed");
+		return;
+	}
 	/* Recorded, synced, before it's sent: if it can't be, it isn't sent. */
 	if (c.high_impact && g->audit != nullptr && !g->audit->write(line_for(c, "intent"), true)) {
 		g_printerr("waybox-agent-hub: the audit couldn't record a call's intent (%s): refused\n",
@@ -549,6 +624,9 @@ json::Object question_for(const Call &c) {
 	bool first = true;
 	for (const auto &[k, v] : c.args) {
 		std::string val = json::dump(shown_value(c.tool, k, v));
+		if (c.replaced.read && k == c.tool.manifest.replaces_arg)
+			val = "(the new " + c.replaced.path + ": " + std::to_string(c.replaced.added) + " lines added, " +
+					std::to_string(c.replaced.removed) + " removed; the change below)";
 		std::string line = k + ": " + val;
 		if (line.size() > 160)
 			line = line.substr(0, 157) + "\xe2\x80\xa6";
@@ -557,6 +635,8 @@ json::Object question_for(const Call &c) {
 		first = false;
 	}
 	arguments += first ? "}" : "\n}";
+	if (c.replaced.read)
+		arguments += "\n\n" + (c.replaced.diff.empty() ? "(no change: the file is already this)\n" : c.replaced.diff);
 	scopes.push_back("once");
 	if (!c.flow.empty() && !once_only(c)) {
 		scopes.push_back("session");  /* (the flow, not the command: lifted for the session) */
@@ -682,8 +762,25 @@ void decide(Call &c) {
 		deny(c, "The user is away; nothing was done.", "denied", "away");
 		return;
 	}
-	if (json::dump(c.args).size() > g->t.max_shown_args) {
-		deny(c, "The arguments are too long to show the user (MaxShownArgs); nothing was done.",
+	/* A file replaced: read now, its change what's shown (and measured). */
+	c.replaced = {};
+	const std::string &arg = c.tool.manifest.replaces_arg;
+	auto content = c.args.find(arg);
+	size_t shown = json::dump(c.args).size();
+	if (!arg.empty() && content != c.args.end() && content->second.string() != nullptr) {
+		std::string path = replaces_file(c.tool.manifest), before;
+		std::string digest = path.empty() ? "" : replaced_digest(path, &before);
+		if (!digest.empty()) {
+			LineDiff d = line_diff(before, *content->second.string(), path);
+			c.replaced = {true, path, digest, d.text, d.added, d.removed};
+			json::Object rest = c.args;
+			rest.erase(arg);
+			shown = json::dump(rest).size() + d.text.size();
+		}
+	}
+	if (shown > g->t.max_shown_args) {
+		deny(c, c.replaced.read ? "The change is too long to show the user (MaxShownArgs); nothing was done."
+				: "The arguments are too long to show the user (MaxShownArgs); nothing was done.",
 				"refused", "too-long");
 		return;
 	}

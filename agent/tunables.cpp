@@ -139,9 +139,10 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 	t.max_in_flight = in_flight;
 	t.call_rate = rate;
 	/* The audit's: from a distribution's file only. */
-	uint64_t cut = t.audit_cut, rotate = t.audit_rotate, keep = t.audit_keep;
+	uint64_t cut = t.audit_cut, rotate = t.audit_rotate, keep = t.audit_keep, keep_max = t.audit_keep_max;
 	Key audit[] = {
 		{"AuditCut", Kind::Size, 256, &cut},
+		{"AuditKeepMax", Kind::Size, 4096, &keep_max},
 	};
 	for (const Key &k : audit) {
 		auto raw = doc.get("Tunables", k.name);
@@ -185,6 +186,7 @@ void apply_tunables(Tunables &t, std::string_view ini_text, bool system,
 			notes.push_back("AuditSync=" + *raw + ": important, all or none");
 	}
 	t.audit_cut = cut;
+	t.audit_keep_max = keep_max;
 	t.audit_rotate = rotate;
 	t.audit_keep = keep;
 	t.max_frame = frame;

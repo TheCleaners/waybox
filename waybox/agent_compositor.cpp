@@ -50,6 +50,7 @@ extern char **environ;
 #include "waybox/agent_indicator.hpp"
 #include "waybox/cycle_outline.hpp"
 #include "waybox/private_windows.hpp"
+#include "waybox/process_groups.hpp"
 #include "waybox/xdg_shell.h"
 
 namespace {
@@ -156,6 +157,9 @@ struct AgentCompositor {
 	std::unordered_set<std::string> shared_private;
 	/* SetOffers' "asks": (id, label), in order. */
 	std::vector<std::pair<std::string, std::string>> asks;
+	/* Commands run for agents (run_command, run_action's Execute): each
+	 * in a process group of its own, ended at the stop key. */
+	std::unique_ptr<wb::ProcessGroups> commands;
 };
 
 AgentCompositor *g_ac = nullptr;  /* one per compositor */
@@ -1089,6 +1093,7 @@ void agent_compositor_init(struct wb_server *server) {
 	auto *ac = new AgentCompositor;
 	ac->server = server;
 	ac->command = std::move(command);
+	ac->commands = std::make_unique<wb::ProcessGroups>(server->wl_event_loop);
 	ac->snap->queue = server->main_queue;
 	{
 		std::lock_guard lock(ac->snap->mutex);
@@ -1264,8 +1269,11 @@ void agent_compositor_stop(struct wb_server *server) {
 	ac->pending_private.reset();
 	wlr_log(WLR_INFO, "wb-agents stopped");
 	emit_changed(ac->snap.get(), "AssistantsStopped", true);
-	/* (capture, input and commands run for agents end here too, once
-	 * Waybox offers them) */
+	/* The commands run for agents end: SIGTERM to each one's process
+	 * group, SIGKILL to what's left in a moment. */
+	if (!ac->commands->leaders().empty())
+		wlr_log(WLR_INFO, "wb-agents ending %zu commands", ac->commands->leaders().size());
+	ac->commands->end_all();
 	ask_drop_hubs(server, "stopped");
 	emit_signal("Stopped", nullptr);
 	refresh_indicator(ac);
@@ -1517,9 +1525,27 @@ void agent_compositor_state_changed(struct wb_server *server) {
 		emit_changed(ac->snap.get(), "Away", away);
 }
 
+pid_t agent_compositor_run_command(struct wb_server *, const std::string &command) {
+	AgentCompositor *ac = g_ac;
+	if (ac == nullptr)
+		return -1;
+	{
+		std::lock_guard lock(ac->snap->mutex);
+		if (ac->snap->stopped)
+			return -1;
+	}
+	pid_t pid = ac->commands->spawn(command);
+	if (pid > 0)
+		wlr_log(WLR_INFO, "wb-agents command %d", pid);
+	return pid;
+}
+
 void agent_compositor_reap(struct wb_server *) {
 	AgentCompositor *ac = g_ac;
-	if (ac == nullptr || ac->hub <= 0)
+	if (ac == nullptr)
+		return;
+	ac->commands->reap();
+	if (ac->hub <= 0)
 		return;
 	int status = 0;
 	if (waitpid(ac->hub, &status, WNOHANG) == ac->hub) {

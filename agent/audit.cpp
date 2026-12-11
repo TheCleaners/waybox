@@ -89,6 +89,24 @@ void Audit::open_file() {
 /* audit.log → audit.log.1 → … (as many kept as AuditRotate says), and a new one. */
 void Audit::rotate() {
 	std::string oldest = path_ + "." + std::to_string(t_.audit_keep);
+	/* What the oldest kept beside it goes with it. */
+	{
+		std::ifstream f(oldest);
+		for (std::string line; std::getline(f, line);) {
+			if (line.find("\"kept\"") == std::string::npos)
+				continue;
+			auto v = json::parse(line);
+			const json::Value *kept = v ? v->get("kept") : nullptr;
+			const json::Value *file = kept != nullptr ? kept->get("file") : nullptr;
+			if (file == nullptr || file->string() == nullptr)
+				continue;
+			const std::string &name = *file->string();
+			/* (only a name of its own making: audit.d/ and no further) */
+			if (name.starts_with("audit.d/") && name.find('/', 8) == std::string::npos &&
+					name.size() > 8 && name[8] != '.')
+				unlink((dir_ + "/" + name).c_str());
+		}
+	}
 	unlink(oldest.c_str());
 	for (size_t i = t_.audit_keep; i > 1; --i)
 		rename((path_ + "." + std::to_string(i - 1)).c_str(), (path_ + "." + std::to_string(i)).c_str());
@@ -100,6 +118,31 @@ std::string Audit::now_iso() {
 	/* UTC, to the millisecond: 2026-11-29T04:13:37.486Z */
 	using namespace std::chrono;
 	return std::format("{:%FT%T}Z", floor<milliseconds>(system_clock::now()));
+}
+
+std::string Audit::keep(const std::string &call, const std::string &content) {
+	if (content.size() > t_.audit_keep_max || call.empty() || call.find('/') != std::string::npos ||
+			call[0] == '.')
+		return {};
+	std::string dir = dir_ + "/audit.d", error;
+	if (!private_dir(dir, error))
+		return {};
+	for (int n = 1; n < 100; ++n) {
+		std::string name = "audit.d/" + call + (n > 1 ? "." + std::to_string(n) : "");
+		std::string path = dir_ + "/" + name;
+		wb::UniqueFd fd(open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600));
+		if (!fd) {
+			if (errno == EEXIST)
+				continue;
+			return {};
+		}
+		if (!write_all(fd.get(), content) || fdatasync(fd.get()) != 0) {
+			unlink(path.c_str());
+			return {};
+		}
+		return name;
+	}
+	return {};
 }
 
 bool Audit::write(json::Object line, bool important) {
@@ -169,20 +212,21 @@ size_t Audit::recover() {
 	return n;
 }
 
-json::Value Audit::audit_args(const json::Value &args, const std::unordered_set<std::string> &secrets) const {
+json::Value Audit::audit_args(const json::Value &args, const std::unordered_set<std::string> &secrets,
+		bool cut) const {
 	if (const json::Object *o = args.object()) {
 		json::Object out;
 		for (const auto &[k, v] : *o)
-			out[k] = secrets.count(k) ? json::Value("<redacted>") : audit_args(v, secrets);
+			out[k] = secrets.count(k) ? json::Value("<redacted>") : audit_args(v, secrets, cut);
 		return out;
 	}
 	if (const json::Array *a = args.array()) {
 		json::Array out;
 		for (const json::Value &v : *a)
-			out.push_back(audit_args(v, secrets));
+			out.push_back(audit_args(v, secrets, cut));
 		return out;
 	}
-	if (const std::string *s = args.string(); s != nullptr && s->size() > t_.audit_cut) {
+	if (const std::string *s = args.string(); cut && s != nullptr && s->size() > t_.audit_cut) {
 		/* (cut at a character's start, never inside one) */
 		size_t at = t_.audit_cut;
 		while (at > 0 && (static_cast<unsigned char>((*s)[at]) & 0xc0) == 0x80)

@@ -25,6 +25,8 @@
  * stopped state above all) is the compositor's, kept through restarts.
  */
 
+#include <sys/types.h>
+
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -68,6 +70,11 @@ bool agent_compositor_stop_key(struct wb_server *server, uint32_t modifiers, uin
  * AssistantsStopped set, the hub's questions closed with no answer,
  * Stopped sent, the user told. Idempotent. */
 void agent_compositor_stop(struct wb_server *server);
+/* A command run for an agent (run_command, run_action's Execute), by
+ * /bin/sh -c as Execute runs it, but in a process group of its own that
+ * the stop key ends: its pid, or -1 (no agent tools, stopped, or the fork
+ * failed). */
+pid_t agent_compositor_run_command(struct wb_server *server, const std::string &command);
 /* A press on the agent tools' indicator: true if it was (taken); while
  * stopped, it asks whether to resume. */
 bool agent_compositor_indicator_press(struct wb_server *server, double x, double y);

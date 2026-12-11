@@ -84,3 +84,16 @@ WB_TEST(tunables_propose_rate) {
 	apply_tunables(t, "[Tunables]\nProposeRate=0\n", true, notes);
 	WB_CHECK(t.propose_rate == 10);  /* (below its least: kept) */
 }
+
+WB_TEST(tunables_audit_keep_max) {
+	/* The audit's: a distribution's file only, and not below a page. */
+	wb::agent::Tunables t;
+	std::vector<std::string> notes;
+	WB_CHECK(t.audit_keep_max == 1024 * 1024);
+	apply_tunables(t, "[Tunables]\nAuditKeepMax=4 MiB\n", true, notes);
+	WB_CHECK(t.audit_keep_max == 4 * 1024 * 1024 && notes.empty());
+	apply_tunables(t, "[Tunables]\nAuditKeepMax=64 KiB\n", false, notes);
+	WB_CHECK(t.audit_keep_max == 4 * 1024 * 1024 && notes.size() == 1);
+	apply_tunables(t, "[Tunables]\nAuditKeepMax=100\n", true, notes);
+	WB_CHECK(t.audit_keep_max == 4 * 1024 * 1024 && notes.size() == 2);
+}
