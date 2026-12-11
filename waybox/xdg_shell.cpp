@@ -1700,7 +1700,7 @@ static void xdg_toplevel_commit(struct wb_toplevel *toplevel, void *data) {
 		else
 			wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, 0, 0);
 		if (toplevel->decoration != nullptr)
-			wl_signal_emit(&toplevel->decoration->events.request_mode, toplevel->decoration);
+			wl_signal_emit_mutable(&toplevel->decoration->events.request_mode, toplevel->decoration);
 	}
 	if (toplevel->session_handle != nullptr && toplevel->mapped)
 		xdg_session_toplevel_changed(toplevel);  /* resized, maybe */

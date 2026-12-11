@@ -44,7 +44,7 @@ public:
 	static constexpr size_t kMaxWindows = 100;    /* per session */
 	static constexpr size_t kMaxNameBytes = 1024;  /* ids and names (the protocol allows 4K) */
 	static constexpr int64_t kMaxAgeSeconds = 90LL * 24 * 3600;
-	/* The file read at most (200 sessions of 100 windows fit well within). */
+	/* The file read at most; expire() keeps what's written within it. */
 	static constexpr size_t kMaxFileBytes = 8 * 1024 * 1024;
 	/* A timestamp beyond this (about year 33,000) isn't one: well inside
 	 * int64_t and a double's exact integers. */
@@ -62,8 +62,9 @@ public:
 	 * [0, kMaxTimestamp] counts as long unused (it expires). */
 	bool from_json(std::string_view text, bool *newer = nullptr);
 
-	/* Old sessions go: unused for kMaxAgeSeconds, then the least recently
-	 * used beyond kMaxSessions. */
+	/* Old sessions go: unused for kMaxAgeSeconds or without windows, then
+	 * the least recently used beyond kMaxSessions, then the least recently
+	 * used while the file would be over kMaxFileBytes. */
 	void expire(int64_t now);
 
 	/* Set a window's state, within the limits (a name too long, or one

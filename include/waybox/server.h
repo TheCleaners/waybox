@@ -297,6 +297,10 @@ void wb_show_client_menu(struct wb_server *server);
 void wb_spawn(const char *cmd);
 /* Tests only (WAYBOX_TEST_GPU_RESET=1): as if the GPU was reset. */
 bool wb_test_renderer_lost(struct wb_server *server);
+/* Tests only (WAYBOX_TEST_OUTPUTS=1, the headless backend): a monitor
+ * plugged in ("add": its name in *name) or unplugged ("remove" *name).
+ * False if not. */
+bool wb_test_output(struct wb_server *server, const std::string &what, std::string *name);
 /* Reload rc.xml/menu.xml/theme and restyle existing window frames. */
 /* Read rc.xml again and apply it. False (with why, if asked) when it
  * can't be read: the current settings are kept. */
