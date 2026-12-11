@@ -45,6 +45,9 @@ void agent_compositor_init(struct wb_server *server);
 void agent_compositor_providers_changed(struct wb_server *server);
 /* Ends the hub (its connection first: it sees its socket close). */
 void agent_compositor_finish(struct wb_server *server);
+/* Waybox exiting, after agent_compositor_finish: the commands run for
+ * agents ended, waited for a bounded moment (the only wait for them). */
+void agent_compositor_exit(struct wb_server *server);
 /* Settings may have changed: agent tools turned on or off; a hub given up
  * on gets another go. */
 void agent_compositor_reconfigure(struct wb_server *server);
