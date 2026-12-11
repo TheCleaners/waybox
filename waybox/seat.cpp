@@ -1331,6 +1331,26 @@ void wb_keyboard::on_key(void *data) {
 			return;
 		}
 	}
+	/* A script's card with the keyboard (wb.card): as a consent card's
+	 * above, the keys it uses are its (typing too, into its field), the
+	 * others run shortcuts and reach no client; any keyboard's (it's not a
+	 * consent card: nothing to guard). */
+	bool script_card_keys = false;
+	if (!card_keys && script_card_has_keys()) {
+		if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+			for (int i = 0; i < nsyms; i++)
+				if (script_card_key(server, syms[i], modifiers)) {
+					idle_activity(server, seat);
+					return;
+				}
+			script_card_keys = true;
+		} else {
+			wlr_seat_set_keyboard(seat, keyboard);
+			wlr_seat_keyboard_notify_key(seat, event->time_msec, event->keycode, event->state);
+			idle_activity(server, seat);
+			return;
+		}
+	}
 
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		/* Escape ends a color pick (and goes no further). */
@@ -1467,9 +1487,12 @@ void wb_keyboard::on_key(void *data) {
 		return;
 	}
 
-	if (card_keys) {
-		if (handled)
-			ask_release_keys();  /* (a shortcut: the desktop's in use) */
+	if (card_keys || script_card_keys) {
+		if (handled) {
+			/* (a shortcut: the desktop's in use) */
+			ask_release_keys();
+			script_card_release_keys();
+		}
 		idle_activity(server, seat);
 		return;
 	}

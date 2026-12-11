@@ -209,6 +209,65 @@ any action.
 	(default 1500), as the desktop name shows (where rc.xml's *<osd>* puts
 	it, in its look); showing again replaces it, and *""* hides it.
 
+*wb.osd{* _fields_ *}*
+	Shows a level, as for the volume or the brightness: *text* above a bar
+	filled to *level* (0 to 1), its percentage beside it, and *icon* (an
+	icon name or a file; a _-symbolic_ icon is drawn in the text's color)
+	before them. *max* (1 to 4) allows a boost past 100%: the bar then
+	holds _max_, with a mark at 100% and the part past it in a warning
+	color. *ms* as above. Showing again with the same *id* updates it in
+	place, never narrower than it was. *text* or *level* may be left out;
+	without either, it hides. See the _volume-osd.lua_ sample.
+
+*wb.card{* _fields_ *}*
+	Opens a card on the monitor under the pointer: *title*, *body* (plain
+	text; up to 10 lines are shown), *icon*, *buttons* (up to 4 labels;
+	default *{"OK"}*) and *default* (the button drawn as the default,
+	which Return presses at first; default 1; 0: none drawn so). *field*
+	adds a text field: *true*, a
+	placeholder, or a table with *text* and *placeholder*. When answered,
+	*on_answer* gets the button's number (0: dismissed with Escape, its
+	close button or its timeout) and, with a field, its text. *ms* closes
+	it after that long, answering 0.
+
+	It takes the keyboard only with *focus = true*, or when clicked: then
+	Return presses the focused button, Tab and the arrows move between
+	them, Escape dismisses, and typing goes to the field; other keys run
+	shortcuts (one that runs gives the keyboard back) and reach no window.
+	Clicks elsewhere reach the windows. A card says which script opened
+	it, in its own colors: it can't pass for one of Waybox's own (those
+	that ask for permission stay above it).
+
+	Returns its id, or *nil* and why: at most 3 cards a script are open (8
+	in all), and none opens in a policy or while the screen is locked. A
+	reload closes cards unanswered.
+
+*wb.close_card(*_id_*)*
+	Closes a card without answering. Returns whether it was open.
+
+*wb.notify{* _fields_ *}*
+	Sends a desktop notification, through the notification daemon:
+	*summary* (needed), *body*, *icon*, *urgency* (*"low"*, *"normal"* or
+	*"critical"*) and *ms* (when it expires; -1, the default: the daemon's
+	choice; 0: never). *actions* is a list of up to 8 labels:
+	*on_action* gets the number of the one chosen. *on_closed* gets why it
+	closed: *"expired"*, *"dismissed"* or *"closed"*. *replaces*, an id
+	from before, updates that notification in place (its functions
+	replace the first's). The daemon's name for it is _Waybox: _ and the
+	script's file name.
+
+	Returns its id, or *nil* and why: about one a second may be sent,
+	after a first 10 at once; none in a policy. Without a daemon (or a
+	session bus) it's logged once, and *on_closed* isn't called; for a
+	while after, it returns *nil*. A reload leaves notifications up, but
+	their functions aren't called.
+
+*wb.notify_caps()*, *wb.notify_caps(*_function_*)*
+	The daemon's capabilities (a list: *"actions"* if it shows actions,
+	*"body"*, and so on), as last known: *nil* until a notification was
+	sent or the function form asked. With a function, asks the daemon
+	afresh and calls it with the list (*nil* without a daemon).
+
 *wb.timer(*_ms_*,* _function_*)*, *wb.every(*_ms_*,* _function_*)*
 	Runs the function once after _ms_ milliseconds, or every _ms_ (at least
 	10). Returns an id for *wb.cancel(*_id_*)*.
@@ -331,6 +390,10 @@ prefix); each is used only when listed in *<scripts>*:
 *app-desktops.lua*
 	Programs open on the desktop of your choice (copy it and edit its
 	table).
+
+*volume-osd.lua*
+	The volume keys raise, lower or mute the volume with _wpctl_
+	(PipeWire), and show the level (*wb.osd*).
 
 # EXAMPLE
 

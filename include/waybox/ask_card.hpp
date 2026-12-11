@@ -67,6 +67,8 @@ public:
 	/* Answered: the outcome shown for `hold_ms`, then a fade, then `done`
 	 * (called from the event loop, the card free to be destroyed). */
 	void acknowledge(const AskModel::Answer &a, double hold_ms, std::function<void()> done);
+	/* Above everything again (the lock's surfaces aside). */
+	void raise();
 	bool acknowledged() const { return !ack_.text.empty(); }
 
 private:
