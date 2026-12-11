@@ -640,6 +640,7 @@ bool wb_terminate(struct wb_server* server) {
 	finish_input_method(server);
 
 	server->desktop_popup.reset();  /* its timer is on the event loop */
+	server->pick_hint.reset();
 	server->osd_preview.reset();
 	server->identify_popups.clear();
 	finish_color_pick(server);

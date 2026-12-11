@@ -29,7 +29,10 @@ bool color_pick_start(struct wb_server *server, ColorPicked done);
  * of either kind, at a time. */
 struct wb_toplevel;
 using WindowPicked = std::function<void(struct wb_toplevel *window, const std::string &error)>;
-bool window_pick_start(struct wb_server *server, WindowPicked done);
+/* `cursor`: the pointer's shape meanwhile (an xcursor name; the theme
+ * without it: the crosshair). */
+bool window_pick_start(struct wb_server *server, WindowPicked done,
+		const char *cursor = "crosshair");
 bool color_pick_active(struct wb_server *server);
 /* Ends a pick with an error ("cancelled", the client went...). */
 void color_pick_cancel(struct wb_server *server, const std::string &why);

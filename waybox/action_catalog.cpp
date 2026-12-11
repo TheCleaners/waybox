@@ -50,6 +50,7 @@ const std::vector<ActionInfo> &action_catalog() {
 		/* Windows */
 		{"Close", "Close the window", "Windows", {}},
 		{"Kill", "End the window's program", "Windows", {}},
+		{"ClickToKill", "End the program of a window you click", "Windows", {}},
 		{"Iconify", "Minimize", "Windows", {}},
 		{"ToggleMaximize", "Maximize or restore", "Windows", {dir(kMaximize, "both")}},
 		{"Maximize", "Maximize", "Windows", {dir(kMaximize, "both")}},

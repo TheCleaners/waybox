@@ -8,7 +8,8 @@
  * "hang MS" on stdin: no events read for MS milliseconds (pings go
  * unanswered), "hanging" then "back" printed.
  * Prints "close requested" when asked to close (and stays). Runs until
- * killed.
+ * killed. ACTIVATE_TITLE: its title; ACTIVATE_SSD set: it asks for the
+ * compositor's frame (xdg-decoration).
  */
 #define _GNU_SOURCE
 #include <poll.h>
@@ -22,6 +23,7 @@
 #include <wayland-client.h>
 
 #include "xdg-activation-v1-client-protocol.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 static int noise;
@@ -30,6 +32,7 @@ static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct xdg_wm_base *wm_base;
 static struct xdg_activation_v1 *activation;
+static struct zxdg_decoration_manager_v1 *decorations;
 static struct wl_surface *surface;
 static int configured;
 
@@ -49,6 +52,8 @@ static void global(void *data, struct wl_registry *r, uint32_t name, const char 
 		xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
 	} else if (strcmp(iface, xdg_activation_v1_interface.name) == 0)
 		activation = wl_registry_bind(r, name, &xdg_activation_v1_interface, 1);
+	else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0)
+		decorations = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
 }
 static void global_remove(void *data, struct wl_registry *r, uint32_t name) {}
 static const struct wl_registry_listener registry_listener = {.global = global,
@@ -134,6 +139,11 @@ int main(int argc, char **argv) {
 	/* (a title, when a test gives one) */
 	if (getenv("ACTIVATE_TITLE") != NULL)
 		xdg_toplevel_set_title(tl, getenv("ACTIVATE_TITLE"));
+	if (getenv("ACTIVATE_SSD") != NULL && decorations != NULL) {
+		struct zxdg_toplevel_decoration_v1 *d =
+			zxdg_decoration_manager_v1_get_toplevel_decoration(decorations, tl);
+		zxdg_toplevel_decoration_v1_set_mode(d, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	}
 	wl_surface_commit(surface);
 
 	struct pollfd fds[2] = {{wl_display_get_fd(display), POLLIN, 0}, {0, POLLIN, 0}};
