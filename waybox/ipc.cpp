@@ -8,6 +8,7 @@
 #include "waybox/wlroots.hpp"
 
 #include <format>
+#include <unordered_map>
 #include <unordered_set>
 #include <algorithm>
 #include <cerrno>
@@ -281,15 +282,39 @@ struct wb_toplevel *find_window(struct wb_server *server, const std::string &sel
 	return nullptr;
 }
 
+/* Every request, and what it does while the screen is locked: one place,
+ * so a new request can't be served without saying (one missing here is
+ * an unknown request, whatever handle() has for it). */
+enum class WhileLocked {
+	Answered,  /* queries, subscriptions, rc.xml read again: bars and other
+	            * session services go on; nothing shown or run */
+	Refused,   /* runs a command, restarts a program, acts on the session,
+	            * or shows something on screen (as bindings can't) */
+};
+
+const std::unordered_map<std::string, WhileLocked> &requests() {
+	using enum WhileLocked;
+	static const std::unordered_map<std::string, WhileLocked> all = {
+		{"get_version", Answered}, {"get_windows", Answered}, {"get_desktops", Answered},
+		{"get_outputs", Answered}, {"get_stalls", Answered}, {"subscribe", Answered},
+		{"reconfigure", Answered},
+		/* (tests' stand-ins for hardware: a touchscreen, a GPU reset; only
+		 * with their variables set, and as real ones reach the lock screen) */
+		{"test_touch", Answered}, {"test_renderer_lost", Answered},
+		{"action", Refused}, {"bell", Refused}, {"restart_program", Refused},
+		{"preview_menu", Refused}, {"pick_color", Refused}, {"pick_window", Refused},
+		{"osd", Refused}, {"identify", Refused},
+	};
+	return all;
+}
+
 Value handle(Client *c, const Value &req) {
 	struct wb_server *server = c->server;
 	std::string cmd = req.str("request");
-	/* While the screen is locked: nothing that runs a command, restarts a
-	 * program or acts on the session (as key and mouse bindings can't).
-	 * Queries and subscriptions stay, for bars and other session services. */
-	static const std::unordered_set<std::string> kNotWhileLocked = {
-			"action", "bell", "restart_program", "preview_menu", "pick_color", "pick_window"};
-	if (session_locked(server) && kNotWhileLocked.contains(cmd))
+	auto known = requests().find(cmd);
+	if (known == requests().end())
+		return error("unknown request: " + cmd);
+	if (known->second == WhileLocked::Refused && session_locked(server))
 		return error("the screen is locked");
 	/* Only with WAYBOX_TEST_GPU_RESET=1: as if the GPU was reset. */
 	if (cmd == "test_renderer_lost") {
@@ -455,8 +480,6 @@ Value handle(Client *c, const Value &req) {
 	 * actions dropped (wb_run_menu_actions: a preview's Exit mustn't end
 	 * the session). */
 	if (cmd == "preview_menu") {
-		if (session_locked(server))
-			return error("the screen is locked");
 		std::string id = req.str("id");
 		if (id.empty())
 			id = "root-menu";
@@ -517,10 +540,7 @@ Value handle(Client *c, const Value &req) {
 		return Object{{"ok", true}, {"outputs", list}};
 	}
 	if (cmd == "action") {
-		/* As key and mouse bindings: nothing happens behind the lock
-		 * screen (no menu, switcher or window changes). */
-		if (session_locked(server))
-			return error("the screen is locked");
+		/* (refused while locked, as key and mouse bindings are: requests()) */
 		std::string name = req.str("action");
 		auto action = wb::make_action(name, req.str("command"));
 		if (!action)
