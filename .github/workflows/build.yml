@@ -96,6 +96,48 @@ jobs:
                 ccache -s
                 meson test -C build-asan --print-errorlogs
 
+    # The whole build and every test, the compositor's integration tests
+    # too, under AddressSanitizer + UndefinedBehaviorSanitizer (and
+    # LeakSanitizer): Debian sid has wlroots 0.20 and the sanitizer
+    # runtimes. The tests' programs as the Alpine job has them, and the
+    # GObject bindings and D-Bus the agent tests need; no GTK (wbconf's
+    # tests skip).
+    sanitized-compositor:
+        runs-on: ubuntu-latest
+        container: debian:sid
+        steps:
+            - name: packages
+              run: |
+                apt-get update
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                  ca-certificates git tar zstd ccache meson ninja-build g++ pkg-config \
+                  libwlroots-0.20-dev libwayland-dev wayland-protocols libxkbcommon-dev \
+                  libxml2-dev libevdev-dev libinput-dev libcairo2-dev libpango1.0-dev \
+                  libluajit-5.1-dev xwayland foot wtype wlrctl python3 python3-xlib grim \
+                  imagemagick xvfb wlr-randr wayland-utils scdoc texinfo fonts-dejavu-core \
+                  fontconfig python3-gi gir1.2-glib-2.0 dbus-daemon locales wl-clipboard
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+            - name: ccache
+              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+              with:
+                  path: .ccache
+                  key: ccache-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  restore-keys: ccache-${{ github.job }}-
+            # As a user, not root: some tests make a folder unwritable,
+            # which root writes all the same.
+            - name: build-and-test
+              run: |
+                useradd -m builder
+                mkdir -p .ccache
+                chown -R builder "$GITHUB_WORKSPACE"
+                runuser -u builder -- sh -ec '
+                  export CCACHE_DIR="$PWD/.ccache"
+                  ccache -z
+                  CC="ccache gcc" CXX="ccache g++" meson setup build-asan -Dsanitize=enabled --buildtype=debug
+                  ninja -C build-asan
+                  ccache -s
+                  meson test -C build-asan --print-errorlogs'
+
     # The same unit tests under ThreadSanitizer: the worker pool and the
     # main thread's mailbox (threads.hpp), and anything else run on threads.
     thread-sanitized-tests:
