@@ -150,7 +150,15 @@ Fullscreen.
 Shade (roll up to the title bar) and unshade.
 @item Super+T
 Turn the title bar and border on or off.
+@item Ctrl+Alt+Escape
+End a stuck program: the pointer changes, and the next window you click
+has its program ended.  @kbd{Escape} cancels.
 @end table
+
+A window that stops answering is marked ``(not responding)'' in its
+title bar.  Closing it then asks whether to end its program or wait.
+In the @kbd{Alt+Tab} list, @kbd{Delete} closes the selected window and
+@kbd{Shift+Delete} ends its program; the row says whether it went.
 
 These are the defaults from the shipped @file{rc.xml}; you can change
 them all.  @xref{Configuration}.

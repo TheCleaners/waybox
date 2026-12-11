@@ -161,8 +161,13 @@ struct wb_toplevel {
 	 * until it's focused. Its desktop shows as urgent (ext-workspace). */
 	bool urgent = false;
 	/* Pinged and didn't answer: hung, not merely asking to save. Kept until
-	 * a later ping is answered. */
+	 * a later ping is answered (it's pinged again every 2 s meanwhile). Its
+	 * titlebar says so (toplevel_frame_title). */
 	bool not_responding = false;
+	/* Asked to close, and its program sent an end, from the window
+	 * switcher (toplevel_ping_now_ms; 0: not), for its row's note
+	 * ("closing…", "didn't close"): forgotten when the switcher goes. */
+	double close_asked_ms = 0, end_sent_ms = 0;
 	/* Whether it answers, as last checked (toplevel_ping): not checked,
 	 * a ping out, answered, or not in time; and when that was settled
 	 * (CLOCK_MONOTONIC, ms). */
@@ -223,6 +228,9 @@ void map_toplevel(struct wb_toplevel *toplevel);
 void unmap_toplevel(struct wb_toplevel *toplevel);
 void destroy_toplevel(struct wb_toplevel *toplevel);
 void toplevel_title_changed(struct wb_toplevel *toplevel);
+/* The title its titlebar shows: its own, and "(not responding)" while
+ * it isn't. */
+std::string toplevel_frame_title(struct wb_toplevel *toplevel);
 void toplevel_app_id_changed(struct wb_toplevel *toplevel);
 void set_toplevel_minimized(struct wb_toplevel *toplevel, bool minimized);
 /* Roll a window up to its titlebar (hiding its contents) or back down.

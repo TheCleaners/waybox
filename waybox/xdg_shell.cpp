@@ -109,7 +109,7 @@ static void create_foreign_handle(struct wb_toplevel *toplevel) {
 	toplevel->foreign_request_close.connect(&handle->events.request_close,
 			[toplevel](void *) {
 		if (!session_locked(toplevel->server))
-			view_close(toplevel);
+			wb_close_window(toplevel);
 	});
 	toplevel->foreign_request_maximize.connect(&handle->events.request_maximize,
 			[toplevel](void *data) {
@@ -605,6 +605,10 @@ void focus_toplevel(struct wb_toplevel *toplevel) {
 	}
 	struct wlr_seat *seat = server->seat->seat;
 	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
+	/* Pinged (a click on it too): one that doesn't answer is marked not
+	 * responding (its title says so). */
+	if (!session_locked(server))
+		toplevel_ping(toplevel);
 	if (prev_surface == surface) {
 		/* Already focused: still promote it in the focus order and raise it,
 		 * so repeated focus requests keep the MRU/stacking invariants. */
@@ -1651,6 +1655,8 @@ static void xdg_toplevel_map(struct wb_toplevel *toplevel, void *data) {
 static void cancel_switcher_for(struct wb_toplevel *toplevel) {
 	/* Its row goes; the switcher stays (a window closed from it). */
 	wb_switcher_forget(toplevel->server, toplevel);
+	/* A question about it ("isn't responding") goes with it. */
+	wb_confirm_forget(toplevel->server, toplevel);
 }
 
 static void xdg_toplevel_unmap(struct wb_toplevel *toplevel, void *data) {
@@ -1864,9 +1870,17 @@ void toplevel_title_changed(struct wb_toplevel *toplevel) {
 		wlr_foreign_toplevel_handle_v1_set_title(
 				toplevel->wlr_foreign_handle, view_title(toplevel));
 	if (toplevel->frame)
-		toplevel->frame->set_title(view_title(toplevel));
+		toplevel->frame->set_title(toplevel_frame_title(toplevel));
 	if (toplevel->mapped)
 		ipc_window_event(toplevel, "title");
+}
+
+std::string toplevel_frame_title(struct wb_toplevel *toplevel) {
+	std::string title = view_title(toplevel) != nullptr ? view_title(toplevel) : "";
+	if (!toplevel->not_responding)
+		return title;
+	/* (with no title of its own: just the mark) */
+	return title.empty() ? _("(not responding)") : title + " " + _("(not responding)");
 }
 
 static void xdg_toplevel_set_app_id(struct wb_toplevel *toplevel, void *) {
@@ -2139,49 +2153,90 @@ double toplevel_ping_now_ms() {
 	return static_cast<double>(ts.tv_sec) * 1000.0 + static_cast<double>(ts.tv_nsec) / 1e6;
 }
 
+/* wlroots says only when a ping goes unanswered: an answer shows as the
+ * client's ping serial back to 0. Looked at every kPingPollMs while any
+ * ping is out. A window not responding is pinged again every
+ * kRepingMs, to see it answer again. */
+static constexpr int kPingPollMs = 40;
+static constexpr int kRepingMs = 2000;
+static int ping_poll(void *data);
+
+/* Not responding, or answering again: its titlebar says so; its switcher
+ * row and a question about it follow (seat.cpp). */
+static void responding_changed(struct wb_toplevel *toplevel) {
+	if (toplevel->frame) {
+		std::string title = toplevel_frame_title(toplevel);
+		toplevel->frame->set_title(title);
+		wlr_log(WLR_INFO, "wb-titlebar %s: %s", view_app_id(toplevel), title.c_str());
+	}
+	wb_responding_changed(toplevel);
+}
+
 /* A ping unanswered: its program is hung (one asking to save answers). */
 void toplevel_ping_unanswered(struct wb_toplevel *toplevel) {
 	if (toplevel->ping != wb_toplevel::Ping::Waiting)
 		return;  /* (settled already: Waybox's own deadline came first) */
+	bool was = toplevel->not_responding;
 	toplevel->not_responding = true;
 	toplevel->ping = wb_toplevel::Ping::NotResponding;
 	toplevel->ping_settled_ms = toplevel_ping_now_ms();
+	/* Asked again in a while (by the poll; this when wlroots' deadline
+	 * came first and nothing else is out). */
+	struct wb_server *server = toplevel->server;
+	if (server->ping_poll == nullptr)
+		server->ping_poll = wl_event_loop_add_timer(server->wl_event_loop, ping_poll, server);
+	if (server->ping_poll != nullptr && !was)
+		wl_event_source_timer_update(server->ping_poll, kRepingMs);
+	if (was)
+		return;
 	wlr_log(WLR_INFO, "wb-not-responding %s",
 			view_app_id(toplevel) ? view_app_id(toplevel) : "");
-	wb_switcher_note(toplevel->server, toplevel);
+	responding_changed(toplevel);
 }
-
-/* wlroots says only when a ping goes unanswered: an answer shows as the
- * client's ping serial back to 0. Looked at every kPingPollMs while any
- * ping is out. */
-static constexpr int kPingPollMs = 40;
 
 static constexpr double kPingTimeoutMs = 2500;  /* (xdg's too: create_xdg_shell) */
 
 static int ping_poll(void *data) {
 	auto *server = static_cast<struct wb_server *>(data);
-	bool waiting = false;
+	bool waiting = false, hung = false;
 	double now = toplevel_ping_now_ms();
 	struct wb_toplevel *t;
+	/* (an answer's note can take a question away, never a window) */
 	wl_list_for_each(t, &server->toplevels, link) {
-		if (t->ping != wb_toplevel::Ping::Waiting)
+		if (t->ping != wb_toplevel::Ping::Waiting) {
+			/* Not responding, its last ping settled a while ago: again. */
+			if (t->not_responding && t->mapped &&
+					now - t->ping_settled_ms >= kRepingMs - kPingPollMs)
+				toplevel_ping(t);
+			if (t->ping == wb_toplevel::Ping::Waiting)
+				waiting = true;
+			else if (t->not_responding)
+				hung = true;
 			continue;
+		}
 		bool out = t->kind == wb_view_kind::Xdg
 				? t->xdg_toplevel->base->client->ping_serial != 0 : x11_pinging(t);
 		if (!out) {
 			t->ping = wb_toplevel::Ping::Answers;
-			t->not_responding = false;
 			t->ping_settled_ms = now;
+			if (t->not_responding) {
+				t->not_responding = false;
+				wlr_log(WLR_INFO, "wb-responding %s", view_app_id(t) ? view_app_id(t) : "");
+				responding_changed(t);
+			}
 		} else if (now - t->ping_sent_ms > kPingTimeoutMs) {
 			/* (X11's own timeout is wlroots' 10 s: Waybox's is the same for
 			 * both kinds) */
 			toplevel_ping_unanswered(t);
+			hung = true;
 		} else {
 			waiting = true;
 		}
 	}
 	if (waiting)
 		wl_event_source_timer_update(server->ping_poll, kPingPollMs);
+	else if (hung)
+		wl_event_source_timer_update(server->ping_poll, kRepingMs);
 	return 0;
 }
 

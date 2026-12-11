@@ -207,8 +207,11 @@ struct wb_server {
 	std::unique_ptr<wb::SwitcherWidget> switcher;
 	/* The About card (ShowAbout), until a click or a key. */
 	std::unique_ptr<wb::AboutCard> about_card;
-	/* A question asked (Exit's prompt): it has the keyboard and pointer. */
+	/* A question asked (Exit's prompt, End Program?): it has the keyboard
+	 * and pointer. */
 	std::unique_ptr<wb::ConfirmCard> confirm;
+	/* ClickToKill's hint, while it waits for a click. */
+	std::unique_ptr<wb::DesktopPopup> pick_hint;
 	/* ToggleShowDesktop is on (its windows: hidden_by_show_desktop). */
 	bool showing_desktop = false;
 	bool show_desktop_busy = false;  /* while it minimizes and restores */

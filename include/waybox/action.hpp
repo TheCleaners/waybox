@@ -79,6 +79,9 @@ enum class ActionType {
 	 * within 3 s; frame on or off; raise-or-lower; shade-or-lower,
 	 * unshade-or-raise; to the end of the focus order; no focus. */
 	Kill,
+	/* The pointer changes; the next window clicked has its program ended
+	 * (as Kill); Escape, a right click or 30 s cancel. */
+	ClickToKill,
 	Decorate,
 	Undecorate,
 	RaiseLower,
