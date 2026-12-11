@@ -298,9 +298,10 @@ const std::unordered_map<std::string, WhileLocked> &requests() {
 		{"get_version", Answered}, {"get_windows", Answered}, {"get_desktops", Answered},
 		{"get_outputs", Answered}, {"get_stalls", Answered}, {"subscribe", Answered},
 		{"reconfigure", Answered},
-		/* (tests' stand-ins for hardware: a touchscreen, a GPU reset; only
-		 * with their variables set, and as real ones reach the lock screen) */
-		{"test_touch", Answered}, {"test_renderer_lost", Answered},
+		/* (tests' stand-ins for hardware: a touchscreen, a GPU reset, a
+		 * monitor plugged in or out; only with their variables set, and as
+		 * real ones happen while locked) */
+		{"test_touch", Answered}, {"test_renderer_lost", Answered}, {"test_output", Answered},
 		{"action", Refused}, {"bell", Refused}, {"restart_program", Refused},
 		{"preview_menu", Refused}, {"pick_color", Refused}, {"pick_window", Refused},
 		{"osd", Refused}, {"identify", Refused},
@@ -341,6 +342,14 @@ Value handle(Client *c, const Value &req) {
 					{"mean_ms", st.count ? st.total_ms / static_cast<double>(st.count) : 0.0}});
 		return Object{{"ok", true}, {"threshold_ms", wb::Stalls::get().threshold_ms},
 				{"scopes", scopes}};
+	}
+	/* Only with WAYBOX_TEST_OUTPUTS=1: a monitor plugged in ("add") or
+	 * out ("remove", "name"). */
+	if (cmd == "test_output") {
+		std::string what = req.str("what"), name = req.str("name");
+		if (!wb_test_output(server, what, &name))
+			return error("no test output");
+		return Object{{"ok", true}, {"name", name}};
 	}
 	/* Only with WAYBOX_TEST_TOUCH=1 (the tests' fake touchscreen). */
 	if (cmd == "test_touch") {
