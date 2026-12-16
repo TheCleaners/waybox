@@ -294,6 +294,41 @@ bool wb_test_renderer_lost(struct wb_server *server) {
 	return true;
 }
 
+bool wb_test_output(struct wb_server *server, const std::string &what, std::string *name) {
+	const char *on = getenv("WAYBOX_TEST_OUTPUTS");
+	if (on == nullptr || strcmp(on, "1") != 0)
+		return false;
+	if (what == "add") {
+		struct wlr_backend *headless = nullptr;
+		auto find = [](struct wlr_backend *b, void *data) {
+			if (wlr_backend_is_headless(b))
+				*static_cast<struct wlr_backend **>(data) = b;
+		};
+		if (wlr_backend_is_multi(server->backend))
+			wlr_multi_for_each_backend(server->backend, find, &headless);
+		else if (wlr_backend_is_headless(server->backend))
+			headless = server->backend;
+		if (headless == nullptr)
+			return false;
+		struct wlr_output *o = wlr_headless_add_output(headless, 1280, 720);
+		if (o == nullptr)
+			return false;
+		*name = o->name;
+		return true;
+	}
+	if (what == "remove") {
+		struct wb_output *output;
+		wl_list_for_each(output, &server->outputs, link) {
+			struct wlr_output *o = output->wlr_output;
+			if (*name == o->name && wlr_output_is_headless(o)) {
+				wlr_output_destroy(o);  /* (output freed with it) */
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 static void init_color_management(struct wb_server *server) {
 #if WLR_CHECK_VERSION(0, 20, 0)
 	if (!server->renderer->features.input_color_transform) {
@@ -620,6 +655,7 @@ bool wb_terminate(struct wb_server* server) {
 	 * step is dropped, which destroys the tasks waiting on it. */
 	agent_compositor_finish(server);  /* (waits for its end on the GLib thread) */
 	server->notifier.reset();  /* (likewise) */
+	agent_compositor_exit(server);  /* (the agents' commands, ended) */
 	server->glib.reset();
 	server->menu.reset();  /* (before the icons it holds references to) */
 	server->icon_cache.reset();
@@ -642,6 +678,7 @@ bool wb_terminate(struct wb_server* server) {
 	finish_input_method(server);
 
 	server->desktop_popup.reset();  /* its timer is on the event loop */
+	server->pick_hint.reset();
 	server->osd_preview.reset();
 	server->identify_popups.clear();
 	finish_color_pick(server);

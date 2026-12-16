@@ -599,6 +599,14 @@ void new_output_notify(struct wb_server *server, void *data) {
 		 * free the layer scene-trees; the wb::Listener members disconnect
 		 * themselves when the output is deleted. */
 		wlr_log(WLR_INFO, "wb-output gone %s", output->wlr_output->name);
+		/* Off the scene first (this runs before the scene's own listener):
+		 * what's rearranged below (windows leaving its fullscreen layer,
+		 * the lock screen) mustn't be shown on it, or its surfaces are
+		 * sent enter for an output being destroyed, listening for its
+		 * binds after their cleanup has run (wlroots then aborts). */
+		if (struct wlr_scene_output *scene_output =
+				wlr_scene_get_scene_output(output->server->scene, output->wlr_output))
+			wlr_scene_output_destroy(scene_output);
 		layer_shell_output_destroy(output);
 		session_lock_output_gone(output->server, output->wlr_output);
 		ipc_output_event(output->server, output->wlr_output, "removed");

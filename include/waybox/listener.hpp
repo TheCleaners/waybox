@@ -2,8 +2,9 @@
 #define WB_LISTENER_HPP
 
 #include <functional>
+#include <memory>
 
-#include "waybox/wlroots.hpp"
+#include <wayland-server-core.h>
 
 namespace wb {
 
@@ -15,6 +16,12 @@ namespace wb {
  * signal when it is reconnected or destroyed, so the manual wl_list_remove()
  * teardown that is so easy to get wrong (use-after-free, double-remove, leaks)
  * disappears.
+ *
+ * A callback may disconnect, reconnect (to this signal or another, with
+ * another callback) or destroy its own Listener: it still finishes on its
+ * own captures (held until it returns), and touches the Listener no more
+ * once it's gone. Signals that may lose or gain listeners while they're
+ * emitted go out with wl_signal_emit_mutable.
  *
  * Non-copyable and non-movable: the embedded wl_listener.link is stored by
  * address inside an intrusive wl_list, so the object must not change address
@@ -41,7 +48,7 @@ public:
 	/* Connect to a signal, replacing any existing connection/callback. */
 	void connect(struct wl_signal *signal, Callback callback) {
 		disconnect();
-		m_callback = std::move(callback);
+		m_callback = std::make_shared<const Callback>(std::move(callback));
 		wl_signal_add(signal, &m_wrap.listener);
 	}
 
@@ -66,13 +73,15 @@ private:
 
 	static void handle(struct wl_listener *listener, void *data) {
 		Wrapper *wrap = wl_container_of(listener, wrap, listener);
-		if (wrap->owner->m_callback) {
-			wrap->owner->m_callback(data);
-		}
+		/* Held here, not in the Listener: replaced or destroyed while it
+		 * runs, the callable lives until it returns. */
+		std::shared_ptr<const Callback> callback = wrap->owner->m_callback;
+		if (callback && *callback)
+			(*callback)(data);
 	}
 
 	Wrapper m_wrap;
-	Callback m_callback;
+	std::shared_ptr<const Callback> m_callback;
 };
 
 }  // namespace wb

@@ -3,8 +3,9 @@
 
 /*
  * A small JSON value with a parser and a writer, for the IPC socket
- * (newline-delimited JSON). Numbers are doubles; objects keep their keys
- * sorted. Pure; unit-tested.
+ * (newline-delimited JSON). Numbers are doubles; objects are looked up
+ * and walked by key, sorted, but one parsed is written back in its keys'
+ * order (an agent's form, its fields as it listed them). Pure; unit-tested.
  */
 #include <map>
 #include <memory>
@@ -18,7 +19,20 @@ namespace wb::json {
 
 struct Value;
 using Array = std::vector<Value>;
-using Object = std::map<std::string, Value>;
+
+/* Members by key (a map: its order sorted). `order`: the keys as the text
+ * parsed had them, for dump; a key added since goes after them, sorted,
+ * and one removed is skipped. Equal objects: the same members, whatever
+ * their order. */
+struct Object : std::map<std::string, Value> {
+	using std::map<std::string, Value>::map;
+	Object() = default;
+	Object(std::map<std::string, Value> m) : std::map<std::string, Value>(std::move(m)) {}
+
+	std::vector<std::string> order;
+
+	bool operator==(const Object &o) const;
+};
 
 struct Value {
 	std::variant<std::nullptr_t, bool, double, std::string, Array, Object> v = nullptr;
@@ -45,6 +59,11 @@ struct Value {
 	std::string str(const std::string &key, const std::string &fallback = "") const;
 	bool operator==(const Value &) const = default;
 };
+
+inline bool Object::operator==(const Object &o) const {
+	using Members = std::map<std::string, Value>;
+	return static_cast<const Members &>(*this) == static_cast<const Members &>(o);
+}
 
 /* Parse one JSON text (nothing but whitespace after it); nullopt if invalid
  * or nested deeper than 64. */

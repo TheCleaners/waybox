@@ -139,3 +139,25 @@ WB_TEST(json_depth_limit) {
 		objs += "}";
 	WB_CHECK(!wb::json::parse(objs));  /* 65 objects deep */
 }
+
+/* An object parsed is written back in its keys' order (an agent's form: its
+ * fields as it listed them, #571), nested ones too; a key said twice where
+ * it first was, with its last value; one added since after them, sorted;
+ * one removed gone. Looked up and compared by key, order aside. */
+WB_TEST(json_keeps_parsed_key_order) {
+	const char *text = R"({"name":{"type":"string"},"email":{"z":1,"a":2},"message":3})";
+	auto v = wb::json::parse(text);
+	WB_CHECK(v.has_value());
+	WB_CHECK(wb::json::dump(*v) == text);
+	WB_CHECK(v->get("email")->get("a") != nullptr);
+	WB_CHECK(*v == *wb::json::parse(R"({"message":3,"email":{"a":2,"z":1},"name":{"type":"string"}})"));
+	WB_CHECK(!(*v == *wb::json::parse(R"({"message":4,"email":{"a":2,"z":1},"name":{"type":"string"}})")));
+	WB_CHECK(wb::json::dump(*wb::json::parse(R"({"b":1,"a":2,"b":3})")) == R"({"b":3,"a":2})");
+	wb::json::Object o = *v->object();
+	o.erase("email");
+	o["c"] = 2;
+	o["b"] = 1;
+	WB_CHECK(wb::json::dump(Value(o)) == R"({"name":{"type":"string"},"message":3,"b":1,"c":2})");
+	Value copy = *v;  /* (copied: its order with it) */
+	WB_CHECK(wb::json::dump(copy) == text);
+}

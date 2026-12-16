@@ -617,6 +617,11 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 60)
+  test('integration_agent_replace', find_program('python3'),
+    args: [files('integration' / 'agent_replace_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 60)
   test('integration_agent_audit_gate', find_program('python3'),
     args: [files('integration' / 'agent_audit_gate_test.py'), agent_hub_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
@@ -672,6 +677,29 @@ tool_list_test = executable(
   include_directories: [inc_dir],
   )
 test('tool_list', tool_list_test, suite: 'unit')
+
+# A file's change as a question shows it: a unified diff by lines (pure).
+line_diff_test = executable(
+  'line_diff_test',
+  ['line_diff_test.cpp', 'wb_test_main.cpp', meson.project_source_root() / 'agent' / 'line_diff.cpp'],
+  include_directories: [inc_dir],
+  )
+test('line_diff', line_diff_test, suite: 'unit')
+
+# Commands in process groups of their own, ended as a whole (an agent's, at
+# the stop key): real processes, a Wayland event loop's timers.
+# (wayland-server: not tests_only)
+if not get_option('tests_only')
+  process_groups_test = executable(
+    'process_groups_test',
+    ['process_groups_test.cpp', 'wb_test_main.cpp',
+     meson.project_source_root() / 'waybox' / 'process_groups.cpp',
+     meson.project_source_root() / 'waybox' / 'proc_group.cpp'],
+    include_directories: [inc_dir],
+    dependencies: [wayland_server],
+    )
+  test('process_groups', process_groups_test, suite: 'unit', timeout: 60)
+endif
 
 
 # "Ask AI about this window": settings, resolution, questions, tickets.
@@ -806,6 +834,18 @@ if not get_option('tests_only')
     },
     suite: 'unit',
     )
+endif
+
+# wb::Listener on real signals: a callback replacing or destroying its own
+# listener (libwayland-server: full build only).
+if not get_option('tests_only')
+  listener_test = executable(
+    'listener_test',
+    ['listener_test.cpp', 'wb_test_main.cpp'],
+    include_directories: [inc_dir],
+    dependencies: [wayland_server],
+    )
+  test('listener', listener_test, suite: 'unit')
 endif
 
 # Drawing titlebars (Waybox's frames and wbconf's previews); Cairo and Pango.
@@ -1145,6 +1185,8 @@ if python.found() and not get_option('tests_only')
       wayland_scanner_code.process(xdg_shell_client_xml),
       wayland_scanner_client.process(wl_protocol_dir / 'staging/xdg-activation/xdg-activation-v1.xml'),
       wayland_scanner_code.process(wl_protocol_dir / 'staging/xdg-activation/xdg-activation-v1.xml'),
+      wayland_scanner_client.process(wl_protocol_dir / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml'),
+      wayland_scanner_code.process(wl_protocol_dir / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml'),
     ],
     dependencies: [dependency('wayland-client')],
   )
@@ -1374,6 +1416,7 @@ if python.found() and not get_option('tests_only')
     ['pipe_menu', 'pipe_menu_test.py', [], 60],
     ['apps_menu', 'apps_menu_test.py', [], 60],
     ['session_restore', 'session_restore_test.py', [session_client], 90],
+    ['lifecycle', 'lifecycle_test.py', [session_client, lock_client, vpointer_client], 180],
     ['warp_alpha', 'warp_alpha_test.py', [warp_alpha_client, screencopy_client], 60],
     ['placement', 'placement_test.py', [default_rc], 60],
     ['pointer_grab', 'pointer_grab_test.py', [constraint_client, layer_client, vpointer_client], 60],
@@ -1391,6 +1434,8 @@ if python.found() and not get_option('tests_only')
     ['agent_shim', 'agent_shim_test.py', [agent_hub_exe, agent_shim_exe], 90],
     ['agent_backpressure', 'agent_backpressure_test.py', [agent_hub_exe, agent_shim_exe], 120],
     ['agent_tools', 'agent_tools_test.py', [agent_hub_exe, agent_shim_exe, activate_client, lock_client,
+        meson.project_source_root()], 90],
+    ['agent_command_tools', 'agent_command_tools_test.py', [agent_hub_exe, agent_shim_exe,
         meson.project_source_root()], 90],
     ['agent_act', 'agent_act_test.py', [agent_hub_exe, agent_shim_exe, activate_client,
         meson.project_source_root()], 90],
@@ -1420,6 +1465,7 @@ if python.found() and not get_option('tests_only')
     ['workspace', 'workspace_test.py', [workspace_client], 60],
     ['urgency', 'urgency_test.py', [activate_client, workspace_client], 60],
     ['switcher_keys', 'switcher_keys_test.py', [activate_client], 60],
+    ['stuck_window', 'stuck_window_test.py', [activate_client], 90],
     ['geometry_actions', 'geometry_actions_test.py', [activate_client], 60],
     ['xwayland', 'xwayland_test.py', [vpointer_client], 90],
   ]

@@ -1,5 +1,10 @@
 #include "wb_test.hpp"
 
+#include <cstdlib>
+#include <map>
+#include <optional>
+#include <string>
+
 #include "../agent/catalog.hpp"
 #include "../agent/levels.hpp"
 #include "../agent/mcp_agent.hpp"
@@ -43,6 +48,50 @@ WB_TEST(manifest_read) {
 	WB_CHECK(m.tools["fetch"].reach == "outside");
 	WB_CHECK(!read_manifest("[Provider]\nName=x\n").error.empty());
 	WB_CHECK(!read_manifest("[Provider]\nId=a.b\nVersion=2\n").error.empty());
+}
+
+WB_TEST(manifest_replaces) {
+	/* Replaces=ARG PATH: the argument and the user's file it replaces. */
+	Manifest m = read_manifest("[Provider]\nId=a.b\n[Tool w]\nSensitivity=exec\n"
+			"Replaces=rc_xml $XDG_CONFIG_HOME/waybox/rc.xml\n");
+	WB_CHECK(m.error.empty() && m.tools["w"].replaces_arg == "rc_xml" &&
+			m.tools["w"].replaces_path == "$XDG_CONFIG_HOME/waybox/rc.xml");
+	/* Refused: no path, a path not the user's, or climbing out. */
+	for (const char *bad : {"Replaces=rc_xml\n", "Replaces=rc_xml /etc/passwd\n",
+			"Replaces=rc_xml $XDG_CONFIG_HOME/../x\n", "Replaces=rc_xml ~/\n", "Replaces= ~/x\n"})
+		WB_CHECK(!read_manifest(std::string("[Provider]\nId=a.b\n[Tool w]\nSensitivity=exec\n") + bad).error.empty());
+	/* Spelled out from the environment; the XDG defaults under $HOME. */
+	ManifestTool t;
+	t.replaces_path = "$XDG_CONFIG_HOME/waybox/rc.xml";
+	/* (the test's own environment, put back after) */
+	std::map<std::string, std::optional<std::string>> saved;
+	for (const char *v : {"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"}) {
+		const char *was = getenv(v);
+		saved[v] = was != nullptr ? std::optional<std::string>(was) : std::nullopt;
+		unsetenv(v);
+	}
+	setenv("HOME", "/home/u", 1);
+	setenv("XDG_CONFIG_HOME", "/cfg", 1);
+	WB_CHECK(replaces_file(t) == "/cfg/waybox/rc.xml");
+	unsetenv("XDG_CONFIG_HOME");
+	WB_CHECK(replaces_file(t) == "/home/u/.config/waybox/rc.xml");
+	setenv("XDG_CONFIG_HOME", "relative", 1);
+	WB_CHECK(replaces_file(t) == "/home/u/.config/waybox/rc.xml");
+	t.replaces_path = "~/notes.txt";
+	WB_CHECK(replaces_file(t) == "/home/u/notes.txt");
+	t.replaces_path = "$XDG_STATE_HOME/x";
+	unsetenv("XDG_STATE_HOME");
+	WB_CHECK(replaces_file(t) == "/home/u/.local/state/x");
+	t.replaces_path = "$XDG_DATA_HOME/x";
+	WB_CHECK(replaces_file(t) == "/home/u/.local/share/x");
+	t.replaces_path = "";
+	WB_CHECK(replaces_file(t).empty());
+	for (const auto &[v, was] : saved) {
+		if (was)
+			setenv(v.c_str(), was->c_str(), 1);
+		else
+			unsetenv(v.c_str());
+	}
 }
 
 WB_TEST(manifest_ui_provider) {

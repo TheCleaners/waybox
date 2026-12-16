@@ -36,7 +36,9 @@ extern "C" {
 #define delete delete_
 
 #include <wlr/backend.h>
+#include <wlr/backend/headless.h>
 #include <wlr/backend/libinput.h>
+#include <wlr/backend/multi.h>
 #include <wlr/backend/session.h>
 #include <wlr/config.h>
 #include <wlr/render/allocator.h>

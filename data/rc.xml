@@ -116,6 +116,10 @@
     <keybind key="C-Escape">
       <action name="Exit"/>
     </keybind>
+    <!-- End a stuck program: the next window clicked (Escape cancels). -->
+    <keybind key="C-A-Escape">
+      <action name="ClickToKill"/>
+    </keybind>
     <!-- Lock the screen with any ext-session-lock-v1 locker, e.g. swaylock. -->
     <!-- <keybind key="W-l">
       <action name="Execute"><execute>swaylock -f</execute></action>

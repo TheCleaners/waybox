@@ -201,8 +201,9 @@ subscribe to events (windows opening, closing, focused or retitled; desktop
 switches; outputs; reloads). A request's `"id"` comes back in its reply; picks answer when
 the click comes, after any requests sent behind them. Whatever reaches the socket acts as you
 (an Execute action runs any command), so don't pass it into a sandbox;
-while the screen is locked, it refuses actions and anything that runs
-or restarts a program.
+while the screen is locked, it refuses actions, anything that runs
+or restarts a program, and anything shown on screen (an on-screen display,
+monitor names, a menu preview, a pick); queries and subscriptions go on.
 `waybox-msg` does it from the shell:
 
 ```sh

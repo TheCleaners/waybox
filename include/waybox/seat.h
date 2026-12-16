@@ -94,10 +94,21 @@ void wb_switcher_cancel(struct wb_server *server);
 void wb_switcher_forget(struct wb_server *server, struct wb_toplevel *toplevel);
 /* A pointer button at layout (x, y) while the switcher is up: true if it
  * was on its list (and so taken). */
-/* `toplevel` stopped responding: its switcher row says so. */
-void wb_switcher_note(struct wb_server *server, struct wb_toplevel *toplevel);
 bool wb_switcher_click(struct wb_server *server, double x, double y, uint32_t button,
 		bool pressed);
+
+/* A window closed as the user closes one (its titlebar's close button,
+ * Close, a taskbar's): asked to close, and pinged. One marked not
+ * responding is asked about instead: "End Program", or wait. */
+void wb_close_window(struct wb_toplevel *toplevel);
+/* `toplevel` stopped responding, or answers again (not_responding): its
+ * switcher row and a question about it follow. */
+void wb_responding_changed(struct wb_toplevel *toplevel);
+/* `toplevel` is going: a question about it is taken away. */
+void wb_confirm_forget(struct wb_server *server, struct wb_toplevel *toplevel);
+/* The question's answer (its keys, or a click): its card gone, Yes's
+ * action run. */
+void wb_confirm_answered(struct wb_server *server, bool yes);
 /* Reconfigure: apply the keymap and pointer settings from the new rc.xml to
  * the devices already connected. */
 void seat_reconfigure_input(struct wb_server *server);
