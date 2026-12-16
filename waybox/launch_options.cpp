@@ -299,8 +299,7 @@ std::string exec_word(std::string_view word) {
 
 bool flatpak_runs_id(std::string_view exec, std::string_view app_id) {
 	std::optional<std::vector<Word>> words = exec_words(unescape(exec).text);
-	return !app_id.empty() && words && !words->empty() &&
-			app_id_index(*words, app_id) != std::string::npos;
+	return words && !words->empty() && app_id_index(*words, app_id) != std::string::npos;
 }
 
 std::optional<std::string> exec_with(std::string_view exec, const Options &o,
