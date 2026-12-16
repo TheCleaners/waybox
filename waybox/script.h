@@ -75,6 +75,18 @@ void script_menu_call(struct wb_server *server, int callback);
 /* A new menu opens: drop the entry functions of the previous one. */
 void script_menu_reset(struct wb_server *server);
 
+/* Scripts' cards (wb.card). Keys go to the one that has the keyboard
+ * (given when the script asks, or by a click on it): true if the key was
+ * its (`modifiers`: Ctrl, Alt or Super held means no typing). */
+bool script_card_key(struct wb_server *server, uint32_t sym, uint32_t modifiers);
+bool script_card_has_keys();
+/* The desktop's again (a shortcut ran). */
+void script_card_release_keys();
+/* A button pressed or released: true if it's a card's (a press on one
+ * gives it the keyboard; elsewhere, the cards lose it). */
+bool script_card_pointer(struct wb_server *server, bool pressed, double x, double y);
+void script_card_motion(struct wb_server *server, double x, double y);
+
 /* A key a script bound (wb.bind): true if one ran. */
 bool script_key_binding(struct wb_server *server, uint32_t sym, uint32_t modifiers);
 

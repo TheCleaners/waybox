@@ -14,6 +14,7 @@
 #include "waybox/about_card.hpp"
 #include "waybox/confirm_card.hpp"
 #include "waybox/desktop_popup.hpp"
+#include "waybox/notifier.hpp"
 
 bool show_help(char *name) {
 	printf(_("Syntax: %s [options]\n"), name);

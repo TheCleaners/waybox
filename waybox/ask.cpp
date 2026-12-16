@@ -238,6 +238,11 @@ bool ask_showing() {
 	return asking();
 }
 
+void ask_raise() {
+	if (asks().card)
+		asks().card->raise();
+}
+
 void ask_drop_hubs(struct wb_server *server, const char *why) {
 	Asks &s = asks();
 	if (asking() && !s.card->local()) {

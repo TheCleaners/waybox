@@ -80,6 +80,11 @@ AskCard::~AskCard() {
 		wlr_scene_node_destroy(&tree_->node);
 }
 
+void AskCard::raise() {
+	wlr_scene_node_raise_to_top(&tree_->node);
+	session_lock_keep_on_top(server_);
+}
+
 void AskCard::set_waiting(size_t n) {
 	if (n != waiting_) {
 		waiting_ = n;

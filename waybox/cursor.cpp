@@ -8,6 +8,7 @@
 #include "waybox/agent_compositor.hpp"
 #include "waybox/ask.hpp"
 #include "waybox/ask_card.hpp"
+#include "script.h"
 #include "waybox/confirm_card.hpp"
 #include <vector>
 
@@ -325,6 +326,7 @@ static void process_cursor_motion(struct wb_server *server, uint32_t time) {
 	 * the windows below. */
 	if (ask_showing())
 		ask_motion(server, server->cursor->cursor->x, server->cursor->cursor->y);
+	script_card_motion(server, server->cursor->cursor->x, server->cursor->cursor->y);
 	if (server->confirm != nullptr) {
 		server->confirm->on_motion(server->cursor->cursor->x, server->cursor->cursor->y);
 		server->cursor->show_xcursor("default");
@@ -904,6 +906,18 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 	 * the device's that sent it, as dispatch set it) */
 	if (ask_pointer(server, !server->input_virtual, event->state == WL_POINTER_BUTTON_STATE_PRESSED,
 			cursor->x, cursor->y)) {
+		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
+			release_owed();
+		idle_activity(server, seat);
+		return;
+	}
+
+	/* A script's card (wb.card): a press on it is its, and gives it the
+	 * keyboard; elsewhere, the windows get it (and the keyboard's the
+	 * desktop's). Under Exit's question, which takes every press. */
+	if (server->confirm == nullptr &&
+			script_card_pointer(server, event->state == WL_POINTER_BUTTON_STATE_PRESSED,
+					cursor->x, cursor->y)) {
 		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
 			release_owed();
 		idle_activity(server, seat);
