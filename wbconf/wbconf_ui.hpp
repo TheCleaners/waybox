@@ -635,6 +635,25 @@ GtkWidget *build_wallpaper_page(Ui *ui, Ui::ProgramRow *row);
  * each forgotten; for the tests, a step ("dump", "forget:APP",
  * "forget-all") on the page showing, "dump" giving what it lists. */
 GtkWidget *build_location_page(Ui *ui, Ui::ProgramRow *row);
+/* The Launch Options page (launch_options_page.cpp): per-application
+ * arguments and environment through desktop entries. Its changes listed
+ * and saved with the rest; for tests, a step ("pick=ID", "args=TEXT",
+ * "env=A=1|B=2", "remove", "search=TEXT", "only-set", "dump"). */
+GtkWidget *build_launch_options_block(Ui *ui);
+struct UnsavedChange;
+void launch_options_changes(Ui *ui, const std::string &where, GtkWidget *target,
+		std::vector<UnsavedChange> &out);
+bool save_launch_options(Ui *ui, std::string *error);
+bool launch_options_set();
+std::string launch_options_test(const std::string &step);
+/* Every stored option put in effect again where it isn't (a source
+ * updated, the user's file rewritten without them): at wbconf's start and
+ * by wbconf --apply-launch-options at session start. What was done, and
+ * what couldn't be. */
+struct LaunchCheck {
+	std::vector<std::string> done, errors;
+};
+LaunchCheck check_launch_options();
 /* The Assistants page (agent tools); for tests, assistants_test. */
 GtkWidget *build_assistants_block(Ui *ui);
 std::string assistants_test(const std::string &step);

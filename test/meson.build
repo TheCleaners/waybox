@@ -462,6 +462,14 @@ app_menu_test = executable(
   )
 test('app_menu', app_menu_test, suite: 'unit')
 
+# Launch options (wbconf): Exec rewriting, generated and in-place files.
+launch_options_test = executable(
+  'launch_options_test',
+  ['launch_options_test.cpp', 'wb_test_main.cpp', launch_options_src, ini_doc_src],
+  include_directories: [inc_dir],
+  )
+test('launch_options', launch_options_test, suite: 'unit')
+
 # The autostart script's start lines and XDG autostart entries (wbconf).
 startup_sources_test = executable(
   'startup_sources_test',
@@ -1417,6 +1425,8 @@ if python.found() and not get_option('tests_only')
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf', fake_daemon], 60]]
     integration_tests += [['wbconf_startup', 'wbconf_startup_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 60]]
+    integration_tests += [['wbconf_launch_options', 'wbconf_launch_options_test.py',
+        [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 90]]
     integration_tests += [['wbconf_autostart_watch', 'wbconf_autostart_watch_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 60]]
     integration_tests += [['wbconf_options', 'wbconf_options_test.py',
