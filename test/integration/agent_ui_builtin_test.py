@@ -221,10 +221,11 @@ def main():
             if not structured(r).get("cancelled") and "cancel" not in json.dumps(r).lower():
                 failures.append(f"choose, Escape: {r}")
         # 3
-        # (keys in alphabetical order: the hub sorts them for now, #571)
+        # (fields in the agent's order, not sorted: "Grace" typed into Name,
+        # not Age, #571)
         schema = {"type": "object", "properties": {
             "name": {"type": "string", "title": "Name"},
-            "years": {"type": "integer", "title": "Years"}}, "required": ["name"]}
+            "age": {"type": "integer", "title": "Age"}}, "required": ["name"]}
         i = agent.send("ui__form", {"title": "About you", "schema": schema})
         w = window_up()
         if w is None:
@@ -241,7 +242,7 @@ def main():
             wtype("36")
             wtype("-k", "Return")
             r = agent.answer(i)
-            if structured(r).get("values") != {"name": "Grace", "years": 36}:
+            if structured(r).get("values") != {"name": "Grace", "age": 36}:
                 failures.append(f"form's values: {r}")
         # 4
         r = agent.call("ui__output_open", {"title": "Build log"})
