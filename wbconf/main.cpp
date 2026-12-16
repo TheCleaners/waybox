@@ -136,6 +136,8 @@ void on_save(GtkButton *, gpointer data) {
 				not_saved = std::string(_("but not a program's own settings: ")) + err;
 			else if (!save_gtk(ui, &err))
 				not_saved = std::string(_("but not the GTK settings: ")) + err;
+			else if (!save_launch_options(ui, &err))
+				not_saved = std::string(_("but not the launch options: ")) + err;
 		}
 	}
 	refresh_save_state(ui);
@@ -474,6 +476,25 @@ int main(int argc, char **argv) {
 	bind_textdomain_codeset(GETTEXT_PACKAGE, "UTF-8");
 #endif
 	textdomain(GETTEXT_PACKAGE);
+
+	/* Launch options put in effect again where they aren't (a package
+	 * updated an entry, an app rewrote its own): at each start, and on its
+	 * own, without a display, at session start (the session script). */
+	if (argc == 2 && strcmp(argv[1], "--apply-launch-options") == 0) {
+		LaunchCheck check = check_launch_options();
+		for (const std::string &line : check.done)
+			printf("%s\n", line.c_str());
+		for (const std::string &line : check.errors)
+			fprintf(stderr, "wbconf: %s\n", line.c_str());
+		return check.errors.empty() ? 0 : 1;
+	}
+	{
+		LaunchCheck check = check_launch_options();
+		for (const std::string &line : check.done)
+			fprintf(stderr, "wbconf: launch options: %s\n", line.c_str());
+		for (const std::string &line : check.errors)
+			fprintf(stderr, "wbconf: launch options: %s\n", line.c_str());
+	}
 
 	Ui ui;
 	GtkApplication *app = gtk_application_new("org.waybox.wbconf",

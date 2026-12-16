@@ -94,6 +94,11 @@ const char *kCss = R"(
 .wb-providers > row:not(:last-child) { border-bottom: 1px solid alpha(currentColor, 0.10); }
 .wb-tools { margin: 6px 0 2px 40px; padding: 6px 10px; border-radius: 6px;
             background: alpha(currentColor, 0.04); }
+.wb-launch-list { border: 1px solid alpha(currentColor, 0.15); border-radius: 8px; }
+.wb-launch-list list { background: transparent; }
+.wb-launch-list row { padding: 5px 10px; }
+.wb-launch-editor { padding: 12px 14px; border-radius: 8px;
+  background-color: alpha(currentColor, 0.035); border: 1px solid alpha(currentColor, 0.10); }
 .wb-badge { border: 1px solid alpha(currentColor, 0.45); border-radius: 6px; padding: 1px 7px;
             font-size: smaller; font-weight: bold; }
 .wb-badge.warning { color: #1e1e1e; background: @warning_color; border-color: transparent; }
@@ -635,6 +640,8 @@ GtkWidget *control_for(Ui *ui, Ui::SettingRow *r) {
 			return build_monitors_block(ui);
 		if (d.widget == "assistants")
 			return build_assistants_block(ui);
+		if (d.widget == "launch-options")
+			return build_launch_options_block(ui);
 		if (d.widget == "keybindings")
 			return build_keybindings_block(ui);
 		if (d.widget == "apprules")
@@ -1057,6 +1064,8 @@ void on_search(GtkSearchEntry *entry, gpointer data) {
 			return binding_set(ui, widget.substr(8));
 		if (widget == "inputmethod")
 			return now.input_method.has_value();
+		if (widget == "launch-options")
+			return launch_options_set();
 		if (widget == "programs-other") {
 			return std::ranges::any_of(ui->programs, [](const auto &p) {
 				return p->in == nullptr && !p->removed;
@@ -1465,6 +1474,12 @@ gboolean toc_step(gpointer data) {
 		std::string out = assistants_test(step.substr(11));
 		if (step == "assistants:dump" || out == "none")
 			fprintf(stderr, "assistants-dump:%s\n", out.c_str());
+	} else if (step.starts_with("launch:")) {
+		/* "launch:dump" -> "launch-dump:|ID=OPTIONS[*]...|selected=ID|..."; the
+		 * other steps as launch_options_test takes them. */
+		std::string out = launch_options_test(step.substr(7));
+		if (step == "launch:dump" || out == "none")
+			fprintf(stderr, "launch-dump:%s\n", out.c_str());
 	} else if (step.starts_with("location:")) {
 		/* "location:dump" -> "location-dump:|APP=WHAT|...|note=TEXT";
 		 * "location:forget:APP", "location:forget-all". */

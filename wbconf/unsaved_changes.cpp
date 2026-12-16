@@ -121,7 +121,7 @@ std::vector<UnsavedChange> unsaved_changes(Ui *ui) {
 	auto now_started = by_name(now.startup);
 	std::set<std::string> startup_done;
 	bool theme = false, monitors = false, input = false, gtk = false, script = false,
-			xdg = false;
+			xdg = false, launch = false;
 	std::set<std::string> bindings_done;
 	for (auto &rp : ui->rows) {
 		const Ui::SettingRow &r = *rp;
@@ -157,6 +157,9 @@ std::vector<UnsavedChange> unsaved_changes(Ui *ui) {
 		} else if (w == "xdg-autostart" && !xdg) {
 			xdg = true;
 			sources_changes(ui, false, where, r.row, out);
+		} else if (w == "launch-options" && !launch) {
+			launch = true;
+			launch_options_changes(ui, where, r.row, out);
 		} else if (w == "menutree") {
 			menu_changes(ui, where, r.row, out);
 		} else if (w == "apprules") {
@@ -215,6 +218,8 @@ std::vector<UnsavedChange> unsaved_changes(Ui *ui) {
 		sources_changes(ui, true, _("Autostart script"), nullptr, out);
 	if (!xdg)
 		sources_changes(ui, false, _("Desktop autostart"), nullptr, out);
+	if (!launch)
+		launch_options_changes(ui, _("Launch Options"), nullptr, out);
 	for (auto &b : ui->bindings)
 		if (b->in != nullptr && !bindings_done.contains(b->in->id))
 			binding_changes(ui, b->in->id, b->in->name, nullptr, out);

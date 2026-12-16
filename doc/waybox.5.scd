@@ -698,6 +698,67 @@ Commands run through _/bin/sh_.
 
 Icons are icon names from the icon theme, or file paths.
 
+# LAUNCH OPTIONS
+
+wbconf's *Launch Options* page gives an installed application extra
+arguments and environment variables, wherever it's started from: Waybox's
+menu, other launchers, *gio launch*, and the files and links it opens.
+Starting it from a terminal doesn't use them. Any installed application
+can be given options; wbconf has no list of applications and suggests
+none.
+
+The options are stored in _$XDG_CONFIG_HOME/waybox/launch-options_, a group
+per desktop file name:
+
+```
+[org.example.App.desktop]
+Arguments=--ozone-platform=wayland
+Environment.GDK_SCALE=2
+Mode=generated
+```
+
+They're applied through _$XDG_DATA_HOME/applications_, whose entries take
+the place of the system's of the same name:
+
+- Without an entry of your own there, wbconf writes one: a copy of the
+  system's entry (the first in *XDG_DATA_DIRS*) with the options added,
+  marked with *X-Waybox-Launch-Options-Source* (the entry it was made from)
+  and *X-Waybox-Launch-Options-Source-Hash* (that entry's SHA-256). When the
+  system's entry changes, a package update say, the copy is made again
+  from it. To make the copy your own, remove those two keys: wbconf then
+  edits it in place, as below.
+- An entry of your own, written by hand or by the application, is changed
+  where it is. Rewritten without the options, it gets them back.
+
+In each _Exec_ line, the entry's and each action's, the variables come
+first, as *env* _VARIABLE=value_, and the arguments right after the
+program; the rest of the line, field codes such as _%U_ included, stays as
+it was. Removing an application's options deletes the copy, or takes out of
+your own entry just what was added.
+
+wbconf checks this when it starts, and at session start the session script
+runs *wbconf --apply-launch-options*.
+
+Launchers start an application marked *DBusActivatable=true* over D-Bus,
+without its _Exec_ line, where they can: the options may have no effect
+there. For a Flatpak app (*X-Flatpak=*_app-id_), the arguments go right
+after the word of _Exec_ that is its app id, as *flatpak run* passes what
+follows it to the app; if no word is, they go after the program as for any
+other. Variables may not reach inside a Flatpak's sandbox: *flatpak
+override --user --env=*_VARIABLE=value app-id_ sets them for it.
+
+Common uses:
+
+- *--password-store=gnome-libsecret*: an Electron or Chromium-based
+  application that finds no keyring on desktops it doesn't recognize,
+  Waybox included, uses the Secret Service (GNOME Keyring and others).
+- *--ozone-platform=wayland*: an Electron or Chromium-based application
+  runs as a Wayland client rather than through Xwayland.
+- *GDK_SCALE=2*: GTK's scale, for an application drawn too small.
+- *MESA_\** and *VK_\** variables: Mesa's and the Vulkan loader's settings
+  for one application, such as *MESA_VK_DEVICE_SELECT* or *VK_DRIVER_FILES*
+  to choose a GPU or a driver.
+
 # THEMES
 
 A theme is a directory containing *openbox-3/themerc*. Waybox looks for
