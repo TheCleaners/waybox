@@ -8,8 +8,9 @@ a window open (app id wb-agent-test), and the shim as the agent ("safe"):
 1. tools/list (both eras): the read tools and window_titles, named
    waybox__…, each with the manifest's description and the annotations
    its sensitivity implies; nothing else;
-2. list_windows: the window, its app id, process id, and that whether it
-   answers isn't known until checked,
+2. list_windows: the window, its app id, process id, and whether it
+   answers (unknown until checked; true once it answers the ping it got
+   when focused),
    no title; marked with its provenance and as untrusted (app ids are an
    app's own); window_titles: ids and titles, untrusted; list_outputs and
    get_version: not marked untrusted; list_desktops;
@@ -158,9 +159,12 @@ def main():
         r = call("waybox__list_windows").get("result", {})
         wins = [w for w in r.get("structuredContent", {}).get("windows", [])
                 if w.get("app_id") == "wb-agent-test"]
-        # (not checked yet: unknown, not "answers"; the listing checks it)
+        # (whether it answers: unknown until checked, or true once the ping
+        # Waybox sends a focused window is answered; never false for this
+        # one, which answers)
         if len(wins) != 1 or "title" in wins[0] or not (wins[0].get("pid") or 0) > 0 or \
-                wins[0].get("answers") is not None or "answers_checked_s" in wins[0]:
+                wins[0].get("answers") not in (None, True) or \
+                ("answers_checked_s" in wins[0]) != (wins[0].get("answers") is not None):
             failures.append(f"list_windows: {r}")
         meta = r.get("_meta", {})
         if meta.get("org.freedesktop.agent/provenance") != {

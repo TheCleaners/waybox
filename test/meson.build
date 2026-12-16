@@ -1124,6 +1124,8 @@ if python.found() and not get_option('tests_only')
       wayland_scanner_code.process(xdg_shell_client_xml),
       wayland_scanner_client.process(wl_protocol_dir / 'staging/xdg-activation/xdg-activation-v1.xml'),
       wayland_scanner_code.process(wl_protocol_dir / 'staging/xdg-activation/xdg-activation-v1.xml'),
+      wayland_scanner_client.process(wl_protocol_dir / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml'),
+      wayland_scanner_code.process(wl_protocol_dir / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml'),
     ],
     dependencies: [dependency('wayland-client')],
   )
@@ -1397,6 +1399,7 @@ if python.found() and not get_option('tests_only')
     ['workspace', 'workspace_test.py', [workspace_client], 60],
     ['urgency', 'urgency_test.py', [activate_client, workspace_client], 60],
     ['switcher_keys', 'switcher_keys_test.py', [activate_client], 60],
+    ['stuck_window', 'stuck_window_test.py', [activate_client], 90],
     ['geometry_actions', 'geometry_actions_test.py', [activate_client], 60],
     ['xwayland', 'xwayland_test.py', [vpointer_client], 90],
   ]

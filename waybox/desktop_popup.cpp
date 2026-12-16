@@ -116,6 +116,11 @@ bool DesktopPopup::add_on(struct wlr_output *output, const std::string &label,
 	canvas->commit();
 	wlr_scene_buffer_set_opacity(canvas->node(),
 			static_cast<float>(std::clamp(style_.panel.opacity, 0.1, 1.0)));
+	/* Only shown: a click there reaches what's under it (ClickToKill's
+	 * hint is over the windows it picks from). */
+	canvas->node()->point_accepts_input = [](struct wlr_scene_buffer *, double *, double *) {
+		return false;
+	};
 	canvases_.push_back(std::move(canvas));
 	return true;
 }

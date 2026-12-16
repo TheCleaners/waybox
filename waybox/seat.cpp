@@ -20,6 +20,7 @@
 #include "waybox/ask_card.hpp"
 #include "waybox/xwayland.h"
 #include "waybox/confirm_card.hpp"
+#include "waybox/desktop_popup.hpp"
 #include "waybox/geometry_actions.hpp"
 #include "color_pick.h"
 #include "waybox/stall.hpp"
@@ -151,11 +152,18 @@ static void outline_selected(struct wb_server *server) {
 	server->switcher->raise();
 }
 
+/* The switcher's notes ("closing…") are its own: gone with it. */
+static void switcher_forget_notes(struct wb_server *server) {
+	for (struct wb_toplevel *t : server->switcher_windows)
+		t->close_asked_ms = t->end_sent_ms = 0;
+}
+
 /* Dismiss the OSD and focus the selected window (Alt released / Return). */
 void wb_switcher_commit(struct wb_server *server) {
 	if (server->switcher == nullptr)
 		return;
 	int sel = server->switcher->selected();
+	switcher_forget_notes(server);
 	std::vector<struct wb_toplevel *> wins = std::move(server->switcher_windows);
 	server->switcher.reset();
 	server->switcher_windows.clear();
@@ -167,6 +175,7 @@ void wb_switcher_commit(struct wb_server *server) {
 }
 
 void wb_switcher_forget(struct wb_server *server, struct wb_toplevel *toplevel) {
+	toplevel->close_asked_ms = toplevel->end_sent_ms = 0;
 	if (server->switcher == nullptr)
 		return;
 	auto &wins = server->switcher_windows;
@@ -185,38 +194,201 @@ void wb_switcher_forget(struct wb_server *server, struct wb_toplevel *toplevel) 
 	outline_selected(server);
 }
 
-static void run_window_action(wb::ActionType type, struct wb_server *server,
-		struct wb_toplevel *t);
+/* ---- Ending a stuck window ---- */
 
-/* From the switcher: `t` asked to close; asked again (still there), its
- * program ended (Kill, whose own second time forces it); `kill`: ended at
- * once. */
-static void switcher_close_window(struct wb_server *server, struct wb_toplevel *t, bool kill) {
-	/* Asked again, and it doesn't answer pings: hung, its program goes.
-	 * One that answers is only asked again: it may be asking to save. */
-	if (!kill && server->switcher->asked_to_close == t && t->not_responding)
-		kill = true;
-	wlr_log(WLR_INFO, "wb-switcher %s %s", kill ? "kill" : "close",
-			view_app_id(t) ? view_app_id(t) : "");
-	if (kill) {
-		run_window_action(wb::ActionType::Kill, server, t);
-	} else {
+/* How long a window asked to close, or whose program was sent an end,
+ * is given before its switcher row says it didn't go. */
+static constexpr double kCloseWaitMs = 3000;
+static constexpr double kEndWaitMs = 2000;
+
+/* Kill: `t`'s program ended. X11: cut off from the X server (xkill's
+ * way), which ends it whatever its state; no signal (its connection's
+ * process can be a proxy's, ssh -X). Wayland: SIGTERM to the
+ * connection's process, SIGKILL when asked again within 3 s or `force`
+ * (a hung program can't act on SIGTERM's asking); only a process of the
+ * user's, never Waybox or init. False when nothing was sent (an X11
+ * window only asked to close, another user's process). */
+static bool end_program(struct wb_server *server, struct wb_toplevel *t, bool force) {
+	if (t->kind == wb_view_kind::Xwayland) {
+		if (x11_kill_client(t)) {
+			wlr_log(WLR_INFO, "wb-kill x11 %s", view_app_id(t) ? view_app_id(t) : "");
+			return true;
+		}
+		wlr_log(WLR_INFO, "%s", "wb-kill x11: asked to close");
 		view_close(t);
-		toplevel_ping(t);  /* hung? (unanswered in 2.5 s: its row says so) */
-		server->switcher->asked_to_close = t;
+		return false;
 	}
+	uid_t uid;
+	pid_t pid = view_pid(t, &uid);
+	if (pid <= 1 || pid == getpid() || uid != getuid())
+		return false;
+	timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	int64_t now = ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+	bool again = force || (server->kill_pid == pid && now - server->kill_ms < 3000);
+	kill(pid, again ? SIGKILL : SIGTERM);
+	wlr_log(WLR_INFO, "wb-kill %d %s", pid, again ? "KILL" : "TERM");
+	server->kill_pid = again ? -1 : pid;
+	server->kill_ms = now;
+	return true;
 }
 
-void wb_switcher_note(struct wb_server *server, struct wb_toplevel *toplevel) {
+/* A switcher row's note, after its title: what became of the window
+ * asked to close or ended from it, or that it isn't responding. */
+static std::string switcher_note_of(struct wb_toplevel *t, double now) {
+	if (t->end_sent_ms > 0)
+		return now - t->end_sent_ms < kEndWaitMs ? _("ending…")
+				: _("didn't end: close again to force it");
+	if (t->not_responding)
+		return _("not responding: close again to end it");
+	if (t->close_asked_ms > 0)
+		return now - t->close_asked_ms < kCloseWaitMs ? _("closing…")
+				: _("didn't close: it may be asking something");
+	return "";
+}
+
+static void wb_switcher_note(struct wb_server *server, struct wb_toplevel *toplevel) {
 	if (server->switcher == nullptr)
 		return;
 	auto &wins = server->switcher_windows;
 	auto it = std::ranges::find(wins, toplevel);
 	if (it == wins.end())
 		return;
-	server->switcher->set_note(static_cast<int>(it - wins.begin()),
-			toplevel->not_responding ? _("not responding: close again to end it") : "");
+	std::string note = switcher_note_of(toplevel, toplevel_ping_now_ms());
+	server->switcher->set_note(static_cast<int>(it - wins.begin()), note);
+	wlr_log(WLR_INFO, "wb-switcher-note %s %s", view_app_id(toplevel) ? view_app_id(toplevel) : "",
+			note.empty() ? "-" : note.c_str());
 	outline_selected(server);
+}
+
+/* `t`'s note again once `ms` have gone (closing… to didn't close), if the
+ * switcher and its row are still there then. */
+static void switcher_note_after(struct wb_server *server, struct wb_toplevel *t, double ms) {
+	if (server->main_sched == nullptr)
+		return;
+	server->main_sched->post_after(std::chrono::milliseconds(static_cast<int64_t>(ms) + 20),
+			[server, t] {
+		if (server->switcher != nullptr && std::ranges::find(server->switcher_windows, t) !=
+				server->switcher_windows.end())
+			wb_switcher_note(server, t);
+	});
+}
+
+/* From the switcher: `t` asked to close; asked again (still there), its
+ * program ended (Kill, whose own second time forces it); `kill`: ended at
+ * once. Its row says how it goes. */
+static void switcher_close_window(struct wb_server *server, struct wb_toplevel *t, bool kill) {
+	/* Asked again, and it doesn't answer pings: hung, its program goes.
+	 * One that answers is only asked again: it may be asking to save. */
+	if (!kill && server->switcher->asked_to_close == t && t->not_responding)
+		kill = true;
+	/* Its program sent an end already (still there): any key forces it. */
+	if (!kill && t->end_sent_ms > 0)
+		kill = true;
+	wlr_log(WLR_INFO, "wb-switcher %s %s", kill ? "kill" : "close",
+			view_app_id(t) ? view_app_id(t) : "");
+	double now = toplevel_ping_now_ms();
+	if (kill) {
+		if (end_program(server, t, t->end_sent_ms > 0 || t->not_responding)) {
+			t->end_sent_ms = now;
+			switcher_note_after(server, t, kEndWaitMs);
+		}
+	} else {
+		view_close(t);
+		toplevel_ping(t);  /* hung? (unanswered in 2.5 s: its row says so) */
+		server->switcher->asked_to_close = t;
+		t->close_asked_ms = now;
+		switcher_note_after(server, t, kCloseWaitMs);
+	}
+	wb_switcher_note(server, t);
+}
+
+/* ---- Questions (the confirm card) ---- */
+
+void wb_confirm_answered(struct wb_server *server, bool yes) {
+	std::unique_ptr<wb::ConfirmCard> card = std::move(server->confirm);
+	if (card == nullptr)
+		return;
+	wlr_log(WLR_INFO, "wb-confirm %s", yes ? "yes" : "no");
+	std::function<void()> act = yes ? std::move(card->on_yes) : nullptr;
+	card.reset();
+	if (act)
+		act();
+	ask_update(server);  /* (a question held back: shown now) */
+}
+
+void wb_confirm_forget(struct wb_server *server, struct wb_toplevel *toplevel) {
+	if (server->confirm == nullptr || server->confirm->about != toplevel)
+		return;
+	wlr_log(WLR_INFO, "%s", "wb-confirm gone");
+	server->confirm.reset();
+	ask_update(server);
+}
+
+/* `text` cut to `max` characters (UTF-8's), an ellipsis after. */
+static std::string cut_text(const std::string &text, std::size_t max) {
+	std::size_t chars = 0;
+	for (std::size_t i = 0; i < text.size(); ++i) {
+		if ((static_cast<unsigned char>(text[i]) & 0xC0) == 0x80)
+			continue;
+		if (chars++ == max)
+			return text.substr(0, i) + "…";
+	}
+	return text;
+}
+
+/* `t` isn't responding and was closed: End Program, or Wait. */
+static void ask_end_program(struct wb_server *server, struct wb_toplevel *t) {
+	std::string title = _("“%s” isn't responding");
+	if (std::size_t at = title.find("%s"); at != std::string::npos)
+		title.replace(at, 2, cut_text(toplevel_label(t), 48));
+	auto card = std::make_unique<wb::ConfirmCard>(server, wb_osd_style(server), title,
+			_("Ending its program closes all its windows, and loses what isn't saved."),
+			_("End Program"), _("Wait"));
+	card->about = t;
+	card->on_yes = [server, t] {
+		if (toplevel_alive(server, t))
+			end_program(server, t, true);  /* (hung: SIGTERM would wait for it) */
+	};
+	server->confirm = std::move(card);
+	wlr_log(WLR_INFO, "wb-confirm open not-responding %s", view_app_id(t) ? view_app_id(t) : "");
+	ask_update(server);  /* (a question up: held back behind it) */
+}
+
+void wb_close_window(struct wb_toplevel *t) {
+	struct wb_server *server = t->server;
+	if (t->not_responding && server->confirm == nullptr && !session_locked(server)) {
+		ask_end_program(server, t);
+		return;
+	}
+	view_close(t);
+	toplevel_ping(t);  /* hung? (unanswered in 2.5 s: its title says so) */
+}
+
+void wb_responding_changed(struct wb_toplevel *t) {
+	struct wb_server *server = t->server;
+	wb_switcher_note(server, t);
+	/* Answering again: the question about it goes (it may close now). */
+	if (!t->not_responding)
+		wb_confirm_forget(server, t);
+}
+
+/* ClickToKill: the next window clicked has its program ended. */
+static void click_to_kill(struct wb_server *server) {
+	bool started = window_pick_start(server, [server](struct wb_toplevel *t,
+			const std::string &error) {
+		server->pick_hint.reset();
+		if (t == nullptr || !toplevel_alive(server, t)) {
+			wlr_log(WLR_INFO, "wb-click-to-kill: %s", error.c_str());
+			return;
+		}
+		wlr_log(WLR_INFO, "wb-click-to-kill %s", view_app_id(t) ? view_app_id(t) : "");
+		end_program(server, t, t->not_responding);
+	}, "X_cursor");
+	if (!started)
+		return;
+	server->pick_hint = std::make_unique<wb::DesktopPopup>(server, wb_osd_style(server));
+	server->pick_hint->show(_("Click a window to end its program · Escape cancels"), 30000);
 }
 
 /* Whether `sym` with `modifiers` is the switcher key `spec` (rc.xml's
@@ -262,6 +434,7 @@ bool wb_switcher_click(struct wb_server *server, double x, double y, uint32_t bu
 
 /* Dismiss the OSD without changing focus (Escape, or a window vanished). */
 void wb_switcher_cancel(struct wb_server *server) {
+	switcher_forget_notes(server);
 	server->switcher.reset();
 	server->switcher_windows.clear();
 	server->switcher_mods = 0;
@@ -354,11 +527,14 @@ static void switcher_invoke(struct wb_server *server, bool reverse) {
 	wins = std::move(ordered);
 	wb::SwitcherStyle style = wb_osd_style(server);
 	wb::StallScope timing("switcher");
+	/* (notes are a switcher's own: none left from one reconfigure dropped) */
+	for (struct wb_toplevel *w : wins)
+		w->close_asked_ms = w->end_sent_ms = 0;
 	auto widget = std::make_unique<wb::SwitcherWidget>(server, style, behavior);
 	std::vector<wb::SwitcherWidget::Entry> rows;
 	rows.reserve(wins.size());
 	for (struct wb_toplevel *w : wins)
-		rows.push_back({toplevel_label(w), w->icon, ""});
+		rows.push_back({toplevel_label(w), w->icon, switcher_note_of(w, toplevel_ping_now_ms())});
 	widget->open(std::move(rows), sel);
 
 	server->switcher_windows = std::move(wins);
@@ -648,35 +824,9 @@ static void run_window_action(wb::ActionType type, struct wb_server *server,
 		struct wb_toplevel *t) {
 	using T = wb::ActionType;
 	switch (type) {
-	case T::Kill: {
-		/* X11: its program cut off from the X server (xkill's way), which
-		 * ends it whatever its state; no signal (its connection's process
-		 * can be a proxy's, ssh -X). */
-		if (t->kind == wb_view_kind::Xwayland) {
-			if (x11_kill_client(t)) {
-				wlr_log(WLR_INFO, "wb-kill x11 %s", view_app_id(t) ? view_app_id(t) : "");
-			} else {
-				wlr_log(WLR_INFO, "%s", "wb-kill x11: asked to close");
-				view_close(t);
-			}
-			break;
-		}
-		/* Wayland: the connection's own credentials. Only a process of the
-		 * user's, never Waybox or init. */
-		uid_t uid;
-		pid_t pid = view_pid(t, &uid);
-		if (pid <= 1 || pid == getpid() || uid != getuid())
-			break;
-		timespec ts;
-		clock_gettime(CLOCK_MONOTONIC, &ts);
-		int64_t now = ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-		bool again = server->kill_pid == pid && now - server->kill_ms < 3000;
-		kill(pid, again ? SIGKILL : SIGTERM);
-		wlr_log(WLR_INFO, "wb-kill %d %s", pid, again ? "KILL" : "TERM");
-		server->kill_pid = again ? -1 : pid;
-		server->kill_ms = now;
+	case T::Kill:
+		end_program(server, t, false);
 		break;
-	}
 	case T::Decorate:
 	case T::Undecorate:
 		t->decorations = type == T::Decorate ? wb::DecorMode::Full : wb::DecorMode::None;
@@ -737,9 +887,12 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 	case wb::ActionType::Close: {
 		struct wb_toplevel *toplevel = action_target(server);
 		if (toplevel && toplevel->scene_tree->node.enabled)
-			view_close(toplevel);
+			wb_close_window(toplevel);
 		break;
 	}
+	case wb::ActionType::ClickToKill:
+		click_to_kill(server);
+		break;
 	case wb::ActionType::Maximize:
 	case wb::ActionType::Unmaximize:
 	case wb::ActionType::ToggleMaximize: {
@@ -1080,9 +1233,11 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 			wl_display_terminate(server->wl_display);
 			break;
 		}
+		/* (a question up already, "isn't responding": this one instead) */
 		server->confirm = std::make_unique<wb::ConfirmCard>(server, wb_osd_style(server),
 				_("Exit Waybox?"), _("Programs still open will close."), _("Exit"),
 				_("Cancel"));
+		server->confirm->on_yes = [server] { wl_display_terminate(server->wl_display); };
 		wlr_log(WLR_INFO, "%s", "wb-confirm open");
 		ask_update(server);  /* (a question up: held back behind it) */
 		break;
@@ -1150,7 +1305,7 @@ static bool handle_keybinding(struct wb_server *server, xkb_keysym_t sym, uint32
 		else if (modifiers & (WLR_MODIFIER_ALT|WLR_MODIFIER_SHIFT) &&
 				sym == XKB_KEY_Tab)
 			cycle_toplevels_reverse(server);
-		else if (sym == XKB_KEY_Escape && modifiers & WLR_MODIFIER_CTRL)
+		else if (sym == XKB_KEY_Escape && (modifiers & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT)) == WLR_MODIFIER_CTRL)
 			wl_display_terminate(server->wl_display);
 		else
 			return false;
@@ -1392,12 +1547,7 @@ void wb_keyboard::on_key(void *data) {
 				wb::ConfirmCard::Answer a = server->confirm->on_key(syms[i]);
 				if (a == wb::ConfirmCard::Answer::None)
 					continue;
-				server->confirm.reset();
-				wlr_log(WLR_INFO, "wb-confirm %s", a == wb::ConfirmCard::Answer::Yes ? "yes" : "no");
-				if (a == wb::ConfirmCard::Answer::Yes)
-					wl_display_terminate(server->wl_display);
-				else
-					ask_update(server);  /* (a question held back: shown again) */
+				wb_confirm_answered(server, a == wb::ConfirmCard::Answer::Yes);
 				break;
 			}
 			idle_activity(server, seat);

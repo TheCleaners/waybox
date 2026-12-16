@@ -22,6 +22,7 @@ struct Pick {
 	ColorPicked done;
 	WindowPicked window_done;  /* set: a window pick */
 	struct wl_event_source *timer = nullptr;
+	std::string cursor = "crosshair";
 };
 
 Pick *pick = nullptr;
@@ -111,21 +112,27 @@ bool color_pick_active(struct wb_server *) {
 	return pick != nullptr;
 }
 
-static bool start(struct wb_server *server, ColorPicked done, WindowPicked window_done);
+static bool start(struct wb_server *server, ColorPicked done, WindowPicked window_done,
+		const char *cursor);
 
 bool color_pick_start(struct wb_server *server, ColorPicked done) {
-	return start(server, std::move(done), nullptr);
+	return start(server, std::move(done), nullptr, "crosshair");
 }
 
-bool window_pick_start(struct wb_server *server, WindowPicked done) {
-	return start(server, nullptr, std::move(done));
+bool window_pick_start(struct wb_server *server, WindowPicked done, const char *cursor) {
+	return start(server, nullptr, std::move(done), cursor);
 }
 
-static bool start(struct wb_server *server, ColorPicked done, WindowPicked window_done) {
+static bool start(struct wb_server *server, ColorPicked done, WindowPicked window_done,
+		const char *cursor) {
 	if (pick != nullptr || session_locked(server))
 		return false;
 	ended_by = 0;
 	pick = new Pick{server, std::move(done), std::move(window_done)};
+	/* (a shape the cursor theme lacks: the crosshair) */
+	if (cursor != nullptr && server->cursor->xcursor_manager != nullptr &&
+			wlr_xcursor_manager_get_xcursor(server->cursor->xcursor_manager, cursor, 1) != nullptr)
+		pick->cursor = cursor;
 	pick->timer = wl_event_loop_add_timer(server->wl_event_loop, [](void *) {
 		end(false, {}, "timed out");
 		return 0;
@@ -134,8 +141,8 @@ static bool start(struct wb_server *server, ColorPicked done, WindowPicked windo
 		wl_event_source_timer_update(pick->timer, kTimeoutMs);
 	/* Nothing under the pointer is pointed at while picking. */
 	wlr_seat_pointer_clear_focus(server->seat->seat);
-	server->cursor->show_xcursor("crosshair");
-	wlr_log(WLR_INFO, "%s", "wb-pick start");
+	server->cursor->show_xcursor(pick->cursor.c_str());
+	wlr_log(WLR_INFO, "wb-pick start %s", pick->cursor.c_str());
 	return true;
 }
 
@@ -147,7 +154,7 @@ bool color_pick_motion(struct wb_server *server) {
 	if (pick == nullptr)
 		return false;
 	wlr_seat_pointer_clear_focus(server->seat->seat);
-	server->cursor->show_xcursor("crosshair");
+	server->cursor->show_xcursor(pick->cursor.c_str());
 	return true;
 }
 
@@ -167,6 +174,11 @@ bool color_pick_button(struct wb_server *server, uint32_t button, bool pressed) 
 		double sx = 0, sy = 0;
 		struct wb_toplevel *t = get_toplevel_at(server, server->cursor->cursor->x,
 				server->cursor->cursor->y, &surface, &sx, &sy);
+		/* (or its frame: a titlebar names it as well) */
+		wb::FrameHit hit;
+		if (t == nullptr)
+			t = toplevel_frame_at(server, server->cursor->cursor->x,
+					server->cursor->cursor->y, &hit);
 		if (t != nullptr)
 			end(true, {}, "", t);
 		else

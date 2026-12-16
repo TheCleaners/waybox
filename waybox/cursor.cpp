@@ -50,7 +50,7 @@ static void activate_frame_button(struct wb_toplevel *toplevel, int i) {
 		break;
 	}
 	case wb::FrameButton::Close:
-		view_close(toplevel);
+		wb_close_window(toplevel);
 		break;
 	case wb::FrameButton::Shade:
 		set_toplevel_shaded(toplevel, !toplevel->shaded);
@@ -916,15 +916,8 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
 			release_owed();
 			wb::ConfirmCard::Answer a = server->confirm->on_press(cursor->x, cursor->y);
-			if (a != wb::ConfirmCard::Answer::None) {
-				server->confirm.reset();
-				wlr_log(WLR_INFO, "wb-confirm %s",
-						a == wb::ConfirmCard::Answer::Yes ? "yes" : "no");
-				if (a == wb::ConfirmCard::Answer::Yes)
-					wl_display_terminate(server->wl_display);
-				else
-					ask_update(server);  /* (a question held back: shown again) */
-			}
+			if (a != wb::ConfirmCard::Answer::None)
+				wb_confirm_answered(server, a == wb::ConfirmCard::Answer::Yes);
 		}
 		idle_activity(server, seat);
 		return;
