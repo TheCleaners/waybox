@@ -55,6 +55,9 @@
 #include "waybox/action.hpp"
 #include "waybox/keychain.hpp"
 #include "waybox/desktop_popup.hpp"
+#include "waybox/ask.hpp"
+#include "waybox/notifier.hpp"
+#include "waybox/script_card.hpp"
 #include "waybox/menu_widget.hpp"
 #include "waybox/style.hpp"
 #include "waybox/session_lock.h"
@@ -192,6 +195,26 @@ struct ToolScript {
 	FileDigests loads;
 };
 
+/* A script's card (wb.card), open. */
+struct OpenCard {
+	int id = 0;
+	std::string script;  /* the file that opened it */
+	bool field = false;
+	std::unique_ptr<wb::ScriptCard> card;
+	int ref = LUA_NOREF;  /* on_answer */
+	struct wl_event_source *timer = nullptr;
+};
+
+/* A script's notification (wb.notify): its functions. */
+struct NoteRefs {
+	int on_action = LUA_NOREF, on_closed = LUA_NOREF;
+};
+
+constexpr size_t kMaxCardsPerScript = 3;
+constexpr size_t kMaxCards = 8;
+constexpr size_t kMaxNoteActions = 8;
+constexpr double kNoteBurst = 10;  /* notifications at once; then one a second */
+
 struct State {
 	struct wb_server *server = nullptr;
 	lua_State *L = nullptr;
@@ -221,12 +244,22 @@ struct State {
 	std::vector<FileDigests> collecting;
 	std::unordered_map<std::string, FileDigests> module_files;  /* a module's, its requires' too */
 	int running_tool = -1;   /* the script whose tool runs now (its index), or none */
+	std::vector<OpenCard> cards;  /* the one put up or clicked last, last */
+	bool card_press = false;      /* the last press was a card's (so its release is) */
+	std::unordered_map<uint64_t, NoteRefs> notes;  /* by the notifier's handle */
+	double note_tokens = kNoteBurst;
+	double note_refilled = 0;
 	struct wl_event_source *providers_idle = nullptr;
 };
 
 /* Menu entry ids go on across reloads, so an entry from before one finds
  * nothing rather than another script's function. */
 int next_menu_callback = 1;
+/* Likewise cards' ids; and which state a notifier's reply is for. */
+int next_card = 1;
+int generation = 0;
+/* "No notification daemon" logged (until one answers). */
+bool no_daemon_logged = false;
 
 State *g = nullptr;
 
@@ -1136,9 +1169,59 @@ int wb_show_menu(lua_State *L) {
 	return 1;
 }
 
+/* wb.osd{text=, level=, max=, icon=, ms=, id=}: a level (volume, brightness)
+ * with its bar and icon. */
+int osd_level(lua_State *L) {
+	wb::DesktopPopup::Level l;
+	lua_Integer ms = 1500;
+	lua_getfield(L, 1, "text");
+	if (!lua_isnil(L, -1))
+		l.label = luaL_checkstring(L, -1);
+	lua_getfield(L, 1, "icon");
+	if (!lua_isnil(L, -1))
+		l.icon = luaL_checkstring(L, -1);
+	lua_getfield(L, 1, "level");
+	if (!lua_isnil(L, -1))
+		l.level = static_cast<double>(luaL_checknumber(L, -1));
+	lua_getfield(L, 1, "max");
+	if (!lua_isnil(L, -1))
+		l.max = static_cast<double>(luaL_checknumber(L, -1));
+	lua_getfield(L, 1, "ms");
+	if (!lua_isnil(L, -1))
+		ms = luaL_checkinteger(L, -1);
+	lua_getfield(L, 1, "id");
+	if (!lua_isnil(L, -1))
+		l.id = luaL_checkstring(L, -1);
+	lua_pop(L, 6);
+	/* (NaN: none; a boost up to 4x, a level within it) */
+	if (l.level && !(*l.level == *l.level))
+		l.level.reset();
+	l.max = l.max == l.max ? std::clamp(l.max, 1.0, 4.0) : 1.0;
+	if (l.level)
+		l.level = std::clamp(*l.level, 0.0, l.max);
+	if (g->in_policy) {
+		wlr_log(WLR_ERROR, "%s", "wb-script: no on-screen display in a policy");
+		return 0;
+	}
+	struct wb_server *server = g->server;
+	if (l.label.empty() && !l.level) {
+		if (server->desktop_popup != nullptr)
+			server->desktop_popup->hide();
+		return 0;
+	}
+	if (ms <= 0)
+		ms = 1500;
+	if (server->desktop_popup == nullptr)
+		server->desktop_popup = std::make_unique<wb::DesktopPopup>(server, wb_osd_style(server));
+	server->desktop_popup->show_level(l, static_cast<int>(std::min<lua_Integer>(ms, 60000)));
+	return 0;
+}
+
 /* wb.osd(text[, ms]): show text for a moment, as the desktop name shows;
- * "" hides it. */
+ * "" hides it. A table: a level (osd_level). */
 int wb_osd(lua_State *L) {
+	if (lua_istable(L, 1))
+		return osd_level(L);
 	luaL_checkstring(L, 1);
 	lua_Integer ms = luaL_optinteger(L, 2, 1500);
 	if (g->in_policy) {
@@ -1156,6 +1239,379 @@ int wb_osd(lua_State *L) {
 		ms = 1500;
 	wb_show_popup(server, text, static_cast<int>(std::min<lua_Integer>(ms, 60000)));
 	return 0;
+}
+
+/* ---- cards and notifications ----------------------------------------- */
+
+/* The script file a call came from (its name): the innermost Lua function
+ * on the stack that's from a file. */
+std::string caller_script(lua_State *L) {
+	lua_Debug ar;
+	for (int level = 1; lua_getstack(L, level, &ar); ++level)
+		if (lua_getinfo(L, "S", &ar) && ar.source != nullptr && ar.source[0] == '@')
+			return std::filesystem::path(ar.source + 1).filename().string();
+	return "a script";
+}
+
+/* A function a callback was kept in, let go. */
+void release(int ref) {
+	if (g == nullptr || ref == LUA_NOREF)
+		return;
+	g->strikes.erase(ref);
+	luaL_unref(g->L, LUA_REGISTRYINDEX, ref);
+}
+
+std::string opt_string(lua_State *L, int t, const char *key) {
+	lua_getfield(L, t, key);
+	std::string v;
+	if (!lua_isnil(L, -1)) {
+		if (lua_type(L, -1) != LUA_TSTRING && lua_type(L, -1) != LUA_TNUMBER)
+			luaL_error(L, "%s: a string expected", key);
+		v = lua_tostring(L, -1);
+	}
+	lua_pop(L, 1);
+	return v;
+}
+
+/* The function under `key` kept (or none). */
+int opt_function(lua_State *L, int t, const char *key) {
+	lua_getfield(L, t, key);
+	if (lua_isnil(L, -1)) {
+		lua_pop(L, 1);
+		return LUA_NOREF;
+	}
+	if (!lua_isfunction(L, -1))
+		luaL_error(L, "%s: a function expected", key);
+	return luaL_ref(L, LUA_REGISTRYINDEX);
+}
+
+/* A list of strings under `key`, at most `max`. */
+std::vector<std::string> opt_strings(lua_State *L, int t, const char *key, size_t max) {
+	std::vector<std::string> out;
+	lua_getfield(L, t, key);
+	if (!lua_isnil(L, -1)) {
+		if (!lua_istable(L, -1))
+			luaL_error(L, "%s: a list of strings expected", key);
+		for (int i = 1;; ++i) {
+			lua_rawgeti(L, -1, i);
+			if (lua_isnil(L, -1)) {
+				lua_pop(L, 1);
+				break;
+			}
+			if (lua_type(L, -1) != LUA_TSTRING)
+				luaL_error(L, "%s: a list of strings expected", key);
+			out.emplace_back(lua_tostring(L, -1));
+			lua_pop(L, 1);
+		}
+		if (out.size() > max)
+			luaL_error(L, "%s: at most %d", key, static_cast<int>(max));
+	}
+	lua_pop(L, 1);
+	return out;
+}
+
+std::vector<OpenCard>::iterator find_card(int id) {
+	return std::ranges::find(g->cards, id, &OpenCard::id);
+}
+
+/* Answered (`answer` >= 0), or closed by its script (-1): gone, then its
+ * function told (an answer only). */
+void card_finish(int id, int answer) {
+	if (g == nullptr)
+		return;
+	auto it = find_card(id);
+	if (it == g->cards.end())
+		return;
+	int ref = it->ref;
+	bool field = it->field;
+	std::string text = it->card->text();
+	if (it->timer != nullptr)
+		wl_event_source_remove(it->timer);
+	g->cards.erase(it);
+	if (answer >= 0)
+		wlr_log(WLR_INFO, "wb-script-card answer %d: %d", id, answer);
+	if (ref == LUA_NOREF)
+		return;
+	if (answer >= 0)
+		call(ref, [&](lua_State *L) {
+			lua_pushinteger(L, answer);
+			if (!field)
+				return 1;
+			lua_pushstring(L, text.c_str());
+			return 2;
+		}, "a card's on_answer");
+	release(ref);
+}
+
+/* The keyboard to that card (0: to none). */
+void card_keys_to(int id) {
+	for (OpenCard &c : g->cards)
+		c.card->set_has_keys(c.id == id);
+}
+
+int on_card_timer(void *data) {
+	card_finish(static_cast<int>(reinterpret_cast<intptr_t>(data)), 0);
+	return 0;
+}
+
+/* wb.card{title=, body=, icon=, buttons=, default=, field=, focus=, ms=,
+ * on_answer=}: a card (script_card.hpp); its id, or nil and why. */
+int wb_card(lua_State *L) {
+	luaL_checktype(L, 1, LUA_TTABLE);
+	wb::ScriptCard::Spec spec;
+	spec.from = caller_script(L);
+	spec.title = opt_string(L, 1, "title");
+	spec.body = opt_string(L, 1, "body");
+	spec.icon = opt_string(L, 1, "icon");
+	spec.buttons = opt_strings(L, 1, "buttons", wb::ScriptCard::kMaxButtons);
+	lua_getfield(L, 1, "default");
+	spec.default_button = lua_isnil(L, -1) ? 1 : static_cast<int>(luaL_checkinteger(L, -1));
+	lua_getfield(L, 1, "field");
+	if (lua_isboolean(L, -1)) {
+		spec.field = lua_toboolean(L, -1);
+	} else if (lua_type(L, -1) == LUA_TSTRING) {
+		spec.field = true;
+		spec.placeholder = lua_tostring(L, -1);
+	} else if (lua_istable(L, -1)) {
+		spec.field = true;
+		spec.text = opt_string(L, -1, "text");
+		spec.placeholder = opt_string(L, -1, "placeholder");
+		if (spec.text.size() > wb::ScriptCard::kMaxText)
+			spec.text.resize(wb::ScriptCard::kMaxText);  /* (may cut a character: shown as is) */
+	} else if (!lua_isnil(L, -1)) {
+		return luaL_error(L, "field: true, a placeholder or a table expected");
+	}
+	lua_getfield(L, 1, "focus");
+	bool focus = lua_toboolean(L, -1);
+	lua_getfield(L, 1, "ms");
+	lua_Integer ms = lua_isnil(L, -1) ? 0 : luaL_checkinteger(L, -1);
+	lua_pop(L, 4);
+	if (spec.title.empty() && spec.body.empty())
+		return luaL_argerror(L, 1, "a card needs a title or a body");
+	auto refuse = [L](const char *why) {
+		lua_pushnil(L);
+		lua_pushstring(L, why);
+		return 2;
+	};
+	if (g->in_policy) {
+		wlr_log(WLR_ERROR, "%s", "wb-script: no card in a policy");
+		return refuse("not in a policy");
+	}
+	struct wb_server *server = g->server;
+	if (session_locked(server))
+		return refuse("the screen is locked");
+	if (g->cards.size() >= kMaxCards)
+		return refuse("too many cards open");
+	if (std::ranges::count(g->cards, spec.from, &OpenCard::script) >=
+			static_cast<long>(kMaxCardsPerScript))
+		return refuse("too many cards open (at most 3 a script)");
+	OpenCard c;
+	c.id = next_card++;
+	c.script = spec.from;
+	c.field = spec.field;
+	c.ref = opt_function(L, 1, "on_answer");
+	c.card = std::make_unique<wb::ScriptCard>(server, wb_osd_style(server), std::move(spec),
+			static_cast<int>(g->cards.size()));
+	if (ms > 0) {
+		c.timer = wl_event_loop_add_timer(server->wl_event_loop, on_card_timer,
+				reinterpret_cast<void *>(static_cast<intptr_t>(c.id)));
+		if (c.timer != nullptr)
+			wl_event_source_timer_update(c.timer, static_cast<int>(std::min<lua_Integer>(ms, 3600000)));
+	}
+	int id = c.id;
+	g->cards.push_back(std::move(c));
+	ask_raise();  /* (a consent card stays above) */
+	if (focus && !ask_has_keys())
+		card_keys_to(id);
+	lua_pushinteger(L, id);
+	return 1;
+}
+
+/* wb.close_card(id): closed, its function not called; whether it was open. */
+int wb_close_card(lua_State *L) {
+	int id = static_cast<int>(luaL_checkinteger(L, 1));
+	bool open = find_card(id) != g->cards.end();
+	card_finish(id, -1);
+	lua_pushboolean(L, open);
+	return 1;
+}
+
+wb::Notifier &notifier() {
+	struct wb_server *s = g->server;
+	if (s->notifier == nullptr)
+		s->notifier = std::make_unique<wb::Notifier>(*s->glib, s->main_queue);
+	return *s->notifier;
+}
+
+const char *close_reason(uint32_t r) {
+	switch (r) {
+	case 1:
+		return "expired";
+	case 2:
+		return "dismissed";
+	default:
+		return "closed";
+	}
+}
+
+/* A notification's functions let go (ended, or replaced). */
+void drop_note(uint64_t h) {
+	auto it = g->notes.find(h);
+	if (it == g->notes.end())
+		return;
+	NoteRefs r = it->second;
+	g->notes.erase(it);
+	release(r.on_action);
+	release(r.on_closed);
+}
+
+/* wb.notify{summary=, body=, icon=, urgency=, ms=, replaces=, actions=,
+ * on_action=, on_closed=}: a notification; its id, or nil and why. */
+int wb_notify(lua_State *L) {
+	luaL_checktype(L, 1, LUA_TTABLE);
+	wb::Notifier::Note n;
+	std::string script = caller_script(L);
+	n.app = "Waybox: " + script;
+	n.summary = opt_string(L, 1, "summary");
+	if (n.summary.empty())
+		return luaL_argerror(L, 1, "a notification needs a summary");
+	n.body = opt_string(L, 1, "body");
+	n.icon = opt_string(L, 1, "icon");
+	std::string urgency = opt_string(L, 1, "urgency");
+	if (urgency == "low")
+		n.urgency = 0;
+	else if (urgency == "critical")
+		n.urgency = 2;
+	else if (!urgency.empty() && urgency != "normal")
+		return luaL_error(L, "urgency: low, normal or critical");
+	lua_getfield(L, 1, "ms");
+	lua_Integer ms = lua_isnil(L, -1) ? -1 : luaL_checkinteger(L, -1);
+	lua_getfield(L, 1, "replaces");
+	lua_Integer replaces = lua_isnil(L, -1) ? 0 : luaL_checkinteger(L, -1);
+	lua_pop(L, 2);
+	n.expire_ms = static_cast<int32_t>(std::clamp<lua_Integer>(ms, -1, 3600000));
+	n.replaces = replaces > 0 ? static_cast<uint64_t>(replaces) : 0;
+	std::vector<std::string> actions = opt_strings(L, 1, "actions", kMaxNoteActions);
+	for (size_t i = 0; i < actions.size(); ++i)
+		n.actions.emplace_back(std::to_string(i + 1), actions[i]);
+	auto refuse = [L](const char *why) {
+		lua_pushnil(L);
+		lua_pushstring(L, why);
+		return 2;
+	};
+	if (g->in_policy) {
+		wlr_log(WLR_ERROR, "%s", "wb-script: no notification in a policy");
+		return refuse("not in a policy");
+	}
+	if (g->server->glib == nullptr)
+		return refuse("no notification daemon");
+	/* At most kNoteBurst at once, then one a second. */
+	double now = wb::monotonic_ms();
+	g->note_tokens = std::min(kNoteBurst, g->note_tokens + (now - g->note_refilled) / 1000.0);
+	g->note_refilled = now;
+	if (g->note_tokens < 1) {
+		wlr_log(WLR_ERROR, "wb-script: %s sends too many notifications", script.c_str());
+		return refuse("too many notifications");
+	}
+	if (notifier().available() == wb::Notifier::Availability::No)
+		return refuse("no notification daemon");
+	g->note_tokens -= 1;
+	NoteRefs refs;
+	refs.on_action = opt_function(L, 1, "on_action");
+	refs.on_closed = opt_function(L, 1, "on_closed");
+	auto handle = std::make_shared<uint64_t>(0);
+	int gen = generation;
+	auto here = [gen] { return g != nullptr && generation == gen; };
+	wb::Notifier::Callbacks cb;
+	cb.sent = [handle, here, script](bool ok, const std::string &why) {
+		if (ok) {
+			no_daemon_logged = false;
+			return;
+		}
+		if (!no_daemon_logged)
+			wlr_log(WLR_ERROR, "wb-script: no notification daemon (%s): %s", script.c_str(),
+					why.c_str());
+		no_daemon_logged = true;
+		if (here())
+			drop_note(*handle);
+	};
+	cb.action = [handle, here](const std::string &key) {
+		if (!here())
+			return;
+		auto it = g->notes.find(*handle);
+		if (it == g->notes.end() || it->second.on_action == LUA_NOREF)
+			return;
+		int i = std::atoi(key.c_str());
+		if (i < 1)
+			return;  /* (not one of its actions) */
+		call(it->second.on_action, [i](lua_State *L) {
+			lua_pushinteger(L, i);
+			return 1;
+		}, "a notification's on_action");
+	};
+	cb.closed = [handle, here](uint32_t reason) {
+		if (!here())
+			return;
+		auto it = g->notes.find(*handle);
+		if (it == g->notes.end())
+			return;
+		int ref = it->second.on_closed;
+		it->second.on_closed = LUA_NOREF;
+		drop_note(*handle);
+		if (ref != LUA_NOREF) {
+			call(ref, [reason](lua_State *L) {
+				lua_pushstring(L, close_reason(reason));
+				return 1;
+			}, "a notification's on_closed");
+			release(ref);
+		}
+	};
+	*handle = notifier().send(std::move(n), std::move(cb));
+	drop_note(*handle);  /* (an update: the first's functions replaced) */
+	g->notes[*handle] = refs;
+	lua_pushinteger(L, static_cast<lua_Integer>(*handle));
+	return 1;
+}
+
+void push_strings(lua_State *L, const std::vector<std::string> &v) {
+	lua_createtable(L, static_cast<int>(v.size()), 0);
+	for (size_t i = 0; i < v.size(); ++i) {
+		lua_pushstring(L, v[i].c_str());
+		lua_rawseti(L, -2, static_cast<int>(i + 1));
+	}
+}
+
+/* wb.notify_caps(): the daemon's capabilities as last known, or nil;
+ * wb.notify_caps(function): asked afresh, the function given them (nil
+ * without a daemon). */
+int wb_notify_caps(lua_State *L) {
+	if (lua_isfunction(L, 1)) {
+		if (g->server->glib == nullptr)
+			return 0;
+		lua_pushvalue(L, 1);
+		int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+		int gen = generation;
+		notifier().capabilities([ref, gen](std::optional<std::vector<std::string>> caps) {
+			if (g == nullptr || generation != gen)
+				return;  /* (the state it was for is gone, and its function) */
+			call(ref, [&caps](lua_State *L) {
+				if (caps)
+					push_strings(L, *caps);
+				else
+					lua_pushnil(L);
+				return 1;
+			}, "wb.notify_caps's function");
+			release(ref);
+		});
+		return 0;
+	}
+	if (g->server->notifier == nullptr)
+		return 0;
+	auto caps = g->server->notifier->last_capabilities();
+	if (!caps)
+		return 0;
+	push_strings(L, *caps);
+	return 1;
 }
 
 /* ---- agent tools ----------------------------------------------------- */
@@ -1379,6 +1835,8 @@ const luaL_Reg wb_functions[] = {
 	{"log", wb_log}, {"spawn", wb_spawn}, {"go_to_desktop", wb_go_to_desktop},
 	{"policy", wb_policy}, {"relayout", wb_relayout},
 	{"menu_provider", wb_menu_provider}, {"show_menu", wb_show_menu}, {"osd", wb_osd},
+	{"card", wb_card}, {"close_card", wb_close_card},
+	{"notify", wb_notify}, {"notify_caps", wb_notify_caps},
 	{"mcp_tool", wb_mcp_tool},
 	{nullptr, nullptr},
 };
@@ -1831,6 +2289,7 @@ void open_state(struct wb_server *server) {
 		return;  /* no scripts: nothing at all */
 	g = new State;
 	g->server = server;
+	++generation;
 	if (server->config != nullptr)
 		g->budget_ms = server->config->script_budget_ms;
 	g->L = luaL_newstate();
@@ -1915,6 +2374,14 @@ void close_state() {
 		wl_event_source_remove(g->layout_idle);
 	if (g->providers_idle != nullptr)
 		wl_event_source_remove(g->providers_idle);
+	/* Its cards closed, unanswered; its notifications stay up, unheard. */
+	for (OpenCard &c : g->cards)
+		if (c.timer != nullptr)
+			wl_event_source_remove(c.timer);
+	g->cards.clear();
+	if (g->server->notifier != nullptr)
+		for (const auto &[h, refs] : g->notes)
+			g->server->notifier->forget(h);
 	if (g->L != nullptr)
 		lua_close(g->L);
 	delete g;
@@ -2399,6 +2866,73 @@ void scripts_reap(struct wb_server *) {
 	}
 }
 
+bool script_card_has_keys() {
+	return g != nullptr && std::ranges::any_of(g->cards, [](const OpenCard &c) {
+		return c.card->has_keys();
+	});
+}
+
+void script_card_release_keys() {
+	if (g != nullptr)
+		card_keys_to(0);
+}
+
+bool script_card_key(struct wb_server *, uint32_t sym, uint32_t modifiers) {
+	if (g == nullptr)
+		return false;
+	auto it = std::ranges::find_if(g->cards, [](const OpenCard &c) { return c.card->has_keys(); });
+	if (it == g->cards.end())
+		return false;
+	bool plain = !(modifiers & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO));
+	int id = it->id;
+	wb::ScriptCard::Result r = it->card->on_key(sym, plain);
+	if (r.answer >= 0)
+		card_finish(id, r.answer);
+	return r.taken;
+}
+
+bool script_card_pointer(struct wb_server *, bool pressed, double x, double y) {
+	if (g == nullptr)
+		return false;
+	if (!pressed) {
+		bool taken = g->card_press;
+		g->card_press = false;
+		return taken;
+	}
+	auto it = std::ranges::find_if(g->cards.rbegin(), g->cards.rend(),
+			[x, y](const OpenCard &c) { return c.card->contains(x, y); });
+	if (it == g->cards.rend()) {
+		g->card_press = false;
+		card_keys_to(0);
+		return false;
+	}
+	g->card_press = true;
+	/* (clicked: on top, with the keyboard; a consent card still above) */
+	auto fwd = std::prev(it.base());
+	std::rotate(fwd, std::next(fwd), g->cards.end());
+	OpenCard &c = g->cards.back();
+	int id = c.id;
+	c.card->raise();
+	ask_raise();
+	card_keys_to(id);
+	wb::ScriptCard::Result r = c.card->on_press(x, y);
+	if (r.answer >= 0)
+		card_finish(id, r.answer);
+	return true;
+}
+
+void script_card_motion(struct wb_server *, double x, double y) {
+	if (g == nullptr || g->cards.empty())
+		return;
+	auto top = std::ranges::find_if(g->cards.rbegin(), g->cards.rend(),
+			[x, y](const OpenCard &c) { return c.card->contains(x, y); });
+	for (auto it = g->cards.rbegin(); it != g->cards.rend(); ++it)
+		if (it == top)
+			it->card->on_motion(x, y);
+		else
+			it->card->on_motion(-1e9, -1e9);
+}
+
 bool script_key_binding(struct wb_server *, uint32_t sym, uint32_t modifiers) {
 	if (g == nullptr || g->bindings.empty())
 		return false;
@@ -2630,6 +3164,11 @@ void script_window_event(struct wb_toplevel *, const char *) {}
 void script_desktop_event(struct wb_server *) {}
 void script_output_event(struct wb_server *, const char *, const char *) {}
 bool script_key_binding(struct wb_server *, uint32_t, uint32_t) { return false; }
+bool script_card_key(struct wb_server *, uint32_t, uint32_t) { return false; }
+bool script_card_has_keys() { return false; }
+void script_card_release_keys() {}
+bool script_card_pointer(struct wb_server *, bool, double, double) { return false; }
+void script_card_motion(struct wb_server *, double, double) {}
 std::unique_ptr<wb::MenuFile> script_build_menu(struct wb_server *, const std::string &) {
 	return nullptr;
 }

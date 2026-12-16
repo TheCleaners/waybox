@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <locale.h>
 #include <string_view>
+#include <unordered_set>
 
 namespace wb::json {
 
@@ -263,7 +264,9 @@ struct Parser {
 				auto v = value();
 				if (!v)
 					return std::nullopt;
-				o[*key] = std::move(*v);
+				/* (a key said twice: its last value, where it first was) */
+				if (auto [at, fresh] = o.insert_or_assign(std::move(*key), std::move(*v)); fresh)
+					o.order.push_back(at->first);
 				ws();
 				if (i < s.size() && s[i] == ',') { ++i; continue; }
 				if (i < s.size() && s[i] == '}') { ++i; --depth; return Value(std::move(o)); }
@@ -355,14 +358,22 @@ void dump_to(std::string &out, const Value &v) {
 	} else if (const Object *o = v.object()) {
 		out += '{';
 		bool first = true;
-		for (const auto &[key, val] : *o) {
+		auto member = [&](const std::string &key, const Value &val) {
 			if (!first)
 				out += ',';
 			first = false;
 			dump_string(out, key);
 			out += ':';
 			dump_to(out, val);
-		}
+		};
+		/* The keys in the order parsed, then any added since (sorted). */
+		std::unordered_set<std::string_view> said;
+		for (const std::string &key : o->order)
+			if (auto m = o->find(key); m != o->end() && said.insert(key).second)
+				member(key, m->second);
+		for (const auto &[key, val] : *o)
+			if (said.empty() || !said.contains(key))
+				member(key, val);
 		out += '}';
 	}
 }

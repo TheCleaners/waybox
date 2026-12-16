@@ -314,8 +314,11 @@ name a program gives a window (xdg-toplevel-tag, such as "preferences" or
 	left out (held anyway), *none* for no key. The list stays, without a
 	window that went. A window asked to close is pinged too: one that
 	doesn't answer in 2.5 s is marked "not responding", and *closeKey*
-	pressed again on it ends its program; one that answers (asking to
-	save, say) is only asked again. A click on a row's × (on the selected
+	pressed again on it ends its program (at once); one that answers
+	(asking to save, say) is only asked again. A row says how it goes:
+	"closing…", then, still there after 3 s, "didn't close"; "ending…"
+	after *killKey*, then, still there after 2 s, "didn't end", when
+	either key forces it (SIGKILL). A click on a row's × (on the selected
 	row and the one under the pointer) does as *closeKey*; Shift-click, as
 	*killKey*.
 
@@ -458,7 +461,15 @@ act on a window use the focused one.
 	monitor, *all* otherwise.
 
 *Close*, *Iconify*, *Raise*, *Lower*
-	Close, minimize, raise or lower the window.
+	Close, minimize, raise or lower the window. A window asked to close
+	(by *Close*, its titlebar's close button or a taskbar's) is pinged
+	too, as it is when it's focused: one that doesn't answer in 2.5 s is
+	marked not responding, and its titlebar says so until it answers
+	again (it's pinged every 2 s meanwhile). Closing a window marked so
+	asks first: *End Program* ends its program at once (SIGKILL, as it
+	can't act on being asked), *Wait* (the one chosen first, as Escape)
+	leaves it be; the question goes by itself if the window answers
+	again or goes.
 
 *Focus*
 	Give the window keyboard focus: it's raised, brought back if minimized,
@@ -562,8 +573,17 @@ act on a window use the focused one.
 *Kill*
 	End the window's program: SIGTERM, then SIGKILL if asked again within
 	3 seconds. Only for a Wayland window (its process known from its
-	connection) of a program of yours; an X11 window says its own process
-	ID, which could name another program, so it's only asked to close.
+	connection) of a program of yours. An X11 window's program is cut off
+	from the X server instead (as *xkill*(1)), as its own process ID could
+	name another program.
+
+*ClickToKill*
+	The pointer changes and a hint says what's next: the next window
+	clicked (its contents or its titlebar) has its program ended, as
+	*Kill* (at once, with SIGKILL, for one marked not responding). Escape,
+	a right click or 30 seconds cancel. Bound to *C-A-Escape* in the
+	shipped *rc.xml*: a key that ends nothing by itself, unlike *Kill* on
+	the focused window.
 
 *Decorate*, *Undecorate*
 	Give the window Waybox's frame, or take it away (*ToggleDecorations*

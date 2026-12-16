@@ -8,6 +8,7 @@
 #include "waybox/agent_compositor.hpp"
 #include "waybox/ask.hpp"
 #include "waybox/ask_card.hpp"
+#include "script.h"
 #include "waybox/confirm_card.hpp"
 #include <vector>
 
@@ -50,7 +51,7 @@ static void activate_frame_button(struct wb_toplevel *toplevel, int i) {
 		break;
 	}
 	case wb::FrameButton::Close:
-		view_close(toplevel);
+		wb_close_window(toplevel);
 		break;
 	case wb::FrameButton::Shade:
 		set_toplevel_shaded(toplevel, !toplevel->shaded);
@@ -325,6 +326,7 @@ static void process_cursor_motion(struct wb_server *server, uint32_t time) {
 	 * the windows below. */
 	if (ask_showing())
 		ask_motion(server, server->cursor->cursor->x, server->cursor->cursor->y);
+	script_card_motion(server, server->cursor->cursor->x, server->cursor->cursor->y);
 	if (server->confirm != nullptr) {
 		server->confirm->on_motion(server->cursor->cursor->x, server->cursor->cursor->y);
 		server->cursor->show_xcursor("default");
@@ -910,21 +912,26 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 		return;
 	}
 
+	/* A script's card (wb.card): a press on it is its, and gives it the
+	 * keyboard; elsewhere, the windows get it (and the keyboard's the
+	 * desktop's). Under Exit's question, which takes every press. */
+	if (server->confirm == nullptr &&
+			script_card_pointer(server, event->state == WL_POINTER_BUTTON_STATE_PRESSED,
+					cursor->x, cursor->y)) {
+		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
+			release_owed();
+		idle_activity(server, seat);
+		return;
+	}
+
 	/* A question asked: a button answers it, a click outside cancels; the
 	 * windows below get nothing meanwhile. */
 	if (server->confirm != nullptr) {
 		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
 			release_owed();
 			wb::ConfirmCard::Answer a = server->confirm->on_press(cursor->x, cursor->y);
-			if (a != wb::ConfirmCard::Answer::None) {
-				server->confirm.reset();
-				wlr_log(WLR_INFO, "wb-confirm %s",
-						a == wb::ConfirmCard::Answer::Yes ? "yes" : "no");
-				if (a == wb::ConfirmCard::Answer::Yes)
-					wl_display_terminate(server->wl_display);
-				else
-					ask_update(server);  /* (a question held back: shown again) */
-			}
+			if (a != wb::ConfirmCard::Answer::None)
+				wb_confirm_answered(server, a == wb::ConfirmCard::Answer::Yes);
 		}
 		idle_activity(server, seat);
 		return;

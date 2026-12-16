@@ -30,34 +30,41 @@ bool flag(const json::Value &o, const char *key) {
 	return b != nullptr && *b;
 }
 
+json::Value session_value(const SavedSession &s) {
+	json::Object windows;
+	for (const auto &[name, w] : s.windows) {
+		json::Object o;
+		o["x"] = w.x;
+		o["y"] = w.y;
+		o["width"] = w.width;
+		o["height"] = w.height;
+		o["output"] = w.output;
+		o["maximized"] = w.maximized;
+		o["fullscreen"] = w.fullscreen;
+		o["desktop"] = w.desktop.index;  /* (the file keeps the 0-based index) */
+		o["omnipresent"] = w.omnipresent;
+		windows[name] = json::Value(std::move(o));
+	}
+	json::Object so;
+	so["used"] = static_cast<double>(s.used);
+	so["windows"] = json::Value(std::move(windows));
+	return json::Value(std::move(so));
+}
+
+json::Value root_value(json::Object all) {
+	json::Object root;
+	root["version"] = SessionStore::kVersion;
+	root["sessions"] = json::Value(std::move(all));
+	return json::Value(std::move(root));
+}
+
 }  // namespace
 
 std::string SessionStore::to_json() const {
-	json::Object root;
-	root["version"] = 1;
 	json::Object all;
-	for (const auto &[id, s] : sessions) {
-		json::Object windows;
-		for (const auto &[name, w] : s.windows) {
-			json::Object o;
-			o["x"] = w.x;
-			o["y"] = w.y;
-			o["width"] = w.width;
-			o["height"] = w.height;
-			o["output"] = w.output;
-			o["maximized"] = w.maximized;
-			o["fullscreen"] = w.fullscreen;
-			o["desktop"] = w.desktop.index;  /* (the file keeps the 0-based index) */
-			o["omnipresent"] = w.omnipresent;
-			windows[name] = json::Value(std::move(o));
-		}
-		json::Object so;
-		so["used"] = static_cast<double>(s.used);
-		so["windows"] = json::Value(std::move(windows));
-		all[id] = json::Value(std::move(so));
-	}
-	root["sessions"] = json::Value(std::move(all));
-	return json::dump(json::Value(std::move(root))) + "\n";
+	for (const auto &[id, s] : sessions)
+		all[id] = session_value(s);
+	return json::dump(root_value(std::move(all))) + "\n";
 }
 
 bool SessionStore::from_json(std::string_view text, bool *newer) {
@@ -124,12 +131,12 @@ void SessionStore::expire(int64_t now) {
 	 * (set in code, or a bad file's). */
 	int64_t cutoff = now > std::numeric_limits<int64_t>::min() + kMaxAgeSeconds
 			? now - kMaxAgeSeconds : std::numeric_limits<int64_t>::min();
+	/* A session without windows has nothing to restore: it goes first, so
+	 * sessions made and dropped in a loop (by one app) never push out the
+	 * ones that have windows. */
 	for (auto it = sessions.begin(); it != sessions.end();)
-		it = it->second.used < cutoff ? sessions.erase(it) : std::next(it);
-	if (sessions.size() <= kMaxSessions)
-		return;
-	/* The kMaxSessions most recently used kept, in one pass (ties by id,
-	 * so which go is the same every time). */
+		it = it->second.used < cutoff || it->second.windows.empty() ? sessions.erase(it)
+				: std::next(it);
 	std::vector<std::pair<int64_t, std::string>> order;
 	order.reserve(sessions.size());
 	for (const auto &[id, s] : sessions)
@@ -137,9 +144,29 @@ void SessionStore::expire(int64_t now) {
 	auto newer_first = [](const auto &a, const auto &b) {
 		return a.first != b.first ? a.first > b.first : a.second < b.second;
 	};
-	std::nth_element(order.begin(), order.begin() + kMaxSessions, order.end(), newer_first);
-	for (auto it = order.begin() + kMaxSessions; it != order.end(); ++it)
-		sessions.erase(it->second);
+	if (order.size() > kMaxSessions) {
+		/* The kMaxSessions most recently used kept, in one pass (ties by
+		 * id, so which go is the same every time). */
+		std::nth_element(order.begin(), order.begin() + kMaxSessions, order.end(), newer_first);
+		for (auto it = order.begin() + kMaxSessions; it != order.end(); ++it)
+			sessions.erase(it->second);
+		order.resize(kMaxSessions);
+	}
+	/* And within what's read back (kMaxFileBytes): the limits above allow
+	 * more (long names), and a file over it would be refused whole at the
+	 * next start. The newest kept while they fit, each counted as it's
+	 * written ("id":{...} and a comma). */
+	std::sort(order.begin(), order.end(), newer_first);
+	size_t bytes = json::dump(root_value({})).size() + 1;
+	for (const auto &[used, id] : order) {
+		auto it = sessions.find(id);
+		size_t entry = json::dump(json::Value(id)).size() + 2 +
+				json::dump(session_value(it->second)).size();
+		if (bytes + entry > kMaxFileBytes)
+			sessions.erase(it);
+		else
+			bytes += entry;
+	}
 }
 
 bool SessionStore::set_window(const std::string &session, const std::string &name,

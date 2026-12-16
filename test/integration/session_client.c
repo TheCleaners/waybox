@@ -11,7 +11,8 @@
  *   configured W H        (each configure; the first after "toplevel-restored")
  *   error                 (the connection ended with a protocol error)
  * Commands on stdin: "remove" (forget the session), "destroy" (stop updating
- * it), "remove-toplevel", "quit".
+ * it), "remove-toplevel", "unmap" (a null buffer), "map" (mapped again, as
+ * at first), "quit". Each is answered "ok".
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -35,6 +36,7 @@ static struct xdg_session_manager_v1 *manager;
 static struct wl_surface *surface;
 static struct xdg_session_v1 *session;
 static int pending_w, pending_h;
+static int unmapped;
 static const char *window_name;
 
 static void say(const char *s) { printf("%s\n", s); fflush(stdout); }
@@ -66,6 +68,8 @@ static void wm_ping(void *d, struct xdg_wm_base *b, uint32_t serial) { xdg_wm_ba
 static const struct xdg_wm_base_listener wm_listener = { .ping = wm_ping };
 
 static void xs_configure(void *d, struct xdg_surface *xs, uint32_t serial) {
+	if (unmapped)
+		return;  /* (none is due before the next initial commit) */
 	xdg_surface_ack_configure(xs, serial);
 	int w = pending_w > 0 ? pending_w : 300, h = pending_h > 0 ? pending_h : 200;
 	wl_surface_attach(surface, make_buffer(w, h), 0, 0);
@@ -188,6 +192,18 @@ int main(int argc, char **argv) {
 			} else if (strncmp(line, "destroy", 7) == 0) {
 				xdg_session_v1_destroy(session);
 				session = NULL;
+			} else if (strncmp(line, "unmap", 5) == 0) {
+				unmapped = 1;
+				wl_surface_attach(surface, NULL, 0, 0);
+				wl_surface_commit(surface);
+			} else if (strncmp(line, "map", 3) == 0) {
+				/* As at first: its app id again (unmapping discards a
+				 * toplevel's state), a commit without a buffer, then one
+				 * at the configure's size. */
+				unmapped = 0;
+				pending_w = pending_h = 0;
+				xdg_toplevel_set_app_id(tl, app_id);
+				wl_surface_commit(surface);
 			} else if (strncmp(line, "quit", 4) == 0) {
 				break;
 			}

@@ -183,6 +183,64 @@ WB_TEST(audit_args_redacted_and_cut) {
 	WB_CHECK(utf.str("start") == "ééééé");
 }
 
+WB_TEST(audit_keeps_in_full) {
+	Dir d;
+	Tunables t;
+	t.audit_keep_max = 4096;
+	Audit a(d.path, t);
+	std::string name = a.keep("c-1-2", "{\"command\":\"long\"}");
+	WB_CHECK(name == "audit.d/c-1-2");
+	std::ifstream f(d.path + "/" + name);
+	std::string got((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+	WB_CHECK(got == "{\"command\":\"long\"}");
+	WB_CHECK(mode_of(d.path + "/" + name) == 0600 && mode_of(d.path + "/audit.d") == 0700);
+	/* Never over another's: a name taken gets a suffix. */
+	WB_CHECK(a.keep("c-1-2", "x") == "audit.d/c-1-2.2");
+	/* Past AuditKeepMax, or a name not its own: not kept. */
+	WB_CHECK(a.keep("c-3", std::string(4097, 'x')).empty());
+	WB_CHECK(a.keep("c-3", std::string(4096, 'x')) == "audit.d/c-3");
+	WB_CHECK(a.keep("../x", "y").empty() && a.keep(".x", "y").empty() && a.keep("", "y").empty());
+}
+
+WB_TEST(audit_kept_rotate_with_it) {
+	/* What the oldest log names goes with it; what newer ones name stays. */
+	Dir d;
+	Tunables t;
+	t.audit_rotate = 4096;
+	t.audit_keep = 1;
+	Audit a(d.path, t);
+	std::string old = a.keep("c-old", "old");
+	a.write(json::Object{{"event", "call"}, {"kept", json::Object{{"file", old}}}});
+	/* (a name not of its own making is never removed) */
+	{
+		std::ofstream precious(d.path + "/precious");
+		precious << "x";
+	}
+	for (const char *other : {"precious", "audit.d/../precious", "audit.d/", "audit.d/.."})
+		a.write(json::Object{{"event", "call"}, {"kept", json::Object{{"file", other}}}});
+	/* Lines until the log rotates, once. */
+	auto pad = [&] {
+		struct stat now;
+		off_t last = 0;
+		for (int i = 0; i < 100; ++i) {
+			a.write(json::Object{{"event", "call"}, {"pad", std::string(100, 'x')}});
+			if (stat(a.path().c_str(), &now) == 0 && now.st_size < last)
+				return;
+			last = now.st_size;
+		}
+	};
+	pad();  /* (the first file becomes audit.log.1) */
+	std::string newer = a.keep("c-new", "new");
+	a.write(json::Object{{"event", "call"}, {"kept", json::Object{{"file", newer}}}});
+	struct stat st;
+	WB_CHECK(stat((d.path + "/" + old).c_str(), &st) == 0);
+	pad();  /* (audit.log.1, which names c-old, dropped) */
+	WB_CHECK(stat((d.path + "/" + old).c_str(), &st) != 0);
+	WB_CHECK(stat((d.path + "/" + newer).c_str(), &st) == 0);
+	WB_CHECK(stat((d.path + "/precious").c_str(), &st) == 0);
+	WB_CHECK(stat((d.path + "/audit.d").c_str(), &st) == 0);
+}
+
 WB_TEST(audit_refuses_a_link) {
 	Dir d;
 	std::string target = d.path + "/elsewhere";

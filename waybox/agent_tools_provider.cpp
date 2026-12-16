@@ -11,7 +11,10 @@
 #include <time.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <optional>
 #include <functional>
 #include <map>
 #include <string>
@@ -21,6 +24,8 @@
 #include "../agent/mcp_agent.hpp"
 #include "config.h"
 #include "waybox/action.hpp"
+#include "waybox/agent_compositor.hpp"
+#include "waybox/atomic_file.hpp"
 #include "waybox/ask_card.hpp"
 #include "waybox/session_lock.h"
 #include "waybox/proc_info.hpp"
@@ -248,6 +253,134 @@ struct wb_toplevel *target(struct wb_server *server, const Object &args, std::st
 	else if (session_locked(server))
 		*error = "the screen is locked";
 	return t;
+}
+
+/* write_config: the user's rc.xml replaced, as wbconf saves it (the old
+ * one kept as rc.xml.bak), checked first as Reconfigure would read it,
+ * then Reconfigure. The hub showed the user the change (Replaces=) and
+ * refused the call if the file changed since. A symlink's file is
+ * written, the link kept. */
+Object write_config(struct wb_server *server, const Object &args, std::string *error) {
+	const std::string &text = *args.at("rc_xml").string();
+	std::string why;
+	std::string path = agent_rc_file(server, &why);
+	if (path.empty()) {
+		*error = "not written: " + why;
+		return {};
+	}
+	std::string problem;
+	if (!check_config_text(text, &problem)) {
+		*error = "not written: it wouldn't load: " + problem;
+		return {};
+	}
+	std::error_code ec;
+	std::filesystem::path target = path;
+	if (std::filesystem::is_symlink(target, ec)) {
+		target = std::filesystem::canonical(target, ec);
+		if (ec) {
+			*error = "not written: " + path + " is a link to nothing that exists";
+			return {};
+		}
+	}
+	Object out{{"file", path}};
+	std::optional<mode_t> mode;
+	if (auto old = wb::read_regular_file(target.string(), 16 * 1024 * 1024)) {
+		struct stat st;
+		if (stat(target.c_str(), &st) == 0)
+			mode = st.st_mode & 07777;
+		std::string err;
+		if (!wb::write_file_atomic(path + ".bak", *old, &err, mode)) {
+			*error = "not written: the old one couldn't be kept as rc.xml.bak: " + err;
+			return {};
+		}
+		out["backup"] = path + ".bak";
+	} else if (std::filesystem::exists(target, ec)) {
+		*error = "not written: " + target.string() + " isn't a file Waybox replaces";
+		return {};
+	}
+	std::filesystem::create_directories(target.parent_path(), ec);
+	std::string err;
+	if (!wb::write_file_atomic(target.string(), text, &err, mode)) {
+		*error = "not written: " + err;
+		return {};
+	}
+	wlr_log(WLR_INFO, "wb-agents wrote %s (an agent's)", path.c_str());
+	/* (it's what's read from now on, where the session script chose
+	 * another for want of one; then Reconfigure, after this call's
+	 * answer: it may restart the agent tools themselves) */
+	if (server->config_file == nullptr)
+		setenv("WB_RC_XML", path.c_str(), 1);
+	wb_main_timer_add(server, std::chrono::milliseconds(1), [server] { wb_reconfigure(server); });
+	out["reconfigure"] = true;
+	return out;
+}
+
+/* run_command: a command run as Execute runs it, in a process group of
+ * its own the stop key ends. */
+Object run_command(struct wb_server *server, const Object &args, std::string *error) {
+	const std::string &command = *args.at("command").string();
+	if (command.find_first_not_of(" \t\n") == std::string::npos) {
+		*error = "an empty command";
+		return {};
+	}
+	if (session_locked(server)) {
+		*error = "the screen is locked";
+		return {};
+	}
+	pid_t pid = agent_compositor_run_command(server, command);
+	if (pid <= 0) {
+		*error = "not run: the assistants are stopped, or no process could be started";
+		return {};
+	}
+	return Object{{"pid", static_cast<double>(pid)}};
+}
+
+/* run_action: an rc.xml action by name, its options as rc.xml's elements
+ * (strings), on a window if one is named; Execute as run_command. */
+Object run_rc_action(struct wb_server *server, const Object &args, std::string *error) {
+	const std::string &name = *args.at("action").string();
+	const wb::ActionSpec *spec = wb::action_spec_from_name(name);
+	auto action = spec != nullptr ? wb::make_action(name, "") : std::nullopt;
+	if (!action) {
+		*error = "no such action: " + name + " (rc.xml's names: Execute, Reconfigure, GoToDesktop…)";
+		return {};
+	}
+	if (auto it = args.find("options"); it != args.end()) {
+		const Object *opts = it->second.object();
+		for (const auto &[k, v] : opts != nullptr ? *opts : Object{}) {
+			if (v.string() == nullptr) {
+				*error = "option " + k + ": a string, as in rc.xml";
+				return {};
+			}
+			if (!action->set_option(k, *v.string())) {
+				*error = name + " doesn't take the option " + k;
+				return {};
+			}
+		}
+	}
+	struct wb_toplevel *t = nullptr;
+	if (args.contains("window")) {
+		t = target(server, args, error);
+		if (t == nullptr)
+			return {};
+	}
+	if (action->type == wb::ActionType::Execute) {
+		const auto *o = action->get_if<wb::CommandOptions>();
+		Object a{{"command", o != nullptr ? o->command : std::string()}};
+		return run_command(server, a, error);
+	}
+	/* (as a key binding runs it; Reconfigure and the like after this
+	 * call's answer, as they may restart the agent tools themselves) */
+	std::string id = t != nullptr ? *args.at("window").string() : std::string();
+	wb_main_timer_add(server, std::chrono::milliseconds(1), [server, a = *action, id] {
+		struct wb_toplevel *w = id.empty() ? nullptr : window_by_id(server, id);
+		if (!id.empty() && w == nullptr)
+			return;
+		server->action_window = w;
+		wb::run_action(a, server);
+		server->action_window = nullptr;
+	});
+	return Object{{"action", name}};
 }
 
 /* Geometry needs the window shown (on the current desktop, not
@@ -572,6 +705,28 @@ const std::map<std::string, Tool> &tools() {
 						out["problem"] = problem;
 					return out;
 				}}},
+		{"write_config", {"Replace the user's rc.xml (Waybox's settings) with a new one: checked "
+				"first (check_config), the old one kept as rc.xml.bak, then Waybox reconfigures. "
+				"The user is shown the change and asked. Read the current rc.xml first: if it "
+				"changes before the user answers, the call is refused.",
+				Object{{"rc_xml", prop("string", "the whole new rc.xml")}},
+				{"rc_xml"}, write_config}},
+		{"run_command", {"Run a command as Waybox's Execute action runs it (by /bin/sh -c, "
+				"detached, no output returned). The user is asked each time; their stop key "
+				"ends it and everything it started.",
+				Object{{"command", prop("string", "the command line, as rc.xml's <command>")}},
+				{"command"}, run_command}},
+		{"run_action", {"Run an rc.xml action by name, as a key binding would (Execute runs as "
+				"run_command does). The user is asked each time.",
+				Object{{"action", prop("string", "the action's rc.xml name: Reconfigure, GoToDesktop, "
+								"ToggleShowDesktop, Execute…")},
+						{"options", Object{{"type", "object"},
+								{"additionalProperties", Object{{"type", "string"}}},
+								{"description", "its options by their rc.xml names, as strings "
+										"({\"to\": \"2\"}, {\"command\": \"foot\"})"}}},
+						{"window", prop("string", "a window's id (list_windows), for an action on "
+								"a window")}},
+				{"action"}, run_rc_action}},
 	};
 	return t;
 }
@@ -616,6 +771,7 @@ public:
 			bool fits = want == "string" ? v.string() != nullptr
 					: want == "boolean" ? v.boolean() != nullptr
 					: want == "integer" ? whole_number(v)
+					: want == "object" ? v.object() != nullptr
 					: false;
 			if (const Value *e = tool.input.at(k).get("enum"); fits && e != nullptr && e->array())
 				fits = std::ranges::find(*e->array(), v) != e->array()->end();

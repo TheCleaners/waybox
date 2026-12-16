@@ -5,12 +5,14 @@
  * A question with two answers, in the middle of the monitor under the
  * pointer, in the on-screen displays' style (the switcher's): a title, a
  * line under it, and two buttons, the safe one (Cancel) chosen first.
- * Exit's prompt (Openbox's <prompt>). It takes the keyboard and the
+ * Exit's prompt (Openbox's <prompt>), and a window not responding's
+ * "End Program?" when it's closed. It takes the keyboard and the
  * pointer while it's up (seat.cpp, cursor.cpp): Left, Right and Tab move
  * between the buttons, Return or Space press the chosen one, Escape
  * cancels; a click on a button presses it, one outside the card cancels.
  */
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -19,6 +21,7 @@
 #include "waybox/style.hpp"
 
 struct wb_server;
+struct wb_toplevel;
 struct wlr_scene_tree;
 
 namespace wb {
@@ -38,6 +41,12 @@ public:
 	void on_motion(double x, double y);
 	/* A press at layout (x, y): a button's answer; outside the card, No. */
 	Answer on_press(double x, double y);
+
+	/* What Yes does (run once the card is gone). */
+	std::function<void()> on_yes;
+	/* The window it asks about, if any: its going (or its answering
+	 * again, for "not responding") takes the question away. */
+	struct wb_toplevel *about = nullptr;
 
 private:
 	void render();

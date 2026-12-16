@@ -37,7 +37,7 @@
 #include "waybox/xdg_shell.h"
 #include "waybox/seat.h"
 
-namespace wb { class MenuWidget; class SwitcherWidget; class DesktopPopup; class AboutCard; class ConfirmCard; }
+namespace wb { class MenuWidget; class SwitcherWidget; class DesktopPopup; class AboutCard; class ConfirmCard; class Notifier; }
 struct wb_session_lock_state;
 struct wb_startup_state;
 struct wb_shortcuts_inhibit_state;
@@ -207,8 +207,11 @@ struct wb_server {
 	std::unique_ptr<wb::SwitcherWidget> switcher;
 	/* The About card (ShowAbout), until a click or a key. */
 	std::unique_ptr<wb::AboutCard> about_card;
-	/* A question asked (Exit's prompt): it has the keyboard and pointer. */
+	/* A question asked (Exit's prompt, End Program?): it has the keyboard
+	 * and pointer. */
 	std::unique_ptr<wb::ConfirmCard> confirm;
+	/* ClickToKill's hint, while it waits for a click. */
+	std::unique_ptr<wb::DesktopPopup> pick_hint;
 	/* ToggleShowDesktop is on (its windows: hidden_by_show_desktop). */
 	bool showing_desktop = false;
 	bool show_desktop_busy = false;  /* while it minimizes and restores */
@@ -234,6 +237,9 @@ struct wb_server {
 	std::unique_ptr<wb::MainScheduler> main_sched;
 	std::unique_ptr<wb::WorkerScheduler> worker_sched;
 	std::unique_ptr<wb::GLibThread> glib;
+	/* The notification daemon's client (notifier.hpp), made when first
+	 * used; it goes before the GLib thread. */
+	std::unique_ptr<wb::Notifier> notifier;
 	/* main_sched's timers not fired yet (freed at shutdown). */
 	std::unordered_set<struct wb_main_timer *> main_timers;
 	struct wl_event_source *main_queue_source = nullptr;
@@ -297,6 +303,10 @@ void wb_show_client_menu(struct wb_server *server);
 void wb_spawn(const char *cmd);
 /* Tests only (WAYBOX_TEST_GPU_RESET=1): as if the GPU was reset. */
 bool wb_test_renderer_lost(struct wb_server *server);
+/* Tests only (WAYBOX_TEST_OUTPUTS=1, the headless backend): a monitor
+ * plugged in ("add": its name in *name) or unplugged ("remove" *name).
+ * False if not. */
+bool wb_test_output(struct wb_server *server, const std::string &what, std::string *name);
 /* Reload rc.xml/menu.xml/theme and restyle existing window frames. */
 /* Read rc.xml again and apply it. False (with why, if asked) when it
  * can't be read: the current settings are kept. */

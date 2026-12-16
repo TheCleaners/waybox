@@ -59,6 +59,8 @@ void ask_motion(struct wb_server *server, double x, double y);
 bool ask_axis(double x, double y, double delta);
 /* A question is up (input goes to it). */
 bool ask_showing();
+/* Its card raised above what was just put up (a script's card). */
+void ask_raise();
 /* Shutting down: everything dropped, nothing sent. */
 void ask_finish(struct wb_server *server);
 

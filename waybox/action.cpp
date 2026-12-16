@@ -19,7 +19,7 @@ namespace {
 /* The single source of truth for known actions. Adding a row here is all that
  * is needed to register a new action name for parsing; wire its behaviour into
  * run_action() to make it do something. */
-constexpr std::array<ActionSpec, 93> kRegistry = {{
+constexpr std::array<ActionSpec, 94> kRegistry = {{
 	{"Execute",        ActionType::Execute,        true},
 	{"NextWindow",     ActionType::NextWindow,     false},
 	{"PreviousWindow", ActionType::PreviousWindow, false},
@@ -77,6 +77,7 @@ constexpr std::array<ActionSpec, 93> kRegistry = {{
 	{"RemoveDesktopLast", ActionType::RemoveDesktop, false, "last"},
 	{"RemoveDesktopCurrent", ActionType::RemoveDesktop, false, "current"},
 	{"Kill", ActionType::Kill, false},
+	{"ClickToKill", ActionType::ClickToKill, false},
 	{"Decorate", ActionType::Decorate, false},
 	{"Undecorate", ActionType::Undecorate, false},
 	{"RaiseLower", ActionType::RaiseLower, false},
@@ -189,6 +190,7 @@ ActionOptions options_for(ActionType type) {
 	case T::MoveToCenter:
 	case T::GrowToFill:
 	case T::Kill:
+	case T::ClickToKill:
 	case T::Decorate:
 	case T::Undecorate:
 	case T::RaiseLower:
