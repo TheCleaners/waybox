@@ -277,7 +277,7 @@
       "title": "Launch Options",
       "description": "Extra arguments and environment variables for an installed application, wherever it's started from: Waybox's menu, other launchers, and the files and links it opens. Not when it's started from a terminal.",
       "settings": [
-        { "id": "waybox.launchOptions", "title": "Launch Options", "type": "custom", "widget": "launch-options",
+        { "id": "waybox.launchOptions", "title": "Applications", "type": "custom", "widget": "launch-options",
           "keywords": "launch options arguments flags command line environment variables env desktop entry exec electron wayland ozone keyring password store scale mesa vulkan" }
       ]
     },

@@ -132,14 +132,27 @@ size_t program_index(const std::vector<Word> &words) {
 	return k;
 }
 
-/* Where the program's word ends in the value as written; nullopt if it
- * can't be read. */
-std::optional<size_t> program_end(std::string_view exec) {
+/* For a Flatpak (`flatpak`: its app id), the word after the program that
+ * is that id ("flatpak run ... org.example.App @@u %U @@"): flatpak run
+ * gives the app what follows it. npos if none is. */
+size_t app_id_index(const std::vector<Word> &words, std::string_view flatpak) {
+	if (flatpak.empty())
+		return std::string::npos;
+	for (size_t j = program_index(words) + 1; j < words.size(); ++j)
+		if (words[j].value == flatpak)
+			return j;
+	return std::string::npos;
+}
+
+/* Where the arguments go in the value as written: after the program's
+ * word, or a Flatpak's app id; nullopt if it can't be read. */
+std::optional<size_t> args_at(std::string_view exec, std::string_view flatpak) {
 	Unescaped u = unescape(exec);
 	std::optional<std::vector<Word>> words = exec_words(u.text);
 	if (!words || words->empty())
 		return std::nullopt;
-	return u.at[(*words)[program_index(*words)].end];
+	size_t id = app_id_index(*words, flatpak);
+	return u.at[(*words)[id != std::string::npos ? id : program_index(*words)].end];
 }
 
 /* " word word": the arguments as inserted after the program ("" none). */
@@ -181,6 +194,7 @@ bool exec_section(std::string_view section) {
 template <typename F>
 std::string each_exec(std::string_view text, F change) {
 	ini::Document d = ini::Document::parse(text);
+	std::string flatpak = unescape(d.get(kEntry, "X-Flatpak").value_or("")).text;
 	bool changed = false;
 	for (const std::string &section : d.sections()) {
 		if (!exec_section(section))
@@ -188,7 +202,7 @@ std::string each_exec(std::string_view text, F change) {
 		std::optional<std::string> exec = d.get(section, "Exec");
 		if (!exec)
 			continue;
-		std::optional<std::string> now = change(*exec);
+		std::optional<std::string> now = change(*exec, flatpak);
 		if (now && *now != *exec) {
 			d.set(section, "Exec", *now);
 			changed = true;
@@ -283,8 +297,15 @@ std::string exec_word(std::string_view word) {
 	return escape(w);
 }
 
-std::optional<std::string> exec_with(std::string_view exec, const Options &o) {
-	std::optional<size_t> end = program_end(exec);
+bool flatpak_runs_id(std::string_view exec, std::string_view app_id) {
+	std::optional<std::vector<Word>> words = exec_words(unescape(exec).text);
+	return !app_id.empty() && words && !words->empty() &&
+			app_id_index(*words, app_id) != std::string::npos;
+}
+
+std::optional<std::string> exec_with(std::string_view exec, const Options &o,
+		std::string_view flatpak) {
+	std::optional<size_t> end = args_at(exec, flatpak);
 	if (!end)
 		return std::nullopt;
 	std::string out(exec);
@@ -297,13 +318,13 @@ std::optional<std::string> exec_with(std::string_view exec, const Options &o) {
 	return out;
 }
 
-std::string exec_without(std::string_view exec, const Options &o) {
+std::string exec_without(std::string_view exec, const Options &o, std::string_view flatpak) {
 	std::string out(exec);
 	std::string env = env_text(o);
 	if (!env.empty() && out.starts_with(env))
 		out.erase(0, env.size());
 	std::string args = args_text(o);
-	if (std::optional<size_t> end = program_end(out); end && !args.empty() &&
+	if (std::optional<size_t> end = args_at(out, flatpak); end && !args.empty() &&
 			has_at(out, *end, args))
 		out.erase(*end, args.size());
 	return out;
@@ -314,12 +335,14 @@ std::string exec_shown(std::string_view exec) {
 }
 
 std::string entry_with(std::string_view text, const Options &o) {
-	return each_exec(text, [&o](const std::string &exec) { return exec_with(exec, o); });
+	return each_exec(text, [&o](const std::string &exec, const std::string &flatpak) {
+		return exec_with(exec, o, flatpak);
+	});
 }
 
 std::string entry_without(std::string_view text, const Options &o) {
-	return each_exec(text, [&o](const std::string &exec) {
-		return std::optional<std::string>(exec_without(exec, o));
+	return each_exec(text, [&o](const std::string &exec, const std::string &flatpak) {
+		return std::optional<std::string>(exec_without(exec, o, flatpak));
 	});
 }
 

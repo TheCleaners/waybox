@@ -128,6 +128,52 @@ WB_TEST(exec_with_is_idempotent_and_exec_without_its_inverse) {
 	WB_CHECK(exec_shown("\"a\\\\\"b\" \\s%u") == "\"a\\\"b\"  %u");
 }
 
+WB_TEST(flatpak_arguments_after_the_app_id) {
+	const char *id = "org.example.Chat";
+	const char *exec = "/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=chat "
+			"org.example.Chat @@u %U @@";
+	Options o = opts("--ozone-platform=wayland 'a b'", {{"A", "1"}});
+	std::string with = exec_with(exec, o, id).value();
+	WB_CHECK_EQ(with, std::string("env A=1 /usr/bin/flatpak run --branch=stable --arch=x86_64 "
+			"--command=chat org.example.Chat --ozone-platform=wayland \"a b\" @@u %U @@"));
+	WB_CHECK(exec_with(with, o, id).value() == with);
+	WB_CHECK(exec_without(with, o, id) == exec);
+	WB_CHECK(flatpak_runs_id(exec, id));
+	/* The id as part of another word (--command=org.example.Chat) isn't it. */
+	WB_CHECK(!flatpak_runs_id("flatpak run --command=org.example.Chat other", id));
+	WB_CHECK(!flatpak_runs_id(exec, ""));
+	/* Nor the program itself. */
+	WB_CHECK(!flatpak_runs_id("org.example.Chat --x", id));
+	/* No word is the id: after the program, as for any entry. */
+	WB_CHECK(exec_with("/opt/chat/run.sh %U", opts("--a"), id).value() ==
+			"/opt/chat/run.sh --a %U");
+	WB_CHECK(!flatpak_runs_id("/opt/chat/run.sh %U", id));
+	/* Without the id: after the program (flatpak itself). */
+	WB_CHECK(exec_with("flatpak run org.example.Chat", opts("--a")).value() ==
+			"flatpak --a run org.example.Chat");
+	/* A whole entry: its own X-Flatpak, every Exec; removed exactly. */
+	std::string entry = std::string("[Desktop Entry]\nType=Application\nName=Chat\nExec=") + exec +
+			"\nX-Flatpak=org.example.Chat\nActions=new;\n\n[Desktop Action new]\nName=New\n"
+			"Exec=/usr/bin/flatpak run --command=chat org.example.Chat --new-window\n";
+	std::string changed = entry_with(entry, opts("--a"));
+	WB_CHECK(changed.find("org.example.Chat --a @@u %U @@") != std::string::npos);
+	WB_CHECK(changed.find("org.example.Chat --a --new-window") != std::string::npos);
+	WB_CHECK(entry_without(changed, opts("--a")) == entry);
+	/* plan() through it: generated and in place alike. */
+	Files f;
+	f.source_path = "/var/lib/flatpak/exports/share/applications/org.example.Chat.desktop";
+	f.source = entry;
+	f.source_hash = "sha256:1";
+	Step st = plan(f, std::nullopt, opts("--a"));
+	WB_CHECK(st.kind == Step::Kind::Write && entry_exec(st.text) ==
+			std::string("/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=chat "
+			"org.example.Chat --a @@u %U @@"));
+	f.user = changed;
+	f.source.reset();
+	st = plan(f, opts("--a"), Options{});
+	WB_CHECK(st.kind == Step::Kind::Write && st.text == entry);
+}
+
 WB_TEST(entry_with_every_exec_and_nothing_else) {
 	Options o = opts("--a", {{"A", "1"}});
 	std::string with = entry_with(kSource, o);

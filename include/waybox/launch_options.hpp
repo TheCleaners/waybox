@@ -56,15 +56,24 @@ std::string exec_word(std::string_view word);
 
 /* An Exec value (as in the file) with the options; nullopt if it can't
  * be read (no program, an unterminated quote). Unchanged when it has
- * them already: a part already there isn't added again. */
-std::optional<std::string> exec_with(std::string_view exec, const Options &o);
+ * them already: a part already there isn't added again. For a Flatpak
+ * (`flatpak`: its X-Flatpak app id) the arguments go right after the word
+ * that is its app id, as flatpak run passes what follows to the app (so
+ * before @@u %U @@); without such a word, after the program as for any. */
+std::optional<std::string> exec_with(std::string_view exec, const Options &o,
+		std::string_view flatpak = {});
 /* Without them: each part taken out where it's found as exec_with puts it. */
-std::string exec_without(std::string_view exec, const Options &o);
+std::string exec_without(std::string_view exec, const Options &o,
+		std::string_view flatpak = {});
+/* Whether a word after the program is `app_id` (a Flatpak's arguments
+ * then reach the app). */
+bool flatpak_runs_id(std::string_view exec, std::string_view app_id);
 /* The Exec as a launcher reads it (string escapes undone), for showing. */
 std::string exec_shown(std::string_view exec);
 
 /* A desktop file's text with every Exec changed: [Desktop Entry]'s and
- * each [Desktop Action ...]'s. Lines left alone stay byte for byte. */
+ * each [Desktop Action ...]'s (a Flatpak's by its own X-Flatpak). Lines
+ * left alone stay byte for byte. */
 std::string entry_with(std::string_view text, const Options &o);
 std::string entry_without(std::string_view text, const Options &o);
 /* [Desktop Entry]'s Exec value, raw ("" if none). */

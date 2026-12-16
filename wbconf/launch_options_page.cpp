@@ -375,7 +375,7 @@ void refresh_editor(Page *p) {
 
 	/* What runs: the Exec with these options, as a launcher reads it. */
 	std::optional<std::string> runs = problem.empty() && !a->base_exec.empty()
-			? L::exec_with(a->base_exec, parsed.options) : std::nullopt;
+			? L::exec_with(a->base_exec, parsed.options, a->flatpak) : std::nullopt;
 	gtk_label_set_text(GTK_LABEL(p->runs), runs ? L::exec_shown(*runs).c_str()
 			: a->base_exec.empty() ? "" : L::exec_shown(a->base_exec).c_str());
 	gtk_widget_set_visible(gtk_widget_get_parent(p->runs), !a->base_exec.empty());
@@ -390,18 +390,24 @@ void refresh_editor(Page *p) {
 	if (!problem.empty())
 		add_note(p, "dialog-error-symbolic", std::string(_("Can't be saved: ")) + problem + ".",
 				"wb-problem");
-	else if (!a->base_exec.empty() && !L::exec_with(a->base_exec, parsed.options))
+	else if (!a->base_exec.empty() && !L::exec_with(a->base_exec, parsed.options, a->flatpak))
 		add_note(p, "dialog-warning-symbolic", _("Its command can't be read (a quote isn't "
 				"closed), so the options can't be added to it."), "wb-problem");
 	if (a->dbus)
 		add_note(p, "dialog-information-symbolic", _("This application is started over D-Bus "
 				"(DBusActivatable), and launchers that do so don't run its command: the options "
 				"take effect only where it's started by its command."), "wb-changed");
-	if (!a->flatpak.empty())
-		add_note(p, "dialog-information-symbolic", wb::printf_string(_("A Flatpak app: "
-				"arguments here go to the flatpak command, not to the app. Flatpak has its own "
-				"way for variables: flatpak override --user --env=VARIABLE=value %s"),
-				a->flatpak.c_str()), "wb-changed");
+	if (!a->flatpak.empty() && L::flatpak_runs_id(a->base_exec, a->flatpak))
+		add_note(p, "dialog-information-symbolic", wb::printf_string(_("A Flatpak app: the "
+				"arguments go to the app, after its id in the flatpak command. Variables may "
+				"not reach inside its sandbox; flatpak override --user --env=VARIABLE=value %s "
+				"sets them for it."), a->flatpak.c_str()), "wb-changed");
+	else if (!a->flatpak.empty())
+		add_note(p, "dialog-information-symbolic", wb::printf_string(_("A Flatpak app whose "
+				"command doesn't name it (%s): arguments here go to the program its command "
+				"starts, which may not be the app. For variables: flatpak override --user "
+				"--env=VARIABLE=value %s"), a->flatpak.c_str(), a->flatpak.c_str()),
+				"wb-changed");
 	gtk_widget_set_visible(p->notes, gtk_widget_get_first_child(p->notes) != nullptr);
 
 	const L::Options *saved = saved_options(p, a->id);

@@ -53,7 +53,8 @@ MINE_SYSTEM = "[Desktop Entry]\nType=Application\nName=Mine\nExec=mine-system\n"
 MINE_USER = "[Desktop Entry]\nType=Application\nName=Mine\nExec=mine %F\nX-Own=1\n"
 DBUS = "[Desktop Entry]\nType=Application\nName=Bus App\nExec=busapp\nDBusActivatable=true\n"
 FLAT = ("[Desktop Entry]\nType=Application\nName=Flat\n"
-        "Exec=/usr/bin/flatpak run org.example.Flat\nX-Flatpak=org.example.Flat\n")
+        "Exec=/usr/bin/flatpak run --branch=stable org.example.Flat @@u %U @@\n"
+        "X-Flatpak=org.example.Flat\n")
 HIDDEN = "[Desktop Entry]\nType=Application\nName=Gone\nExec=gone\nHidden=true\n"
 
 
@@ -161,12 +162,18 @@ def run_test(waybox, wbconf, schema, workdir):
                    "launch:env=GDK_SCALE=2", "launch:dump", "changes", "save", "launch:dump",
                    "launch:pick=mine.desktop", "launch:args=--password-store=gnome-libsecret",
                    "save", "launch:pick=busapp.desktop", "launch:dump",
-                   "launch:pick=flat.desktop", "launch:args='open", "launch:dump", "save",
+                   "launch:pick=flat.desktop", "launch:args=--ozone-platform=wayland",
+                   "launch:dump", "launch:args='open", "launch:dump", "save",
                    "status"])
         d = dumps(out)
-        if len(d) != 4:
-            failures.append(f"{len(d)} page dumps, not 4: {out[-12:]}")
-            d += [{}] * 4
+        if len(d) != 5:
+            failures.append(f"{len(d)} page dumps, not 5: {out[-12:]}")
+            d += [{}] * 5
+        # A Flatpak's arguments: after its app id, before @@u %U @@.
+        if d[3].get("runs") != ("/usr/bin/flatpak run --branch=stable org.example.Flat "
+                                "--ozone-platform=wayland @@u %U @@"):
+            failures.append(f"a Flatpak runs: {d[3].get('runs')!r}")
+        d.pop(3)
         want = "GDK_SCALE=2 --ozone-platform=wayland --title='Two words'"
         if d[0].get("browser.desktop") != want + "*":
             failures.append(f"before Save: {d[0]}")
@@ -177,7 +184,7 @@ def run_test(waybox, wbconf, schema, workdir):
             failures.append(f"status before Save: {d[0].get('status')!r}")
         changes = [l for l in out if l.startswith("changes-dump:")]
         # (Values are cut to one short line there.)
-        if not changes or f"|Launch Options › Browser=none {ARROW} GDK_SCALE=2 --ozone" \
+        if not changes or f"|Launch Options › Applications › Browser=none {ARROW} GDK_SCALE=2 --ozone" \
                 not in changes[0]:
             failures.append(f"not in the changes list: {changes}")
         if d[1].get("browser.desktop") != want or "In effect through" not in d[1].get("status", ""):
@@ -192,7 +199,8 @@ def run_test(waybox, wbconf, schema, workdir):
         if not any("D-Bus" in n for n in d[2].get("notes", [])):
             failures.append(f"no D-Bus note: {d[2]}")
         notes = d[3].get("notes", [])
-        if not any("flatpak override --user --env=VARIABLE=value org.example.Flat" in n
+        if not any("the arguments go to the app" in n and
+                   "flatpak override --user --env=VARIABLE=value org.example.Flat" in n
                    for n in notes):
             failures.append(f"no Flatpak note: {notes}")
         if not any(n.startswith("Can't be saved") and "quote" in n for n in notes):
@@ -267,7 +275,7 @@ def run_test(waybox, wbconf, schema, workdir):
             failures.append(f"wbconf's start didn't write the copy again: {out[-10:]}")
         changes = [l for l in out if l.startswith("changes-dump:")]
         if not changes or not changes[0].startswith("changes-dump:2|") or \
-                "|Launch Options › Mine=--password-store=gnome-libsec" not in changes[0] or \
+                "|Launch Options › Applications › Mine=--password-st" not in changes[0] or \
                 not changes[0].endswith(f"{ARROW} none"):
             failures.append(f"removal not in the changes list: {changes}")
         if os.path.exists(copy):

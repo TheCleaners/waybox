@@ -721,8 +721,11 @@ runs *wbconf --apply-launch-options*.
 
 Launchers start an application marked *DBusActivatable=true* over D-Bus,
 without its _Exec_ line, where they can: the options may have no effect
-there. For a Flatpak app, the arguments would go to the *flatpak* command;
-*flatpak override --user --env=*_VARIABLE=value app-id_ sets its variables.
+there. For a Flatpak app (*X-Flatpak=*_app-id_), the arguments go right
+after the word of _Exec_ that is its app id, as *flatpak run* passes what
+follows it to the app; if no word is, they go after the program as for any
+other. Variables may not reach inside a Flatpak's sandbox: *flatpak
+override --user --env=*_VARIABLE=value app-id_ sets them for it.
 
 Common uses:
 
