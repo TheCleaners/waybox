@@ -144,7 +144,7 @@ def main():
             print("SKIP: headless backend did not bring up a display", file=sys.stderr)
             return SKIP
         cenv = dict(env, WAYLAND_DISPLAY=sock)
-        if not wait_for(lambda: "org.waybox.Waybox: 16 tools" in text()):
+        if not wait_for(lambda: "org.waybox.Waybox: 19 tools" in text()):
             failures.append("the hub didn't take the compositor's tools")
         agent = Agent(shim, env)
         procs.append(agent.p)

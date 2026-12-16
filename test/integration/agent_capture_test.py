@@ -167,7 +167,7 @@ def main():
         if sock is None:
             print("SKIP: headless backend did not bring up a display", file=sys.stderr)
             return SKIP
-        wait_for(lambda: "org.waybox.Waybox: 16 tools" in text())
+        wait_for(lambda: "org.waybox.Waybox: 19 tools" in text())
         win = subprocess.Popen([activate_client, "wb-capture"], env=dict(env, WAYLAND_DISPLAY=sock),
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         procs.append(win)
@@ -249,7 +249,7 @@ def main():
         locker.kill()
         # 6
         env6, sock6, text6, agent6 = session("small", "full", "MaxResult=16 KiB")
-        wait_for(lambda: "org.waybox.Waybox: 16 tools" in text6())
+        wait_for(lambda: "org.waybox.Waybox: 19 tools" in text6())
         noisy = subprocess.Popen([activate_client, "wb-noise", "noise"], env=dict(env6, WAYLAND_DISPLAY=sock6),
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         procs.append(noisy)
@@ -261,7 +261,7 @@ def main():
             failures.append(f"past MaxResult: {len(tries)} tries, {str(r)[:300]}")
         # 7
         env7, sock7, text7, agent7 = session("safe", "safe")
-        wait_for(lambda: "org.waybox.Waybox: 16 tools" in text7())
+        wait_for(lambda: "org.waybox.Waybox: 19 tools" in text7())
         names = [t["name"] for t in agent7([("tools/list", {})]).get(0, {}).get("result", {}).get("tools", [])]
         if not names or "desktop__capture_window" in names:
             failures.append(f"at safe: {names}")

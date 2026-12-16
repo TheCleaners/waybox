@@ -60,6 +60,7 @@ Description=Zaps.
 [Tool run]
 Sensitivity=exec
 Secret=token
+Replaces=text $XDG_CONFIG_HOME/harness/file.txt
 Description=Runs.
 """
 
@@ -307,6 +308,16 @@ class Harness:
         if prop == "AssistantsStopped":
             return GLib.Variant("b", self.stopped)
         return GLib.Variant("b", False)
+
+    def answer_question(self, qid, answer):
+        """Answers a question left up (answers: [None])."""
+        def emit():
+            self.conn.emit_signal(None, PATH, IFACE, "Answered",
+                                  GLib.Variant("(usa{sv})", (qid, answer, {})))
+            return False
+        src = GLib.timeout_source_new(10)
+        src.set_callback(lambda *_: emit())
+        src.attach(self.ctx)
 
     def confirm_answer(self, qid, yes, closed=None, mute_for=0):
         det = {"closed": GLib.Variant("s", closed)} if closed else {}
