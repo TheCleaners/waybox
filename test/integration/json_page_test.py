@@ -6,7 +6,8 @@ array of bars) with wb.json.read and saves changes with cfg:set:
 1. Values read through paths: { 1, "height" }, { 1, "clock", "format" };
    arrays come back as Lua arrays.
 2. Saved: the changed values in place, a new key in the file's style, a
-   removed one gone with its line; comments and everything else as it was.
+   removed one gone with its line; comments and everything else as it was;
+   on Lua 5.3+, an integer past 2^53 written back exactly.
 3. Mistakes said: a file that isn't JSON (with where), a value JSON can't
    hold, setting through a number.
 
@@ -24,6 +25,7 @@ CONFIG = """// Waybar
 [
     {
         "layer": "top", // on top
+        "id": 9007199254740993,
         "height": 30,
         "modules-left": ["sway/workspaces", "sway/mode"],
         "clock": {
@@ -38,6 +40,7 @@ SAVED = """// Waybar
 [
     {
         "layer": "top", // on top
+        "id": 9007199254740993,
         "height": 36,
         "modules-left": ["sway/workspaces"],
         "clock": {
@@ -64,6 +67,9 @@ page {
 }
 
 function on_save(values)
+  -- (Lua 5.3+ has integers: one past a double's 2^53 read and written back
+  -- exactly; LuaJIT's numbers are doubles, so it's left alone there)
+  if math.type then cfg:set({ 1, "id" }, cfg:get({ 1, "id" }) + 0) end
   cfg:set({ 1, "height" }, tonumber(values.height))
   cfg:set_all({ format = values.format, interval = 60 }, { 1, "clock" })
   cfg:set({ 1, "modules-left" }, { "sway/workspaces" })
