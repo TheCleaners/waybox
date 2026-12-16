@@ -293,6 +293,41 @@ bool wb_test_renderer_lost(struct wb_server *server) {
 	return true;
 }
 
+bool wb_test_output(struct wb_server *server, const std::string &what, std::string *name) {
+	const char *on = getenv("WAYBOX_TEST_OUTPUTS");
+	if (on == nullptr || strcmp(on, "1") != 0)
+		return false;
+	if (what == "add") {
+		struct wlr_backend *headless = nullptr;
+		auto find = [](struct wlr_backend *b, void *data) {
+			if (wlr_backend_is_headless(b))
+				*static_cast<struct wlr_backend **>(data) = b;
+		};
+		if (wlr_backend_is_multi(server->backend))
+			wlr_multi_for_each_backend(server->backend, find, &headless);
+		else if (wlr_backend_is_headless(server->backend))
+			headless = server->backend;
+		if (headless == nullptr)
+			return false;
+		struct wlr_output *o = wlr_headless_add_output(headless, 1280, 720);
+		if (o == nullptr)
+			return false;
+		*name = o->name;
+		return true;
+	}
+	if (what == "remove") {
+		struct wb_output *output;
+		wl_list_for_each(output, &server->outputs, link) {
+			struct wlr_output *o = output->wlr_output;
+			if (*name == o->name && wlr_output_is_headless(o)) {
+				wlr_output_destroy(o);  /* (output freed with it) */
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 static void init_color_management(struct wb_server *server) {
 #if WLR_CHECK_VERSION(0, 20, 0)
 	if (!server->renderer->features.input_color_transform) {

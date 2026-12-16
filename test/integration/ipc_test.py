@@ -13,8 +13,9 @@ Skips (exit 77) without foot, or a headless display.
 
 5. A request sent just before closing the connection still runs; actions,
    bell previews' commands and restart_program are refused while the
-   screen is locked; "reconfigure" answers once done, applied, or kept
-   with where rc.xml went wrong; and turning the socket off with a
+   screen is locked (so is anything shown on screen: every request has
+   its policy, checked one by one); "reconfigure" answers once done,
+   applied, or kept with where rc.xml went wrong; and turning the socket off with a
    reconfigure sent through the socket itself is answered and doesn't
    crash Waybox.
 
@@ -377,6 +378,32 @@ def main():
         rc, out, err = run_msg(cenv2, "restart_program", "mako")
         if "locked" not in (out + err):
             failures.append(f"restart_program wasn't refused while locked: {out} {err}")
+        # Every request's policy while locked (waybox/ipc.cpp, requests()):
+        # what shows or runs something refused, saying so; queries,
+        # subscriptions and a reload answered as usual.
+        refused = {"osd": {"message": "Enter your password"}, "identify": {},
+                   "preview_menu": {"menu": "<openbox_menu/>"}, "pick_color": {},
+                   "pick_window": {}, "action": {"action": "Reconfigure"},
+                   "bell": {}, "restart_program": {"name": "x"}}
+        for name, extra in refused.items():
+            rc, out, err = run_msg(cenv2, "raw", json.dumps(dict(extra, request=name)))
+            if rc == 0 or "the screen is locked" not in err:
+                failures.append(f"{name} wasn't refused while locked: {rc} {out} {err}")
+        for name in ("get_version", "get_windows", "get_desktops", "get_outputs", "get_stalls",
+                     "reconfigure"):
+            rc, out, err = run_msg(cenv2, "raw", json.dumps({"request": name}))
+            if rc != 0 or '"ok":true' not in out:
+                failures.append(f"{name} wasn't answered while locked: {rc} {out} {err}")
+        locked_sub = socket.socket(socket.AF_UNIX)
+        locked_sub.connect(path)
+        locked_sub.sendall(b'{"request":"subscribe","events":["window"]}\n')
+        r = lines_from(locked_sub, 1)
+        locked_sub.close()
+        if not r or r[0].get("ok") is not True:
+            failures.append(f"subscribe wasn't answered while locked: {r}")
+        rc, out, err = run_msg(cenv2, "raw", '{"request":"no_such_request"}')
+        if rc == 0 or "unknown request" not in err:
+            failures.append(f"an unknown request while locked: {rc} {out} {err}")
         locker.stdin.write("unlock\n")
         locker.stdin.flush()
         time.sleep(0.5)

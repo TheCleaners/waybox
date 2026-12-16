@@ -21,6 +21,13 @@ SavedWindow window(int x, int y, int w, int h, const char *output) {
 	return s;
 }
 
+/* A session as kept: used then, with one window (one without has nothing
+ * to restore, and goes). */
+void add(SessionStore &s, const std::string &id, int64_t used) {
+	s.sessions[id].used = used;
+	s.sessions[id].windows["w"] = window(0, 0, 10, 10, "X");
+}
+
 }  // namespace
 
 WB_TEST(store_round_trip) {
@@ -69,14 +76,14 @@ WB_TEST(store_limits) {
 WB_TEST(store_expiry) {
 	SessionStore s;
 	int64_t now = 1'000'000'000;
-	s.sessions["old"].used = now - SessionStore::kMaxAgeSeconds - 1;
-	s.sessions["recent"].used = now - 10;
+	add(s, "old", now - SessionStore::kMaxAgeSeconds - 1);
+	add(s, "recent", now - 10);
 	s.expire(now);
 	WB_CHECK(s.sessions.count("old") == 0 && s.sessions.count("recent") == 1);
 	/* Over the count: the least recently used go. */
 	s.sessions.clear();
 	for (size_t i = 0; i < SessionStore::kMaxSessions + 5; ++i)
-		s.sessions["s" + std::to_string(i)].used = now - static_cast<int64_t>(i);
+		add(s, "s" + std::to_string(i), now - static_cast<int64_t>(i));
 	s.expire(now);
 	WB_CHECK(s.sessions.size() == SessionStore::kMaxSessions);
 	WB_CHECK(s.sessions.count("s0") == 1);
@@ -96,7 +103,7 @@ WB_TEST(store_bad_timestamps) {
 		"neg":{"used":-5,"windows":{}},
 		"half":{"used":1700000000.5,"windows":{}},
 		"str":{"used":"soon","windows":{}},
-		"good":{"used":1699999000,"windows":{}}}})"));
+		"good":{"used":1699999000,"windows":{"w":{"width":10,"height":10}}}}})"));
 	WB_CHECK(s.sessions.size() == 6);
 	for (const char *bad : {"huge", "two63", "neg", "half", "str"})
 		WB_CHECK(s.sessions[bad].used == 0);
@@ -104,8 +111,8 @@ WB_TEST(store_bad_timestamps) {
 	s.expire(now);
 	WB_CHECK(s.sessions.size() == 1 && s.sessions.count("good") == 1);
 	/* Set in code to the extremes: compared, not subtracted. */
-	s.sessions["min"].used = std::numeric_limits<int64_t>::min();
-	s.sessions["max"].used = std::numeric_limits<int64_t>::max();
+	add(s, "min", std::numeric_limits<int64_t>::min());
+	add(s, "max", std::numeric_limits<int64_t>::max());
 	s.expire(now);
 	WB_CHECK(s.sessions.count("min") == 0 && s.sessions.count("max") == 1);
 	s.expire(std::numeric_limits<int64_t>::min());
@@ -134,6 +141,52 @@ WB_TEST(store_versions) {
 	WB_CHECK(s.sessions.count("b") == 1);
 }
 
+/* Sessions made in a loop without windows (one app, or many) have nothing
+ * to restore: they go, and never push out those with windows. */
+WB_TEST(store_empty_sessions_go_first) {
+	SessionStore s;
+	const int64_t now = 1'700'000'000;
+	for (size_t i = 0; i < SessionStore::kMaxSessions; ++i)
+		add(s, "kept" + std::to_string(i), now - 1000);
+	for (size_t i = 0; i < 10 * SessionStore::kMaxSessions; ++i)
+		s.sessions["churn" + std::to_string(i)].used = now;
+	s.expire(now);
+	WB_CHECK(s.sessions.size() == SessionStore::kMaxSessions);
+	WB_CHECK(s.sessions.count("kept0") == 1 && s.sessions.count("churn0") == 0);
+}
+
+/* What's written stays within what's read back: at the name limits, 200
+ * sessions of 100 windows would be far over kMaxFileBytes, and the whole
+ * file refused at the next start. The newest kept; the file read back. */
+WB_TEST(store_written_within_file_limit) {
+	SessionStore s;
+	const int64_t now = 1'700'000'000;
+	const std::string pad(SessionStore::kMaxNameBytes - 8, 'n');
+	for (size_t i = 0; i < SessionStore::kMaxSessions; ++i) {
+		std::string id = std::to_string(i) + pad;
+		for (size_t w = 0; w < SessionStore::kMaxWindows; ++w)
+			WB_CHECK(s.set_window(id, std::to_string(w) + pad, window(0, 0, 10, 10, "X")));
+		/* (the newest last: not the ids' order) */
+		s.sessions[id].used = now - static_cast<int64_t>(SessionStore::kMaxSessions - i);
+	}
+	s.expire(now);
+	std::string text = s.to_json();
+	WB_CHECK(text.size() <= SessionStore::kMaxFileBytes);
+	WB_CHECK(s.sessions.size() > 10 && s.sessions.size() < SessionStore::kMaxSessions);
+	WB_CHECK(s.sessions.count(std::to_string(SessionStore::kMaxSessions - 1) + pad) == 1);
+	WB_CHECK(s.sessions.count("0" + pad) == 0);
+	/* Every one kept newer than every one gone. */
+	int64_t oldest_kept = now;
+	for (const auto &[id, kept] : s.sessions)
+		oldest_kept = std::min(oldest_kept, kept.used);
+	WB_CHECK(oldest_kept == now - static_cast<int64_t>(s.sessions.size()));
+	SessionStore back;
+	WB_CHECK(back.from_json(text));
+	WB_CHECK(back.sessions == s.sessions);
+	/* Nearly full, not much under: the count is the written size's. */
+	WB_CHECK(text.size() > SessionStore::kMaxFileBytes - 200'000);
+}
+
 /* Over the count, the newest kept: the same ones every time (ties by id). */
 WB_TEST(store_trim_deterministic) {
 	SessionStore a, b;
@@ -141,8 +194,8 @@ WB_TEST(store_trim_deterministic) {
 	for (size_t i = 0; i < SessionStore::kMaxSessions + 50; ++i) {
 		std::string id = "s" + std::to_string(i);
 		int64_t used = now - static_cast<int64_t>(i % 7);  /* many ties */
-		a.sessions[id].used = used;
-		b.sessions[id].used = used;
+		add(a, id, used);
+		add(b, id, used);
 	}
 	a.expire(now);
 	b.expire(now);
