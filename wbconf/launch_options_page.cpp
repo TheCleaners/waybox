@@ -586,8 +586,8 @@ GtkWidget *build_editor(Page *p) {
 	gtk_entry_set_placeholder_text(GTK_ENTRY(p->args), "--ozone-platform=wayland");
 	g_signal_connect_swapped(p->args, "changed", G_CALLBACK(on_edit), p);
 	gtk_grid_attach(GTK_GRID(grid), p->args, 1, 0, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), caption(_("Placed right after the program. Quote "
-			"as in a terminal: --title='Two words'.")), 1, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), caption(_("Placed right after the program (a Flatpak "
+			"app's: after its id). Quote as in a terminal: --title='Two words'.")), 1, 1, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), field_label(_("Environment")), 0, 2, 1, 1);
 	GtkWidget *frame = gtk_frame_new(nullptr);
 	p->env = gtk_text_view_new();
