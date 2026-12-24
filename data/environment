@@ -39,7 +39,7 @@ fi
 # org.gnome.default-applications.terminal.exec gsetting (which is now ignored)
 # https://github.com/Vladimir-csp/xdg-terminal-exec (or create a symlink to
 # your preferred terminal emulator)
-TERMINAL=xdg-terminal-exec
+TERMINAL=${TERMINAL:-xdg-terminal-exec}
 # Get the preferred terminal from KDE (if you use mostly Qt apps)
 #TERMINAL=$(kreadconfig5 --file kdeglobals --group General --key TerminalApplication --default "konsole")
 # Or just set it hard:

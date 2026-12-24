@@ -96,8 +96,13 @@ def main():
         out = run(shipped, "export TERMINAL=foot\n")
         want("the user's over it", out, "TERMINAL=foot", "DESKTOP=Waybox")
 
+        # The login's own is kept, where neither file sets another.
+        for user_env in (None, "export FOO=1\n"):
+            out = run(shipped, user_env, TERMINAL="alacritty")
+            want("the login's", out, "TERMINAL=alacritty")
+
         # A full copy, changed; the user's alone.
-        copy = shipped.replace("TERMINAL=xdg-terminal-exec", "TERMINAL=kitty")
+        copy = shipped.replace("TERMINAL=${TERMINAL:-xdg-terminal-exec}", "TERMINAL=kitty")
         for system_env in (shipped, None):
             out = run(system_env, copy)
             want("a full copy", out, "TERMINAL=kitty", "DESKTOP=Waybox")
