@@ -956,6 +956,8 @@ std::optional<json::Object> providers_details(const std::string &id, const std::
 			bool sandboxed = false) {
 		json::Object o{{"id", m.id}, {"state", state}, {"builtin", builtin},
 				{"program", m.mode == "hosted" ? m.script : sandboxed ? m.id + " (Flatpak)" : m.exec}};
+		if (sandboxed)
+			o["sandbox"] = "flatpak";
 		if (m.mode == "hosted") {
 			o["hosted"] = true;  /* (a script's tools: run by the compositor) */
 			if (!m.loads.empty()) {

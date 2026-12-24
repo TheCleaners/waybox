@@ -38,7 +38,8 @@ std::vector<ManifestFile> discover_manifests(const std::string &data_home,
 /* The manifest a Flatpak's exported desktop file carries (doc/agent-tools.md,
  * "Manifests from inside a sandbox"): Implements= naming
  * org.freedesktop.AgentProvider1, [Provider]'s keys in the group of that
- * name, the manifest's other groups ([Tool NAME]) under their own names.
+ * name, and the tools' in it too, numbered (Tool1=NAME, Tool1-KEY=…): the
+ * one group Flatpak exports.
  * `app_id` is the file's name without ".desktop".
  * - Nothing if it doesn't say it's a provider, or isn't one Flatpak
  *   exported (no X-Flatpak=: a host program installs a manifest).

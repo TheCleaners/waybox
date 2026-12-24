@@ -25,6 +25,9 @@ constexpr size_t kSummaryRows = 6;   /* argument lines shown folded */
 constexpr size_t kExpandedRows = 14; /* and unfolded (scrolled) */
 constexpr int kFadeSteps = 6;        /* the fade after an answer, */
 constexpr int kFadeStepMs = 35;      /* about 200 ms */
+/* (a sandbox may be given much: not said to be safe) */
+constexpr const char *kSandboxedAdvice =
+		"Approve only an app you installed and trust: its tools can do what its sandbox lets it.";
 
 Color dimmed(Color c, double by) {
 	c.a = static_cast<uint8_t>(c.a * by);
@@ -330,6 +333,7 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 	int top = y, tx = kPad + kIcon + 12, tw = w - kIcon - 12;
 	put_at(tx, tw, "Approve a tool provider?", normal.fg, title);
 	put_at(tx, tw, pf.hosted ? "Approve only a script you wrote or trust: Waybox runs it, as you."
+			: !pf.sandbox.empty() ? kSandboxedAdvice
 			: "Approve only a program you installed and trust: it runs as you.", dimmed(normal.fg, 0.8), small);
 	y = std::max(y, top + kIcon) + kGap + 4;
 	/* Why it asks again, first: what changed since the user's yes. */
@@ -365,7 +369,7 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 	y += small_h + 6;
 	/* The program (a script's tools: the script): one line, its middle
 	 * cut; a click unfolds it whole. */
-	label(pf.hosted ? "Script" : "Program");
+	label(pf.hosted ? "Script" : !pf.sandbox.empty() ? "App" : "Program");
 	std::string arrow = model_.program_open() ? "▾ " : "▸ ";
 	int aw = measure_text(arrow, small).width;
 	program_hit_ = {kPad, y - 2, w, line_h + 4};
@@ -665,7 +669,8 @@ int AskCard::paint_head(cairo_t *cr, int w) const {
 			put("Resuming gives back:", normal.fg, font);
 		} else if (provider) {
 			/* (its tools will be offered to assistants, at their levels) */
-			put("Approve only a program you installed and trust: it runs as you.",
+			put(!q.provider_card.sandbox.empty() ? kSandboxedAdvice
+					: "Approve only a program you installed and trust: it runs as you.",
 					dimmed(normal.fg, 0.8), small);
 			put("Assistants may then use its tools, at their levels:", normal.fg, font);
 		} else if (portal) {

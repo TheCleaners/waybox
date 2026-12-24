@@ -102,11 +102,6 @@ std::string app_binding_id(const std::string &app_id, const std::string &role) {
 	return "b-" + sha256_hex("app:" + app_id + "\n" + role).substr(0, 12);
 }
 
-/* What the settings list it as: an app may have one of each role. */
-std::string app_label(const std::string &app_id, const std::string &role) {
-	return role == "provider" ? app_id + " (offers tools)" : app_id;
-}
-
 std::string app_section(const Binding &b) {
 	return std::string(kAppSection) + b.app_id + (b.role == "agent" ? "" : " " + b.role);
 }
@@ -214,7 +209,7 @@ void bindings_load(const std::string &state_dir, const std::string &config_dir) 
 			Binding b;
 			b.id = app_binding_id(app_id, role);
 			b.profile = bindings_known_profile(profile) ? profile : "safe";
-			b.label = app_label(app_id, role);
+			b.label = app_id;
 			b.created = to_int(doc.get(sec, "Created").value_or("0"));
 			b.app_id = app_id;
 			b.role = role;
@@ -292,7 +287,7 @@ std::optional<std::pair<Binding, std::string>> bindings_app_remember(const std::
 	} else {
 		b.id = id;
 		b.profile = profile;
-		b.label = app_label(app_id, role);
+		b.label = app_id;
 		b.created = g_get_real_time() / G_USEC_PER_SEC;
 		b.app_id = app_id;
 		b.role = role;
@@ -450,7 +445,9 @@ json::Array bindings_state() {
 	if (!g)
 		return out;
 	for (const Binding *b : in_order())
-		out.push_back(json::Object{{"id", b->id}, {"profile", b->profile}, {"label", b->label},
+		/* (a provider uses no tools: it has no profile) */
+		out.push_back(json::Object{{"id", b->id}, {"role", b->role.empty() ? "agent" : b->role},
+				{"profile", b->role == "provider" ? std::string() : b->profile}, {"label", b->label},
 				{"token_file", b->token_file}, {"app_id", b->app_id}, {"integration", b->integration},
 				{"remote", b->remote},
 				{"created", static_cast<double>(b->created)}});

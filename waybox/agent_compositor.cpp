@@ -209,6 +209,7 @@ std::string text_of(GVariant *dict, const char *key) {
  * its tools, none: the card shows "lines" as before. */
 wb::ProviderFacts provider_facts(GVariant *c) {
 	wb::ProviderFacts f;
+	f.sandbox = text_of(c, "sandbox");
 	wb::GVariantPtr tools{g_variant_lookup_value(c, "tools", G_VARIANT_TYPE("aa{sv}"))};
 	if (!tools)
 		return f;

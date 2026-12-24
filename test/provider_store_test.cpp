@@ -160,7 +160,9 @@ std::string exported(const std::string &flatpak, const std::string &id, const st
 			"Exec=/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=x " + flatpak + "\n"
 			"X-Flatpak=" + flatpak + "\nImplements=org.example.Other1;org.freedesktop.AgentProvider1;\n\n"
 			"[org.freedesktop.AgentProvider1]\nVersion=1\nId=" + id + "\nMode=registers\n" + group +
-			"\n[Tool find]\nSensitivity=read\nDescription=Finds notes\n";
+			"Tool1=find_notes\nTool1-Sensitivity=read\nTool1-Description=Finds notes\n"
+			"Tool1-Description[de]=Findet Notizen\n"
+			"Tool12-Replaces=text ~/notes.txt\nTool12=add\nTool12-Sensitivity=act\n";
 }
 
 std::string replaced(std::string text, const std::string &from, const std::string &to) {
@@ -179,7 +181,11 @@ WB_TEST(sandboxed_manifest_read_from_its_desktop_file) {
 	if (!m)
 		return;
 	WB_CHECK(m->manifest.error.empty() && m->sandboxed() && m->app_id == id && m->manifest.id == id);
-	WB_CHECK(m->manifest.name == "Notes" && m->manifest.icon == "notes" && m->manifest.tools.contains("find"));
+	WB_CHECK(m->manifest.name == "Notes" && m->manifest.icon == "notes" && m->manifest.tools.size() == 2);
+	const auto &find = m->manifest.tools["find_notes"], &add = m->manifest.tools["add"];
+	WB_CHECK(find.sensitivity == "read" && find.description == "Finds notes" &&
+			find.descriptions.for_({"de"}) == "Findet Notizen");
+	WB_CHECK(add.sensitivity == "act" && add.replaces_arg == "text" && add.replaces_path == "~/notes.txt");
 	WB_CHECK(m->manifest.names.for_({"de"}) == "Notizen");
 	WB_CHECK(m->manifest.exec.empty());
 	/* Its own Name=, over the entry's (and the entry's translations). */
@@ -212,8 +218,17 @@ WB_TEST(sandboxed_manifest_refused) {
 	WB_CHECK(error(replaced(good, "Mode=registers", "Mode=activated")).find("Mode=registers") != std::string::npos);
 	WB_CHECK(error(replaced(good, "Mode=registers", "Mode=compositor")).find("Mode=registers") != std::string::npos);
 	WB_CHECK(error(replaced(good, "Version=1", "Version=2")).find("version 2") != std::string::npos);
-	WB_CHECK(error(good.substr(0, good.find("[Tool"))).find("no tools") != std::string::npos);
-	WB_CHECK(error(good.substr(0, good.find("[Tool")) + "[UI]\nKinds=ask\n").find("[UI]") != std::string::npos);
+	const std::string none = good.substr(0, good.find("Tool1="));
+	WB_CHECK(error(none).find("no tools") != std::string::npos);
+	/* A group Flatpak wouldn't export isn't read. */
+	WB_CHECK(error(none + "\n[Tool find]\nSensitivity=read\n").find("no tools") != std::string::npos);
+	/* Not numbers of tools: any other key, as in a manifest. */
+	WB_CHECK(error(none + "Tool0=a\nTool01=a\nTool=a\nTools=a\nTool1x=a\nTool1-=a\nTool99999=a\n")
+			.find("no tools") != std::string::npos);
+	WB_CHECK(error(replaced(good, "Tool12=add\n", "")).find("without Tool12=") != std::string::npos);
+	WB_CHECK(error(replaced(good, "Tool12=add", "Tool12=find_notes")).find("another has that name") != std::string::npos);
+	WB_CHECK(error(replaced(good, "Tool12=add", "Tool12=a] b")).find("Tool12=a] b") != std::string::npos);
+	WB_CHECK(error(none + "\n[UI]\nKinds=ask\n").find("[UI]") != std::string::npos);
 	/* Not a sandboxed provider's at all. */
 	WB_CHECK(error(replaced(good, "X-Flatpak=" + id + "\n", "")) == "(none)");
 	WB_CHECK(error(replaced(good, "org.freedesktop.AgentProvider1;", "")) == "(none)");
