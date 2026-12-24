@@ -1,4 +1,5 @@
 data/waybox.sh
+waybox/command_feedback.cpp
 waybox/config.cpp
 waybox/main.cpp
 waybox/output.cpp

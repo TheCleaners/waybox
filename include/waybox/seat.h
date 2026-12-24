@@ -55,10 +55,11 @@ struct wb_keyboard {
 	struct wl_event_source *repeat_timer = nullptr;
 	std::vector<wb::Action> repeat_actions;
 	uint32_t repeat_modifiers = 0;
+	std::string repeat_name;  /* the key, as a notice names it */
 
 	void on_modifiers(void *data);
 	void on_key(void *data);
-	void start_repeat(std::vector<wb::Action> actions, uint32_t modifiers);
+	void start_repeat(std::vector<wb::Action> actions, uint32_t modifiers, std::string name);
 	void stop_repeat();
 	~wb_keyboard() { stop_repeat(); }
 };

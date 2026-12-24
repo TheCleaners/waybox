@@ -449,6 +449,19 @@ act on a window use the focused one.
 *Execute*
 	Run *<execute>* (or *<command>*) with *sh -c*.
 
+	When a key, a mouse button or a menu item starts the command and it
+	fails within 2 seconds, a notification names the key or item, the
+	program (never its arguments) and why; without a notification daemon,
+	the on-screen display shows it. Failing means that it couldn't be
+	started, that it ended with status 127 (command not found) or 126 (it
+	can't be run), or that it crashed (SIGSEGV, SIGABRT and the like, or the
+	status a shell gives for them, 128 and the signal's number).
+
+	Any other status is not reported, since it isn't always an error: a
+	launcher that is cancelled ends with 1, as *pkill* does when nothing
+	matches. In a list of commands it's the last one's status that counts,
+	as *sh* gives it; if the last ends in *&*, that job's own.
+
 *ShowMenu*
 	Open the menu with the id in *<menu>*, at the pointer. *client-menu* is
 	the window menu, built in: send to desktop, iconify, maximize, move,

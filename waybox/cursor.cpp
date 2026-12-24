@@ -9,6 +9,7 @@
 #include "waybox/ask.hpp"
 #include "waybox/ask_card.hpp"
 #include "script.h"
+#include "waybox/command_feedback.hpp"
 #include "waybox/confirm_card.hpp"
 #include <vector>
 
@@ -760,6 +761,7 @@ static bool run_mouse_bindings(struct wb_server *server, wb::MouseContext contex
 	if (server->config == nullptr)
 		return false;
 	bool handled = false;
+	const wb::UserAction by_user(server, wb::mouse_action_name(button, modifiers));
 	/* An action may Reconfigure, freeing these bindings: stop then. */
 	const struct wb_config *config = server->config;
 	for (const wb::MouseBinding &binding : config->mouse_bindings) {
@@ -970,8 +972,9 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 				event->state == WL_POINTER_BUTTON_STATE_PRESSED);
 		if (dismiss) {
 			std::vector<wb::Action> actions = server->menu->take_actions();
+			const std::string label = server->menu->take_label();
 			server->menu.reset();
-			wb_run_menu_actions(server, std::move(actions));
+			wb_run_menu_actions(server, std::move(actions), label);
 		}
 		idle_activity(server, seat);
 		return;

@@ -13,6 +13,7 @@
 #include "waybox/switcher_widget.hpp"
 #include "waybox/about_card.hpp"
 #include "waybox/confirm_card.hpp"
+#include "waybox/command_feedback.hpp"
 #include "waybox/desktop_popup.hpp"
 #include "waybox/notifier.hpp"
 
@@ -54,6 +55,8 @@ static int handle_signal(int sig, void *data) {
 			startup_reap(srv);
 			scripts_reap(srv);
 			agent_compositor_reap(srv);
+			if (srv->command_feedback != nullptr)
+				srv->command_feedback->reap();
 			break;
 	}
 	return 0;

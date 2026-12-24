@@ -735,6 +735,15 @@ line_diff_test = executable(
   )
 test('line_diff', line_diff_test, suite: 'unit')
 
+# Commands the user starts, watched for a failure to start: real processes.
+command_watch_test = executable(
+  'command_watch_test',
+  ['command_watch_test.cpp', 'wb_test_main.cpp',
+   meson.project_source_root() / 'waybox' / 'command_watch.cpp'],
+  include_directories: [inc_dir],
+  )
+test('command_watch', command_watch_test, suite: 'unit', timeout: 60)
+
 # Commands in process groups of their own, ended as a whole (an agent's, at
 # the stop key): real processes, a Wayland event loop's timers.
 # (wayland-server: not tests_only)
@@ -1466,6 +1475,7 @@ if python.found() and not get_option('tests_only')
     ['lua_menu', 'lua_menu_test.py', [touch_client, meson.project_source_root() / 'data' / 'scripts'], 60],
     ['lua_ui', 'lua_ui_test.py', [touch_client, vpointer_client,
         meson.project_source_root() / 'data' / 'scripts'], 90],
+    ['command_feedback', 'command_feedback_test.py', [waybox_msg], 90],
     ['menu', 'menu_test.py', [], 60],
     ['menu_hover_delay', 'menu_hover_delay_test.py', [], 60],
     ['minimize', 'minimize_test.py', [touch_client, layer_client], 60],

@@ -35,6 +35,7 @@
 #include "waybox/pointer_constraints.h"
 #include "waybox/sandbox.h"
 #include "waybox/window_icon.h"
+#include "waybox/command_feedback.hpp"
 #include "waybox/desktop_popup.hpp"
 #include "waybox/notifier.hpp"
 #include "waybox/input_method.h"
@@ -81,6 +82,12 @@ void wb_spawn(const char *cmd) {
 	}
 	/* Reap the intermediate child so it does not linger as a zombie. */
 	waitpid(pid, nullptr, 0);
+}
+
+wb::Notifier *wb_notifier(struct wb_server *server) {
+	if (server->notifier == nullptr && server->glib != nullptr)
+		server->notifier = std::make_unique<wb::Notifier>(*server->glib, server->main_queue);
+	return server->notifier.get();
 }
 
 /* main_sched's timers: one-shot, on the compositor's event loop. */
@@ -678,6 +685,7 @@ bool wb_terminate(struct wb_server* server) {
 	finish_input_method(server);
 
 	server->desktop_popup.reset();  /* its timer is on the event loop */
+	server->command_feedback.reset();  /* (its popup's too) */
 	server->pick_hint.reset();
 	server->osd_preview.reset();
 	server->identify_popups.clear();

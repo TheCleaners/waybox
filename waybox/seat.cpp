@@ -20,6 +20,7 @@
 #include "waybox/ask_card.hpp"
 #include "waybox/xwayland.h"
 #include "waybox/confirm_card.hpp"
+#include "waybox/command_feedback.hpp"
 #include "waybox/desktop_popup.hpp"
 #include "waybox/geometry_actions.hpp"
 #include "color_pick.h"
@@ -599,7 +600,8 @@ void wb_show_client_menu(struct wb_server *server) {
 	}
 }
 
-void wb_run_menu_actions(struct wb_server *server, std::vector<wb::Action> actions) {
+void wb_run_menu_actions(struct wb_server *server, std::vector<wb::Action> actions,
+		const std::string &label) {
 	/* The menu that closed was a preview: what was chosen isn't run. */
 	if (server->preview_menu != nullptr) {
 		server->preview_menu.reset();
@@ -614,6 +616,7 @@ void wb_run_menu_actions(struct wb_server *server, std::vector<wb::Action> actio
 			return;
 		focus_toplevel(target);
 	}
+	const wb::UserAction by_user(server, label.empty() ? _("Menu") : label);
 	wb::run_actions(actions, server);
 }
 
@@ -872,7 +875,7 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 	switch (action.type) {
 	case wb::ActionType::Execute:
 		if (const auto *o = action.get_if<wb::CommandOptions>())
-			wb_spawn(o->command.c_str());
+			wb_run_command(server, o->command);
 		break;
 	case wb::ActionType::NextWindow:
 	case wb::ActionType::PreviousWindow:
@@ -988,7 +991,7 @@ void wb::run_action(const wb::Action &action, struct wb_server *server) {
 		 * pillar); otherwise open the native menu widget. */
 		if (server->config->menu_source.kind ==
 				wb::MenuSource::Kind::External) {
-			wb_spawn(server->config->menu_source.command.c_str());
+			wb_run_command(server, server->config->menu_source.command);
 			break;
 		}
 		wb::StallScope timing("menu");
@@ -1312,6 +1315,9 @@ static bool handle_keybinding(struct wb_server *server, xkb_keysym_t sym, uint32
 		return true;
 	}
 
+	/* The key as a notice names it if a command it runs fails. */
+	const wb::UserAction by_user(server, wb::key_action_name(sym, modifiers));
+
 	/* Keys scripts bound (wb.bind) come before rc.xml's. */
 	if (server->active_keychain == nullptr && script_key_binding(server, sym, modifiers))
 		return true;
@@ -1322,6 +1328,9 @@ static bool handle_keybinding(struct wb_server *server, xkb_keysym_t sym, uint32
 	const std::vector<wb::KeyBinding> &children =
 		server->active_keychain ? server->active_keychain->children
 		                        : server->config->key_bindings;
+	/* A chain's keys so far, as a notice names them ("Ctrl+X B"). */
+	static std::string chain_name;
+	const bool in_chain = server->active_keychain != nullptr;
 	wb::ChainStep step = wb::chain_step(children, sym, modifiers);
 	switch (step.outcome) {
 	case wb::ChainOutcome::Fire: {
@@ -1334,10 +1343,13 @@ static bool handle_keybinding(struct wb_server *server, xkb_keysym_t sym, uint32
 		/* Expose the triggering modifiers so NextWindow/PreviousWindow can tell
 		 * an Alt-held interactive cycle from a modifier-less instant switch. */
 		server->last_key_modifiers = modifiers;
+		if (in_chain)
+			server->user_action = chain_name + " " + server->user_action;
 		wb::run_actions(actions, server);
 		return true;
 	}
 	case wb::ChainOutcome::Descend:
+		chain_name = (in_chain ? chain_name + " " : "") + server->user_action;
 		server->active_keychain = step.node;
 		return true;
 	case wb::ChainOutcome::NoMatch:
@@ -1591,8 +1603,9 @@ void wb_keyboard::on_key(void *data) {
 					 * reentrancy), mirroring the pointer path in cursor.cpp. */
 					std::vector<wb::Action> actions =
 							server->menu->take_actions();
+					const std::string label = server->menu->take_label();
 					server->menu.reset();
-					wb_run_menu_actions(server, std::move(actions));
+					wb_run_menu_actions(server, std::move(actions), label);
 					break;
 				}
 			}
@@ -1624,10 +1637,14 @@ void wb_keyboard::on_key(void *data) {
 			 * keymap `syms` points into (Reconfigure), and a later keysym
 			 * mustn't undo `handled`. */
 			std::vector<wb::Action> repeat;
-			for (int i = 0; i < nsyms && !handled; i++)
-				handled = handle_keybinding(server, syms[i], modifiers, &repeat);
+			std::string name;
+			for (int i = 0; i < nsyms && !handled; i++) {
+				const xkb_keysym_t sym = syms[i];
+				handled = handle_keybinding(server, sym, modifiers, &repeat);
+				name = wb::key_action_name(sym, modifiers);
+			}
 			if (handled && !repeat.empty())
-				start_repeat(std::move(repeat), modifiers);
+				start_repeat(std::move(repeat), modifiers, std::move(name));
 		}
 	} else if (server->menu != nullptr || server->switcher != nullptr) {
 		/* Swallow key releases too while a menu or the switcher OSD is up.
@@ -1690,9 +1707,10 @@ static void repeat_timing(struct wlr_keyboard *kb, int *delay_ms, int *interval_
 	*interval_ms = std::max(1, 1000 / rate);
 }
 
-void wb_keyboard::start_repeat(std::vector<wb::Action> actions, uint32_t mods) {
+void wb_keyboard::start_repeat(std::vector<wb::Action> actions, uint32_t mods, std::string name) {
 	stop_repeat();
 	repeat_actions = std::move(actions);
+	repeat_name = std::move(name);
 	repeat_modifiers = mods;
 	repeat_timer = wl_event_loop_add_timer(server->wl_event_loop, [](void *data) {
 		auto *kb = static_cast<wb_keyboard *>(data);
@@ -1711,6 +1729,7 @@ void wb_keyboard::start_repeat(std::vector<wb::Action> actions, uint32_t mods) {
 		 * state by reconfiguring). */
 		std::vector<wb::Action> actions = kb->repeat_actions;
 		server->last_key_modifiers = kb->repeat_modifiers;
+		const wb::UserAction by_user(server, kb->repeat_name);
 		wb::run_actions(actions, server);
 		return 0;
 	}, this);
