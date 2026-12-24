@@ -46,13 +46,26 @@ META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
 
 
 def group_there(pgid):
+    """Whether the group has a running process, or its leader isn't reaped
+    yet. (Another member that ended stays a zombie where init reaps none, a
+    container, and killpg(pgid, 0) finds it.)"""
     try:
         os.killpg(pgid, 0)
-        return True
     except ProcessLookupError:
         return False
     except PermissionError:
         return True
+    if not os.path.exists("/proc/self/stat"):
+        return True
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                state, _, pgrp = f.read().rpartition(")")[2].split()[:3]
+        except (OSError, ValueError):
+            continue
+        if int(pgrp) == pgid and (state not in "ZX" or int(pid) == pgid):
+            return True
+    return False
 
 
 def wait_for(pred, timeout=10.0):
