@@ -154,6 +154,15 @@ class Waybox:
         return {w["app_id"]: w for w in
                 ipc(self.runtime, self.sock, {"request": "get_windows"})["windows"]}
 
+    def window(self, app_id):
+        """Its window, waited for (the client says "configured" before it's
+        mapped); None if it doesn't come."""
+        for _ in range(100):
+            if w := self.windows().get(app_id):
+                return w
+            time.sleep(0.05)
+        return None
+
     def action(self, name, window, **kw):
         ipc(self.runtime, self.sock, dict(request="action", action=name, window=window, **kw))
 
@@ -214,7 +223,7 @@ def main():
             raise RuntimeError(f"no session or no window: {a.seen}")
         sid = created.split()[1]
         time.sleep(0.4)
-        wid = wb.windows()["sess-a"]["id"]
+        wid = wb.window("sess-a")["id"]
         wb.action("SnapToEdge", wid, direction="right")
         time.sleep(1.6)  # saved a second after the first change
         # A change on its own, after that save: saved by itself, with the
@@ -229,7 +238,7 @@ def main():
         time.sleep(0.4)
         wb.action("SendToDesktop", wid, to="2", follow=False)
         time.sleep(0.4)
-        w = wb.windows()["sess-a"]
+        w = wb.window("sess-a")
         expected = (w["x"], w["y"], w["width"], w["height"])
         if expected[0] < ow // 3 or expected[2] > ow * 2 // 3:
             failures.append(f"the window wasn't snapped right: {w}")
@@ -255,7 +264,7 @@ def main():
         if size != expected[2:]:
             failures.append(f"the first configure wasn't its old size: {size} != {expected[2:]}")
         time.sleep(0.4)
-        w = wb.windows().get("sess-b")
+        w = wb.window("sess-b")
         if w is None or (w["x"], w["y"], w["width"], w["height"]) != expected:
             failures.append(f"recovered window misplaced: {w}, expected {expected}")
         elif w["desktop"] != 2:
@@ -270,7 +279,7 @@ def main():
             failures.append(f"the new client's window wasn't restored: {c.seen}")
         c.wait_for("configured ")
         time.sleep(0.4)
-        w = wb.windows().get("sess-c")
+        w = wb.window("sess-c")
         if w is None or (w["x"], w["y"], w["width"], w["height"]) != expected:
             failures.append(f"launched window misplaced: {w}")
         elif w["desktop"] != 1:
@@ -301,7 +310,7 @@ def main():
             failures.append(f"not restored after a restart: {f.seen}")
         f.wait_for("configured ")
         time.sleep(0.4)
-        w = wb.windows().get("sess-f")
+        w = wb.window("sess-f")
         if w is None or (w["x"], w["y"], w["width"], w["height"]) != expected:
             failures.append(f"misplaced after a restart: {w}")
         # 6. Removed.
@@ -318,7 +327,7 @@ def main():
         clients.append(g)
         sid2 = g.wait_for("created ").split()[1]
         g.wait_for("configured ")
-        wb.action("SnapToEdge", wb.windows()["sess-g"]["id"], direction="right")
+        wb.action("SnapToEdge", wb.window("sess-g")["id"], direction="right")
         time.sleep(1.6)
         g.quit()
         failures += [f"three: {p}" for p in wb.stop()]
@@ -347,7 +356,7 @@ def main():
             clients.append(r)
             sid3 = r.wait_for("created ").split()[1]
             r.wait_for("configured ")
-            wb.action("SnapToEdge", wb.windows()["sess-r"]["id"], direction="right")
+            wb.action("SnapToEdge", wb.window("sess-r")["id"], direction="right")
             time.sleep(1.6)
             if "sessions: can't write" not in open(wb.log_path).read():
                 failures.append("a failed save wasn't logged")
@@ -374,7 +383,7 @@ def main():
         clients.append(n)
         n.wait_for("created ")
         n.wait_for("configured ")
-        wb.action("SnapToEdge", wb.windows()["sess-n"]["id"], direction="right")
+        wb.action("SnapToEdge", wb.window("sess-n")["id"], direction="right")
         time.sleep(1.6)
         n.quit()
         failures += [f"newer: {p}" for p in wb.stop()]
@@ -382,7 +391,7 @@ def main():
             failures.append("a newer format's sessions.json was written over")
         if "from a newer Waybox" not in open(wb.log_path).read():
             failures.append("a newer format's file wasn't said so")
-    except (RuntimeError, OSError, KeyError, IndexError, AttributeError) as e:
+    except (RuntimeError, OSError, KeyError, IndexError, AttributeError, TypeError) as e:
         failures.append(f"{type(e).__name__}: {e}")
         failures += wb.stop() if wb.proc.poll() is None else []
     finally:
