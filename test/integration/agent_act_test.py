@@ -249,8 +249,12 @@ def main():
             else:
                 ids = {w["app_id"]: i for i, w in windows().items()}
                 xp, xn = ids["wb-x-ping"], ids["wb-x-plain"]
-                r = call("waybox__check_window", {"window": xp})
-                if r.get("result", {}).get("structuredContent", {}).get("answers") is not True:
+                # (asked again if it was too slow: a loaded, sanitized run)
+                for _ in range(5):
+                    r = call("waybox__check_window", {"window": xp})
+                    if r.get("result", {}).get("structuredContent", {}).get("answers") is True:
+                        break
+                else:
                     failures.append(f"check_window, an X11 window that answers: {r}")
                 r = call("waybox__check_window", {"window": xn})
                 if r.get("result", {}).get("isError") is not True or "takes no ping" not in str(r):

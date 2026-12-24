@@ -28,6 +28,8 @@ import sys
 import tempfile
 import time
 
+import wbtest  # noqa: F401 (a home folder of its own)
+
 PAGE = r'''
 local text = wb.read("~/.config/demo/config") or ""
 local timeout = text:match("timeout=(%d+)") or "5000"

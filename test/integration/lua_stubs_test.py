@@ -11,6 +11,8 @@ Usage: lua_stubs_test.py <page_runner.cpp> <waybox-page.lua>
 import re
 import sys
 
+import wbtest  # noqa: F401 (a home folder of its own)
+
 
 def main():
     if len(sys.argv) != 3:

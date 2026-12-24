@@ -3,6 +3,16 @@
 # dependencies, so these build and run anywhere (including CI without a
 # compositor or sanitizer runtime).
 
+# Never the user's own folders: a session may export these. (The integration
+# tests get a home folder each: integration/wbtest.py.)
+test_home = meson.current_build_dir() / 'home'
+add_test_setup('ownfolders', is_default: true, env: {
+  'XDG_STATE_HOME': test_home / 'state',
+  'XDG_DATA_HOME': test_home / 'data',
+  'XDG_CACHE_HOME': test_home / 'cache',
+  'XDG_CONFIG_HOME': test_home / 'config',
+})
+
 action_test = executable(
   'action_test',
   ['action_test.cpp', 'wb_test_main.cpp', action_src],
@@ -362,14 +372,17 @@ bell_style_test = executable(
 test('bell_style', bell_style_test, suite: 'unit')
 
 # Scripts' level bar and card field (script_ui.hpp).
-script_ui_test = executable(
-  'script_ui_test',
-  ['script_ui_test.cpp', 'wb_test_main.cpp',
-   meson.project_source_root() / 'waybox' / 'script_ui.cpp'],
-  include_directories: [inc_dir],
-  dependencies: [dependency('xkbcommon')],
-  )
-test('script_ui', script_ui_test, suite: 'unit')
+# (xkbcommon: not in tests_only, whose jobs install no libraries)
+if not get_option('tests_only')
+  script_ui_test = executable(
+    'script_ui_test',
+    ['script_ui_test.cpp', 'wb_test_main.cpp',
+     meson.project_source_root() / 'waybox' / 'script_ui.cpp'],
+    include_directories: [inc_dir],
+    dependencies: [dependency('xkbcommon')],
+    )
+  test('script_ui', script_ui_test, suite: 'unit')
+endif
 
 # wbconf's monitor arranger: sizes, snapping, placing.
 monitor_layout_test = executable(
@@ -393,7 +406,8 @@ session_store_test = executable(
   ['session_store_test.cpp', 'wb_test_main.cpp', session_store_src, json_src],
   include_directories: [inc_dir],
   )
-test('session_store', session_store_test, suite: 'unit')
+# (it fills a store to its 8 MB: slow under ThreadSanitizer)
+test('session_store', session_store_test, suite: 'unit', timeout: 120)
 
 # Files written whole, through a temporary file of their own.
 atomic_file_test = executable(
