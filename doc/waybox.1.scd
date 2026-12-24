@@ -46,6 +46,9 @@ The session script does the following, in order:
 
 . Sources the first *environment* file found, so the variables it exports
   reach Waybox and every program it starts.
+. Puts the launch options set in wbconf back in effect where a package
+  update or an application rewrote a desktop entry
+  (*wbconf --apply-launch-options*; see *LAUNCH OPTIONS* in *waybox*(5)).
 . Picks the first *rc.xml* and *menu.xml* found and exports their paths as
   *WB_RC_XML* and *WB_MENU_XML*.
 . Starts a D-Bus session bus with *dbus-launch* if none is running.
@@ -129,6 +132,10 @@ _~/.config/waybox/environment_
 
 _~/.config/waybox/autostart_
 	A shell script run when the session starts (it must be executable).
+
+_~/.config/waybox/launch-options_
+	Applications' extra arguments and environment variables, set in
+	wbconf; see *LAUNCH OPTIONS* in *waybox*(5).
 
 _/etc/xdg/waybox/_
 	The system defaults for all of the above (under the installation's

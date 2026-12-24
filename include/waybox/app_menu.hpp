@@ -31,6 +31,8 @@ struct DesktopEntry {
 	std::vector<std::string> categories, only_show_in, not_show_in;
 	bool application = false;  /* Type=Application */
 	bool terminal = false, no_display = false, hidden = false;
+	bool dbus_activatable = false;  /* DBusActivatable=true */
+	std::string flatpak;            /* X-Flatpak: the app's Flatpak id */
 };
 
 /* The locale names to look Name[...] up by, best first, from a POSIX
@@ -59,6 +61,14 @@ MenuFile build_applications_menu(const std::string &id, const std::string &label
 		const std::vector<DesktopEntry> &entries, std::string_view terminal);
 
 /* ---- reading them from disk ------------------------------------------- */
+
+/* The .desktop files in an applications directory and its subdirectories,
+ * each with its desktop-file id (a/b.desktop is a-b.desktop) and path,
+ * sorted by name within each directory; at most `max` of them. */
+struct DesktopFile {
+	std::string id, path;
+};
+std::vector<DesktopFile> desktop_files(const std::string &dir, size_t max = 4000);
 
 /* $XDG_DATA_HOME/applications, then each of $XDG_DATA_DIRS' (with the
  * spec's defaults when unset). */

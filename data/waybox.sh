@@ -74,6 +74,13 @@ for wb_stand_in in "$wb_icons_home"/*/index.theme; do
 done
 unset wb_icons_home wb_stand_in wb_theme wb_dir wb_old_ifs
 
+# Launch options set in wbconf: put back in effect where a package update
+# or an app rewrote a desktop entry since (quick, and needs no display).
+if test -f "$WB_USER_CONF_DIR/launch-options" && test -x "@bindir@/wbconf";
+then
+    "@bindir@/wbconf" --apply-launch-options
+fi
+
 # Get the autostart script to use
 #
 # Openbox calls the autostart script from the XDG autostart script, so we don't

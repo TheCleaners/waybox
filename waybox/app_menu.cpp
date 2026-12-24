@@ -161,9 +161,8 @@ bool read_small_file(const std::string &path, std::string &out) {
 	return true;
 }
 
-void scan_dir(const std::string &dir, const std::string &prefix, int depth,
-		const std::vector<std::string> &langs, std::set<std::string> &seen,
-		std::vector<DesktopEntry> &all) {
+void list_dir(const std::string &dir, const std::string &prefix, int depth, size_t max,
+		std::vector<DesktopFile> &out) {
 	DIR *d = opendir(dir.c_str());
 	if (d == nullptr)
 		return;
@@ -174,7 +173,7 @@ void scan_dir(const std::string &dir, const std::string &prefix, int depth,
 	closedir(d);
 	std::ranges::sort(names);
 	for (const std::string &name : names) {
-		if (all.size() >= kMaxEntries)
+		if (out.size() >= max)
 			return;
 		std::string path = dir + "/" + name;
 		struct stat st {};
@@ -182,20 +181,28 @@ void scan_dir(const std::string &dir, const std::string &prefix, int depth,
 			continue;
 		if (S_ISDIR(st.st_mode)) {
 			if (depth < kMaxDepth)
-				scan_dir(path, prefix + name + "-", depth + 1, langs, seen, all);
+				list_dir(path, prefix + name + "-", depth + 1, max, out);
 			continue;
 		}
 		if (!S_ISREG(st.st_mode) || name.size() <= 8 ||
 				name.compare(name.size() - 8, 8, ".desktop") != 0)
 			continue;
-		std::string id = prefix + name;
-		if (!seen.insert(id).second)
+		out.push_back({prefix + name, path});
+	}
+}
+
+void scan_dir(const std::string &dir, const std::vector<std::string> &langs,
+		std::set<std::string> &seen, std::vector<DesktopEntry> &all) {
+	for (const DesktopFile &f : desktop_files(dir, kMaxEntries)) {
+		if (all.size() >= kMaxEntries)
+			return;
+		if (!seen.insert(f.id).second)
 			continue;  /* shadowed by an earlier directory */
 		std::string text;
 		DesktopEntry entry;
-		if (!read_small_file(path, text) || !parse_desktop_entry(text, langs, entry))
+		if (!read_small_file(f.path, text) || !parse_desktop_entry(text, langs, entry))
 			continue;
-		entry.id = id;
+		entry.id = f.id;
 		all.push_back(std::move(entry));
 	}
 }
@@ -234,6 +241,12 @@ struct timespec mtime_of(const std::string &dir) {
 }
 
 }  // namespace
+
+std::vector<DesktopFile> desktop_files(const std::string &dir, size_t max) {
+	std::vector<DesktopFile> out;
+	list_dir(dir, "", 0, max, out);
+	return out;
+}
 
 std::vector<std::string> locale_names(std::string_view locale) {
 	std::string_view l = locale;
@@ -322,6 +335,10 @@ bool parse_desktop_entry(std::string_view text, const std::vector<std::string> &
 			e.no_display = is_true(value);
 		} else if (key == "Hidden") {
 			e.hidden = is_true(value);
+		} else if (key == "DBusActivatable") {
+			e.dbus_activatable = is_true(value);
+		} else if (key == "X-Flatpak") {
+			e.flatpak = unescape(value, false);
 		}
 	}
 	return seen;
@@ -441,7 +458,7 @@ std::vector<DesktopEntry> scan_applications(const std::vector<std::string> &dirs
 	std::set<std::string> seen;
 	std::vector<DesktopEntry> all;
 	for (const std::string &dir : dirs)
-		scan_dir(dir, "", 0, langs, seen, all);
+		scan_dir(dir, langs, seen, all);
 	std::vector<DesktopEntry> shown;
 	for (DesktopEntry &e : all)
 		if (desktop_entry_shown(e, desktops) && program_found(e.try_exec))

@@ -72,6 +72,37 @@ Exec=nautilus --other
 			wb::locale_names("fr_FR")).name == "Files");
 }
 
+WB_TEST(parse_dbus_activation_and_flatpak) {
+	DesktopEntry e = parse("[Desktop Entry]\nType=Application\nName=A\nExec=a\n"
+			"DBusActivatable=true\nX-Flatpak=org.example.A\n");
+	WB_CHECK(e.dbus_activatable);
+	WB_CHECK(e.flatpak == "org.example.A");
+	DesktopEntry plain = parse("[Desktop Entry]\nType=Application\nName=A\nExec=a\n"
+			"DBusActivatable=false\n");
+	WB_CHECK(!plain.dbus_activatable && plain.flatpak.empty());
+}
+
+WB_TEST(desktop_files_ids_and_paths) {
+	std::string root = temp_dir();
+	mkdir((root + "/kde").c_str(), 0755);
+	write_file(root + "/b.desktop", "x");
+	write_file(root + "/a.desktop", "x");
+	write_file(root + "/kde/c.desktop", "x");
+	write_file(root + "/.hidden.desktop", "x");
+	write_file(root + "/notes.txt", "x");
+	std::vector<wb::DesktopFile> files = wb::desktop_files(root);
+	WB_CHECK(files.size() == 3);
+	if (files.size() == 3) {
+		WB_CHECK(files[0].id == "a.desktop" && files[0].path == root + "/a.desktop");
+		WB_CHECK(files[1].id == "b.desktop");
+		WB_CHECK(files[2].id == "kde-c.desktop" && files[2].path == root + "/kde/c.desktop");
+	}
+	WB_CHECK(wb::desktop_files(root, 1).size() == 1);
+	WB_CHECK(wb::desktop_files(root + "/none").empty());
+	std::string rm = "rm -rf '" + root + "'";
+	WB_CHECK(system(rm.c_str()) == 0);
+}
+
 WB_TEST(parse_escapes_and_field_codes) {
 	DesktopEntry e = parse("[Desktop Entry]\nType=Application\nName=A\\sB\n"
 			"Exec=sh -c \"echo 100%% done\" %f\nCategories=Office\\;Calc;Game;\n");
