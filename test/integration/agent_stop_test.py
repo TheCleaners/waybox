@@ -26,6 +26,8 @@ import sys
 import tempfile
 import time
 
+import wbtest  # noqa: F401 (a home folder of its own)
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from agent_harness import Harness

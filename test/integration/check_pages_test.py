@@ -18,6 +18,8 @@ import subprocess
 import sys
 import tempfile
 
+import wbtest  # noqa: F401 (a home folder of its own)
+
 INTEGRATION = """[Integration]
 Name={name}
 Exec=true

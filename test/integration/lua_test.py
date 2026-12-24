@@ -146,6 +146,13 @@ def main():
     waybox, client_bin, samples = sys.argv[1:]
     sample_xml = "".join(f"<script>{os.path.join(samples, n)}</script>"
                          for n in sorted(os.listdir(samples)) if n.endswith(".lua"))
+    # Scripts that take their time to load (within the budget): the programs
+    # init.lua spawned have ended before Waybox runs its event loop.
+    slow = tempfile.mkdtemp(prefix="wbtest-slow-", dir=os.environ["HOME"])
+    for i in range(30):
+        with open(os.path.join(slow, f"slow{i}.lua"), "w") as f:
+            f.write("local t = os.clock() while os.clock() - t < 0.006 do end\n")
+        sample_xml += f"<script>{os.path.join(slow, f'slow{i}.lua')}</script>"
     n_samples = sample_xml.count("<script>")
     if shutil.which("wtype") is None:
         print("SKIP: wtype not found", file=sys.stderr)

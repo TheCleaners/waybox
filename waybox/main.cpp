@@ -129,6 +129,9 @@ int main(int argc, char **argv) {
 		signal_sources[n_signal_sources++] = wl_event_loop_add_signal(
 				server.wl_event_loop, sig, handle_signal, &server);
 	}
+	/* What the scripts started while loading may have ended before SIGCHLD
+	 * was listened for: that signal is lost, so looked at once now. */
+	handle_signal(SIGCHLD, &server);
 
 	/* The input method's variables first: the autostart script, and what
 	 * it starts and hands to D-Bus, need them too. */

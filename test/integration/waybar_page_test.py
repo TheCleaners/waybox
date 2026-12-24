@@ -24,6 +24,8 @@ import subprocess
 import sys
 import tempfile
 
+import wbtest  # noqa: F401 (a home folder of its own)
+
 CONFIG = """// my bar
 {
     "height": 30, // a bit taller

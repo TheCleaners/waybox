@@ -26,6 +26,8 @@ import sys
 import tempfile
 import time
 
+import wbtest  # noqa: F401 (a home folder of its own)
+
 SKIP = 77
 
 

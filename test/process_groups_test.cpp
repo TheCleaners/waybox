@@ -1,8 +1,8 @@
 #include "wb_test.hpp"
 
+#include "waybox/proc_group.hpp"
 #include "waybox/process_groups.hpp"
 
-#include <cerrno>
 #include <csignal>
 #include <ctime>
 #include <memory>
@@ -18,9 +18,11 @@ double now_ms() {
 	return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
 }
 
-/* The group has a process (a zombie leader counts: see below). */
+/* The group has a running process, or its leader isn't reaped yet. What
+ * the leader started and left isn't ours to reap: ended, it stays a zombie
+ * where init reaps none (a container), and kill(-pgid, 0) finds it. */
 bool group_there(pid_t pgid) {
-	return kill(-pgid, 0) == 0 || errno != ESRCH;
+	return kill(pgid, 0) == 0 || wb::group_has_others(pgid, pgid);
 }
 
 /* The event loop run (reap() as SIGCHLD would) until `done` or `ms`. */
