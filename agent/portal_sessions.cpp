@@ -4,6 +4,8 @@
 #include "portal_sessions.hpp"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <ranges>
 
 namespace wb::agent {

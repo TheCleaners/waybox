@@ -21,6 +21,7 @@
  * the app, is kept the same way (its hash only), and is good for one
  * Start: each one redeemed is replaced by a new one.
  */
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
