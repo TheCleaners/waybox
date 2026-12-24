@@ -24,7 +24,6 @@ namespace wb::agent {
 
 namespace {
 
-constexpr size_t kMaxInfo = 64 * 1024;
 constexpr std::string_view kEnforced = " (enforce)";
 
 bool lower_alnum(char c) {
@@ -48,6 +47,8 @@ bool valid_snap_instance(std::string_view s) {
 }
 
 #if defined(__linux__)
+constexpr size_t kMaxInfo = 64 * 1024;
+
 /* The /.flatpak-info of process `pid`'s root: its text, or none (`host`
  * set when there's no such file: not a Flatpak). */
 std::optional<std::string> read_flatpak_info(pid_t pid, bool *host, std::string *why) {
