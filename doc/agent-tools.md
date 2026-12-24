@@ -1291,7 +1291,9 @@ The hub appends one JSON line per event to
 - **Arguments** with secrets redacted (each tool's `Secret`); a string
   longer than `AuditCut` is cut, marked so (`"cut": true` and its full
   length). A provider's error text (`error`) may echo its arguments: their
-  secrets are redacted in it too.
+  secrets are redacted in it too, where they appear whole (as they are, or
+  escaped as in JSON). One quoted in part or encoded otherwise isn't
+  recognized: a provider shouldn't put secrets in its errors.
 - **Kept in full for `exec`:** an `exec` call's arguments that `AuditCut`
   would cut (`run_lua`'s code, `run_command`'s command line,
   `write_config`'s rc.xml) go, whole and with their secrets still
