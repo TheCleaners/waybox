@@ -444,6 +444,15 @@ async_test = executable(
   )
 test('async', async_test, suite: 'unit')
 
+# A file saved on a worker (run under ThreadSanitizer with -Dtsan=true).
+file_saver_test = executable(
+  'file_saver_test',
+  ['file_saver_test.cpp', 'wb_test_main.cpp', file_saver_src, atomic_file_src, threads_src],
+  include_directories: [inc_dir],
+  dependencies: [threads_dep],
+  )
+test('file_saver', file_saver_test, suite: 'unit')
+
 # The shared GLib thread as a scheduler (where GLib is: not tests_only).
 glib_for_tests = dependency('glib-2.0', required: false)
 if glib_for_tests.found()
