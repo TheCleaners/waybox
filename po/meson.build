@@ -9,6 +9,8 @@ if i18n.found()
       '--add-comments=TRANSLATORS',
       '--no-location',
       '--keyword=_',
-      '--msgid-bugs=https://github.com/wizbright/waybox/issues']
+      '--keyword=N_',
+      '--from-code=UTF-8',
+      '--msgid-bugs=https://github.com/TheCleaners/waybox/issues']
 )
 endif
