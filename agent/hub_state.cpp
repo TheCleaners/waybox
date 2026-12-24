@@ -4,6 +4,7 @@
 #include "say.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "hub_state.hpp"
+#include "portal.hpp"
 
 #include <gio/gio.h>
 
@@ -466,8 +467,10 @@ void on_method(GDBusConnection *, const char *sender, const char *, const char *
 		bool binding = what.starts_with("b-");
 		std::string unsaved;
 		bool found = binding ? bindings_remove(what, &unsaved) : calls_revoke(what);
-		if (binding && found)
+		if (binding && found) {
+			portal_binding_revoked(what);  /* (a sandboxed app's: its sessions end) */
 			agents_drop_binding(what);
+		}
 		note("revoke", json::Object{{binding ? "binding" : "grant", what}, {"found", found},
 				{"saved", unsaved.empty()}});
 		hub_state_changed();

@@ -14,10 +14,18 @@
  * A token is 256 bits from the system's random source, base64url; it's
  * compared by its hash, in constant time. A binding removed: its token
  * works no more.
+ *
+ * A sandboxed app's remembered answer (the Agent portal) is a binding too,
+ * bound to its app id (verified by the portal: no token file to copy) and
+ * role, [Binding app:APP_ID] in the state. Its restore token, returned to
+ * the app, is kept the same way (its hash only), and is good for one
+ * Start: each one redeemed is replaced by a new one.
  */
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "waybox/json.hpp"
 
@@ -33,6 +41,9 @@ struct Binding {
 	std::string integration;
 	bool remote = false;
 	int64_t created = 0;     /* Unix seconds */
+	/* A sandboxed app's (the Agent portal): its app id and role ("agent"),
+	 * and its restore token's SHA-256; no token, no file. */
+	std::string app_id, role, restore_hash;
 };
 
 /* Reads the bindings (the hub's state); `config_dir` holds tokens/. */
@@ -57,6 +68,22 @@ bool bindings_remove(const std::string &id, std::string *unsaved);
 bool bindings_unsaved();
 /* For surfaces (AgentHub1's Bindings): no token, ever. */
 json::Array bindings_state();
+/* An app id as the Agent portal gives one: a Flatpak's (as
+ * bindings_valid_integration) or a Snap's ("snap.INSTANCE"). */
+bool bindings_valid_app(std::string_view app_id);
+/* A sandboxed app's remembered answer for `role`, if it has one. */
+std::optional<Binding> bindings_app(const std::string &app_id, const std::string &role);
+/* Remembered (a binding made, or its profile kept and its restore token
+ * replaced): the binding and its new restore token, or none and why. */
+std::optional<std::pair<Binding, std::string>> bindings_app_remember(const std::string &app_id,
+		const std::string &role, const std::string &profile, std::string *error);
+/* A restore token presented by `app_id` for `role`: redeemed (its binding,
+ * and the token that replaces it in `next`: "" if the new one couldn't be
+ * written, the old one kept), one no binding has (revoked, used, made up),
+ * or another app's or role's (refused: logged by the caller). */
+enum class Restore { Redeemed, Unknown, OtherApp };
+Restore bindings_app_redeem(const std::string &app_id, const std::string &role, const std::string &token,
+		Binding *b, std::string *next);
 /* A profile a binding may name. */
 bool bindings_known_profile(const std::string &profile);
 

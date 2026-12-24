@@ -127,6 +127,13 @@ if gobject_for_tests.found()
       include_directories: [inc_dir], dependencies: [gobject_for_tests]), suite: 'unit')
 endif
 
+# The Agent portal's identity and sessions (plain C++).
+test('agent_portal', executable('agent_portal_test',
+    ['agent_portal_test.cpp', 'wb_test_main.cpp', ini_doc_src,
+     meson.project_source_root() / 'agent' / 'portal_identity.cpp',
+     meson.project_source_root() / 'agent' / 'portal_sessions.cpp'],
+    include_directories: [inc_dir]), suite: 'unit')
+
 theme_test = executable(
   'theme_test',
   ['theme_test.cpp', 'wb_test_main.cpp', theme_src],
@@ -475,6 +482,12 @@ if glib_for_tests.found()
     dependencies: [threads_dep, glib_for_tests, dependency('gio-2.0')],
     )
   test('notifier', notifier_test, suite: 'unit', timeout: 60)
+
+  # Sandboxed apps' remembered answers and restore tokens (the hub's state).
+  test('agent_portal_bindings', executable('agent_portal_bindings_test',
+      ['agent_portal_bindings_test.cpp', 'wb_test_main.cpp', json_src, ini_doc_src,
+       meson.project_source_root() / 'agent' / 'bindings.cpp'],
+      include_directories: [inc_dir], dependencies: [glib_for_tests]), suite: 'unit')
 endif
 
 # The icon cache's preload as tasks: kept, cleared mid-way, dropped (its
@@ -604,6 +617,11 @@ if not tests_only
     suite: 'compositor', timeout: 90)
   test('integration_agent_hosted_providers', find_program('python3'),
     args: [files('integration' / 'agent_hosted_providers_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 90)
+  test('integration_agent_portal', find_program('python3'),
+    args: [files('integration' / 'agent_portal_test.py'), agent_hub_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 90)

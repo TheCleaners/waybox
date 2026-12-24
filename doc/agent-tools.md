@@ -2076,9 +2076,11 @@ agent with real limits, not only the way for sandboxed apps.
 - **`Start(o session, s parent_window, a{sv} options) → o handle`:** the
   user's answer, asked by the compositor: "*App* wants to use your
   desktop's tools as an assistant", the profile it would get, and whether
-  to remember. Remembered answers return a `restore_token`, as screen
-  sharing's do, and are kept in the permission store's `agent` table,
-  listed and revoked in the settings with the profiles.
+  to remember (the app's `persist` option). Remembered answers return a
+  `restore_token`, as screen sharing's do, and are kept as bindings in the
+  hub's state (`[Binding app:APP_ID]` in `bindings.ini`), listed and
+  revoked in the settings with the other bindings (`AgentHub1`'s
+  `Bindings` and `Revoke`).
 - **`ConnectAgent(o session, a{sv} options) → h socket`:** a socket that
   speaks MCP to the hub, as a shim's does. The portal doesn't parse MCP;
   it connects and steps aside.
@@ -2153,6 +2155,37 @@ hub itself for the interim bus name, the same way xdg-desktop-portal does:
 If the hub can't establish this for the interim name on a system (no
 pidfds in the bus's credentials, say), it offers no sandboxed agents there
 until the portal frontend does.
+
+**How the interim frontend settles what's left open:**
+- **A Start is answered without a question only with a restore token:**
+  the app's remembered answer alone (no token presented, or one already
+  used) is asked again, the card showing the profile it remembers, and a
+  yes keeps the session bound to that answer (revoking it ends the
+  session).
+- **A restore token is good for one Start:** each one redeemed is replaced
+  by a new one, returned with the answer, as screen sharing's are. One no
+  binding has (used, revoked, made up) is ignored and the user asked;
+  another app's (or the other role's) is refused, logged and audited.
+- **Questions:** one per app at a time, at most `ProposeRate` a minute per
+  app; the card says a program asked, and offers no "don't ask again"
+  (the question is the app's own, not a program's to mute).
+- **One socket per session at a time:** another `ConnectAgent` while one is
+  open is refused; once it closes, the app may ask again.
+- **`Request.Close`** withdraws a Start: no `Response`, and the session
+  can't be started again.
+- **`Response`:** 0 started (`profile`, and `restore_token` when
+  remembered), 1 the user said no, 2 anything else (the question closed
+  with the screen locked, another app's restore token, a question up
+  already for the app, too many).
+- **Snap:** the label's profile must be enforced (a devmode snap's is
+  only complained about, so it could take another's); the app id is
+  `snap.INSTANCE`, xdg-desktop-portal's form.
+- **Providers:** role `provider` (`RegisterProvider`) isn't offered yet:
+  `Start` refuses it (`NotSupported`), and the session can't be started
+  again.
+- **The backend** (`org.freedesktop.impl.portal.Agent`) comes with the
+  portal frontend in xdg-desktop-portal; the interim frontend talks to the
+  rest of the hub in-process.
 
 ## Agent UI
 
@@ -2744,8 +2777,9 @@ log; "state" means the hub's D-Bus state (`PropertiesChanged`).
 2. The portal frontend knows the app's id and calls the hub's backend
    (`org.freedesktop.impl.portal.Agent`), which accepts the call only from
    the frontend's connection.
-3. A binding for that app id, remembered: answered at once with its
-   profile. Otherwise the compositor asks (`Confirm`, kind `portal`): the
+3. A restore token from the app's remembered answer (for that app id and
+   role, not used yet): answered at once with its profile, and a new
+   token. Otherwise the compositor asks (`Confirm`, kind `portal`): the
    app's name and id, the profile it would get, "remember". Yes, and
    remembered: the binding is written (`[Binding app:…]`), and a
    `restore_token` returned.
@@ -2862,9 +2896,9 @@ The spec uses the names proposed for sharing: `org.freedesktop.AgentHub1`,
 - **The portal** lives in xdg-desktop-portal's frontend, so it needs that
   project's agreement. Until then a small interim frontend offers the
   same interface at `org.waybox.portal.Agent`, which a sandboxed agent
-  reaches with one `--talk-name`. It is a bus connection of its own (a
-  process of its own, or a connection the hub opens only for it),
-  owning only that name and exporting only that interface, so the
+  reaches with one `--talk-name`. It is a bus connection of its own (one
+  the hub opens only for it), owning only that name and exporting only
+  that interface (and its requests' and sessions' objects), so the
   `--talk-name` reaches nothing else of the hub's. It does the portal
   frontend's checks itself (see "How the caller's app id is known") and
   talks to the hub privately, not over the bus.

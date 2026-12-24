@@ -649,8 +649,10 @@ int AskCard::paint_head(cairo_t *cr, int w) const {
 		/* A confirmation: all of it the compositor's words, but the lines
 		 * (the settings' keys and values, in the well). */
 		bool resume = q.kind == "resume", binding = q.kind == "binding", provider = q.kind == "provider";
+		bool portal = q.kind == "portal";
 		put(resume ? "Resume assistants?" : binding ? "Bind an assistant?"
-				: provider ? "Approve a tool provider?" : "Allow assistants more?", normal.fg, title);
+				: provider ? "Approve a tool provider?" : portal ? "Let an app use your desktop's tools?"
+				: "Allow assistants more?", normal.fg, title);
 		y += kGap - 2;
 		if (resume) {
 			/* First what to watch for (a card a program asked for says so, in
@@ -665,6 +667,12 @@ int AskCard::paint_head(cairo_t *cr, int w) const {
 			put("Approve only a program you installed and trust: it runs as you.",
 					dimmed(normal.fg, 0.8), small);
 			put("Assistants may then use its tools, at their levels:", normal.fg, font);
+		} else if (portal) {
+			/* (a sandboxed app, through the Agent portal: its app id
+			 * certain, its name its own words) */
+			put("A sandboxed app asks to act as an assistant, at its profile's levels:",
+					normal.fg, font);
+			put("Allow only an app you're using for this now.", dimmed(normal.fg, 0.8), small);
 		} else if (binding) {
 			/* (asked for by a program: a settings tool, or an agent itself) */
 			put("Bind only an assistant you're setting up yourself.",

@@ -36,6 +36,7 @@
 #include "tunables.hpp"
 #include "waybox/platform.hpp"
 #include "waybox/contains.hpp"
+#include "waybox/unique_fd.hpp"
 
 namespace wb::agent {
 
@@ -69,6 +70,7 @@ struct Conn {
 	std::string binding;  /* its binding's id ("": none: the settings' default) */
 	std::string binding_label;  /* that binding's label, as confirmed */
 	std::string label;
+	std::string app_id;  /* a sandboxed agent's (the Agent portal verified it); "" for a shim's */
 	gint64 since = 0;  /* when it connected (Unix seconds) */
 	std::string who;  /* for the log: "agent 3" */
 	std::string peer; /* for the audit: "pid 12, agent /usr/bin/node" */
@@ -665,6 +667,62 @@ gboolean on_incoming(GSocketService *, GSocketConnection *sc, GObject *, gpointe
 
 }  // namespace
 
+unsigned agents_adopt(int fd, const PortalAgent &a) {
+	wb::UniqueFd held{fd};
+	if (g_agents == nullptr)
+		return 0;
+	if (g_agents->conns.size() >= g_agents->t.max_agents) {
+		say("a sandboxed agent ({}) refused: {} connected already (MaxAgents)", a.app_id,
+				g_agents->conns.size());
+		return 0;
+	}
+	wb::GErrorPtr err;
+	wb::GObjectPtr<GSocket> sock(g_socket_new_from_fd(held.get(), wb::out_ptr(err)));
+	if (!sock) {
+		say("a sandboxed agent's socket ({}): {}", a.app_id, err->message);
+		return 0;
+	}
+	held.release();  /* (the socket's now) */
+	auto c = std::make_unique<Conn>();
+	c->id = g_agents->next_id++;
+	c->sc.reset(g_socket_connection_factory_create_connection(sock.get()));
+	c->who = "agent " + std::to_string(c->id) + " (app " + a.app_id + ")";
+	c->app_id = a.app_id;
+	c->peer = "app " + a.app_id + ", through the Agent portal";
+	/* (no handshake: the portal said who it is, and its profile) */
+	c->handshaken = true;
+	c->profile = a.profile;
+	c->binding = a.binding;
+	if (!a.binding.empty())
+		c->binding_label = a.app_id;
+	c->since = g_get_real_time() / 1000000;
+	c->tools = std::make_unique<HubTools>(c.get());
+	c->endpoint = std::make_unique<McpServer>("waybox-agent-hub", g_agents->hub_version,
+			g_agents->t.max_listens, c->tools.get(), kInstructions);
+	if (g_audit != nullptr) {
+		json::Object agent{{"conn", static_cast<double>(c->id)}, {"profile", a.profile}, {"app_id", a.app_id}};
+		if (!a.binding.empty())
+			agent["binding"] = a.binding;
+		g_audit->write(json::Object{{"event", "connect"}, {"agent", std::move(agent)}, {"peer", c->peer}});
+	}
+	say("{}: connected through the Agent portal, profile {}{}", c->who, a.profile,
+			a.binding.empty() ? "" : (" (remembered: " + a.binding + ")").c_str());
+	unsigned id = c->id;
+	Conn *raw = c.get();
+	g_agents->conns.emplace(id, std::move(c));
+	hub_state_changed();
+	read_more(raw);
+	return id;
+}
+
+bool agents_open(unsigned conn) {
+	return find(conn) != nullptr;
+}
+
+void agents_close(unsigned conn, const char *why) {
+	close_conn(conn, why);
+}
+
 bool agents_listen(const std::string &path, const std::string &hub_version,
 		const Tunables &t) {
 	auto a = std::make_unique<Agents>();
@@ -695,6 +753,10 @@ void agents_set_locked(bool locked) {
 
 void agents_set_audit(Audit *audit) {
 	g_audit = audit;
+}
+
+std::string agents_default_profile() {
+	return g_levels.preset();
 }
 
 void agents_set_levels(const LevelSettings &levels) {
@@ -753,7 +815,7 @@ json::Array agents_state() {
 		out.push_back(json::Object{
 			{"id", std::to_string(id)}, {"profile", c->profile},
 			{"client", c->endpoint ? display_name(c->endpoint->claimed_name(), 64) : std::string()},
-			{"label", display_name(c->label, 64)}, {"app_id", ""}, {"remote", false},
+			{"label", display_name(c->label, 64)}, {"app_id", c->app_id}, {"remote", false},
 			{"seen", calls_flow_seen(id)}, {"since", static_cast<double>(c->since)},
 		});
 		/* (what mutes its windows, and until when if they are) */

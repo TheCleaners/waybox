@@ -100,10 +100,15 @@ WB_TEST(ask_labels) {
 	WB_CHECK(AskModel::label_for(B::Confirm, 0, true, "provider") == "Approve");
 	WB_CHECK(AskModel::label_for(B::Deny, 0, true, "provider") == "Not Now");
 	WB_CHECK(AskModel::label_for(B::Deny, 0, true, "level") == "Keep As Is");
+	/* A sandboxed app through the Agent portal: allow it, or deny. */
+	WB_CHECK(AskModel::label_for(B::Confirm, 0, true, "portal") == "Allow");
+	WB_CHECK(AskModel::label_for(B::Deny, 0, true, "portal") == "Deny");
 	using A = AskModel::Answer;
 	WB_CHECK(AskModel::outcome_of(A{true, "once", 0}, false, "ask_private").text == "Shared");
 	WB_CHECK(AskModel::outcome_of(A{true, "yes", 0}, true, "provider").text == "Approved");
 	WB_CHECK(!AskModel::outcome_of(A{true, "no", 0}, true, "provider").allowed);
+	WB_CHECK(AskModel::outcome_of(A{true, "yes", 0}, true, "portal").text == "Allowed");
+	WB_CHECK(AskModel::outcome_of(A{true, "no", 0}, true, "portal").text == "Not allowed");
 	WB_CHECK(!AskModel::outcome_of(A{true, "deny", 0}, false, "ask_private").allowed);
 	/* All four answers on its card (its "any app" has no time to show). */
 	wb::AskQuestion pq;

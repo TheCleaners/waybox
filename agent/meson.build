@@ -8,11 +8,19 @@ agent_hub_xml_h = configure_file(
   configuration: {'AGENT_HUB_XML':
       import('fs').read(meson.project_source_root() / 'doc' / 'dbus' / 'org.waybox.AgentHub1.xml')},
 )
+agent_portal_xml_h = configure_file(
+  input: 'agent_portal_xml.h.in',
+  output: 'agent_portal_xml.h',
+  configuration: {'AGENT_PORTAL_XML':
+      import('fs').read(meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.portal.Agent.xml')},
+)
+agent_portal_src = files('portal_identity.cpp', 'portal_sessions.cpp')
 agent_hub_exe = executable(
   'waybox-agent-hub',
   ['hub_main.cpp', 'agents.cpp', 'providers.cpp', 'calls.cpp', 'compositor_link.cpp', 'settings.cpp',
    'hub_state.cpp', 'bindings.cpp', 'peer.cpp', 'desktop_tools.cpp', 'ui_providers.cpp',
-  'ui_tools.cpp', 'file_chooser.cpp', 'ui_choice.cpp', 'tool_list.cpp', 'line_diff.cpp', 'asks.cpp', 'ask_hub.cpp', 'provider_store.cpp', 'json_schema.cpp', agent_hub_xml_h, agent_hub_src,
+  'ui_tools.cpp', 'file_chooser.cpp', 'ui_choice.cpp', 'tool_list.cpp', 'line_diff.cpp', 'asks.cpp', 'ask_hub.cpp', 'provider_store.cpp', 'json_schema.cpp', 'portal.cpp', agent_hub_xml_h, agent_portal_xml_h,
+   agent_portal_src, agent_hub_src,
    json_src, ini_doc_src, agent_clients_src],
   include_directories: [inc_dir],
   dependencies: [dependency('gio-unix-2.0')],

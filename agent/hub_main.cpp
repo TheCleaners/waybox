@@ -32,6 +32,7 @@
 #include "settings.hpp"
 #include "bindings.hpp"
 #include "hub_state.hpp"
+#include "portal.hpp"
 #include "providers.hpp"
 #include "tunables.hpp"
 
@@ -301,6 +302,8 @@ int main() {
 			wb::agent::hub_state_mute(program, until);
 		});
 		wb::agent::compositor_on_confirmed([](uint32_t id, bool yes, const std::string &closed) {
+			if (wb::agent::portal_confirmed(id, yes, closed))
+				return;
 			wb::agent::settings_confirmed(id, yes, closed);
 			wb::agent::hub_state_confirmed(id, yes && closed.empty());
 		});
@@ -314,6 +317,9 @@ int main() {
 		/* The state for surfaces, on the session bus (if there's one). */
 		wb::agent::hub_state_start(&audit, 100);
 		wb::agent::hub_state_load_mutes(std::string(g_get_user_state_dir()) + "/agents/tools/mutes.ini");
+		/* The Agent portal (interim): sandboxed agents, on a bus connection
+		 * of its own. */
+		wb::agent::portal_start(&audit, tunables);
 		/* Other programs' providers: those the user approved, started. */
 		wb::agent::providers_start_external(std::string(g_get_user_state_dir()) + "/agents/tools",
 				WB_HUB_VERSION, tunables);
@@ -351,6 +357,7 @@ int main() {
 		status = 1;
 	}
 	wb::agent::ask_hub_stop();
+	wb::agent::portal_stop();
 	wb::agent::hub_state_stop();
 	wb::agent::settings_stop();
 	wb::agent::agents_stop();
