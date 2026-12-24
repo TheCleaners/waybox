@@ -158,8 +158,13 @@ WB_TEST(command_watch_runs_on) {
 		WB_CHECK(pid > 1);
 		if (pid <= 1)
 			return;
-		const bool ended = r.ended(wb::kRightAway + (via == Via::Helper ? 8s : 200ms));
-		WB_CHECK(ended == (via == Via::Helper));
+#if defined(__linux__)
+		const bool helper = via == Via::Helper;
+#else
+		const bool helper = true;  /* (there's no other way) */
+#endif
+		const bool ended = r.ended(wb::kRightAway + (helper ? 8s : 200ms));
+		WB_CHECK(ended == helper);
 		WB_CHECK(kill(pid, 0) == 0);
 		kill(pid, SIGTERM);
 		WB_CHECK(r.ended());
@@ -182,7 +187,7 @@ WB_TEST(command_watch_inherits_as_before) {
 	/* (not ps: busybox's has no -p) */
 	const std::string ids = "sed 's/ (.*) [^ ]* [^ ]*//' /proc/$$/stat";
 #else
-	const std::string ids = "ps -o pid=,pgid=,sid= -p $$";
+	const std::string ids = "ps -o pid= -o pgid= -o sid= -p $$";
 #endif
 	Run r(ids + " > " + out + "; for f in 3 4 5 6 7 8 9; do "
 			"{ true >&$f; } 2>/dev/null && echo $f >> " + out + ".fds; done; "
