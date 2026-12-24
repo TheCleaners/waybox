@@ -74,8 +74,8 @@ Settings, key and mouse bindings, and rules for applications.
 @item menu.xml
 The root menu.  @xref{The root menu}.
 @item environment
-A shell script sourced when the session starts.  Export variables here
-so they reach Waybox and every program it starts.
+A shell script sourced when the session starts, after the system's.
+Export variables here so they reach Waybox and every program it starts.
 @item autostart
 A shell script run when the session starts, for panels, wallpapers and
 other programs.  It must be executable.
@@ -83,7 +83,8 @@ other programs.  It must be executable.
 
 For each file you don't have, Waybox uses the system default (usually in
 @file{/etc/xdg/waybox/}).  To customize one, copy it to
-@file{~/.config/waybox/} and edit the copy.
+@file{~/.config/waybox/} and edit the copy.  In @file{environment} you can
+write just what differs: Waybox reads the system's file first, then yours.
 
 @cindex autostart
 The default @file{autostart} starts a dock, a panel, a notification
@@ -230,7 +231,7 @@ To use a launcher such as rofi instead of the built-in menu, set
 as it is: Waybox applies the settings it supports and ignores the rest.
 Settings only Waybox has go in a @code{<waybox>} block, which Openbox
 ignores.  The shipped @file{rc.xml} is commented throughout, and the
-@samp{waybox(5)} manual page lists every setting and action.
+@samp{waybox(5)} manual page describes the settings and actions.
 
 To apply changes, run the @code{Reconfigure} action (@kbd{Super+C}) or send
 @code{SIGUSR2} to Waybox.  You can also edit settings with
@@ -408,7 +409,7 @@ scales and positions in @file{rc.xml}:
 Monitor names are those @command{wlr-randr} shows; @code{make},
 @code{model} and @code{serial} attributes match a particular monitor
 whichever connector it is on.  @xref{Configuration}, and waybox(5) for
-every setting.  A mode the monitor refuses falls back to its preferred
+the other settings.  A mode the monitor refuses falls back to its preferred
 mode, so a mistake can't leave it dark.  @command{wbconf}'s Monitors tab
 edits these settings for the connected monitors.
 

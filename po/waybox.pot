@@ -7,15 +7,16 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: waybox\n"
-"Report-Msgid-Bugs-To: https://github.com/wizbright/waybox/issues\n"
-"POT-Creation-Date: 2026-06-21 15:16+0000\n"
+"Report-Msgid-Bugs-To: https://github.com/TheCleaners/waybox/issues\n"
+"POT-Creation-Date: 2026-12-24 22:45+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "Language: \n"
 "MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=CHARSET\n"
+"Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
 msgid "WARNING: Using files from Openbox. These may not work correctly."
 msgstr ""
@@ -26,26 +27,88 @@ msgstr ""
 msgid "ERROR: No configuration file found."
 msgstr ""
 
-msgid "Unable to evaluate expression"
+msgid "Bell"
 msgstr ""
 
-msgid "No nodesetval"
+msgid "couldn't be started"
+msgstr ""
+
+msgid "command not found"
+msgstr ""
+
+msgid "can't be run (no permission, or not a program)"
+msgstr ""
+
+msgid "crashed"
+msgstr ""
+
+msgid "Its command"
+msgstr ""
+
+msgid "Command"
+msgstr ""
+
+msgid "Unable to evaluate expression"
 msgstr ""
 
 msgid "No nodeset"
 msgstr ""
 
-msgid "Unable to determine the configuration file path."
+msgid "Unknown virtualInput allow value"
 msgstr ""
 
-msgid ""
-"Unable to parse the configuration file. Consult stderr for more information."
+msgid "Ignoring the output setting"
+msgstr ""
+
+msgid "An <output> needs name, make, model or serial; ignored"
+msgstr ""
+
+msgid "Ignoring a startup program with no command"
+msgstr ""
+
+msgid "Ignoring the input method variable"
+msgstr ""
+
+msgid "Ignoring the idle setting"
+msgstr ""
+
+msgid "line"
 msgstr ""
 
 msgid "Couldn't create new context!"
 msgstr ""
 
 msgid "Couldn't register the namespace"
+msgstr ""
+
+msgid "could not read the key bindings"
+msgstr ""
+
+msgid "Configuration error:"
+msgstr ""
+
+msgid "Waybox: rc.xml has an error"
+msgstr ""
+
+msgid "Unable to determine the configuration file path."
+msgstr ""
+
+msgid "No settings in"
+msgstr ""
+
+msgid "Using the default configuration until it is fixed."
+msgstr ""
+
+msgid "Using built-in defaults until it is fixed."
+msgstr ""
+
+msgid "Keeping the current settings."
+msgstr ""
+
+msgid "An input method is already running; refusing another"
+msgstr ""
+
+msgid "Input method connected"
 msgstr ""
 
 #, c-format
@@ -72,7 +135,8 @@ msgid "  --config-file FILE  Specify the path to the config file to use\n"
 msgstr ""
 
 #, c-format
-msgid "  --sm-disable        Disable connection to the session manager\n"
+msgid ""
+"  --sm-disable        Accepted for Openbox compatibility; does nothing\n"
 msgstr ""
 
 #, c-format
@@ -94,10 +158,6 @@ msgstr ""
 msgid "%s requires an argument\n"
 msgstr ""
 
-#, c-format
-msgid "%s hasn't been implemented yet.\n"
-msgstr ""
-
 msgid "Successfully created backend"
 msgstr ""
 
@@ -110,10 +170,104 @@ msgstr ""
 msgid "Failed to start server"
 msgstr ""
 
-msgid "New output device detected"
+msgid "the output does not support HDR10"
+msgstr ""
+
+msgid "HDR needs the Vulkan renderer"
+msgstr ""
+
+msgid "HDR on"
+msgstr ""
+
+msgid "HDR refused by the output; using SDR"
 msgstr ""
 
 msgid "Could not add an output layout."
+msgstr ""
+
+msgid "disabled in rc.xml"
+msgstr ""
+
+msgid "no mode at the refresh rate asked for; using"
+msgstr ""
+
+msgid "has no mode"
+msgstr ""
+
+msgid "the output refused adaptive sync; leaving it off"
+msgstr ""
+
+msgid "the output refused that mode; using its preferred mode"
+msgstr ""
+
+msgid "the output refused that rotation or scale; using none"
+msgstr ""
+
+msgid "could not set up the output"
+msgstr ""
+
+msgid "scale"
+msgstr ""
+
+msgid "New output device detected"
+msgstr ""
+
+msgid "Offered a VR headset for leasing"
+msgstr ""
+
+msgid "Ignoring a non-desktop output (VR headset)"
+msgstr ""
+
+msgid "Couldn't grant a DRM lease"
+msgstr ""
+
+msgid "Granted a DRM lease (VR headset)"
+msgstr ""
+
+msgid "ending…"
+msgstr ""
+
+msgid "didn't end: close again to force it"
+msgstr ""
+
+msgid "not responding: close again to end it"
+msgstr ""
+
+msgid "closing…"
+msgstr ""
+
+msgid "didn't close: it may be asking something"
+msgstr ""
+
+#, c-format
+msgid "“%s” isn't responding"
+msgstr ""
+
+msgid "Ending its program closes all its windows, and loses what isn't saved."
+msgstr ""
+
+msgid "End Program"
+msgstr ""
+
+msgid "Wait"
+msgstr ""
+
+msgid "Click a window to end its program · Escape cancels"
+msgstr ""
+
+msgid "Menu"
+msgstr ""
+
+msgid "Exit Waybox?"
+msgstr ""
+
+msgid "Programs still open will close."
+msgstr ""
+
+msgid "Exit"
+msgstr ""
+
+msgid "Cancel"
 msgstr ""
 
 msgid "New keyboard detected"
@@ -122,7 +276,31 @@ msgstr ""
 msgid "New pointer detected"
 msgstr ""
 
+msgid "New touchscreen detected"
+msgstr ""
+
 msgid "Unsupported input device detected"
+msgstr ""
+
+msgid "Reconfigured"
+msgstr ""
+
+msgid "Vulkan renderer unavailable; using the default"
+msgstr ""
+
+msgid "The GPU was reset: re-creating the renderer"
+msgstr ""
+
+msgid "Failed to re-create the renderer"
+msgstr ""
+
+msgid "Failed to re-create the allocator"
+msgstr ""
+
+msgid "Color management needs the Vulkan renderer"
+msgstr ""
+
+msgid "Color management enabled"
 msgstr ""
 
 msgid "Failed to connect to a Wayland display"
@@ -132,6 +310,12 @@ msgid "Failed to get an event loop"
 msgstr ""
 
 msgid "Failed to create renderer"
+msgstr ""
+
+msgid "Explicit sync (linux-drm-syncobj-v1) enabled"
+msgstr ""
+
+msgid "Explicit sync unavailable with this renderer/backend"
 msgstr ""
 
 msgid "Failed to create allocator"
@@ -152,92 +336,2840 @@ msgstr ""
 msgid "Display destroyed"
 msgstr ""
 
+msgid ""
+"Session locker exited without unlocking; the session stays locked until a "
+"new locker unlocks it"
+msgstr ""
+
+msgid "Waybox's pointer theme, {theme}, has no cursors"
+msgstr ""
+
+msgid "{file} falls back to no theme that has any"
+msgstr ""
+
+msgid "{file}, written by {program}, falls back to no theme that has any"
+msgstr ""
+
+msgid "Waybox draws a stand-in pointer, whose size can't change."
+msgstr ""
+
+msgid "Waybox uses {theme} instead."
+msgstr ""
+
+msgid ""
+"Waybox draws the pointer with {waybox}, GTK programs with {gtk}: it changes "
+"look between them."
+msgstr ""
+
+msgid "Use {theme} for Waybox Too"
+msgstr ""
+
+msgid ""
+"Waybox's menus, titlebars and window switcher have no icon theme set, so "
+"they show only the icons every theme shares (hicolor); GTK programs use "
+"{gtk}."
+msgstr ""
+
+msgid ""
+"Waybox's menus, titlebars and window switcher use the icon theme {waybox}, "
+"GTK programs {gtk}."
+msgstr ""
+
 msgid "Keyboard focus is now on surface"
 msgstr ""
+
+msgid "(not responding)"
+msgstr ""
+
+msgid "Xwayland disabled in rc.xml"
+msgstr ""
+
+msgid "Could not set up Xwayland; X11 programs will not run"
+msgstr ""
+
+msgid "A command, as in a terminal"
+msgstr ""
+
+msgid "Action"
+msgstr ""
+
+msgid "From"
+msgstr ""
+
+msgid "an assistant"
+msgstr ""
+
+msgid "_Cancel"
+msgstr ""
+
+msgid ""
+"Your answer goes to the assistant, not to your system. Don't type the "
+"password you log in with."
+msgstr ""
+
+msgid "_Answer"
+msgstr ""
+
+msgid "Filter"
+msgstr ""
+
+msgid "Pick any number of them."
+msgstr ""
+
+msgid "C_hoose"
+msgstr ""
+
+#, c-format
+msgid "From %s to %s"
+msgstr ""
+
+#, c-format
+msgid "At least %s"
+msgstr ""
+
+#, c-format
+msgid "At most %s"
+msgstr ""
+
+msgid "Required"
+msgstr ""
+
+msgid "Pick at least one"
+msgstr ""
+
+#, c-format
+msgid "Pick at least %d"
+msgid_plural "Pick at least %d"
+msgstr[0] ""
+msgstr[1] ""
+
+#, c-format
+msgid "Pick at most %d"
+msgid_plural "Pick at most %d"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "A whole number"
+msgstr ""
+
+msgid "A number"
+msgstr ""
+
+#, c-format
+msgid "At least %d character"
+msgid_plural "At least %d characters"
+msgstr[0] ""
+msgstr[1] ""
+
+#, c-format
+msgid "At most %d character"
+msgid_plural "At most %d characters"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "An email address (name@example.com)"
+msgstr ""
+
+msgid "An address with its scheme (https://…)"
+msgstr ""
+
+msgid "A date (YYYY-MM-DD)"
+msgstr ""
+
+msgid "A date and time (YYYY-MM-DD HH:MM)"
+msgstr ""
+
+msgid "(optional)"
+msgstr ""
+
+msgid "Choose one"
+msgstr ""
+
+msgid "(none)"
+msgstr ""
+
+msgid "YYYY-MM-DD"
+msgstr ""
+
+msgid "YYYY-MM-DD HH:MM"
+msgstr ""
+
+msgid "Everything you enter here goes to the assistant."
+msgstr ""
+
+msgid "_Send"
+msgstr ""
+
+msgid "Question from an assistant"
+msgstr ""
+
+msgid "Choice from an assistant"
+msgstr ""
+
+msgid "Form from an assistant"
+msgstr ""
+
+msgid "Finished"
+msgstr ""
+
+msgid "Still running…"
+msgstr ""
+
+msgid "Output from an assistant"
+msgstr ""
+
+msgid "C_opy All"
+msgstr ""
+
+msgid "_Close"
+msgstr ""
+
+msgid "Save a File for an Assistant"
+msgstr ""
+
+msgid "Choose a File for an Assistant"
+msgstr ""
+
+msgid "Where to save a file"
+msgstr ""
+
+msgid "A file"
+msgstr ""
+
+msgid ""
+"Pick where to save in the file chooser over this card: the assistant gets "
+"that place."
+msgstr ""
+
+msgid ""
+"Pick a file in the file chooser over this card: the assistant gets that file."
+msgstr ""
+
+msgid "Progress from an assistant"
+msgstr ""
+
+msgid "_Hide"
+msgstr ""
+
+msgid "Done"
+msgstr ""
+
+msgid "Agent UI"
+msgstr ""
+
+msgid "it's a sandboxed app: it asks to connect when it first does"
+msgstr ""
+
+#, c-format
+msgid "%s: not JSON wbconf can add to"
+msgstr ""
+
+msgid "its description says neither how to add a server nor where its file is"
+msgstr ""
+
+#, c-format
+msgid "Waybox didn't ask: %s"
+msgstr ""
+
+msgid "Turn agent tools on first."
+msgstr ""
+
+msgid "Give it a name: it's how questions and the settings call it."
+msgstr ""
+
+#, c-format
+msgid ""
+"An assistant is named \"%s\" already: names tell them apart, so give this "
+"one another."
+msgstr ""
+
+#, c-format
+msgid "Waybox asks you to confirm \"%s\" (%s): answer its card."
+msgstr ""
+
+#, c-format
+msgid "Bound \"%s\". Add this to the assistant as a stdio MCP server: %s"
+msgstr ""
+
+#, c-format
+msgid "Bound \"%s\", but %s's own command tool couldn't be turned off: %s"
+msgstr ""
+
+#, c-format
+msgid ""
+"Bound \"%s\". %s is a sandboxed app: it connects through the desktop's "
+"portal, nothing to set up here."
+msgstr ""
+
+#, c-format
+msgid ""
+"Bound \"%s\", but %s couldn't be set up: %s. Add this to it as a stdio MCP "
+"server: %s"
+msgstr ""
+
+#, c-format
+msgid "%s is set up as \"%s\" (%s). It connects from its next start."
+msgstr ""
+
+#, c-format
+msgid ""
+"Waybox asks you to confirm binding \"%s\" (%s): answer its card. It uses its "
+"binding from its next start."
+msgstr ""
+
+#, c-format
+msgid "until %s"
+msgstr ""
+
+msgid "until it quits"
+msgstr ""
+
+msgid "Unmute"
+msgstr ""
+
+msgid "Its questions, forms and notices show again"
+msgstr ""
+
+msgid "Waybox shows what it offers: answer there."
+msgstr ""
+
+#, c-format
+msgid "Not refused: %s"
+msgstr ""
+
+msgid "tool"
+msgstr ""
+
+msgid "tools"
+msgstr ""
+
+msgid "Built in"
+msgstr ""
+
+msgid "New or changed: offered to no assistant until you review it"
+msgstr ""
+
+msgid "Review…"
+msgstr ""
+
+msgid "Running: its tools wait for your review"
+msgstr ""
+
+msgid "Review Its Tools…"
+msgstr ""
+
+msgid "Refuse"
+msgstr ""
+
+msgid "Refused: offered to no assistant"
+msgstr ""
+
+msgid "Approved (not running now)"
+msgstr ""
+
+msgid "Approved"
+msgstr ""
+
+#, c++-format
+msgid "shown untranslated in {}"
+msgstr ""
+
+msgid "Review Translations…"
+msgstr ""
+
+msgid "Assistants stopped: resume them at Waybox's indicator."
+msgstr ""
+
+msgid "Stopping assistants…"
+msgstr ""
+
+#, c-format
+msgid "Not stopped: %s"
+msgstr ""
+
+msgid "Revoking…"
+msgstr ""
+
+#, c-format
+msgid "Not revoked: %s"
+msgstr ""
+
+msgid "Revoked: its token no longer works."
+msgstr ""
+
+#, c-format
+msgid "%lld tool through search"
+msgid_plural "%lld tools through search"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "(unnamed)"
+msgstr ""
+
+#, c-format
+msgid "  (since %s)"
+msgstr ""
+
+msgid "An assistant"
+msgstr ""
+
+msgid "a window"
+msgstr ""
+
+msgid "No tools."
+msgstr ""
+
+msgid "The tools it says it has"
+msgstr ""
+
+msgid "Its tools are offered to no assistant until you approve it again"
+msgstr ""
+
+msgid ""
+"Waybox shows its program and its tools as assistants read them, to approve"
+msgstr ""
+
+msgid "Loading…"
+msgstr ""
+
+msgid "The interfaces' tools couldn't be written: "
+msgstr ""
+
+msgid "No interface turned on has a program providing it now: no tools."
+msgstr ""
+
+msgid "Looking…"
+msgstr ""
+
+msgid "Look on the Bus"
+msgstr ""
+
+msgid "The bus couldn't be looked at: "
+msgstr ""
+
+msgid "Look Again"
+msgstr ""
+
+msgid "No program provides it now"
+msgstr ""
+
+#, c-format
+msgid "%d methods, %d properties · by %s"
+msgstr ""
+
+msgid "No interfaces found."
+msgstr ""
+
+msgid "Look on the bus to list the interfaces programs publish."
+msgstr ""
+
+#, c-format
+msgid ""
+"Listed %s tools; it finds the rest with tools__search and calls them with "
+"tools__call, at the same levels. A profile's List= and MaxListedTools in "
+"settings.ini decide what's listed."
+msgstr ""
+
+msgid "Bind…"
+msgstr ""
+
+msgid "Give it a name and a profile of its own (Waybox asks you to confirm)"
+msgstr ""
+
+msgid "Name"
+msgstr ""
+
+msgid "windows muted"
+msgstr ""
+
+msgid "Mute Windows…"
+msgstr ""
+
+msgid ""
+"Its questions, forms, output and notices aren't shown meanwhile; it's told "
+"you muted them"
+msgstr ""
+
+msgid ""
+"Only while this connection lasts: bind it to keep the mute when it connects "
+"again."
+msgstr ""
+
+msgid "For 5 Minutes"
+msgstr ""
+
+msgid "For an Hour"
+msgstr ""
+
+msgid "Until Tomorrow"
+msgstr ""
+
+msgid "None connected now."
+msgstr ""
+
+msgid "Questions"
+msgstr ""
+
+msgid "Choices"
+msgstr ""
+
+msgid "Forms"
+msgstr ""
+
+msgid "Output"
+msgstr ""
+
+msgid "Progress"
+msgstr ""
+
+msgid "Notices"
+msgstr ""
+
+msgid "Choosing a file"
+msgstr ""
+
+#, c++-format
+msgid "{}: off. Assistants asking are told so."
+msgstr ""
+
+#, c++-format
+msgid "{}: saved."
+msgstr ""
+
+msgid "Your notification daemon"
+msgstr ""
+
+msgid "The desktop's file chooser"
+msgstr ""
+
+msgid "Automatic"
+msgstr ""
+
+msgid "Waybox's window"
+msgstr ""
+
+#, c++-format
+msgid "{} (not installed)"
+msgstr ""
+
+msgid "Off"
+msgstr ""
+
+msgid "offers tools"
+msgstr ""
+
+msgid "Revoke"
+msgstr ""
+
+msgid "It's disconnected at once, and asks again next time"
+msgstr ""
+
+msgid "Its token stops working at once"
+msgstr ""
+
+msgid "None bound yet."
+msgstr ""
+
+msgid "Stop Sharing"
+msgstr ""
+
+msgid "The assistant can't see this window any more"
+msgstr ""
+
+msgid "It may ask you again"
+msgstr ""
+
+msgid "this connection only"
+msgstr ""
+
+msgid "None installed."
+msgstr ""
+
+msgid "Waybox's agent hub isn't running."
+msgstr ""
+
+msgid "Off: no assistant can reach the desktop."
+msgstr ""
+
+msgid "Agent tools on: assistants start at the safe profile."
+msgstr ""
+
+msgid "Agent tools off."
+msgstr ""
+
+msgid "Agent tools"
+msgstr ""
+
+msgid "Lets assistants (MCP clients) see and act on the desktop, as you allow"
+msgstr ""
+
+msgid "Stop All"
+msgstr ""
+
+msgid "What the stop key does: assistants stop until you resume them"
+msgstr ""
+
+msgid "Connected now"
+msgstr ""
+
+msgid "Bound assistants"
+msgstr ""
+
+msgid "Windows shared with assistants"
+msgstr ""
+
+msgid "Programs you asked not to ask again"
+msgstr ""
+
+msgid "Assistants whose windows you muted"
+msgstr ""
+
+msgid "Tool providers"
+msgstr ""
+
+msgid "Assistants' windows"
+msgstr ""
+
+msgid ""
+"What shows an assistant's questions, forms and progress. Automatic: the "
+"programs you installed for it, then Waybox's window. Off: the assistant is "
+"told you turned it off."
+msgstr ""
+
+msgid "Programs' D-Bus interfaces"
+msgstr ""
+
+msgid ""
+"Lists the interfaces the programs running now publish, to turn into tools"
+msgstr ""
+
+msgid ""
+"Turned on, an interface's methods become tools, each asked about under every "
+"profile unless you say otherwise; Waybox shows them all before any is "
+"offered."
+msgstr ""
+
+msgid "Add assistant"
+msgstr ""
+
+msgid "Another assistant (set it up by hand)"
+msgstr ""
+
+msgid "Assistant"
+msgstr ""
+
+msgid "laptop, local model…"
+msgstr ""
+
+msgid ""
+"safe: reads and asks before acting; trusted: acts, asks for the riskiest; "
+"full: acts without asking"
+msgstr ""
+
+msgid "Profile"
+msgstr ""
+
+msgid ""
+"Turn off its own command tool (it then acts only through the desktop's tools)"
+msgstr ""
+
+msgid "Add…"
+msgstr ""
+
+msgid "Waybox asks you to confirm; then wbconf sets the assistant up"
+msgstr ""
+
+msgid "Pick a color from the screen (Escape to cancel)"
+msgstr ""
+
+msgid ""
+"Picking from the screen needs Waybox's scripting socket, turned off in "
+"rc.xml (<ipc enabled=\"no\"/>)"
+msgstr ""
+
+#, c-format
+msgid "Waybox's default %s couldn't be read."
+msgstr ""
+
+#, c-format
+msgid "%s couldn't be read."
+msgstr ""
+
+#, c-format
+msgid "You have no %s of your own: Waybox uses its default."
+msgstr ""
+
+#, c-format
+msgid "%s is the same as Waybox's default."
+msgstr ""
+
+#, c-format
+msgid ""
+"%s, as saved: %zu lines only in yours (+), %zu only in Waybox's default (−)."
+msgstr ""
+
+msgid "What the Save Changed"
+msgstr ""
+
+#, c-format
+msgid "%s was made by this save."
+msgstr ""
+
+#, c-format
+msgid "%s was removed by this save."
+msgstr ""
+
+#, c-format
+msgid "Only %s's permissions changed."
+msgstr ""
+
+#, c-format
+msgid "%s: removed (−) and added (+) by this save."
+msgstr ""
+
+msgid "Compare with Defaults"
+msgstr ""
+
+msgid "Italic"
+msgstr ""
+
+msgid "Regular"
+msgstr ""
+
+msgid "The font's own"
+msgstr ""
+
+msgid "(not in this font)"
+msgstr ""
+
+msgid "This font comes in one width"
+msgstr ""
+
+msgid "Width"
+msgstr ""
+
+msgid "Default"
+msgstr ""
+
+msgid "Font"
+msgstr ""
+
+msgid "Search fonts"
+msgstr ""
+
+msgid "Monospace fonts only"
+msgstr ""
+
+msgid "Size, in points"
+msgstr ""
+
+msgid "Weight, width and italic"
+msgstr ""
+
+msgid ""
+"The quick brown fox jumps over the lazy dog\n"
+"ABCDEFGHIJKLM abcdefghijklm 0123456789"
+msgstr ""
+
+msgid "Weight"
+msgstr ""
+
+msgid "The font's own style"
+msgstr ""
+
+msgid "The quick brown fox jumps over the lazy dog · 0123456789"
+msgstr ""
+
+msgid "Asking the system where this is…"
+msgstr ""
+
+msgid ""
+"The system didn't say where this is (not allowed, or it doesn't know). Pick "
+"it on the map."
+msgstr ""
+
+msgid "No answer from the system's location service. Pick it on the map."
+msgstr ""
+
+msgid "The system's location service isn't there. Pick it on the map."
+msgstr ""
+
+msgid "The system's location service didn't start. Pick it on the map."
+msgstr ""
+
+msgid "No place yet: click where you are on the map, or find your city."
+msgstr ""
+
+#. TRANSLATORS: "51.5° N, 0.1° W · near London, United Kingdom"
+#, c-format
+msgid "%s · near %s, %s"
+msgstr ""
+
+msgid "Find a city"
+msgstr ""
+
+msgid ""
+"Find Where I Am: asks the system's location service, which may ask you first"
+msgstr ""
+
+msgid ""
+"No location service to ask here (it needs GeoClue and xdg-desktop-portal): "
+"pick it on the map or by city"
+msgstr ""
+
+msgid "Use Time Zone's City:"
+msgstr ""
+
+msgid ""
+"Your time zone's own city: close enough for sunset and sunrise, unless your "
+"zone is a wide one"
+msgstr ""
+
+msgid ""
+"Click where you are, or drag the dot; drag the map to move it, the wheel or "
+"+ and − to zoom"
+msgstr ""
+
+msgid "Zoom In"
+msgstr ""
+
+msgid "Zoom Out"
+msgstr ""
+
+#, c-format
+msgid ""
+"%s falls back to %s, which isn't installed: icons it doesn't have show as "
+"missing in GTK programs."
+msgstr ""
+
+msgid "Icons this theme doesn't have come from a stand-in wbconf made."
+msgstr ""
+
+#, c-format
+msgid "Fill the Gaps from %s"
+msgstr ""
+
+msgid "Gaps filled: GTK programs show the missing icons once restarted."
+msgstr ""
+
+msgid "Could not write "
+msgstr ""
+
+msgid "Stand-in removed."
+msgstr ""
+
+msgid "Applications (GTK)"
+msgstr ""
+
+msgid "GTK applications"
+msgstr ""
+
+msgid ""
+"The themes GTK programs use. Other desktops on this account share these "
+"settings."
+msgstr ""
+
+msgid "Icons"
+msgstr ""
+
+msgid ""
+"For GTK programs, and Waybox's menus, titlebars and window switcher (rc.xml "
+"<theme><icons>) when changed"
+msgstr ""
+
+msgid "Remove the Stand-In"
+msgstr ""
+
+msgid "GTK theme"
+msgstr ""
+
+msgid "Pointer"
+msgstr ""
+
+msgid ""
+"For every program: Waybox's pointer (rc.xml <cursor>) and GTK's own setting"
+msgstr ""
+
+msgid "Pointer size"
+msgstr ""
+
+msgid "Style"
+msgstr ""
+
+msgid "As the program prefers"
+msgstr ""
+
+msgid "Dark"
+msgstr ""
+
+msgid "Light"
+msgstr ""
+
+msgid "Pointer for Waybox"
+msgstr ""
+
+msgid "Icons for Waybox"
+msgstr ""
+
+msgid "none"
+msgstr ""
+
+#. TRANSLATORS: strftime formats, for when settings were saved.
+msgid "Today, %H:%M"
+msgstr ""
+
+msgid "Yesterday, %H:%M"
+msgstr ""
+
+msgid "%-e %b %Y, %H:%M"
+msgstr ""
+
+#, c-format
+msgid "%s and %zu more"
+msgstr ""
+
+msgid "Previous monitor settings put back"
+msgstr ""
+
+#, c-format
+msgid "Partly redone: %s"
+msgstr ""
+
+#, c-format
+msgid "Redone: %s"
+msgstr ""
+
+#, c-format
+msgid "Partly undone: %s"
+msgstr ""
+
+#, c-format
+msgid "Undone: %s"
+msgstr ""
+
+msgid "GTK's settings"
+msgstr ""
+
+#, c-format
+msgid "Not undone, and nothing was changed. %s"
+msgstr ""
+
+#, c-format
+msgid ""
+"Undone only in part. %s. These were put back and couldn't be returned to how "
+"they were: %s. Undo the newest entry to do that."
+msgstr ""
+
+#, c-format
+msgid "Undone. As they were before that save: %s."
+msgstr ""
+
+msgid "Waybox kept its current settings: "
+msgstr ""
+
+msgid "changed by a later save"
+msgstr ""
+
+msgid "changed outside wbconf since"
+msgstr ""
+
+msgid "the save was cut short, so it may have changed since"
+msgstr ""
+
+msgid "its link leads elsewhere now"
+msgstr ""
+
+msgid "Nothing to undo: the files are as they were before that save."
+msgstr ""
+
+#, c-format
+msgid "Can't be undone. %s"
+msgstr ""
+
+msgid ""
+"Replacing puts back what was there before that save. What's there now goes "
+"into the history, so that can be undone too."
+msgstr ""
+
+msgid "The other files can be undone."
+msgstr ""
+
+msgid "Some of this save can't be undone"
+msgstr ""
+
+msgid "Changed since that save"
+msgstr ""
+
+msgid "Undo the Rest"
+msgstr ""
+
+msgid "Replace"
+msgstr ""
+
+#, c-format
+msgid "and %zu more"
+msgstr ""
+
+msgid "GTK's settings (GSettings)"
+msgstr ""
+
+msgid "made by this save"
+msgstr ""
+
+msgid "removed by this save"
+msgstr ""
+
+msgid "View Changes"
+msgstr ""
+
+#, c-format
+msgid "%zu change"
+msgid_plural "%zu changes"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "cut short"
+msgstr ""
+
+msgid "Undone"
+msgstr ""
+
+msgid "Undo"
+msgstr ""
+
+msgid "Undo this save: its files as they were before it"
+msgstr ""
+
+msgid "No saves yet"
+msgstr ""
+
+msgid ""
+"From now on each Save & Apply is listed here, with what it changed, and can "
+"be undone."
+msgstr ""
+
+#, c-format
+msgid "The last %zu saves are kept, in %s: only you can read them."
+msgstr ""
+
+msgid "History"
+msgstr ""
+
+msgid ""
+"There are changes not saved yet. Save them, or drop them with Reload from "
+"rc.xml, before undoing a save."
+msgstr ""
+
+msgid "set the wallpaper"
+msgstr ""
+
+msgid "show notifications"
+msgstr ""
+
+msgid "tint the screen at night"
+msgstr ""
+
+msgid "lock and blank the screen when idle"
+msgstr ""
+
+msgid "ask for passwords"
+msgstr ""
+
+msgid "arrange the monitors"
+msgstr ""
+
+msgid "answer apps asking where you are"
+msgstr ""
+
+#, c-format
+msgid "provide %s"
+msgstr ""
+
+#, c-format
+msgid "your autostart folder (%s)"
+msgstr ""
+
+#, c-format
+msgid "the system's autostart (%s)"
+msgstr ""
+
+msgid "Not installed"
+msgstr ""
+
+msgid "Running"
+msgstr ""
+
+#, c-format
+msgid "version %s"
+msgstr ""
+
+msgid "also started by your autostart script: it would run twice"
+msgstr ""
+
+msgid "started by your autostart script"
+msgstr ""
+
+#, c-format
+msgid "also started by %s: it would run twice"
+msgstr ""
+
+#, c-format
+msgid "started by %s"
+msgstr ""
+
+#, c-format
+msgid "runs alongside %s, as you chose"
+msgstr ""
+
+#, c-format
+msgid "competes with %s: both %s"
+msgstr ""
+
+msgid "Started Twice"
+msgstr ""
+
+#, c-format
+msgid "%s is also started by your autostart script"
+msgstr ""
+
+msgid ""
+"Letting Waybox start it switches off the script's lines below when you save; "
+"Waybox then starts it with the session and restarts it if it crashes. The "
+"lines stay in the script, commented out."
+msgstr ""
+
+#, c-format
+msgid "Line %d:"
+msgstr ""
+
+#, c-format
+msgid ""
+"This runs %s, a function of the script that starts it: switching the line "
+"off stops everything %s does."
+msgstr ""
+
+msgid ""
+"The script also starts it in a way wbconf can't switch off (inside an if "
+"block, for example): edit the script to stop that too."
+msgstr ""
+
+msgid "Waybox will run:"
+msgstr ""
+
+#, c-format
+msgid ""
+"%s may do more than this command does (pick a random image, or change it now "
+"and then, for example): check the command before letting Waybox start it."
+msgstr ""
+
+#, c-format
+msgid "Other programs of this kind, in Integrations: %s."
+msgstr ""
+
+#, c-format
+msgid "Also stop the running %s (process %s) when saving"
+msgid_plural "Also stop the running %s (processes %s) when saving"
+msgstr[0] ""
+msgstr[1] ""
+
+#, c-format
+msgid ""
+"Also stop the running %s (process %s), and the script's %s if it's still "
+"running, when saving"
+msgid_plural ""
+"Also stop the running %s (processes %s), and the script's %s if it's still "
+"running, when saving"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid ""
+"Otherwise the copy the script started keeps running until you log out, next "
+"to Waybox's."
+msgstr ""
+
+msgid "Leave It to the Script"
+msgstr ""
+
+msgid "Let Waybox Start It"
+msgstr ""
+
+#, c-format
+msgid "Turn off %s?"
+msgstr ""
+
+#, c-format
+msgid "%s and %s both %s: running together, they get in each other's way."
+msgstr ""
+
+msgid "Turn Off"
+msgstr ""
+
+msgid "Keep Both"
+msgstr ""
+
+#, c-format
+msgid "Let Waybox start %s?"
+msgstr ""
+
+#, c-format
+msgid ""
+"It's already started at login by %s: with both, it would run twice. Waybox "
+"can start it instead: that entry is turned off (%s), and the running copy "
+"stopped when you save."
+msgstr ""
+
+msgid "in your autostart folder"
+msgstr ""
+
+msgid "a hidden copy in ~/.config/autostart; the system's file is left alone"
+msgstr ""
+
+msgid "Configure…"
+msgstr ""
+
+#, c-format
+msgid "Open %s"
+msgstr ""
+
+msgid "Start with the session"
+msgstr ""
+
+msgid "Remove"
+msgstr ""
+
+#, c-format
+msgid "%s Settings"
+msgstr ""
+
+msgid "All options"
+msgstr ""
+
+msgid "The command Waybox runs"
+msgstr ""
+
+msgid "Panel"
+msgstr ""
+
+msgid "Notifications"
+msgstr ""
+
+msgid "Wallpaper"
+msgstr ""
+
+msgid "Night Light"
+msgstr ""
+
+msgid "Idle and Locking"
+msgstr ""
+
+msgid "Clipboard"
+msgstr ""
+
+msgid "Pickers"
+msgstr ""
+
+msgid "App Launchers"
+msgstr ""
+
+msgid "Tray Applets"
+msgstr ""
+
+msgid "Password Prompts"
+msgstr ""
+
+msgid "Displays"
+msgstr ""
+
+msgid "Screenshots"
+msgstr ""
+
+msgid "Other Programs"
+msgstr ""
+
+msgid "Other programs"
+msgstr ""
+
+msgid "Any command, started with the session and again if it crashes."
+msgstr ""
+
+#, c-format
+msgid "Also supported when installed: %s."
+msgstr ""
+
+msgid ""
+"A program gets an entry of its own from its integration file, which its "
+"package may install; the waybox-integrations collection has files for many "
+"programs."
+msgstr ""
+
+msgid "Add a Program"
+msgstr ""
+
+#, c-format
+msgid "%s already does something else: saving replaces it"
+msgstr ""
+
+msgid "Bind to a key"
+msgstr ""
+
+msgid "Key:"
+msgstr ""
+
+msgid "W Super, A Alt, C Ctrl, S Shift: W-period is Super+."
+msgstr ""
+
+msgid "off"
+msgstr ""
+
+msgid "None"
+msgstr ""
+
+msgid "Custom"
+msgstr ""
+
+msgid "Command, e.g. fcitx5 --replace"
+msgstr ""
+
+msgid "Variables for programs (NAME=value, one per line):"
+msgstr ""
+
+msgid "a quote in the arguments isn't closed"
+msgstr ""
+
+#, c-format
+msgid ""
+"“%s” isn't a variable name (letters, digits and _, not starting with a digit)"
+msgstr ""
+
+#, c-format
+msgid "“%s” isn't VARIABLE=value"
+msgstr ""
+
+msgid "Not saved"
+msgstr ""
+
+msgid "Options set"
+msgstr ""
+
+msgid "Not installed now: the options are kept for when it is."
+msgstr ""
+
+#, c-format
+msgid "Your own entry, %s"
+msgstr ""
+
+#, c-format
+msgid "Installed as %s"
+msgstr ""
+
+#, c-format
+msgid "Its other action gets the same options."
+msgid_plural "Its %d other actions get the same options."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Can't be saved: "
+msgstr ""
+
+msgid ""
+"Its command can't be read (a quote isn't closed), so the options can't be "
+"added to it."
+msgstr ""
+
+msgid ""
+"This application is started over D-Bus (DBusActivatable), and launchers that "
+"do so don't run its command: the options take effect only where it's started "
+"by its command."
+msgstr ""
+
+#, c-format
+msgid ""
+"A Flatpak app: the arguments go to the app, after its id in the flatpak "
+"command. Variables may not reach inside its sandbox; flatpak override --user "
+"--env=VARIABLE=value %s sets them for it."
+msgstr ""
+
+#, c-format
+msgid ""
+"A Flatpak app whose command doesn't name it (%s): arguments here go to the "
+"program its command starts, which may not be the app. For variables: flatpak "
+"override --user --env=VARIABLE=value %s"
+msgstr ""
+
+msgid "Not saved yet: Save & Apply takes the options away."
+msgstr ""
+
+msgid "Not saved yet: Save & Apply puts them in effect."
+msgstr ""
+
+msgid "No options: it starts as installed."
+msgstr ""
+
+msgid ""
+"In effect, added to your own entry. Removing them takes out just what was "
+"added."
+msgstr ""
+
+#, c-format
+msgid ""
+"In effect through %s, a copy of the installed entry that wbconf keeps up to "
+"date."
+msgstr ""
+
+msgid "Arguments"
+msgstr ""
+
+msgid ""
+"Placed right after the program (a Flatpak app's: after its id). Quote as in "
+"a terminal: --title='Two words'."
+msgstr ""
+
+msgid "Environment"
+msgstr ""
+
+msgid "One VARIABLE=value a line, such as GDK_SCALE=2."
+msgstr ""
+
+msgid "Runs"
+msgstr ""
+
+msgid "Remove Options"
+msgstr ""
+
+msgid ""
+"its entry isn't installed now: the copy is removed (the options are kept)"
+msgstr ""
+
+#, c-format
+msgid "put back in %s"
+msgstr ""
+
+#, c-format
+msgid "made again from %s"
+msgstr ""
+
+#, c-format
+msgid "written from %s"
+msgstr ""
+
+msgid "Find an application"
+msgstr ""
+
+msgid "Only those with options"
+msgstr ""
+
+msgid "No installed applications were found."
+msgstr ""
+
+msgid "No application matches."
+msgstr ""
+
+msgid ""
+"Pick an application to give it extra arguments or environment variables."
+msgstr ""
+
+msgid "Move Up"
+msgstr ""
+
+msgid "Move Down"
+msgstr ""
+
+msgid "_Add…"
+msgstr ""
+
+msgid "A name, then Enter"
+msgstr ""
+
+msgid ""
+"Its command changed: save, or undo the page's changes, to see the page for "
+"the new command."
+msgstr ""
+
+msgid "The page stopped."
+msgstr ""
+
+msgid "The page didn't answer in time, and was stopped."
+msgstr ""
+
+msgid "Can't run "
+msgstr ""
+
+#, c-format
+msgid ""
+"%s reads its settings when it starts: restart it to see them (Waybox "
+"couldn't: it didn't start it, or its scripting socket is off)."
+msgstr ""
+
+#, c-format
+msgid "%s reads its settings when it starts: restart it to see them."
+msgstr ""
+
+msgid ""
+"Pages written in Lua need wbconf-lua, which comes with Waybox built with Lua."
+msgstr ""
+
+msgid "Can't start the page."
+msgstr ""
+
+#, c-format
+msgid ""
+"%s's settings page isn't allowed yet, so its settings were left as they were."
+msgstr ""
+
+#, c-format
+msgid "%s: %s isn't in the integration's Files="
+msgstr ""
+
+#, c-format
+msgid "%s: %s leads elsewhere now (a link changed); close and open wbconf"
+msgstr ""
+
+msgid "Can't remember the approval: "
+msgstr ""
+
+msgid "This page can change what runs as you"
+msgstr ""
+
+msgid "This page can act with your account's access"
+msgstr ""
+
+msgid "This page changed since you allowed it"
+msgstr ""
+
+msgid "A settings page in a folder you can change"
+msgstr ""
+
+msgid "A settings page from outside Waybox"
+msgstr ""
+
+#, c-format
+msgid "%s's page in %s isn't the one you allowed. Before it runs, it may:"
+msgstr ""
+
+#, c-format
+msgid ""
+"%s's page is in %s, which you (or a program you run) can change, so Waybox "
+"can't tell whether it's the one it came with. Before it runs, it may:"
+msgstr ""
+
+#, c-format
+msgid "%s's page comes from %s, not with Waybox. Before it runs, it may:"
+msgstr ""
+
+msgid "Read and change"
+msgstr ""
+
+#, c-format
+msgid "Read and change the file you give it with %s (%s), if you give one"
+msgstr ""
+
+msgid "Run"
+msgstr ""
+
+msgid "Reload it with"
+msgstr ""
+
+#, c-format
+msgid "Reload it: send %s to %s"
+msgstr ""
+
+#, c-format
+msgid "Reload it: Waybox restarts %s"
+msgstr ""
+
+msgid "Nothing outside the page itself"
+msgstr ""
+
+msgid ""
+"Running programs or changing files acts as you, and a changed file can "
+"change what runs, at login or later: allow it only if you trust where it "
+"came from."
+msgstr ""
+
+#, c-format
+msgid ""
+"This is only about the page: %s starts (or not) as set here either way, "
+"allowed or not."
+msgstr ""
+
+msgid "View the Script"
+msgstr ""
+
+msgid "Allow Full Access"
+msgstr ""
+
+msgid "Allow This Page"
+msgstr ""
+
+msgid ""
+"This page's files changed while wbconf read them. Close and open wbconf "
+"again to see it."
+msgstr ""
+
+#, c-format
+msgid "%d change not saved yet"
+msgid_plural "%d changes not saved yet"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "Could not determine the rc.xml path."
 msgstr ""
 
-msgid "Failed to write "
+msgid "Not saved: "
 msgstr ""
 
-msgid "Saved and reloaded waybox."
+msgid "but not the autostart changes: "
 msgstr ""
 
-msgid "Saved to "
+msgid "but not the menu: "
 msgstr ""
 
-msgid "(no running waybox to reload)."
+msgid "but not a program's own settings: "
 msgstr ""
 
-msgid "Waybox Configuration"
+msgid "but not the GTK settings: "
 msgstr ""
 
-msgid "Theme:"
+msgid "but not the launch options: "
 msgstr ""
 
-msgid "Titlebar padding (px):"
+msgid "Saved and applied."
 msgstr ""
 
-msgid "Button size (px, 0 = auto):"
+msgid "Saved; asked Waybox to reload."
 msgstr ""
 
-msgid "Resize grab margin (px):"
+#, c-format
+msgid "Saved, but Waybox kept its current settings: %s"
 msgstr ""
 
-msgid "Appearance"
+#, c-format
+msgid ""
+"Saved to %s (not reloaded: several Waybox sessions run, and this wbconf "
+"isn't in one)."
 msgstr ""
 
-msgid "Placement:"
+#, c-format
+msgid "Saved to %s (no running waybox to reload)."
 msgstr ""
 
-msgid "Windows"
+msgid "Saved rc.xml"
 msgstr ""
 
-msgid "Top:"
+msgid " and applied it, "
 msgstr ""
 
-msgid "Bottom:"
+msgid ""
+"This save can't be undone here; the old files are beside the new ones, "
+"as .bak. The history couldn't be written: "
 msgstr ""
 
-msgid "Left:"
+msgid "Reloaded from rc.xml."
 msgstr ""
 
-msgid "Right:"
+msgid "There's no rc.xml of your own yet: Save creates it."
 msgstr ""
 
-msgid "Margins"
+msgid "Discard unsaved changes?"
 msgstr ""
 
-msgid "Source (builtin or command):"
+msgid "Discard"
 msgstr ""
 
-msgid "Submenu opens on:"
+msgid "Waybox Settings"
 msgstr ""
 
-msgid "Submenu hover delay (ms):"
+msgid "Search settings (@modified, @problems, @id:...)"
 msgstr ""
 
-msgid "Wrap selection:"
+msgid "Reload from rc.xml"
 msgstr ""
 
-msgid "Show icons:"
+msgid "Reset All to Defaults"
 msgstr ""
 
-msgid "Menu"
+msgid "wbconf "
 msgstr ""
 
-msgid "Order:"
+msgid "Waybox: not known (not started from Waybox)"
 msgstr ""
 
-msgid "Show OSD:"
+msgid "Waybox (running) "
 msgstr ""
 
-msgid "Switcher"
+msgid "Edit rc.xml"
+msgstr ""
+
+msgid "Open rc.xml in a text editor"
 msgstr ""
 
 msgid "Close"
 msgstr ""
 
 msgid "Save & Apply"
+msgstr ""
+
+msgid "Does nothing"
+msgstr ""
+
+msgid "A divider"
+msgstr ""
+
+msgid "A title"
+msgstr ""
+
+#, c-format
+msgid "A submenu of %zu entry"
+msgid_plural "A submenu of %zu entries"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Shows the menu "
+msgstr ""
+
+msgid "Entries from "
+msgstr ""
+
+msgid "The installed programs"
+msgstr ""
+
+msgid "Separator"
+msgstr ""
+
+msgid "Add a Program You Have"
+msgstr ""
+
+msgid "Find a program"
+msgstr ""
+
+msgid "Choose…"
+msgstr ""
+
+msgid "Find an icon"
+msgstr ""
+
+msgid "moved to "
+msgstr ""
+
+msgid "removed"
+msgstr ""
+
+msgid "None: a plain divider"
+msgstr ""
+
+msgid "A submenu needs a label"
+msgstr ""
+
+msgid "Title"
+msgstr ""
+
+msgid "Label"
+msgstr ""
+
+msgid "An icon's name, or a file"
+msgstr ""
+
+msgid "Icon"
+msgstr ""
+
+msgid "Then also: "
+msgstr ""
+
+msgid "A command that prints the menu"
+msgstr ""
+
+msgid "Shows"
+msgstr ""
+
+msgid "Also kept, as written in menu.xml: "
+msgstr ""
+
+msgid "Earlier"
+msgstr ""
+
+msgid "Later"
+msgstr ""
+
+msgid "Into the submenu above"
+msgstr ""
+
+msgid "Out of this submenu"
+msgstr ""
+
+msgid "Click to change it; drag to move it"
+msgstr ""
+
+msgid "menu.xml has no root menu (id “root-menu”)."
+msgstr ""
+
+msgid "New Program"
+msgstr ""
+
+msgid "New Submenu"
+msgstr ""
+
+msgid "Applications"
+msgstr ""
+
+msgid "New Pipe Menu"
+msgstr ""
+
+msgid "Waybox didn't answer: is its scripting socket on?"
+msgstr ""
+
+msgid "Add"
+msgstr ""
+
+msgid "A Program"
+msgstr ""
+
+msgid "A Separator"
+msgstr ""
+
+msgid "A Submenu"
+msgstr ""
+
+msgid "The Applications Menu"
+msgstr ""
+
+msgid "A Pipe Menu"
+msgstr ""
+
+msgid "Preview"
+msgstr ""
+
+msgid ""
+"Show the menu as it is now, as Waybox draws it (choosing an entry does "
+"nothing; Esc closes it)"
+msgstr ""
+
+msgid ""
+"Needs Waybox's scripting socket: turned off in rc.xml (<ipc enabled=\"no\"/>)"
+msgstr ""
+
+msgid "Take back the last change to the menu"
+msgstr ""
+
+msgid "Fix it, then reopen wbconf."
+msgstr ""
+
+msgid "yours"
+msgstr ""
+
+msgid "Waybox's own menu"
+msgstr ""
+
+msgid "Make: "
+msgstr ""
+
+msgid "Model: "
+msgstr ""
+
+msgid "Serial: "
+msgstr ""
+
+#, c-format
+msgid "Looks like %d×%d (%d×%d at %s×)"
+msgstr ""
+
+#, c-format
+msgid "%d×%d"
+msgstr ""
+
+msgid ""
+"Drag a monitor to move it; arrow keys nudge the selected one. Click one to "
+"see its settings."
+msgstr ""
+
+msgid "All monitors' settings"
+msgstr ""
+
+msgid "_Identify"
+msgstr ""
+
+msgid "Show each monitor's name on it"
+msgstr ""
+
+#, c-format
+msgid "exit status %d"
+msgstr ""
+
+msgid "No monitors are connected."
+msgstr ""
+
+msgid ""
+"Monitors are listed with wlr-randr, which isn't installed. Install it to set "
+"them here."
+msgstr ""
+
+#, c-format
+msgid "wlr-randr couldn't list the monitors: %s"
+msgstr ""
+
+#, c-format
+msgid "wlr-randr was stopped: no answer after %s s."
+msgstr ""
+
+msgid ""
+"wlr-randr answered, but not with a list of monitors that can be read here."
+msgstr ""
+
+#, c-format
+msgid "Its rule applies to %s too: a change here gives %s a rule of its own."
+msgstr ""
+
+#, c-format
+msgid "Follows this monitor (%s) on any port."
+msgstr ""
+
+msgid ""
+"It doesn't say its serial number: another of the same model would get these "
+"settings too."
+msgstr ""
+
+#, c-format
+msgid "%s is one, connected now."
+msgstr ""
+
+#, c-format
+msgid "Applies to whatever is connected to %s."
+msgstr ""
+
+#, c-format
+msgid "Set by hand in rc.xml: %s"
+msgstr ""
+
+msgid "Its make, model or serial can't be written exactly in rc.xml."
+msgstr ""
+
+msgid "This monitor doesn't say its make, model or serial."
+msgstr ""
+
+msgid "(not connected now)"
+msgstr ""
+
+msgid "On:"
+msgstr ""
+
+msgid "Mode:"
+msgstr ""
+
+msgid "Scale:"
+msgstr ""
+
+msgid "Position (x,y):"
+msgstr ""
+
+msgid "Rotation:"
+msgstr ""
+
+msgid "Flipped"
+msgstr ""
+
+msgid "Mirrored left to right"
+msgstr ""
+
+msgid "Adaptive sync:"
+msgstr ""
+
+msgid "On"
+msgstr ""
+
+msgid "Variable refresh rate (on now)"
+msgstr ""
+
+msgid "Variable refresh rate (off now)"
+msgstr ""
+
+msgid "HDR10 (Vulkan renderer and an HDR monitor)"
+msgstr ""
+
+msgid "Size on the desktop:"
+msgstr ""
+
+msgid "Follow this monitor:"
+msgstr ""
+
+msgid ""
+"Match it by make, model and serial number, not the port: its settings follow "
+"it through docks and adapters"
+msgstr ""
+
+msgid "Those found before are still shown."
+msgstr ""
+
+msgid "Looking for monitors…"
+msgstr ""
+
+msgid "See which monitors are connected now; changes not saved yet are kept"
+msgstr ""
+
+msgid "Could not put the monitor settings back: "
+msgstr ""
+
+msgid "The previous monitor settings are back."
+msgstr ""
+
+msgid "Kept the new monitor settings."
+msgstr ""
+
+#, c-format
+msgid ""
+"Keep these monitor settings? Going back to the previous ones in %d second."
+msgid_plural ""
+"Keep these monitor settings? Going back to the previous ones in %d seconds."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Monitor Settings"
+msgstr ""
+
+msgid "_Revert"
+msgstr ""
+
+msgid "_Keep"
+msgstr ""
+
+#, c-format
+msgid "Stopped %s for this session."
+msgstr ""
+
+#, c-format
+msgid ""
+"%s is running. It sets the monitors itself, from its own profiles, whenever "
+"one is connected (and after switching to a text console and back), so the "
+"settings here can be undone by it."
+msgstr ""
+
+msgid "Turn It Off"
+msgstr ""
+
+msgid "Off in Waybox's startup list: stopped when you save"
+msgstr ""
+
+msgid "Stop It for This Session"
+msgstr ""
+
+msgid "It starts again next time; see where it starts to switch it off"
+msgstr ""
+
+msgid "Where It Starts"
+msgstr ""
+
+msgid "Images"
+msgstr ""
+
+msgid "Choose a folder…"
+msgstr ""
+
+msgid "Choose a file…"
+msgstr ""
+
+#, c-format
+msgid "Default (%s)"
+msgstr ""
+
+#, c-format
+msgid "%g to %g"
+msgstr ""
+
+#, c-format
+msgid "at least %g"
+msgstr ""
+
+#, c-format
+msgid "at most %g"
+msgstr ""
+
+msgid "today"
+msgstr ""
+
+msgid "yesterday"
+msgstr ""
+
+#, c-format
+msgid "%d days ago"
+msgstr ""
+
+msgid "Kept by another program, not read here"
+msgstr ""
+
+msgid "Denied"
+msgstr ""
+
+msgid "Allowed"
+msgstr ""
+
+#, c-format
+msgid "%s · answered %s"
+msgstr ""
+
+msgid ""
+"The permission store (xdg-desktop-portal) isn't running: answers can't be "
+"kept always, so every app is asked each time."
+msgstr ""
+
+msgid ""
+"None yet. An answer given for Always is remembered here, as are the ones "
+"sandboxed apps get through the portal."
+msgstr ""
+
+msgid ""
+"Given at once, without asking. Answers for the session only are forgotten at "
+"logout."
+msgstr ""
+
+msgid "Forget"
+msgstr ""
+
+msgid "Asked again next time (at once, not on Save)"
+msgstr ""
+
+msgid "Remembered answers"
+msgstr ""
+
+msgid "Forget All"
+msgstr ""
+
+msgid "Every app asked again (at once, not on Save)"
+msgstr ""
+
+msgid "No images in this folder."
+msgstr ""
+
+msgid "Showing the first 400 images."
+msgstr ""
+
+msgid "Folder of wallpapers"
+msgstr ""
+
+msgid "A random one from the folder"
+msgstr ""
+
+msgid "Change every"
+msgstr ""
+
+msgid "minutes"
+msgstr ""
+
+msgid "Other Folder…"
+msgstr ""
+
+msgid "Save & Apply fixes it."
+msgstr ""
+
+msgid "A setting here has a problem"
+msgstr ""
+
+msgid "Settings"
+msgstr ""
+
+msgid "Theme"
+msgstr ""
+
+#, c-format
+msgid "%s no longer chosen: Waybox's own look"
+msgstr ""
+
+msgid "Monitors"
+msgstr ""
+
+msgid "HDR off"
+msgstr ""
+
+msgid "no input method"
+msgstr ""
+
+msgid "Programs and Input Method"
+msgstr ""
+
+msgid "Shortcuts"
+msgstr ""
+
+msgid "Window Rules"
+msgstr ""
+
+msgid "Your menu replaced with Waybox's own"
+msgstr ""
+
+msgid "Launch Options"
+msgstr ""
+
+msgid "Undo the reset and what you changed since?"
+msgstr ""
+
+msgid ""
+"The areas that were reset go back to how they were before it. Changes made "
+"to them since are lost."
+msgstr ""
+
+msgid "Undo Reset"
+msgstr ""
+
+msgid ""
+"Everything as it was before Reset All to Defaults, changes not saved yet "
+"included"
+msgstr ""
+
+msgid "These go back to Waybox's defaults"
+msgstr ""
+
+msgid "Everything is at its default already"
+msgstr ""
+
+msgid ""
+"Nothing is written until Save & Apply. Until then, Undo Reset brings back "
+"what's here now, with your changes not saved yet; after it, History does."
+msgstr ""
+
+msgid ""
+"Never reset: the autostart script and desktop autostart entries, programs' "
+"own settings pages, and assistants."
+msgstr ""
+
+#, c-format
+msgid "Can't be reset, as their defaults can't be read: %s."
+msgstr ""
+
+msgid "_Reset"
+msgstr ""
+
+msgid "and"
+msgstr ""
+
+msgid "titled"
+msgstr ""
+
+msgid "Titled"
+msgstr ""
+
+msgid "tagged"
+msgstr ""
+
+msgid "Tagged"
+msgstr ""
+
+msgid "Every window"
+msgstr ""
+
+msgid "regex, any case"
+msgstr ""
+
+msgid "regex"
+msgstr ""
+
+msgid ""
+"Its patterns are regular expressions, as egrep reads them: anywhere in the "
+"text unless anchored with ^ and $"
+msgstr ""
+
+msgid "nothing set"
+msgstr ""
+
+msgid "(no app id)"
+msgstr ""
+
+#, c-format
+msgid "%s, but rule %d is used first"
+msgstr ""
+
+msgid "No open window."
+msgstr ""
+
+msgid "Nothing set yet"
+msgstr ""
+
+msgid "Never matches: a pattern isn't a regular expression ("
+msgstr ""
+
+msgid "Keep this rule"
+msgstr ""
+
+msgid "Put back the rule as saved"
+msgstr ""
+
+msgid ""
+"* matches anything, ? one character; each pattern the whole text. A blank "
+"field matches anything."
+msgstr ""
+
+msgid ""
+"Regular expressions, as egrep reads them: anywhere in the text unless "
+"anchored with ^ and $. A blank field matches anything."
+msgstr ""
+
+msgid "Not a regular expression: "
+msgstr ""
+
+msgid "Click a window…"
+msgstr ""
+
+msgid "Pick a Window"
+msgstr ""
+
+msgid "Any program"
+msgstr ""
+
+msgid "The program's app id (foot, firefox, org.gnome.Nautilus)"
+msgstr ""
+
+msgid "Click a window to fill in its program (Esc or a right click cancels)"
+msgstr ""
+
+msgid "Program"
+msgstr ""
+
+msgid "Any title"
+msgstr ""
+
+msgid "Use Its Title"
+msgstr ""
+
+msgid "Any tag"
+msgstr ""
+
+msgid "A tag some programs give their windows (xdg-toplevel-tag)"
+msgstr ""
+
+msgid "Tag"
+msgstr ""
+
+msgid "Simple (* and ?)"
+msgstr ""
+
+msgid "Regular expression"
+msgstr ""
+
+msgid "Regular expression, any case"
+msgstr ""
+
+msgid "Patterns"
+msgstr ""
+
+msgid "Matches now"
+msgstr ""
+
+msgid "As usual"
+msgstr ""
+
+msgid "Every desktop"
+msgstr ""
+
+msgid "Desktop "
+msgstr ""
+
+msgid "Desktop"
+msgstr ""
+
+msgid "auto"
+msgstr ""
+
+msgid "Size"
+msgstr ""
+
+msgid "as written in rc.xml"
+msgstr ""
+
+msgid "Pixels from the left; or center, 50%, or -10 (10 from the right edge)"
+msgstr ""
+
+msgid "Pixels from the top; or center, 50%, or -10 (10 from the bottom edge)"
+msgstr ""
+
+msgid "Position"
+msgstr ""
+
+msgid "The one with the pointer"
+msgstr ""
+
+msgid "The focused window's"
+msgstr ""
+
+#, c-format
+msgid "Monitor %d"
+msgstr ""
+
+msgid "The first (primary)"
+msgstr ""
+
+#, c-format
+msgid "Monitor %s (counted left to right)"
+msgstr ""
+
+#, c-format
+msgid "%s (not connected now)"
+msgstr ""
+
+msgid "Monitor"
+msgstr ""
+
+msgid "Maximized"
+msgstr ""
+
+msgid "Yes"
+msgstr ""
+
+msgid "No"
+msgstr ""
+
+msgid "Full screen"
+msgstr ""
+
+msgid "Starts minimized"
+msgstr ""
+
+msgid "Title bar"
+msgstr ""
+
+msgid "Shown"
+msgstr ""
+
+msgid "Hidden"
+msgstr ""
+
+msgid "Focus when it opens"
+msgstr ""
+
+msgid "Private from assistants"
+msgstr ""
+
+msgid "Kept from their captures"
+msgstr ""
+
+msgid "Captured even if the app asks not to be"
+msgstr ""
+
+msgid "Always on top"
+msgstr ""
+
+msgid "Normal"
+msgstr ""
+
+msgid "Always below"
+msgstr ""
+
+msgid "Layer"
+msgstr ""
+
+msgid "Also kept, as written in rc.xml: "
+msgstr ""
+
+msgid "Remove Rule"
+msgstr ""
+
+msgid "Move Earlier: tried before the rule above"
+msgstr ""
+
+msgid "Move Later: tried after the rule below"
+msgstr ""
+
+msgid ""
+"Rules are tried in this order; the first that matches a window is the one "
+"used"
+msgstr ""
+
+msgid "Also, as written in rc.xml: "
+msgstr ""
+
+msgid "Openbox settings Waybox doesn't use: kept in rc.xml as they are"
+msgstr ""
+
+msgid ""
+"No rules yet. A rule sets how a program's windows open: on which desktop, "
+"where and how big, maximized or full screen, with or without a title bar."
+msgstr ""
+
+#, c-format
+msgid ""
+"%s (line %d) sets a rules policy: what it sets for a window wins over these "
+"rules, setting by setting."
+msgstr ""
+
+msgid "Add a Rule"
+msgstr ""
+
+msgid "Order"
+msgstr ""
+
+msgid "this system doesn't have it"
+msgstr ""
+
+msgid "it can't be changed"
+msgstr ""
+
+msgid "couldn't remove "
+msgstr ""
+
+#, c-format
+msgid "%zu setting"
+msgid_plural "%zu settings"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "(no name)"
+msgstr ""
+
+msgid "Open"
+msgstr ""
+
+msgid "Applies to:"
+msgstr ""
+
+msgid "as above"
+msgstr ""
+
+msgid "Its name, then Enter"
+msgstr ""
+
+#, c-format
+msgid ""
+"%s, line %d: %s. Fix it (wbconf won't save over it), then reopen wbconf."
+msgstr ""
+
+msgid "not set"
+msgstr ""
+
+msgid "Default: "
+msgstr ""
+
+msgid "Changed, not saved yet"
+msgstr ""
+
+msgid "Set in rc.xml"
+msgstr ""
+
+msgid "Press a key… (Escape: cancel, Backspace: none)"
+msgstr ""
+
+msgid "_Test"
+msgstr ""
+
+msgid ""
+"Too soon after the last one: the bell never flashes more than 3 times a "
+"second."
+msgstr ""
+
+msgid "Nothing to show: choose what the bell does."
+msgstr ""
+
+msgid "Now: "
+msgstr ""
+
+msgid "More actions"
+msgstr ""
+
+msgid "Reset Setting"
+msgstr ""
+
+msgid "Copy Setting ID"
+msgstr ""
+
+msgid "Copy as rc.xml"
+msgstr ""
+
+msgid "Click, then press the key (Escape: keep it; Backspace: no key)"
+msgstr ""
+
+msgid "(This setting's editor isn't available.)"
+msgstr ""
+
+msgid "Expand All"
+msgstr ""
+
+msgid "Collapse All"
+msgstr ""
+
+msgid "View Options"
+msgstr ""
+
+msgid "Open at the Last Page"
+msgstr ""
+
+msgid "Start where you left off, rather than at the top"
+msgstr ""
+
+msgid "Remember Expanded Sections"
+msgstr ""
+
+msgid "Keep the sidebar's categories opened or closed as you left them"
+msgstr ""
+
+msgid "Keep Program Settings Open"
+msgstr ""
+
+msgid "Show programs' settings pages unfolded"
+msgstr ""
+
+msgid "Integrations"
+msgstr ""
+
+msgid "No settings found."
+msgstr ""
+
+msgid "then"
+msgstr ""
+
+msgid "or"
+msgstr ""
+
+msgid "No keys yet"
+msgstr ""
+
+msgid "Nothing"
+msgstr ""
+
+msgid "Keep this shortcut"
+msgstr ""
+
+msgid "Put back the shortcut as saved"
+msgstr ""
+
+msgid "Press the next key…"
+msgstr ""
+
+msgid "Press the new keys…"
+msgstr ""
+
+msgid "Click, then press the keys"
+msgstr ""
+
+msgid "Where"
+msgstr ""
+
+msgid "Held while clicking"
+msgstr ""
+
+msgid "Button"
+msgstr ""
+
+msgid "When"
+msgstr ""
+
+msgid "Click, then press the keys to use"
+msgstr ""
+
+msgid "Then another key"
+msgstr ""
+
+msgid "A chain: press these keys, let go, then the next one"
+msgstr ""
+
+msgid "Esc cancels"
+msgstr ""
+
+msgid "Keys"
+msgstr ""
+
+msgid "Repeat while held"
+msgstr ""
+
+msgid ""
+"Run it again and again while the keys are held, at the keyboard's repeat "
+"rate: for volume, brightness, moving a window. Off, holding the keys runs it "
+"once."
+msgstr ""
+
+msgid "Remove Mouse Binding"
+msgstr ""
+
+msgid "Remove Shortcut"
+msgstr ""
+
+msgid "Replace It"
+msgstr ""
+
+msgid "Remove This One"
+msgstr ""
+
+msgid "Remove the other binding, so this one runs"
+msgstr ""
+
+msgid "Remove this binding: it can't run"
+msgstr ""
+
+#, c-format
+msgid ""
+"Never runs: Waybox doesn't read clicks on “%s” (yet). Pick another place."
+msgstr ""
+
+#, c-format
+msgid "Waybox doesn't read clicks on “%s” (yet); the other places work."
+msgstr ""
+
+msgid "Never runs: “"
+msgstr ""
+
+msgid "” has the same place, button and click."
+msgstr ""
+
+#, c-format
+msgid "Never runs: %s is bound in %s (line %d), and scripts come first."
+msgstr ""
+
+#, c-format
+msgid "Never runs: %s starts the chain %s (“%s”)."
+msgstr ""
+
+#, c-format
+msgid "Never runs: %s is taken by “%s”, so the chain never starts."
+msgstr ""
+
+#, c-format
+msgid "Never runs: %s is taken by “%s”."
+msgstr ""
+
+msgid ""
+"Several keys, buttons or places in one binding, each doing the same: edited "
+"in rc.xml"
+msgstr ""
+
+msgid "Uses If, ForEach or the like: edited in rc.xml"
+msgstr ""
+
+msgid "Add a shortcut for "
+msgstr ""
+
+msgid "Waybox's default rc.xml couldn't be read."
+msgstr ""
+
+msgid "Reset to Defaults"
+msgstr ""
+
+msgid "Waybox's own mouse bindings, as changes you can undo or save"
+msgstr ""
+
+msgid "Waybox's own shortcuts, as changes you can undo or save"
+msgstr ""
+
+msgid "Add a Shortcut"
+msgstr ""
+
+msgid "Add a Mouse Binding"
+msgstr ""
+
+msgid "repeats while held"
+msgstr ""
+
+msgid "a function in the script"
+msgstr ""
+
+msgid "not started here: limited to other desktops"
+msgstr ""
+
+msgid "new: added outside wbconf"
+msgstr ""
+
+msgid "starts from the next session"
+msgstr ""
+
+msgid "won't start from the next session"
+msgstr ""
+
+msgid "Started Elsewhere"
+msgstr ""
+
+msgid "Autostart script"
+msgstr ""
+
+msgid ""
+"Programs your autostart script starts on a line of their own. Switching one "
+"off comments its line out; anything else the script does is left as it is."
+msgstr ""
+
+msgid ""
+"This is the default script: changing it saves a copy to your configuration."
+msgstr ""
+
+msgid "Desktop autostart"
+msgstr ""
+
+msgid ""
+"Programs that installed themselves to start with every desktop session (XDG "
+"autostart). Switching one off is saved in your own autostart folder; the "
+"program's file is left alone."
+msgstr ""
+
+#, c-format
+msgid "line %d"
+msgstr ""
+
+msgid "No program starts from here now."
+msgstr ""
+
+msgid "Edit Script…"
+msgstr ""
+
+#, c-format
+msgid "%d added"
+msgstr ""
+
+#, c-format
+msgid "%d removed"
+msgstr ""
+
+#, c-format
+msgid "%d switched on or off"
+msgstr ""
+
+msgid "Changed outside wbconf just now"
+msgstr ""
+
+#, c-format
+msgid ""
+" A switch you hadn't saved was for an entry that's gone, so it was dropped."
+msgid_plural ""
+" %d switches you hadn't saved were for entries that are gone, so they were "
+"dropped."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Your switches not saved yet are kept."
+msgstr ""
+
+msgid ""
+"Your autostart files changed outside wbconf: the lists show them as they are "
+"now."
+msgstr ""
+
+msgid "on"
+msgstr ""
+
+msgid "Active window"
+msgstr ""
+
+msgid "Inactive window"
+msgstr ""
+
+msgid "Terminal"
+msgstr ""
+
+msgid "Web Browser"
+msgstr ""
+
+msgid "Files"
+msgstr ""
+
+msgid "Inactive"
+msgstr ""
+
+msgid "default"
+msgstr ""
+
+msgid "(empty)"
+msgstr ""
+
+msgid "Input method"
+msgstr ""
+
+msgid "changed"
+msgstr ""
+
+msgid "Go to this setting"
+msgstr ""
+
+msgid "Changes not saved yet"
+msgstr ""
+
+#, c-format
+msgid "and %zu more: click to see all"
 msgstr ""

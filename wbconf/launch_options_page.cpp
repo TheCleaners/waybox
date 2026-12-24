@@ -663,10 +663,10 @@ LaunchCheck check_launch_options() {
 			out.done.push_back(id + ": " + _("its entry isn't installed now: the copy is removed "
 					"(the options are kept)"));
 		else if (step.kind == K::Write && step.mode == L::Mode::InPlace)
-			out.done.push_back(id + ": " + _("put back in ") + path);
+			out.done.push_back(id + ": " + wb::printf_string(_("put back in %s"), path.c_str()));
 		else if (step.kind == K::Write)
-			out.done.push_back(id + ": " + (f.user ? _("made again from ") : _("written from ")) +
-					f.source_path);
+			out.done.push_back(id + ": " + wb::printf_string(f.user ? _("made again from %s")
+					: _("written from %s"), f.source_path.c_str()));
 		if (step.mode != s.mode) {
 			s.mode = step.mode;
 			changed = true;

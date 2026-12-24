@@ -3,6 +3,7 @@
 #
 image: archlinux
 packages:
+  - cairo
   - clang
   - gcc
   - libevdev
@@ -10,12 +11,14 @@ packages:
   - libxkbcommon
   - libxml2
   - meson
+  - pango
+  - python
   - wayland
   - wayland-protocols
-  - wlroots-git
-  - xorg-server-xwayland
+  - wlroots0.20
+  - xorg-xwayland
 sources:
-  - https://github.com/wizbright/waybox
+  - https://github.com/TheCleaners/waybox
 tasks:
   - setup: |
       cd waybox

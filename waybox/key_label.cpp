@@ -1,4 +1,5 @@
 #include "waybox/key_label.hpp"
+#include "waybox/modifier_names.hpp"
 
 #include <utility>
 #include <algorithm>
@@ -7,26 +8,30 @@ namespace wb {
 
 namespace {
 
-/* The modifier tokens Waybox reads (wb_parse_key_combo, and the mouse's
- * modifier_from_token): exactly those, so what's shown and compared is
- * what Waybox binds. Anything else before the key, Waybox ignores. */
-const char *modifier(std::string_view m) {
-	if (m == "W" || m == "Logo")
+/* A modifier as printed on the key; nullptr if Waybox knows none of that
+ * name (it drops such a binding). */
+const char *modifier(std::string_view name) {
+	const auto m = modifier_from_name(name);
+	if (!m)
+		return nullptr;
+	switch (*m) {
+	case Modifier::Logo:
 		return "Super";
-	if (m == "A" || m == "Alt")
+	case Modifier::Alt:
 		return "Alt";
-	if (m == "C" || m == "Ctrl")
+	case Modifier::Ctrl:
 		return "Ctrl";
-	if (m == "S" || m == "Shift")
+	case Modifier::Shift:
 		return "Shift";
-	if (m == "Caps")
+	case Modifier::Caps:
 		return "Caps Lock";
-	if (m == "Mod2")
+	case Modifier::Mod2:
 		return "Num Lock";
-	if (m == "Mod3")
+	case Modifier::Mod3:
 		return "Mod3";
-	if (m == "Mod5")
+	case Modifier::Mod5:
 		return "Mod5";
+	}
 	return nullptr;
 }
 
@@ -61,9 +66,9 @@ std::string key_name(std::string_view k) {
 }
 
 /* "W-S-Left" -> modifiers then the key, as Waybox splits it: at every
- * "-", the last part the key, the others modifiers if known (unknown ones
- * ignored, as Waybox does: "Mod4-x" is x). A lone "-" kept as it is. */
-std::vector<std::string> split_mods(std::string_view s, std::string &rest) {
+ * "-", the last part the key, the others modifiers (one Waybox doesn't know
+ * as it's written, and `unknown` set). A lone "-" kept as it is. */
+std::vector<std::string> split_mods(std::string_view s, std::string &rest, bool *unknown = nullptr) {
 	std::vector<std::string_view> parts;
 	size_t at = 0;
 	while (at <= s.size()) {
@@ -81,8 +86,13 @@ std::vector<std::string> split_mods(std::string_view s, std::string &rest) {
 		return mods;
 	}
 	for (size_t i = 0; i + 1 < parts.size(); ++i)
-		if (const char *m = modifier(parts[i]))
+		if (const char *m = modifier(parts[i])) {
 			mods.push_back(m);
+		} else {
+			mods.emplace_back(parts[i]);
+			if (unknown != nullptr)
+				*unknown = true;
+		}
 	rest = std::string(parts.back());
 	return mods;
 }
@@ -149,7 +159,14 @@ std::string rc_key(const HeldModifiers &held, std::string_view k) {
 
 HeldModifiers held_of(std::string_view key, std::string &rest) {
 	HeldModifiers held;
-	for (const std::string &m : split_mods(key, rest)) {
+	bool unknown = false;
+	const std::vector<std::string> mods = split_mods(key, rest, &unknown);
+	if (unknown) {
+		/* (never bound: the same as no other key, above all not the bare one) */
+		rest = std::string(key);
+		return held;
+	}
+	for (const std::string &m : mods) {
 		held.super = held.super || m == "Super";
 		held.alt = held.alt || m == "Alt";
 		held.ctrl = held.ctrl || m == "Ctrl";

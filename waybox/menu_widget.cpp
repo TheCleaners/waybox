@@ -415,12 +415,19 @@ const Menu *MenuWidget::with_labels(const Menu *menu) {
 	if (std::ranges::none_of(menu->items, unlabelled))
 		return menu;
 	Menu copy = *menu;
-	for (MenuItem &item : copy.items)
-		if (unlabelled(item)) {
-			item.label = script_menu_label(server_, item.submenu_id);
-			wlr_log(WLR_INFO, "wb-menu label %s: %s", item.submenu_id.c_str(),
-					item.label.c_str());
-		}
+	std::erase_if(copy.items, [&](MenuItem &item) {
+		if (!unlabelled(item))
+			return false;
+		item.label = script_menu_label(server_, item.submenu_id);
+		wlr_log(WLR_INFO, "wb-menu label %s: %s", item.submenu_id.c_str(), item.label.c_str());
+		/* Neither menu.xml's nor a script's (Openbox's client-list-menu,
+		 * say): no entry, rather than an empty one. */
+		if (script_has_menu(item.submenu_id) || find_menu(item.submenu_id) != nullptr)
+			return false;
+		wlr_log(WLR_ERROR, "menu \"%s\": there's no menu \"%s\": left out", menu->id.c_str(),
+				item.submenu_id.c_str());
+		return true;
+	});
 	labelled_.push_back(std::move(copy));
 	return &labelled_.back();
 }

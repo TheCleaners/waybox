@@ -65,7 +65,8 @@ WB_TEST(mouse_same_place) {
 WB_TEST(modifiers_as_waybox_reads_them) {
 	WB_CHECK(wb::canonical_key("Ctrl-a") == wb::canonical_key("C-a"));
 	WB_CHECK(wb::canonical_key("Alt-Logo-x") == "W-A-x");
-	WB_CHECK(wb::canonical_key("Mod4-x") == "x");  /* Waybox ignores Mod4 */
+	WB_CHECK(wb::canonical_key("mod4-x") == "W-x");
+	WB_CHECK(wb::canonical_key("Foo-x") == "Foo-x");  /* (not bound: never the bare key) */
 	WB_CHECK(wb::canonical_key("Mod2-W-d") == "W-Mod2-d");
 	auto c = wb::key_clashes({{"Ctrl-a"}, {"C-a"}}, {});
 	WB_CHECK(!c[0] && c[1] && c[1]->by == 0u);

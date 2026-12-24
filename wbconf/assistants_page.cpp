@@ -285,7 +285,7 @@ bool configure(Page *p, const wb::AgentClient &c, const std::string &token_file,
 		std::string text = wb::read_regular_file(path, 4 << 20).value_or("");
 		auto edited = wb::assistant::add_server(text, c.mcp_key, shim, c.mcp_entry);
 		if (!edited) {
-			*why = path + _(": not JSON wbconf can add to");
+			*why = wb::printf_string(_("%s: not JSON wbconf can add to"), path.c_str());
 			return false;
 		}
 		if (!text.empty())

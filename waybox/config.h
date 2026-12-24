@@ -140,9 +140,9 @@ struct wb_config {
 	 * border=/>: the on-screen displays' place and look over the theme's. */
 	wb::OsdConfig osd;
 
-	/* rc.xml <waybox><ipc enabled="yes"/>: the scripting socket. Off
-	 * unless set. */
-	bool ipc_enabled = true;  /* <ipc enabled="no"/> turns it off */
+	/* rc.xml <waybox><ipc enabled="yes"/>: the scripting socket. On
+	 * unless "no". */
+	bool ipc_enabled = true;
 	/* <activation focus="smart|always|never"/>: a window asking to be shown
 	 * (a link opened in the browser). smart: focused if it's on this desktop
 	 * and you asked (a click, a key); otherwise it, and its desktop, are

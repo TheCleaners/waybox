@@ -100,27 +100,29 @@ process is:
 
 ## Style Reference
 
-Waybox is written in C with a style similar to the [kernel
-style](https://www.kernel.org/doc/Documentation/process/coding-style.rst), but
-with a few notable differences.
+Waybox is written in C++20, on top of C libraries (wlroots, libwayland,
+libxml2, GTK). The compositor is in `waybox/`, its settings program in
+`wbconf/`, the agent tools in `agent/`, shared headers in `include/waybox/`
+and the tests in `test/`.
 
-Try to keep your code conforming to C11 and POSIX as much as possible, and do
-not use GNU extensions.
+Keep to standard C++20 and POSIX. Waybox builds with GCC and Clang, on Linux
+and FreeBSD, with warnings as errors: code for one system says so as
+`include/waybox/platform.hpp` describes.
 
 ### Brackets
 
-Brackets always go on the same line, including in functions.
-Always include brackets for if/while/for, even if it's a single statement.
-```c
-void function(void) {
-	if (condition1) {
+Brackets go on the same line, including in functions. A single statement
+after if/while/for needs none.
+```cpp
+void function() {
+	if (condition1)
 		do_thing1();
-	}
 
 	if (condition2) {
 		do_thing2();
-	} else {
 		do_thing3();
+	} else {
+		do_thing4();
 	}
 }
 ```
@@ -129,23 +131,16 @@ void function(void) {
 
 Indentations are a single tab.
 
-For long lines that need to be broken, the continuation line should be indented
-with an additional tab.
-If the line being broken is opening a new block (functions, if, while, etc.),
-the continuation line should be indented with two tabs, so they can't be
-misread as being part of the block.
-```c
-really_long_function(argument1, argument2, ...,
-	argument3, argument4);
-
-if (condition1 && condition2 && ...
+A long line that needs to be broken continues with two additional tabs, so
+that the continuation can't be misread as part of the block it opens.
+```cpp
+if (condition1 && condition2 &&
 		condition3 && condition4) {
 	do_thing();
 }
 ```
 
 Try to break the line in the place which you think is the most appropriate.
-
 
 ### Line Length
 
@@ -155,28 +150,45 @@ breaking points so your code is easy to read.
 
 ### Names
 
-Global function and type names should be prefixed with `wb_submodule_` (e.g.
-`struct wb_output`, `wb_output_set_cursor`).  For static functions and
-types local to a file, the names chosen aren't as important.  Local function
-names shouldn't have a `wb_` prefix.
+Functions, variables and members are `snake_case`, classes and enumerators
+`CamelCase`. New code goes in a namespace: `wb`, or `wbconf` in `wbconf/`. The
+compositor's older types and functions have a `wb_` prefix instead (`struct
+wb_output`). What only one file uses goes in an anonymous namespace or is
+`static`.
 
-For include guards, use the header's filename relative to include.  Uppercase
+For include guards, use the header's filename relative to include. Uppercase
 all of the characters, and replace any invalid characters with an underscore.
 
-### Construction/Destruction Functions
+### Ownership
 
-For functions that are responsible for constructing and destructing an object,
-they should be written as a pair of one of two forms:
-* `init`/`finish`: These initialize/deinitialize a type, but are **NOT**
-responsible for allocating it. They should accept a pointer to some
-pre-allocated memory (e.g. a member of a struct).
-* `create`/`destroy`: These also initialize/deinitialize, but will return a
-pointer to a `malloc`ed chunk of memory, and will `free` it in `destroy`.
+What a constructor takes, its destructor gives back; no cleanup by hand.
+Use `std::unique_ptr` and the standard containers, and the wrappers there are
+for C's objects:
 
-A destruction function should always be able to accept a NULL pointer or a
-zeroed value and exit cleanly; this simplifies error handling a lot.
+* `wb::Listener` (`listener.hpp`) for a `wl_listener`: it disconnects itself.
+* `wb::xml::Doc` and the others in `xml_ptr.hpp` for libxml2's, `glib_ptr.hpp`
+  for GLib's, `wb::UniqueFd` (`unique_fd.hpp`) for a file descriptor.
 
-### Error Codes
+Objects whose lives wlroots decides (a window, an output) are deleted in the
+handler of their `destroy` signal.
 
-For functions not returning a value, they should return a (stdbool.h) bool to
-indicated if they succeeded or not.
+### Errors
+
+A function that can fail returns a `bool`, a `std::optional` or an empty
+pointer, and says why in the log or in an argument for it.
+
+### Tests
+
+Logic that needs no compositor goes in a file of its own, with a unit test
+(`test/NAME_test.cpp`, `wb_test.hpp`). Behavior is tested with Waybox running
+headless (`test/integration/NAME_test.py`). Both are listed in
+`test/meson.build`, and run with `meson test -C build`; `--suite unit` runs
+only the first. Debug builds have AddressSanitizer and
+UndefinedBehaviorSanitizer on.
+
+### Text
+
+What the user reads is in `_()`, whole sentences with `%s` where names go, so
+that it can be translated; a source with its first one is added to
+`po/POTFILES.in`. A new setting is described in `doc/waybox.5.scd`. Tests check
+both. Spelling is American.

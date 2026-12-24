@@ -28,19 +28,20 @@
 #include "waybox/stall.hpp"
 #include "config.h"
 #include "waybox/action_xml.hpp"
+#include "waybox/modifier_names.hpp"
 #include "waybox/xml_strict.hpp"
 #include "waybox/contains.hpp"
 
-/* mousebind.cpp encodes the modifier bits itself so it can stay wlroots-free;
- * verify those values still agree with wlroots here, where both are visible. */
-static_assert(WLR_MODIFIER_SHIFT == (1u << 0), "modifier bit drift");
-static_assert(WLR_MODIFIER_CAPS == (1u << 1), "modifier bit drift");
-static_assert(WLR_MODIFIER_CTRL == (1u << 2), "modifier bit drift");
-static_assert(WLR_MODIFIER_ALT == (1u << 3), "modifier bit drift");
-static_assert(WLR_MODIFIER_MOD2 == (1u << 4), "modifier bit drift");
-static_assert(WLR_MODIFIER_MOD3 == (1u << 5), "modifier bit drift");
-static_assert(WLR_MODIFIER_LOGO == (1u << 6), "modifier bit drift");
-static_assert(WLR_MODIFIER_MOD5 == (1u << 7), "modifier bit drift");
+/* The modifier bits are written out in modifier_names.hpp, which needs no
+ * wlroots; they agree with it. */
+static_assert(static_cast<uint32_t>(wb::Modifier::Shift) == WLR_MODIFIER_SHIFT);
+static_assert(static_cast<uint32_t>(wb::Modifier::Caps) == WLR_MODIFIER_CAPS);
+static_assert(static_cast<uint32_t>(wb::Modifier::Ctrl) == WLR_MODIFIER_CTRL);
+static_assert(static_cast<uint32_t>(wb::Modifier::Alt) == WLR_MODIFIER_ALT);
+static_assert(static_cast<uint32_t>(wb::Modifier::Mod2) == WLR_MODIFIER_MOD2);
+static_assert(static_cast<uint32_t>(wb::Modifier::Mod3) == WLR_MODIFIER_MOD3);
+static_assert(static_cast<uint32_t>(wb::Modifier::Logo) == WLR_MODIFIER_LOGO);
+static_assert(static_cast<uint32_t>(wb::Modifier::Mod5) == WLR_MODIFIER_MOD5);
 
 namespace fs = std::filesystem;
 
@@ -112,8 +113,10 @@ static std::vector<fs::path> menu_file_candidates() {
 	return candidates;
 }
 
-/* Load and parse the first menu.xml that exists, or an empty MenuFile. */
-static wb::MenuFile load_menu_file() {
+/* The first menu.xml that exists. One with an XML error is refused, never
+ * half-read: `problem` says where, and with `next` the one after it (the
+ * system's) is read instead. */
+static wb::MenuFile load_menu_file(std::string *problem, bool next) {
 	std::error_code ec;
 	for (const fs::path &path : menu_file_candidates()) {
 		if (!fs::exists(path, ec))
@@ -123,8 +126,18 @@ static wb::MenuFile load_menu_file() {
 			continue;
 		std::ostringstream buf;
 		buf << in.rdbuf();
-		wlr_log(WLR_INFO, "Using menu file %s", path.c_str());
-		return wb::parse_menu_xml(buf.str());
+		if (buf.view().empty())
+			return {};  /* (empty: no menus) */
+		std::string error;
+		wb::MenuFile menus = wb::parse_menu_xml(buf.view(), &error, path.string());
+		if (error.empty()) {
+			wlr_log(WLR_INFO, "Using menu file %s", path.c_str());
+			return menus;
+		}
+		if (problem->empty())
+			*problem = error;
+		if (!next)
+			break;
 	}
 	return {};
 }
@@ -170,30 +183,31 @@ static const char *get_attribute(xmlNode *node, const char *attr_name) {
 }
 
 /* Parse a "key" attribute like "W-S-M" into a keysym + modifier mask, matching
- * Openbox's syntax. */
+ * Openbox's syntax: the last word is the key, the ones before it modifiers.
+ * `sym` is 0 if the key or a modifier isn't one Waybox knows. */
 void wb_parse_key_combo(const char *spec, uint32_t *sym, uint32_t *modifiers) {
 	*sym = 0;
 	*modifiers = 0;
 	if (spec == nullptr)
 		return;
-	using Name = std::pair<std::string_view, uint32_t>;
-	static constexpr Name kModifiers[] = {
-		{"A", WLR_MODIFIER_ALT}, {"Alt", WLR_MODIFIER_ALT}, {"Caps", WLR_MODIFIER_CAPS},
-		{"C", WLR_MODIFIER_CTRL}, {"Ctrl", WLR_MODIFIER_CTRL},
-		{"Mod2", WLR_MODIFIER_MOD2}, {"Mod3", WLR_MODIFIER_MOD3}, {"Mod5", WLR_MODIFIER_MOD5},
-		{"S", WLR_MODIFIER_SHIFT}, {"Shift", WLR_MODIFIER_SHIFT},
-		{"W", WLR_MODIFIER_LOGO}, {"Logo", WLR_MODIFIER_LOGO},
-	};
+	std::string_view key;
 	for (auto part : std::string_view(spec) | std::views::split('-')) {
 		std::string_view word(part.begin(), part.end());
 		if (word.empty())
 			continue;  /* ("W--a": as strtok read it) */
-		if (auto m = std::ranges::find(kModifiers, word, &Name::first); m != std::end(kModifiers))
-			*modifiers |= m->second;
-		/* The last word is the key itself (a modifier's keysym before it is
-		 * overwritten, as it always was). */
-		*sym = xkb_keysym_from_name(std::string(word).c_str(), XKB_KEYSYM_NO_FLAGS);
+		if (!key.empty()) {
+			/* (the word before wasn't the last: a modifier, or this is no
+			 * binding: never the bare key) */
+			auto m = wb::modifier_from_name(key);
+			if (!m) {
+				*modifiers = 0;
+				return;
+			}
+			*modifiers |= static_cast<uint32_t>(*m);
+		}
+		key = word;
 	}
+	*sym = xkb_keysym_from_name(std::string(key).c_str(), XKB_KEYSYM_NO_FLAGS);
 }
 
 /* The space-separated words of an attribute ("W-a W-b", "Left Middle",
@@ -233,6 +247,10 @@ static std::vector<wb::KeyBinding> parse_keybind(xmlNode *node) {
 	for (const std::string &key : attr_words(node, "key")) {
 		wb::KeyBinding k = binding;
 		wb_parse_key_combo(key.c_str(), &k.sym, &k.modifiers);
+		if (k.sym == 0) {
+			wb::warn_xml(node, "key \"" + key + "\": not a key, or not a modifier: not bound");
+			continue;
+		}
 		out.push_back(std::move(k));
 	}
 	return out;
@@ -276,24 +294,31 @@ static void parse_mouse_bindings(struct wb_config *config, xmlXPathContextPtr ct
 			 * kept. */
 			for (const std::string &name : attr_words(ctx_node, "name")) {
 				std::optional<wb::MouseContext> context = wb::mouse_context_from_name(name);
-				if (!context)
+				if (!context) {
+					wb::warn_xml(ctx_node, "no place \"" + name + "\" to click: ignored");
 					continue;
+				}
 				for (xmlNode *mb = ctx_node->children; mb; mb = mb->next) {
 					if (mb->type != XML_ELEMENT_NODE ||
 							!wb::xml::is_element(mb, "mousebind"))
 						continue;
 					std::optional<wb::MouseEvent> event = wb::mouse_event_from_name(
 							get_attribute(mb, "action"));
-					if (!event)
+					if (!event) {
+						wb::warn_xml(mb, std::string("no mouse action \"") +
+								get_attribute(mb, "action") + "\": ignored");
 						continue;
+					}
 					std::vector<wb::Action> actions;
 					wb::collect_actions_xml(mb->children, actions, true);
 					if (actions.empty())
 						continue;
 					for (const std::string &b : attr_words(mb, "button")) {
 						std::optional<wb::MouseButtonSpec> button = wb::parse_mouse_button(b.c_str());
-						if (!button)
+						if (!button) {
+							wb::warn_xml(mb, "button \"" + b + "\": not a button, or not a modifier: not bound");
 							continue;
+						}
 						wb::MouseBinding binding;
 						binding.context = *context;
 						binding.event = *event;
@@ -863,6 +888,7 @@ static fs::path chosen_rc_file(struct wb_server *server) {
 /* With `contents`, that document instead of the file (named rc_file). */
 static struct wb_config *load_config_file(const fs::path &rc_file, std::string *problem,
 		const std::string *contents = nullptr) {
+	wb::set_xml_warning([](const std::string &text) { wlr_log(WLR_ERROR, "%s", text.c_str()); });
 	/* (owned here until it's handed over, whatever path leaves first) */
 	auto config = std::make_unique<wb_config>();
 	const std::string rc_file_str = rc_file.string();
@@ -964,8 +990,6 @@ static struct wb_config *load_config_file(const fs::path &rc_file, std::string *
 	config->margins.right = margin("//ob:margins/ob:right", "right");
 	config->margins.top = margin("//ob:margins/ob:top", "top");
 
-	config->menu = load_menu_file();
-
 	/* Theme: <theme><name>...</name></theme> (Openbox standard). load_theme
 	 * falls back to the built-in default when the name is absent or not found. */
 	if (auto name = parse_xpath_expr("//ob:theme/ob:name", ctxt)) {
@@ -1021,10 +1045,10 @@ static struct wb_config *load_config_file(const fs::path &rc_file, std::string *
 	return config.release();  /* (the caller frees it: deinit_config) */
 }
 
-/* Say that rc.xml couldn't be read, and what Waybox does instead: in the
+/* Say that rc.xml (or menu.xml: `title`) couldn't be read, and what Waybox does instead: in the
  * log, and as a desktop notification when notify-send is installed (after
  * a moment at startup, so the notification daemon is up). */
-static void report_config_problem(const std::string &problem, const char *instead,
+static void report_config_problem(const char *title, const std::string &problem, const char *instead,
 		bool startup) {
 	wlr_log(WLR_ERROR, "%s %s. %s", _("Configuration error:"), problem.c_str(), instead);
 	auto quote = [](const std::string &text) {
@@ -1039,7 +1063,7 @@ static void report_config_problem(const std::string &problem, const char *instea
 	};
 	std::string cmd = std::string("command -v notify-send >/dev/null && { ") +
 			(startup ? "sleep 5; " : "") + "notify-send -a Waybox -u critical " +
-			quote(_("Waybox: rc.xml has an error")) + " " +
+			quote(title) + " " +
 			quote(problem + "\n" + instead) + "; }";
 	wb_spawn(cmd.c_str());
 }
@@ -1085,29 +1109,48 @@ bool init_config(struct wb_server *server) {
 	}
 #endif
 	if (!problem.empty())
-		report_config_problem(problem, config != nullptr
+		report_config_problem(_("Waybox: rc.xml has an error"), problem, config != nullptr
 				? _("Using the default configuration until it is fixed.")
 				: _("Using built-in defaults until it is fixed."), true);
+	if (config != nullptr) {
+		std::string menu_problem;
+		config->menu = load_menu_file(&menu_problem, true);
+		if (!menu_problem.empty())
+			report_config_problem(_("Waybox: menu.xml has an error"), menu_problem,
+					_("Using the default menu until it is fixed."), true);
+	}
 	server->config = config;
 	wb::set_icon_theme(config != nullptr ? config->icon_theme : std::string());
 	return config != nullptr;
 }
 
-/* Reconfigure: read rc.xml again. A broken file leaves the current
- * configuration in place. Returns the new config, or nullptr. */
+/* Reconfigure: read rc.xml and menu.xml again. A broken file, either one,
+ * leaves the current configuration in place. Returns the new config, or
+ * nullptr. */
 struct wb_config *reload_config(struct wb_server *server, std::string *problem_out) {
 	std::string problem;
+	const char *title = _("Waybox: rc.xml has an error");
+	struct wb_config *config = nullptr;
 	fs::path rc_file = chosen_rc_file(server);
 	if (!rc_file.empty() && !has_settings(rc_file)) {
 		/* Missing or empty: no settings, the defaults (as at startup). */
 		static const std::string kNoSettings =
 				"<openbox_config xmlns=\"http://openbox.org/3.4/rc\"/>";
 		wlr_log(WLR_INFO, "%s %s", _("No settings in"), rc_file.c_str());
-		return load_config_file(rc_file, &problem, &kNoSettings);
+		config = load_config_file(rc_file, &problem, &kNoSettings);
+	} else {
+		config = load_config(server, &problem);
 	}
-	struct wb_config *config = load_config(server, &problem);
+	if (config != nullptr) {
+		config->menu = load_menu_file(&problem, false);
+		if (!problem.empty()) {
+			title = _("Waybox: menu.xml has an error");
+			deinit_config(config);
+			config = nullptr;
+		}
+	}
 	if (config == nullptr) {
-		report_config_problem(problem, _("Keeping the current settings."), false);
+		report_config_problem(title, problem, _("Keeping the current settings."), false);
 		if (problem_out != nullptr)
 			*problem_out = problem;
 	}
