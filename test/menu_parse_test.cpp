@@ -1,6 +1,7 @@
 #include "wb_test.hpp"
 
 #include "waybox/conditions.hpp"
+#include "waybox/action_xml.hpp"
 #include "waybox/menu.hpp"
 
 using wb::Menu;
@@ -281,4 +282,36 @@ WB_TEST(parse_if_nesting_is_bounded) {
 		a = c.then_actions.empty() ? nullptr : &c.then_actions[0];
 	}
 	WB_CHECK(depth == 16);
+}
+
+WB_TEST(menu_with_an_xml_error_is_refused) {
+	std::string why;
+	MenuFile f = wb::parse_menu_xml("<openbox_menu>\n<menu id=\"root-menu\"><item label=\"Rock & Roll\"/></menu>"
+			"</openbox_menu>", &why, "/x/menu.xml");
+	WB_CHECK(f.menus.empty() && why.starts_with("/x/menu.xml, line 2: "));
+	why.clear();
+	f = wb::parse_menu_xml(kSample, &why);
+	WB_CHECK(why.empty() && f.find("root-menu") != nullptr);
+}
+
+WB_TEST(menu_label_shortcut_marks) {
+	auto label = [](const char *text) {
+		MenuFile f = wb::parse_menu_xml(std::string("<openbox_menu><menu id=\"m\"><item label=\"") + text +
+				"\"/></menu></openbox_menu>");
+		return f.find("m")->items[0].label;
+	};
+	WB_CHECK(label("_Terminal") == "Terminal" && label("Log _out") == "Log out");
+	WB_CHECK(label("my__file") == "my_file" && label("a _ b") == "a _ b");
+	WB_CHECK(label("_a_b") == "a_b" && label("Exit_") == "Exit");
+	WB_CHECK(label("__") == "_" && label("___x") == "_x" && label("plain").size() == 5);
+}
+
+WB_TEST(unknown_action_is_said_and_left_out) {
+	static std::string said;
+	wb::set_xml_warning([](const std::string &t) { said += t + "\n"; });
+	MenuFile f = wb::parse_menu_xml("<openbox_menu><menu id=\"root-menu\"><item label=\"x\">\n"
+			"<action name=\"Bogus\"/><action name=\"exit\"/></item></menu></openbox_menu>");
+	wb::set_xml_warning(nullptr);
+	WB_CHECK(f.menus.size() == 1 && f.menus[0].items.size() == 1 && f.menus[0].items[0].actions.size() == 1);
+	WB_CHECK(said == "menu.xml, line 2: no action \"Bogus\": ignored\n");
 }

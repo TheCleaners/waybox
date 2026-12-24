@@ -127,6 +127,9 @@ the connected keyboards.
 attribute is a key name (an XKB keysym such as *Return*, *F4* or *a*)
 preceded by modifiers joined with *-*: *A* (Alt), *C* (Ctrl), *S* (Shift),
 *W* (Super), *Caps*, *Mod2*, *Mod3* and *Mod5*. For example *C-A-Left*.
+Openbox's other names for them work too (*Alt*, *Mod1*, *M* and *Meta*;
+*Control*; *Shift*; *Super*, *Mod4*, *H* and *Hyper*), in any case. A key with
+a word Waybox doesn't know isn't bound, and the log says so.
 
 A *<keybind>* containing other *<keybind>* elements is a key chain: press
 the outer key, then one of the inner ones. Any other key cancels the chain.
@@ -155,7 +158,8 @@ again while the key is held, at the keyboard's repeat rate.
 pointer is.
 
 *button* is *Left*, *Middle*, *Right*, or *Up* and *Down* for the scroll
-wheel, optionally with modifiers as for keys (e.g. *A-Left*). Caps Lock and
+wheel (or X11's *Button1* to *Button5*, *Button8* and *Button9*),
+optionally with modifiers as for keys (e.g. *A-Left*). Caps Lock and
 Num Lock don't matter.
 
 *action* is the event:
@@ -508,7 +512,8 @@ anchored with *^* and *$*. *match="iregex"* ignores case too.
 
 Actions appear in key bindings, mouse bindings and menu items as
 *<action name="*_Name_*">*, with options as child elements. Actions that
-act on a window use the focused one.
+act on a window use the focused one. Names work in any case; the log names
+an action Waybox doesn't have, which is ignored.
 
 *Execute*
 	Run *<execute>* (or *<command>*) with *sh -c*.
@@ -617,7 +622,8 @@ act on a window use the focused one.
 
 *SendToDesktop*
 	Move the window to a desktop (*<to>* and *<wrap>* as above).
-	*<follow>no</follow>* stays on the current desktop.
+	*<follow>no</follow>* stays on the current desktop. Openbox 3.4's names
+	(*DesktopLeft*, *SendToDesktopNext*, ...) work too.
 
 *ToggleOmnipresent*
 	Show the window on all desktops, or only the current one.
@@ -758,6 +764,10 @@ A *<menu>* has an *id* and a *label*. It contains *<item>* elements (each
 with a *label*, an optional *icon* and actions), *<separator>* elements (with
 an optional *label*, which makes it a title, as in Openbox), and nested *<menu>* elements, which are submenus. A
 *<menu>* with only an *id* refers to a menu defined elsewhere in the file.
+
+A reference to a menu that neither the file nor a script has isn't shown.
+In a label, *\_* marks a letter as in Openbox and isn't shown; write *\_\_*
+for an underscore.
 
 A *<menu>* with *type="applications"* lists the installed programs, by
 category, from their _.desktop_ files in _$XDG_DATA_HOME/applications_ and

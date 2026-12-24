@@ -38,8 +38,9 @@ WB_TEST(registry_rejects_unknown_and_is_case_sensitive) {
 	WB_CHECK(action_spec_from_name("DoesNotExist") == nullptr);
 	WB_CHECK(action_spec_from_name("") == nullptr);
 	/* Openbox action names are case-sensitive. */
-	WB_CHECK(action_spec_from_name("execute") == nullptr);
-	WB_CHECK(action_spec_from_name("EXECUTE") == nullptr);
+	WB_CHECK(action_spec_from_name("execute") == action_spec_from_name("Execute"));
+	WB_CHECK(action_spec_from_name("IF") == action_spec_from_name("If"));
+	WB_CHECK(action_spec_from_name("Exec") == nullptr);
 }
 
 WB_TEST(make_action_captures_command_only_when_taken) {
@@ -186,7 +187,9 @@ WB_TEST(registry_actions_hold_their_kind) {
 			continue;
 		WB_CHECK(a->options.index() == wb::options_for(spec.type).index());
 		if (!spec.direction.empty())
-			WB_CHECK(std::get<wb::DirectionOptions>(a->options).direction == spec.direction);
+			WB_CHECK(std::holds_alternative<wb::DesktopOptions>(a->options)
+					? std::get<wb::DesktopOptions>(a->options).to == spec.direction
+					: std::get<wb::DirectionOptions>(a->options).direction == spec.direction);
 		if (spec.takes_command)
 			WB_CHECK(std::holds_alternative<wb::CommandOptions>(a->options)
 					? std::get<wb::CommandOptions>(a->options).command == "x"
@@ -194,3 +197,12 @@ WB_TEST(registry_actions_hold_their_kind) {
 	}
 }
 
+
+WB_TEST(openbox_34_desktop_names) {
+	auto left = make_action("SendToDesktopLeft", "");
+	WB_CHECK(left && left->type == ActionType::SendToDesktop && left->get_if<DesktopOptions>()->to == "left");
+	auto next = make_action("DesktopNext", "");
+	WB_CHECK(next && next->type == ActionType::GoToDesktop && next->get_if<DesktopOptions>()->to == "next");
+	auto to = make_action("Desktop", "");
+	WB_CHECK(to && to->set_option("desktop", "3") && to->get_if<DesktopOptions>()->to == "3");
+}

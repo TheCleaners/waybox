@@ -63,7 +63,7 @@ WB_TEST(enum_names_aliases_and_case) {
 	/* Openbox's font places in any case; the case-sensitive ones exactly. */
 	WB_CHECK(wb::font_place_from_name("activeOnScreenDisplay") == wb::FontPlace::OnScreenDisplay);
 	WB_CHECK(wb::mouse_event_from_name("DoubleClick") == wb::MouseEvent::DoubleClick &&
-			!wb::mouse_event_from_name("doubleclick"));
+			wb::mouse_event_from_name("doubleclick") == wb::MouseEvent::DoubleClick);
 	/* Type= falls back to text. */
 	WB_CHECK(wb::option_type_from_name("colour") == wb::OptionType::Color &&
 			wb::option_type_from_name("nonsense") == wb::OptionType::Text);
