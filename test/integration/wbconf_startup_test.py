@@ -121,8 +121,8 @@ def main():
             failures.append(f"the script isn't as expected:\n{out}")
         if not os.access(script_path, os.X_OK):
             failures.append("the script isn't executable any more")
-        if not os.path.exists(script_path + ".bak") or open(script_path + ".bak").read() != SCRIPT:
-            failures.append("no backup of the previous script")
+        if not wbtest.kept_by_wbconf(script_path, SCRIPT):
+            failures.append("the previous script isn't in the history (alone)")
         bar_user = os.path.join(cfg, "autostart", "bar.desktop")
         if not os.path.exists(bar_user):
             failures.append("the system entry wasn't switched off in the user's folder")

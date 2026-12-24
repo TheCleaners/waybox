@@ -1306,6 +1306,16 @@ std::vector<wb::ScriptKey> read_script_keys(const wb::RcDocument *doc) {
 	return out;
 }
 
+/* The rows with no place in their list yet: above its Add button. */
+void place_new_rows(Ui *ui, bool mouse) {
+	GtkWidget *list = mouse ? ui->shortcut_mouse : ui->shortcut_keys;
+	GtkWidget *add = mouse ? ui->shortcut_mouse_add : ui->shortcut_add;
+	for (auto &p : ui->shortcut_edits)
+		if (p->mouse == mouse && gtk_widget_get_parent(p->outer) == nullptr)
+			gtk_box_insert_child_after(GTK_BOX(list), p->outer,
+					gtk_widget_get_prev_sibling(gtk_widget_get_parent(add)));
+}
+
 /* Reset to Defaults: the lists made Waybox's own, as changes not saved
  * yet (each undoable; nothing written until Save & Apply). Bindings with
  * If and the like stay, as only rc.xml edits those. */
@@ -1382,13 +1392,7 @@ void reset_to_defaults(Ui *ui, bool mouse) {
 			gone.push_back(p.get());
 	for (ShortcutEdit *e : gone)
 		forget(e);
-	/* The rows added: above the Add button. */
-	GtkWidget *list = mouse ? ui->shortcut_mouse : ui->shortcut_keys;
-	GtkWidget *add = mouse ? ui->shortcut_mouse_add : ui->shortcut_add;
-	for (auto &p : ui->shortcut_edits)
-		if (p->mouse == mouse && gtk_widget_get_parent(p->outer) == nullptr)
-			gtk_box_insert_child_after(GTK_BOX(list), p->outer,
-					gtk_widget_get_prev_sibling(gtk_widget_get_parent(add)));
+	place_new_rows(ui, mouse);
 	for (auto &p : ui->shortcut_edits)
 		if (p->mouse == mouse) {
 			show_in_editor(p.get());
@@ -1588,6 +1592,115 @@ bool shortcuts_filter(Ui *ui, const std::string &widget, const std::string &q, b
 		suggestions = gtk_widget_get_visible(ui->shortcut_suggest);
 	}
 	return q.empty() || (any && (setting_hit || by_words)) || suggestions;
+}
+
+int shortcuts_from_default(Ui *ui) {
+	auto defaults = wb::RcDocument::load_file(system_rc_path());
+	if (!defaults || ui->shortcut_keys == nullptr || ui->shortcut_mouse == nullptr)
+		return 0;
+	/* As reset_to_defaults would leave them: by keys or place, each
+	 * default there and as it is, and nothing else. (Bindings only rc.xml
+	 * edits aren't touched: not counted.) */
+	std::map<std::string, std::string> want, have;
+	auto chain = [](const wb::KeyBinding &k) {
+		std::string s = "key";
+		for (const std::string &c : k.chain)
+			s += " " + wb::canonical_key(c);
+		return s;
+	};
+	auto place = [](const wb::MouseBinding &m) {
+		return "mouse " + m.context + " " + wb::canonical_key(m.button) + " " + m.event;
+	};
+	std::set<std::string> fixed;
+	std::map<std::string, wb::KeyBinding> want_keys;
+	std::map<std::string, wb::MouseBinding> want_mouse;
+	for (const wb::KeyBinding &k : defaults->keybindings())
+		if (any_advanced(k.actions))
+			fixed.insert(chain(k));
+		else
+			want_keys.emplace(chain(k), k);
+	for (const wb::MouseBinding &m : defaults->mousebindings())
+		if (any_advanced(m.actions))
+			fixed.insert(place(m));
+		else
+			want_mouse.emplace(place(m), m);
+	int differ = 0;
+	std::set<std::string> seen;
+	for (auto &e : ui->shortcut_edits) {
+		if (!present(e.get()) || incomplete(e.get()))
+			continue;
+		std::string id = e->mouse ? place(*e->mnow) : chain(*e->now);
+		if (!e->editable || fixed.contains(id)) {
+			seen.insert(id);
+			continue;
+		}
+		bool same = false;
+		if (seen.insert(id).second) {
+			if (e->mouse) {
+				auto it = want_mouse.find(id);
+				same = it != want_mouse.end() && it->second.actions == e->mnow->actions;
+			} else {
+				auto it = want_keys.find(id);
+				same = it != want_keys.end() && it->second.actions == e->now->actions &&
+						it->second.repeat == e->now->repeat;
+			}
+		}
+		differ += !same;
+	}
+	for (const auto &[id, k] : want_keys)
+		differ += !seen.contains(id);
+	for (const auto &[id, m] : want_mouse)
+		differ += !seen.contains(id);
+	return differ;
+}
+
+void reset_shortcuts(Ui *ui) {
+	for (bool mouse : {false, true})
+		if ((mouse ? ui->shortcut_mouse : ui->shortcut_keys) != nullptr)
+			reset_to_defaults(ui, mouse);
+}
+
+Restore keep_shortcut_edits(Ui *ui) {
+	/* Bindings rc.xml has keep their rows (and place) whatever's done to
+	 * them; new ones' rows go when they're removed, and are made again. */
+	struct Kept {
+		bool mouse;
+		std::optional<wb::KeyBinding> now;
+		std::optional<wb::MouseBinding> mnow;
+	};
+	std::vector<Kept> saved, added;
+	for (auto &e : ui->shortcut_edits)
+		(was_saved(e.get()) ? saved : added).push_back({e->mouse, e->now, e->mnow});
+	return [ui, saved, added] {
+		end_capture(ui);
+		std::vector<ShortcutEdit *> gone;
+		size_t n = 0;
+		for (auto &e : ui->shortcut_edits) {
+			if (!was_saved(e.get())) {
+				gone.push_back(e.get());
+			} else if (n < saved.size()) {
+				e->now = saved[n].now;
+				e->mnow = saved[n].mnow;
+				++n;
+			}
+		}
+		for (ShortcutEdit *e : gone)
+			forget(e);
+		for (const Kept &k : added)
+			if (k.mouse)
+				mouse_row(ui, std::nullopt, k.mnow);
+			else
+				key_row(ui, std::nullopt, k.now);
+		place_new_rows(ui, false);
+		place_new_rows(ui, true);
+		for (auto &e : ui->shortcut_edits) {
+			set_open(e.get(), false);
+			show_in_editor(e.get());
+			refresh_head(e.get());
+			refresh_keys(e.get());
+		}
+		refresh_clashes(ui);
+	};
 }
 
 void apply_shortcuts(Ui *ui, wb::RcDocument &doc) {

@@ -14,6 +14,7 @@
 #include "waybox/numbers.hpp"
 #include "waybox/contains.hpp"
 #include "wbconf_ui.hpp"
+#include "waybox/glib_ptr.hpp"
 
 namespace wbconf {
 
@@ -450,14 +451,18 @@ bool save_gtk(Ui *ui, std::string *error) {
 	Ui::GtkLook l = current_look(ui);
 	if (GSettings *s = interface_settings()) {
 		auto set = [s](const char *key, const std::string &v) {
-			if (has_key(s, key))
-				g_settings_set_string(s, key, v.c_str());
+			if (!has_key(s, key))
+				return;
+			keep_setting(kSchema, key);
+			g_settings_set_string(s, key, v.c_str());
 		};
 		set("icon-theme", l.icons);
 		set("gtk-theme", l.theme);
 		set("cursor-theme", l.cursor);
-		if (has_key(s, "cursor-size"))
+		if (has_key(s, "cursor-size")) {
+			keep_setting(kSchema, "cursor-size");
 			g_settings_set_int(s, "cursor-size", l.size);
+		}
 		set("color-scheme", l.scheme);
 		g_settings_sync();
 		g_object_unref(s);
@@ -486,6 +491,86 @@ bool save_gtk(Ui *ui, std::string *error) {
 	}
 	ui->gtk.saved = l;
 	return true;
+}
+
+namespace {
+
+void show_look(Ui *ui, const Ui::GtkLook &l) {
+	auto pick = [](GtkDropDown *dd, std::vector<std::string> &values, const std::string &v) {
+		if (!v.empty())
+			select_value(dd, values, v);
+	};
+	pick(ui->gtk.icons, ui->gtk.icon_values, l.icons);
+	pick(ui->gtk.theme, ui->gtk.theme_values, l.theme);
+	pick(ui->gtk.cursor, ui->gtk.cursor_values, l.cursor);
+	pick(ui->gtk.scheme, ui->gtk.scheme_values, l.scheme.empty() ? "default" : l.scheme);
+	gtk_spin_button_set_value(ui->gtk.size, l.size);
+}
+
+/* The system's own values (a distribution's, where it has some), or none
+ * without the settings to ask. */
+std::optional<Ui::GtkLook> default_look() {
+	wb::GObjectPtr<GSettings> s(interface_settings());
+	if (!s)
+		return std::nullopt;
+	auto str = [&s](const char *key) -> std::string {
+		if (!has_key(s.get(), key))
+			return {};
+		wb::GVariantPtr v(g_settings_get_default_value(s.get(), key));
+		return v ? g_variant_get_string(v.get(), nullptr) : "";
+	};
+	Ui::GtkLook l;
+	l.icons = str("icon-theme");
+	l.theme = str("gtk-theme");
+	l.cursor = str("cursor-theme");
+	l.scheme = str("color-scheme");
+	if (has_key(s.get(), "cursor-size")) {
+		wb::GVariantPtr v(g_settings_get_default_value(s.get(), "cursor-size"));
+		l.size = v ? g_variant_get_int32(v.get()) : 24;
+	}
+	return l;
+}
+
+}  // namespace
+
+void reload_gtk(Ui *ui) {
+	if (!ui->gtk.built)
+		return;
+	rescan_icons(ui);
+	show_look(ui, read_look());
+	ui->gtk.saved = current_look(ui);
+	refresh_health(ui);
+}
+
+bool gtk_defaults_known() {
+	return have_interface_schema();
+}
+
+int gtk_from_default(Ui *ui) {
+	std::optional<Ui::GtkLook> want = default_look();
+	if (!ui->gtk.built || !want)
+		return 0;
+	Ui::GtkLook now = current_look(ui);
+	auto differs = [](const std::string &a, const std::string &b) { return !b.empty() && a != b; };
+	return differs(now.icons, want->icons) + differs(now.theme, want->theme) +
+			differs(now.cursor, want->cursor) + differs(now.scheme, want->scheme) +
+			(now.size != want->size);
+}
+
+void reset_gtk(Ui *ui) {
+	if (auto want = default_look(); want && ui->gtk.built)
+		show_look(ui, *want);
+}
+
+Restore keep_gtk_edits(Ui *ui) {
+	return [ui, look = current_look(ui), pointer = ui->gtk.pointer_to_rc,
+			icons = ui->gtk.icons_to_rc] {
+		if (!ui->gtk.built)
+			return;
+		show_look(ui, look);
+		ui->gtk.pointer_to_rc = pointer;
+		ui->gtk.icons_to_rc = icons;
+	};
 }
 
 void gtk_test_value(Ui *ui, const std::string &key, const std::string &value) {

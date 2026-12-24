@@ -41,6 +41,8 @@ bool truthy(const std::string &v) {
 	return v == "yes" || v == "true" || v == "on" || v == "1";
 }
 
+}  // namespace
+
 /* A setting's value as the page shows it: a choice's label, on/off,
  * minutes for seconds stored, "default" when unset. */
 std::string shown_value(const wb::SettingDef &d, const std::optional<std::string> &v) {
@@ -74,6 +76,8 @@ std::string shown_value(const wb::SettingDef &d, const std::optional<std::string
 		return v->empty() ? _("(empty)") : *v;
 	}
 }
+
+namespace {
 
 std::string on_off(bool on) {
 	return on ? _("on") : _("off");

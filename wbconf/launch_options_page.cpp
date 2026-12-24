@@ -109,14 +109,10 @@ bool apply_step(const std::string &path, const L::Step &step, std::string *error
 	case L::Step::Kind::Write: {
 		std::error_code ec;
 		fs::create_directories(fs::path(path).parent_path(), ec);
-		return wb::write_file_atomic(path, step.text, error);
+		return write_file_atomic(path, step.text, error);
 	}
 	case L::Step::Kind::Delete:
-		if (unlink(path.c_str()) != 0 && errno != ENOENT) {
-			*error = std::string(_("couldn't remove ")) + path + ": " + strerror(errno);
-			return false;
-		}
-		return true;
+		return remove_file(path, error);
 	}
 	return true;
 }
@@ -138,7 +134,7 @@ bool write_store(const std::string &old, const std::map<std::string, L::Stored> 
 		std::string *error) {
 	std::error_code ec;
 	fs::create_directories(fs::path(store_path()).parent_path(), ec);
-	return wb::write_file_atomic(store_path(), L::store_text(old, entries), error);
+	return write_file_atomic(store_path(), L::store_text(old, entries), error);
 }
 
 /* ---- The page ---------------------------------------------------------- */
@@ -819,6 +815,65 @@ bool save_launch_options(Ui *, std::string *error) {
 	select_app(p, selected);
 	fill_fields(p);
 	return ok;
+}
+
+namespace {
+
+/* The list and the fields drawn again, on the same application. */
+void redraw(Page *p) {
+	std::string selected = p->selected;
+	fill_list(p);
+	p->selected = selected;
+	select_app(p, selected);
+	fill_fields(p);
+}
+
+}  // namespace
+
+void reload_launch_options() {
+	if (Page *p = current) {
+		p->pending.clear();
+		load_apps(p);
+		redraw(p);
+	}
+}
+
+int launch_options_count() {
+	if (current == nullptr)
+		return 0;
+	std::set<std::string> ids;
+	for (const auto &[id, s] : current->saved)
+		ids.insert(id);
+	for (const auto &[id, e] : current->pending)
+		ids.insert(id);
+	/* (one already emptied, not saved yet, has none) */
+	std::erase_if(ids, [](const std::string &id) {
+		auto it = current->pending.find(id);
+		return it != current->pending.end() && it->second.args.empty() && it->second.env.empty();
+	});
+	return static_cast<int>(ids.size());
+}
+
+void reset_launch_options() {
+	Page *p = current;
+	if (p == nullptr)
+		return;
+	p->pending.clear();
+	for (const auto &[id, s] : p->saved)
+		p->pending[id] = Edit{};
+	redraw(p);
+}
+
+Restore keep_launch_edits() {
+	if (current == nullptr)
+		return [] {};
+	return [pending = current->pending, selected = current->selected] {
+		if (Page *p = current) {
+			p->pending = pending;
+			p->selected = selected;
+			redraw(p);
+		}
+	};
 }
 
 std::string launch_options_test(const std::string &step) {

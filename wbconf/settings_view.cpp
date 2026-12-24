@@ -94,6 +94,9 @@ const char *kCss = R"(
 .wb-providers > row:not(:last-child) { border-bottom: 1px solid alpha(currentColor, 0.10); }
 .wb-tools { margin: 6px 0 2px 40px; padding: 6px 10px; border-radius: 6px;
             background: alpha(currentColor, 0.04); }
+.wb-area { padding: 8px 10px; }
+.wb-area:not(:last-child) { border-bottom: 1px solid alpha(currentColor, 0.10); }
+.wb-path { font-family: monospace; font-size: 0.92em; opacity: 0.8; }
 .wb-launch-list { border: 1px solid alpha(currentColor, 0.15); border-radius: 8px; }
 .wb-launch-list list { background: transparent; }
 .wb-launch-list row { padding: 5px 10px; }
@@ -119,6 +122,22 @@ std::string title_markup(const Ui::SettingRow &r, bool crumb) {
 	return out;
 }
 
+/* What a setting is when it isn't set. */
+std::string default_text(const wb::SettingDef &d) {
+	return d.def.empty() ? std::string(_("not set")) : shown_value(d, std::nullopt);
+}
+
+GtkWidget *default_note(Ui::SettingRow *r) {
+	GtkWidget *l = gtk_label_new("");
+	gtk_label_set_xalign(GTK_LABEL(l), 0);
+	gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+	gtk_widget_add_css_class(l, "dim-label");
+	gtk_widget_add_css_class(l, "caption");
+	gtk_widget_set_visible(l, FALSE);
+	r->default_note = GTK_LABEL(l);
+	return l;
+}
+
 /* The rows sharing one line (a group, or just one setting). */
 std::vector<Ui::SettingRow *> line_of(Ui::SettingRow *r) {
 	std::vector<Ui::SettingRow *> out;
@@ -133,7 +152,20 @@ std::vector<Ui::SettingRow *> line_of(Ui::SettingRow *r) {
 	return out;
 }
 
+/* "Default: on" under a setting that's set, while searching @modified. */
+void refresh_default_note(Ui *ui, Ui::SettingRow *r) {
+	if (r->default_note == nullptr)
+		return;
+	bool show = ui->comparing && r->value.has_value();
+	if (show)
+		gtk_label_set_text(r->default_note, (std::string(_("Default: ")) +
+				wb::one_line(default_text(*r->def), 80)).c_str());
+	gtk_widget_set_visible(GTK_WIDGET(r->default_note), show);
+}
+
 void refresh_marker(Ui::SettingRow *r) {
+	if (Ui *ui = static_cast<Ui *>(g_object_get_data(G_OBJECT(r->row), "wb-ui")))
+		refresh_default_note(ui, r);
 	if (r->bar == nullptr)
 		return;
 	gtk_widget_remove_css_class(r->bar, "wb-set");
@@ -516,6 +548,21 @@ void on_copy_xml(Ui::SettingRow *r) {
 	copy_text(r->row, xml);
 }
 
+/* "Now: Under the pointer" / "Default: Where there's most room", each
+ * setting of a group's named. */
+std::string compare_text(Ui::SettingRow *r) {
+	std::string out;
+	std::vector<Ui::SettingRow *> line = line_of(r);
+	for (Ui::SettingRow *o : line) {
+		if (line.size() > 1)
+			out += (out.empty() ? "" : "\n") + o->def->title + "\n";
+		std::string now = o->value ? shown_value(*o->def, o->value) : default_text(*o->def);
+		out += std::string(_("Now: ")) + wb::one_line(now, 60) + "\n" + _("Default: ") +
+				wb::one_line(default_text(*o->def), 60);
+	}
+	return out;
+}
+
 GtkWidget *row_menu(Ui::SettingRow *r) {
 	GtkWidget *button = gtk_menu_button_new();
 	gtk_widget_add_css_class(button, "wb-gear");  /* shown on hover */
@@ -525,6 +572,22 @@ GtkWidget *row_menu(Ui::SettingRow *r) {
 	gtk_widget_set_valign(button, GTK_ALIGN_START);
 	GtkWidget *pop = gtk_popover_new();
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+	/* What it is now and by default, over Reset Setting. */
+	GtkWidget *compare = gtk_label_new("");
+	gtk_label_set_xalign(GTK_LABEL(compare), 0);
+	gtk_label_set_ellipsize(GTK_LABEL(compare), PANGO_ELLIPSIZE_END);
+	gtk_label_set_max_width_chars(GTK_LABEL(compare), 44);
+	gtk_widget_add_css_class(compare, "dim-label");
+	gtk_widget_set_margin_start(compare, 10);
+	gtk_widget_set_margin_end(compare, 10);
+	gtk_widget_set_margin_top(compare, 4);
+	gtk_widget_set_margin_bottom(compare, 4);
+	g_object_set_data(G_OBJECT(compare), "wb-row", r);
+	g_signal_connect(pop, "show", G_CALLBACK(+[](GtkWidget *, gpointer d) {
+		auto *r = static_cast<Ui::SettingRow *>(g_object_get_data(G_OBJECT(d), "wb-row"));
+		gtk_label_set_text(GTK_LABEL(d), compare_text(r).c_str());
+	}), compare);
+	gtk_box_append(GTK_BOX(box), compare);
 	gtk_box_append(GTK_BOX(box), menu_item(_("Reset Setting"), G_CALLBACK(on_reset), r, pop));
 	gtk_box_append(GTK_BOX(box), menu_item(_("Copy Setting ID"), G_CALLBACK(on_copy_id), r, pop));
 	gtk_box_append(GTK_BOX(box), menu_item(_("Copy as rc.xml"), G_CALLBACK(on_copy_xml), r, pop));
@@ -685,6 +748,7 @@ void add_to_group(Ui *ui, const wb::SettingDef &d, const std::string &category,
 	GtkWidget *item = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
 	gtk_box_append(GTK_BOX(item), wrapped_label(d.title, true));
 	gtk_box_append(GTK_BOX(item), control_for(ui, r.get()));
+	gtk_box_append(GTK_BOX(item), default_note(r.get()));
 	gtk_box_append(GTK_BOX(line), item);
 	ui->rows.push_back(std::move(r));
 }
@@ -725,6 +789,7 @@ GtkWidget *add_row(Ui *ui, const wb::SettingDef &d, const std::string &category,
 		GtkWidget *item = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
 		gtk_box_append(GTK_BOX(item), wrapped_label(d.title, true));
 		gtk_box_append(GTK_BOX(item), control);
+		gtk_box_append(GTK_BOX(item), default_note(r.get()));
 		gtk_box_append(GTK_BOX(line), item);
 		gtk_box_append(GTK_BOX(body), line);
 		*group_line = line;
@@ -781,6 +846,12 @@ GtkWidget *add_row(Ui *ui, const wb::SettingDef &d, const std::string &category,
 		gtk_box_append(GTK_BOX(body), control);
 	}
 
+	if (d.type != wb::SettingType::Custom && r->default_note == nullptr) {
+		GtkWidget *note = default_note(r.get());
+		if (d.type == wb::SettingType::Bool)
+			gtk_widget_set_margin_start(note, 28);  /* under the label */
+		gtk_box_append(GTK_BOX(body), note);
+	}
 	if (d.type == wb::SettingType::Custom) {
 		r->bar = nullptr;  /* the editor shows its own state */
 	} else {
@@ -1047,6 +1118,15 @@ void restore_view(Ui *ui) {
 void on_search(GtkSearchEntry *entry, gpointer data) {
 	auto *ui = static_cast<Ui *>(data);
 	std::string q = gtk_editable_get_text(GTK_EDITABLE(entry));
+	{
+		std::istringstream words(q);
+		ui->comparing = std::ranges::any_of(std::vector<std::string>(
+				std::istream_iterator<std::string>(words), {}), [](const std::string &w) {
+			return g_ascii_strcasecmp(w.c_str(), "@modified") == 0;
+		});
+		for (auto &r : ui->rows)
+			refresh_default_note(ui, r.get());
+	}
 	/* The custom editors count as modified when they hold anything. */
 	wb::WayboxSettings now = collect(ui);
 	auto custom_set = [&now, ui](const std::string &widget) {
@@ -1515,6 +1595,26 @@ gboolean toc_step(gpointer data) {
 		if (dot != std::string::npos && eq != std::string::npos && dot < eq)
 			lua_page_test(ui, rest.substr(0, dot), rest.substr(dot + 1, eq - dot - 1),
 					rest.substr(eq + 1));
+	} else if (step.starts_with("choice:")) {
+		ui->test_choice = step.substr(7);  /* the answer to what's asked next */
+	} else if (step == "reload") {
+		reload_editors(ui);
+	} else if (step == "history" || step.starts_with("history-")) {
+		history_test_step(ui, step);
+	} else if (step.starts_with("reset-")) {
+		reset_test_step(ui, step);
+	} else if (step.starts_with("compare:")) {
+		/* "compare:rc.xml" -> "compare:NOTE"; "compare:@ID" -> its menu's. */
+		if (step[8] == '@') {
+			for (auto &r : ui->rows)
+				if (r->def->id == step.substr(9))
+					fprintf(stderr, "compare:%s|%s\n", wb::one_line(compare_text(r.get()), 200).c_str(),
+							r->default_note != nullptr && gtk_widget_get_visible(GTK_WIDGET(
+									r->default_note)) ? gtk_label_get_text(r->default_note) : "");
+		} else {
+			show_compare(ui, step.substr(8));
+			fprintf(stderr, "compare:%s\n", compare_test_note().c_str());
+		}
 	} else if (step == "save") {
 		on_save(nullptr, ui);
 	} else if (step.starts_with("set:")) {
@@ -1780,6 +1880,16 @@ void rows_saved(Ui *ui) {
 
 bool rows_unsaved(Ui *ui) {
 	return std::ranges::any_of(ui->rows, [](const auto &r) { return r->value != r->saved; });
+}
+
+void set_row_values(Ui *ui, const std::vector<std::optional<std::string>> &values) {
+	for (size_t i = 0; i < ui->rows.size() && i < values.size(); ++i) {
+		if (ui->rows[i]->def->type == wb::SettingType::Custom)
+			continue;
+		ui->rows[i]->value = values[i];
+		show_value(ui, ui->rows[i].get());
+	}
+	update_status(ui);
 }
 
 void reset_all_rows(Ui *ui) {

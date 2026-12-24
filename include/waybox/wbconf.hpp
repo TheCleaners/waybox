@@ -2,6 +2,7 @@
 #define WB_WBCONF_HPP
 
 #include <map>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -274,7 +275,16 @@ public:
 	 * going back to earlier monitor settings exactly. */
 	std::string snapshot(const std::vector<const char *> &path) const;
 	void restore(const std::vector<const char *> &path, const std::string &xml);
-	/* Save safely: the previous file is kept as PATH.bak, and the new one is
+	/* Who keeps the file save_file replaces (wbconf: its history), instead
+	 * of PATH.bak. `before` runs ahead of the write (false with why: not
+	 * written), `after` whenever `before` did, written or not. */
+	struct Keeper {
+		std::function<bool(const std::string &path, std::string *error)> before;
+		std::function<void()> after;
+	};
+	static void set_keeper(Keeper keeper);
+	/* Save safely: the previous file is kept (as PATH.bak, unless there's a
+	 * keeper), and the new one is
 	 * written to a temporary file and renamed over the old (so a crash or a
 	 * full disk can't leave half a file). A symlinked rc.xml (dotfile
 	 * managers) is followed: its target is replaced, the link kept. */

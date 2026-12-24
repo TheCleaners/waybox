@@ -1444,4 +1444,75 @@ void choose_input_method(Ui *ui, const std::string &id) {
 	gtk_drop_down_set_selected(ui->im.choice, idx);
 }
 
+/* ---- Everything here kept, or reset ---- */
+
+Restore keep_program_edits(Ui *ui) {
+	struct Program {
+		Ui::ProgramRow *row;
+		bool on, removed, asked, stop_on_save;
+		std::vector<ProcessInfo> stop_pids;
+		std::string command, name;
+	};
+	struct Binding {
+		Ui::BindingRow *row;
+		bool on;
+		std::string key, command;
+	};
+	auto text = [](GtkEntry *e) {
+		return e != nullptr ? std::string(gtk_editable_get_text(GTK_EDITABLE(e))) : std::string();
+	};
+	std::vector<Program> programs;
+	for (auto &r : ui->programs)
+		programs.push_back({r.get(), gtk_switch_get_active(r->on) != FALSE, r->removed, r->asked,
+				r->stop_on_save, r->stop_pids, text(r->command), text(r->name_entry)});
+	std::vector<Binding> bindings;
+	for (auto &b : ui->bindings)
+		bindings.push_back({b.get(), gtk_switch_get_active(b->on) != FALSE, text(b->key),
+				text(b->command)});
+	guint choice = ui->im.choice != nullptr ? gtk_drop_down_get_selected(ui->im.choice) : 0;
+	std::string command = text(ui->im.command), env;
+	if (ui->im.env != nullptr) {
+		GtkTextBuffer *b = gtk_text_view_get_buffer(ui->im.env);
+		GtkTextIter s, e;
+		gtk_text_buffer_get_bounds(b, &s, &e);
+		env = wb::GCharPtr(gtk_text_buffer_get_text(b, &s, &e, FALSE)).get();
+	}
+	return [ui, programs, bindings, choice, command, env] {
+		/* Rows added since: gone (rows are never freed, only hidden). */
+		for (auto &r : ui->programs)
+			if (std::ranges::none_of(programs, [&](const Program &p) { return p.row == r.get(); })) {
+				r->removed = true;
+				gtk_widget_set_visible(r->box, FALSE);
+			}
+		for (const Program &p : programs) {
+			gtk_editable_set_text(GTK_EDITABLE(p.row->command), p.command.c_str());
+			if (p.row->name_entry != nullptr)
+				gtk_editable_set_text(GTK_EDITABLE(p.row->name_entry), p.name.c_str());
+			gtk_switch_set_active(p.row->on, p.on);
+			p.row->removed = p.removed;
+			if (p.row->in == nullptr)
+				gtk_widget_set_visible(p.row->box, !p.removed);
+			p.row->asked = p.asked;
+			p.row->stop_on_save = p.stop_on_save;
+			p.row->stop_pids = p.stop_pids;
+		}
+		for (auto &r : ui->programs)
+			program_status(ui, r.get());
+		for (const Binding &b : bindings) {
+			gtk_editable_set_text(GTK_EDITABLE(b.row->key), b.key.c_str());
+			gtk_editable_set_text(GTK_EDITABLE(b.row->command), b.command.c_str());
+			gtk_switch_set_active(b.row->on, b.on);
+		}
+		if (ui->im.choice != nullptr) {
+			ui->im.updating = true;
+			gtk_editable_set_text(GTK_EDITABLE(ui->im.command), command.c_str());
+			set_env_text(ui, env);
+			gtk_drop_down_set_selected(ui->im.choice, choice);
+			gtk_widget_set_visible(ui->im.details, choice != 0);
+			ui->im.updating = false;
+			update_im_configure(ui);
+		}
+	};
+}
+
 }  // namespace wbconf

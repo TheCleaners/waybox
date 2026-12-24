@@ -1631,6 +1631,10 @@ if python.found() and not get_option('tests_only')
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 90]]
     integration_tests += [['wbconf_reload', 'wbconf_reload_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 60]]
+    integration_tests += [['wbconf_history', 'wbconf_history_test.py',
+        [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 180]]
+    integration_tests += [['wbconf_reset', 'wbconf_reset_test.py',
+        [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 120]]
     integration_tests += [['wbconf_save_status', 'wbconf_save_status_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 90]]
     integration_tests += [['location_agent', 'location_agent_test.py',

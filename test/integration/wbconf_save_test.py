@@ -7,7 +7,7 @@ would (WBCONF_TEST_SET) and saved with Ctrl+S:
 - the changed and the new setting are written, the reset one is gone
   (and the element it left empty);
 - the comment and the untouched setting stay as they were;
-- a backup of the old file is kept;
+- the old file is kept, in wbconf's history;
 - a running Waybox is told to reload.
 
 Skips (exit 77) without wtype, or a headless display.
@@ -142,8 +142,8 @@ def main():
         # (closeKey set beside it, icons="no" kept.)
         if not re.search(r'<switcher icons="no"[^>]*/>', out):
             failures.append("<switcher icons=\"no\"> wasn't kept")
-        if not os.path.exists(rc_path + ".bak") or open(rc_path + ".bak").read() != RC:
-            failures.append("no backup of the previous rc.xml")
+        if not wbtest.kept_by_wbconf(rc_path, RC):
+            failures.append("the previous rc.xml isn't in the history (alone)")
         log.flush()
         if "Reconfigured" not in open(log_path).read():
             failures.append("waybox wasn't told to reload")

@@ -37,6 +37,7 @@
 #include "waybox/name_list.hpp"
 #include "waybox/page_protocol.hpp"
 #include "waybox/change_list.hpp"
+#include "waybox/config_history.hpp"
 #include "waybox/setting_problems.hpp"
 #include "waybox/wbconf.hpp"
 #include "waybox/settings_schema.hpp"
@@ -215,6 +216,10 @@ std::unique_ptr<OptionField> make_option_field(const wb::IntegrationOption &o,
 std::string option_field_value(const OptionField &f);
 /* Show `value` (from the command), without calling on_change. */
 void set_option_field_value(OptionField &f, const std::string &value);
+
+/* Puts back what an editor held (changes not saved yet included) when it
+ * was made. */
+using Restore = std::function<void()>;
 
 struct ShortcutEdit;  /* shortcuts_page.cpp */
 struct RuleEdit;      /* rules_page.cpp */
@@ -481,6 +486,7 @@ struct Ui {
 		GtkWidget *problem_note = nullptr;
 		GtkLabel *problem_text = nullptr;
 		GtkWidget *problem_fix = nullptr;
+		GtkLabel *default_note = nullptr;  /* "Default: ...", shown for @modified */
 	};
 	std::vector<wb::SettingCategory> schema;
 	std::vector<std::unique_ptr<SettingRow>> rows;
@@ -527,6 +533,13 @@ struct Ui {
 	GtkWidget *changes_button = nullptr;
 	GtkWidget *changes_popover = nullptr;
 	bool loaded = false;  /* false: rc.xml has an error; nothing is saved */
+	GtkWidget *load_problem = nullptr;  /* what's wrong with it, over the list */
+	bool comparing = false;  /* searching @modified: defaults shown too */
+	/* Reset All to Defaults (reset_all.cpp): what brings back the editors as
+	 * they were, until saved; the changes listed right after it; its button. */
+	std::function<void()> undo_reset;
+	std::string after_reset;
+	GtkWidget *undo_reset_button = nullptr;
 };
 
 inline std::vector<std::string> kTransforms = {"", "normal", "90", "180", "270", "flipped",
@@ -713,7 +726,65 @@ wb::WayboxSettings shown_settings(Ui *ui);
 void set_status(Ui *ui, const std::string &text);
 void on_save(GtkButton *, gpointer data);
 void on_close(GtkButton *, gpointer data);
+/* Reset All to Defaults (reset_all.cpp). forget_reset: saved or reloaded,
+ * so there's nothing to go back to. */
 void on_reset_all(GtkButton *, gpointer data);
+GtkWidget *build_undo_reset_button(Ui *ui);
+void forget_reset(Ui *ui);
+void reset_test_step(Ui *ui, const std::string &step);
+/* What it asks of each editor: how much differs from Waybox's defaults
+ * (what the reset would change), the reset, and what puts it back. */
+void set_row_values(Ui *ui, const std::vector<std::optional<std::string>> &values);
+Restore keep_program_edits(Ui *ui);
+int shortcuts_from_default(Ui *ui);
+void reset_shortcuts(Ui *ui);
+Restore keep_shortcut_edits(Ui *ui);
+int rules_from_default(Ui *ui);
+void reset_rules(Ui *ui);
+Restore keep_rule_edits(Ui *ui);
+bool menu_from_default(Ui *ui);
+void reset_menu(Ui *ui);
+Restore keep_menu_edits(Ui *ui);
+bool gtk_defaults_known();
+int gtk_from_default(Ui *ui);
+void reset_gtk(Ui *ui);
+Restore keep_gtk_edits(Ui *ui);
+int launch_options_count();
+void reset_launch_options();
+Restore keep_launch_edits();
+
+/* ---- What a save writes, kept (save_files.cpp) ----
+ * Between begin_save and end_save every file written goes into the history
+ * first, as it was. */
+wb::history::History &save_history();
+void begin_save(wb::history::Save::Kind kind = wb::history::Save::Kind::Saved);
+/* Why the save can't be undone ("" when it can). */
+std::string end_save(std::vector<wb::ChangeItem> words);
+/* `path` about to change: false with why when it can't be kept. */
+bool keep_file(const std::string &path, std::string *error);
+void keep_setting(const char *schema, const char *key);
+bool remove_file(const std::string &path, std::string *error);
+void keep_rc_saves();
+/* The History window (history_window.cpp), and files compared line by line
+ * (compare.cpp). */
+void on_history(GtkButton *, gpointer data);
+void history_test_step(Ui *ui, const std::string &step);
+void show_compare(Ui *ui, const std::string &file);
+void show_file_change(GtkWindow *parent, const std::string &path,
+		const std::optional<std::string> &before, const std::optional<std::string> &after);
+std::string compare_test_note();
+void close_on_escape(GtkWidget *window);
+/* Every editor read again from its files, changes not saved yet dropped;
+ * `undone`: files an undo just put back (their programs told). Why rc.xml
+ * couldn't be read, or "". */
+std::string reload_editors(Ui *ui, const std::vector<std::string> &undone = {});
+void reload_gtk(Ui *ui);
+void reload_sources(Ui *ui);
+void reload_launch_options();
+void reload_lua_pages(Ui *ui, const std::vector<std::string> &undone);
+/* Waybox's own files, for comparing. */
+std::string default_menu_path();
+std::string default_autostart_path();
 gboolean on_close_request(GtkWindow *window, gpointer data);
 void build_window(GtkApplication *app, Ui *ui);
 void on_activate(GtkApplication *app, gpointer data);
@@ -787,6 +858,8 @@ int gtk_unsaved(Ui *ui);
 bool save_gtk(Ui *ui, std::string *error);
 void gtk_test_value(Ui *ui, const std::string &key, const std::string &value);
 void load_startup_sources(Ui *ui);
+/* Written whole or not at all, where a link leads; kept in the history
+ * first during a save. */
 bool write_file_atomic(const std::string &path, const std::string &text, std::string *error);
 std::vector<wb::SettingDef> startup_source_settings(Ui *ui);
 GtkWidget *build_script_block(Ui *ui);
@@ -820,6 +893,8 @@ struct UnsavedChange {
 	wb::ChangeItem item;
 	GtkWidget *target = nullptr;
 };
+/* A setting's value (or nullopt: its default) as the page says it. */
+std::string shown_value(const wb::SettingDef &d, const std::optional<std::string> &v);
 /* Every change not saved yet, in the order of the page. */
 std::vector<UnsavedChange> unsaved_changes(Ui *ui);
 /* The custom editors' own: each change under `where` (its row's place
