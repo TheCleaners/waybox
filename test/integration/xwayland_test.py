@@ -17,12 +17,16 @@ a solid red active titlebar, and grim to check what is on screen:
    fullscreen) is made fullscreen.
 9. A window created override-redirect and made ordinary before mapping (as
    Wine does) becomes an ordinary, focused window.
+10. An X11 keyboard grab takes Waybox's shortcuts; Super+Escape takes them
+   back.
+11. Kill ends an X11 program, a paused one too, and no other.
 
 Skips (exit 77) without Xwayland, python-xlib, wtype, grim, magick or a
 headless display.
 
 Usage: xwayland_test.py <waybox-binary> <vpointer_client>
 """
+import contextlib
 import os
 import queue
 import re
@@ -129,7 +133,13 @@ def main():
         log.flush()
         return open(log_path).read()
 
-    m = re.search(r"Xwayland on DISPLAY=(:\d+)", logtext())
+    # (its Wayland socket is there first)
+    m = None
+    for _ in range(50):
+        m = re.search(r"Xwayland on DISPLAY=(:\d+)", logtext())
+        if m is not None or proc.poll() is not None:
+            break
+        time.sleep(0.1)
     if m is None:
         log.close()
         sys.stderr.write(open(log_path).read())
@@ -142,6 +152,7 @@ def main():
     xenv = dict(env, DISPLAY=xdisplay)
     failures = []
     client = None
+    programs, sharers = [], []  # those Kill is tried on; a child with one's connection
     lines = queue.Queue()
 
     def expect(cond, what):
@@ -343,44 +354,118 @@ def main():
 
         # 11. Kill ends an X11 program: its connection cut off, as xkill. A
         # running one ends on losing it (no signal); a paused one (stopped:
-        # it can't end, nor answer a close) is ended too, its window gone.
-        def x11_program(name):
-            out = queue.Queue()
-            p = subprocess.Popen(
-                [sys.executable, os.path.join(os.path.dirname(__file__), "x11_client.py")],
-                env=xenv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-            threading.Thread(target=lambda: [out.put(l.strip()) for l in p.stdout], daemon=True).start()
-            p.stdin.write(f"window {name} 300 200 00ff00\n")
-            p.stdin.flush()
+        # it can't end, nor answer a close) is ended too, its window gone,
+        # and another paused one beside it isn't. Where the X server doesn't
+        # name a connection's process (FreeBSD's), Waybox finds it itself:
+        # not when a child has the connection too, and then ends nothing.
+        def answer(out, want):
             try:
                 got = out.get(timeout=15)
             except queue.Empty:
                 got = None
-            expect(got == f"mapped {name}", f"{name}'s window wasn't mapped: {got}")
-            time.sleep(0.5)
-            return p
-        for name, pause in (("running", False), ("stuck", True)):
-            prog = x11_program(name)
-            if pause:
-                os.kill(prog.pid, signal.SIGSTOP)  # (the test's own child)
+            expect(got is not None and got.startswith(want), f"wanted {want!r}, got {got!r}")
+            return got
+
+        def x11_program(name, share=False):
+            out = queue.Queue()
+            p = subprocess.Popen(
+                [sys.executable, os.path.join(os.path.dirname(__file__), "x11_client.py")],
+                env=xenv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            programs.append(p)
+            threading.Thread(target=lambda: [out.put(l.strip()) for l in p.stdout], daemon=True).start()
+            if share:
+                p.stdin.write("share\n")
+                p.stdin.flush()
+                got = answer(out, "shared ")
+                if got is None:
+                    raise RuntimeError(f"{name} made no child")
+                sharers.append(int(got.split()[1]))
+            p.stdin.write(f"window {name} 300 200 00ff00\n")
+            p.stdin.flush()
+            answer(out, f"mapped {name}")
+            expect(settle(lambda: focused() == name), f"{name} didn't get the focus")
+            return out, p
+
+        def pause(p):
+            os.kill(p.pid, signal.SIGSTOP)  # (the test's own child)
+            _, status = os.waitpid(p.pid, os.WUNTRACED)
+            expect(os.WIFSTOPPED(status), f"{p.pid} didn't stop")
+
+        def state_of(pid):
+            return subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                                  capture_output=True, text=True).stdout.strip()
+
+        def kill_focused(name):
+            """Kill's shortcut; what Waybox logs of it."""
+            mark = len(logtext())
             keys("-M", "logo", "-k", "k", "-m", "logo")
-            expect(settle(lambda: f"wb-kill x11 {name}" in logtext()), f"Kill didn't cut {name} off")
-            # (where the X server gives no connection's process, FreeBSD's,
-            # a paused one can't be ended: it ends once it runs again)
-            unknown = logtext().count("wb-kill x11: its process isn't known") > 0
-            if unknown and sys.platform.startswith("linux"):
-                failures.append("Linux's X server didn't give the X11 program's process (XRes)")
-            if pause and unknown:
-                os.kill(prog.pid, signal.SIGCONT)
+            expect(settle(lambda: f"wb-kill x11 {name}" in logtext()[mark:]), f"Kill didn't cut {name} off")
+            return [l for l in logtext()[mark:].splitlines() if "wb-kill" in l]
+
+        linux = sys.platform.startswith("linux")
+        _, beside = x11_program("beside")
+        pause(beside)
+        for name, paused, share in (("running", False, False), ("stuck", True, False),
+                                    ("shared", True, True)):
+            _, prog = x11_program(name, share)
+            if paused:
+                pause(prog)
+            kills = kill_focused(name)
+            ended = [l for l in kills if " KILL " in l]
+            known = linux or not share
+            expect(known != any("its process isn't known" in l for l in kills),
+                   f"{name}: its process should be {'known' if known else 'unknown'}: {kills}")
+            if paused and known:
+                expect(len(ended) == 1 and f"wb-kill x11 {prog.pid} KILL (paused)" in ended[0],
+                       f"{name} (pid {prog.pid}) wasn't ended: {kills}")
+            else:
+                expect(not ended, f"{name}: a process was ended by a signal: {kills}")
+            if paused and not known:
+                expect(prog.poll() is None, f"{name} ended, its process unknown")
+                os.kill(prog.pid, signal.SIGCONT)  # (it ends once it runs)
             try:
                 prog.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 failures.append(f"an X11 program cut off by Kill ({name}) didn't end")
                 prog.kill()
-            paused = f"wb-kill x11 {prog.pid} KILL (paused)" in logtext()
-            if paused != (pause and not unknown):
-                failures.append(f"{name}: ended by a signal: {paused}, wanted {pause} (pid {prog.pid}; "
-                                f"{[l for l in logtext().splitlines() if 'wb-kill' in l]})")
+
+        # A connection left to a process started after the window: that one
+        # isn't known to be the window's, and stays.
+        out, prog = x11_program("handed")
+        prog.stdin.write("handover\n")
+        prog.stdin.flush()
+        got = answer(out, "handed ")
+        if got is None:
+            raise RuntimeError("the connection wasn't handed over")
+        heir = int(got.split()[1])
+        sharers.append(heir)
+        prog.wait(timeout=10)
+        os.kill(heir, signal.SIGSTOP)
+        expect(settle(lambda: state_of(heir).startswith("T")), "the heir didn't stop")
+        kills = kill_focused("handed")
+        expect(not any(" KILL " in l for l in kills), f"a process newer than its window was ended: {kills}")
+        expect(state_of(heir).startswith("T"), f"the heir is {state_of(heir)!r}, not stopped")
+
+        # The X server doesn't answer: Waybox goes on, and ends nothing.
+        # (Its process is this test's Waybox's: on this display.)
+        if not linux:
+            _, prog = x11_program("unanswered")
+            pause(prog)
+            procs = subprocess.run(["ps", "-ax", "-ww", "-o", "pid=", "-o", "args="], capture_output=True, text=True).stdout
+            xs = [int(l.split()[0]) for l in procs.splitlines()
+                  if len(l.split()) > 2 and os.path.basename(l.split()[1]) == "Xwayland"
+                  and l.split()[2] == xdisplay]
+            if len(xs) != 1:
+                raise RuntimeError(f"this test's Xwayland isn't one process: {xs}")
+            os.kill(xs[0], signal.SIGSTOP)
+            try:
+                kills = kill_focused("unanswered")
+            finally:
+                os.kill(xs[0], signal.SIGCONT)
+            expect(any("the X server didn't confirm" in l for l in kills), f"unconfirmed: {kills}")
+            expect(not any(" KILL " in l for l in kills), f"ended unconfirmed: {kills}")
+            expect(state_of(prog.pid).startswith("T"), "a program was ended unconfirmed")
+        expect(beside.poll() is None, "Kill ended another paused program")
         if proc.poll() is not None:
             failures.append(f"waybox exited (status {proc.returncode})")
     except RuntimeError as e:
@@ -388,6 +473,13 @@ def main():
     finally:
         if client is not None and client.poll() is None:
             client.kill()
+        for p in programs:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+        for pid in sharers:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
         time.sleep(0.5)
         if proc.poll() is None:
             proc.send_signal(signal.SIGTERM)

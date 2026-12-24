@@ -85,6 +85,7 @@ wb_src = [
     'agent_compositor.cpp',
     'agent_tools_provider.cpp',
     'proc_info.cpp',
+    'socket_peer.cpp',
     'ask_model.cpp',
     'ask_card.cpp',
     'ask.cpp',

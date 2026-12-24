@@ -881,6 +881,17 @@ proc_info_test = executable(
   )
 test('proc_info', proc_info_test, suite: 'unit')
 
+# Which process had a connection an X server cut off (Kill on FreeBSD), on
+# this test's own; what decides it, on every system.
+socket_peer_test = executable(
+  'socket_peer_test',
+  ['socket_peer_test.cpp', 'wb_test_main.cpp',
+   meson.project_source_root() / 'waybox' / 'socket_peer.cpp',
+   meson.project_source_root() / 'waybox' / 'proc_info.cpp'],
+  include_directories: [inc_dir],
+  )
+test('socket_peer', socket_peer_test, suite: 'unit')
+
 # Code that depends on the system names each one, and says so on any
 # other (include/waybox/platform.hpp).
 test('platform_branches', find_program('python3'),
