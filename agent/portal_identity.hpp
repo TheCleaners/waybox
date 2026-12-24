@@ -38,8 +38,9 @@ struct AppIdentity {
 	enum class Kind { Flatpak, Snap } kind = Kind::Flatpak;
 };
 
-/* An app id as Flatpak names apps (reverse-DNS: at least two parts of
- * [A-Za-z0-9_-], none starting with a digit, at most 255). */
+/* An app id as Flatpak names apps (reverse-DNS: at least three parts of
+ * [A-Za-z0-9_-], none starting with a digit, at most 255): so never the
+ * "snap.INSTANCE" a Snap is known by. */
 bool portal_valid_app_id(std::string_view id);
 
 /* The app a /.flatpak-info names: its [Application] name; none for a

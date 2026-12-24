@@ -100,7 +100,7 @@ std::optional<std::string> read_flatpak_info(pid_t pid, bool *host, std::string 
 
 bool portal_valid_app_id(std::string_view id) {
 	if (id.empty() || id.size() > 255 || id.front() == '.' || id.back() == '.' ||
-			id.find('.') == std::string_view::npos || id.find("..") != std::string_view::npos)
+			std::ranges::count(id, '.') < 2 || id.find("..") != std::string_view::npos)
 		return false;
 	bool part_start = true;
 	for (char c : id) {

@@ -35,6 +35,9 @@ WB_TEST(portal_app_ids_are_reverse_dns) {
 	WB_CHECK(portal_valid_app_id("org.example.App"));
 	WB_CHECK(portal_valid_app_id("org.example.App_2-x"));
 	WB_CHECK(!portal_valid_app_id("example"));
+	/* (two parts: not a Flatpak's, and what a Snap is known by) */
+	WB_CHECK(!portal_valid_app_id("org.example"));
+	WB_CHECK(!portal_valid_app_id("snap.firefox"));
 	WB_CHECK(!portal_valid_app_id("org..example"));
 	WB_CHECK(!portal_valid_app_id(".org.example"));
 	WB_CHECK(!portal_valid_app_id("org.example."));
