@@ -5,7 +5,8 @@ A headless Waybox on a private bus with a stand-in notification daemon.
 1. Keys (wtype) whose commands fail: a program not found (a chain's key, one
    ending in "&"), one that can't be run, one that crashes: a notice each,
    naming the key and the program, never an argument (nor the log).
-2. A menu item, chosen with the keyboard: named by its label.
+2. A menu item, chosen with the keyboard: named by its label; a mouse
+   button on the desktop (where wlrctl is there).
 3. No notice: exit 0, a stand-in launcher cancelled (exit 1, having written
    to stderr), a program that runs on, and a failing command run by a
    program (waybox-msg), not the user.
@@ -142,7 +143,9 @@ def main():
                 + bind("F8", f"echo x >> {path('held')}; wb-missing-held", ' repeat="yes"')
                 + bind("F9", f"{about} {path('about-key')}")
                 + '<keybind key="F10"><action name="ShowMenu"><menu>root-menu</menu></action></keybind>\n'
-                + '</keyboard></openbox_config>\n')
+                + '</keyboard><mouse><context name="Root"><mousebind button="Middle" action="Press">'
+                '<action name="Execute"><command>wb-missing-mouse</command></action></mousebind>'
+                '</context></mouse></openbox_config>\n')
     with open(path("waybox", "menu.xml"), "w") as f:
         f.write('<?xml version="1.0" encoding="UTF-8"?>\n'
                 '<openbox_menu xmlns="http://openbox.org/3.4/menu"><menu id="root-menu" label="M">'
@@ -224,6 +227,10 @@ def main():
         # 2.
         keys(cenv, "-k", "F10", "-s", "500", "-k", "Down", "-k", "Return")
         expect("a menu item", "My Editor|“wb-missing-editor …”: command not found")
+        if shutil.which("wlrctl"):
+            subprocess.run(["wlrctl", "pointer", "click", "middle"], env=cenv,
+                           capture_output=True, timeout=20)
+            expect("a mouse button", "Middle button|“wb-missing-mouse”: command not found")
 
         # 3.
         keys(cenv, "-k", "F5", "-k", "F6", "-k", "F7")
