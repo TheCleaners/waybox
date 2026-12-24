@@ -171,6 +171,8 @@ def main():
             other.close()
         # 4
         h.confirm_answers = [None]
+        # (those closed above are listed until the hub sees them go)
+        wait(lambda: len(prop("Agents")) == 1)
         agents = prop("Agents")
         if agents:
             propose(kind="binding", profile="trusted", label="that one", connection=agents[0]["id"])
