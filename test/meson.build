@@ -625,6 +625,11 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 90)
+  test('integration_agent_portal_provider', find_program('python3'),
+    args: [files('integration' / 'agent_portal_provider_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 90)
   test('integration_agent_bind', find_program('python3'),
     args: [files('integration' / 'agent_bind_test.py'), agent_hub_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],

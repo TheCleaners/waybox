@@ -9,6 +9,9 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <format>
+#include <ranges>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "waybox/glib_ptr.hpp"
@@ -19,6 +22,8 @@ namespace wb::agent {
 namespace {
 
 constexpr std::string_view kSection = "Provider ";
+constexpr std::string_view kInterface = "org.freedesktop.AgentProvider1";
+constexpr std::string_view kEntry = "Desktop Entry";
 
 std::string read_text(const std::string &path) {
 	wb::GCharPtr text;
@@ -120,6 +125,98 @@ std::vector<ManifestFile> discover_manifests(const std::string &data_home,
 			m.digest = manifest_digest(m.text);
 			m.manifest = read_manifest(m.text);
 			out.push_back(std::move(m));
+		}
+	}
+	return out;
+}
+
+std::optional<ManifestFile> sandboxed_manifest(const std::string &app_id, const std::string &path,
+		const std::string &desktop_text) {
+	if (desktop_text.find(kInterface) == std::string::npos)
+		return std::nullopt;  /* (most desktop files: not worth parsing) */
+	auto doc = ini::Document::parse(desktop_text);
+	const std::string implements = doc.get(kEntry, "Implements").value_or("");
+	const std::string flatpak = doc.get(kEntry, "X-Flatpak").value_or("");
+	bool named = std::ranges::any_of(implements | std::views::split(';'), [](auto part) {
+		return std::string_view(part.begin(), part.end()) == kInterface;
+	});
+	if (!named || flatpak.empty())
+		return std::nullopt;
+
+	/* The manifest alone, as an .ini has it. Exec= is left out: Flatpak
+	 * may add one, and nothing of the app's is ever run on the host. */
+	std::string text = std::format("# {} (Flatpak)\n[Provider]\n", app_id);
+	auto keys = doc.entries(kInterface);
+	auto has = [&](std::string_view key) {
+		return std::ranges::any_of(keys, [&](const auto &kv) { return kv.first == key; });
+	};
+	for (const auto &[k, v] : keys)
+		if (k != "Exec")
+			text += std::format("{}={}\n", k, v);
+	const bool own_name = has("Name"), own_icon = has("Icon");
+	for (const auto &[k, v] : doc.entries(kEntry))
+		if ((!own_name && (k == "Name" || k.starts_with("Name["))) || (!own_icon && k == "Icon"))
+			text += std::format("{}={}\n", k, v);
+	for (const std::string &section : doc.sections()) {
+		if (!section.starts_with("Tool ") && section != "UI")
+			continue;
+		text += std::format("\n[{}]\n", section);
+		for (const auto &[k, v] : doc.entries(section))
+			text += std::format("{}={}\n", k, v);
+	}
+
+	ManifestFile m;
+	m.path = path;
+	m.digest = manifest_digest(text);
+	m.manifest = read_manifest(text);
+	m.text = std::move(text);
+	m.app_id = app_id;
+	std::string &error = m.manifest.error;
+	if (flatpak != app_id)
+		error = std::format("exported by {} (X-Flatpak=), not by {}", flatpak, app_id);
+	else if (!error.empty())
+		return m;  /* (as read_manifest says) */
+	else if (m.manifest.id != app_id)
+		error = std::format("its Id is {}, not its app id, {}", m.manifest.id, app_id);
+	else if (m.manifest.mode != "registers")
+		error = "a sandboxed provider connects through the Agent portal: Mode=registers";
+	else if (!m.manifest.ui_kinds.empty())
+		error = "[UI]: a sandboxed UI provider isn't supported by this version of the hub";
+	else if (m.manifest.tools.empty())
+		error = "it names no tools ([Tool NAME]; Flatpak exports only the groups Implements= lists)";
+	return m;
+}
+
+std::vector<ManifestFile> discover_sandboxed_manifests(const std::string &data_home,
+		const std::vector<std::string> &data_dirs) {
+	namespace fs = std::filesystem;
+	std::vector<std::string> dirs;
+	if (!data_home.empty())
+		dirs.push_back(data_home);
+	dirs.insert(dirs.end(), data_dirs.begin(), data_dirs.end());
+	std::vector<ManifestFile> out;
+	std::unordered_map<std::string, size_t> at;  /* app id → its place in `out` */
+	for (const std::string &dir : dirs) {
+		std::error_code ec;
+		std::vector<fs::path> files;
+		for (const fs::directory_entry &e : fs::directory_iterator(fs::path(dir) / "applications", ec))
+			if (e.path().extension() == ".desktop" && e.is_regular_file(ec))
+				files.push_back(e.path());
+		std::ranges::sort(files);  /* (a steady order: the listing's isn't) */
+		for (const fs::path &f : files) {
+			std::string app_id = f.stem().string();
+			auto seen = at.find(app_id);
+			if (seen != at.end() && out[seen->second].manifest.error.empty())
+				continue;
+			auto m = sandboxed_manifest(app_id, f.string(), read_text(f.string()));
+			if (!m)
+				continue;
+			if (seen == at.end()) {
+				at.emplace(app_id, out.size());
+				out.push_back(std::move(*m));
+			} else if (m->manifest.error.empty()) {
+				out[seen->second] = std::move(*m);
+			}
 		}
 	}
 	return out;

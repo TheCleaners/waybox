@@ -35,9 +35,10 @@ void hub_state_stop();
 /* Something shown may have changed: properties looked at again (soon,
  * once). */
 void hub_state_changed();
-/* An approved provider's tools, shown to the user to approve (the
- * compositor's confirmation): its arguments, as assistants will read them. */
-void hub_state_review_provider(const std::string &id);
+/* A provider's tools, shown to the user to approve (the compositor's
+ * confirmation): its arguments, as assistants will read them. `by_app`:
+ * a sandboxed app's own doing (the card says a program asked). */
+void hub_state_review_provider(const std::string &id, bool by_app = false);
 /* The assistants stopped: the compositor's cards for the hub dropped. */
 void hub_state_stopped();
 /* The user's "don't ask again" on a program's card: its Propose refused

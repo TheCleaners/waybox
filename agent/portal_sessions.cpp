@@ -126,6 +126,14 @@ bool PortalSessions::may_ask(const std::string &app_id, int64_t now_us, size_t p
 	return true;
 }
 
+bool PortalSessions::may_review(PortalSession &s, bool approved, int64_t now_us, size_t per_minute) {
+	if (s.role != PortalRole::Provider || s.state != PortalSession::State::Started || s.reviewed ||
+			!(s.answered || approved) || !may_ask(s.app_id, now_us, per_minute))
+		return false;
+	s.reviewed = true;
+	return true;
+}
+
 std::optional<PortalSession> PortalSessions::end(const std::string &handle) {
 	auto node = by_handle_.extract(handle);
 	if (node.empty())

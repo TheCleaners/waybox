@@ -317,15 +317,15 @@ int main() {
 		/* The state for surfaces, on the session bus (if there's one). */
 		wb::agent::hub_state_start(&audit, 100);
 		wb::agent::hub_state_load_mutes(std::string(g_get_user_state_dir()) + "/agents/tools/mutes.ini");
-		/* The Agent portal (interim): sandboxed agents, on a bus connection
-		 * of its own. */
+		/* The Agent portal (interim): sandboxed agents and providers, on a
+		 * bus connection of its own. */
 		wb::agent::portal_start(&audit, tunables);
 		/* Other programs' providers: those the user approved, started. */
 		wb::agent::providers_start_external(std::string(g_get_user_state_dir()) + "/agents/tools",
 				WB_HUB_VERSION, tunables);
 		wb::agent::providers_listen(dir + "/hub");
-		wb::agent::providers_on_review([](const std::string &id) {
-			wb::agent::hub_state_review_provider(id);
+		wb::agent::providers_on_review([](const std::string &id, bool by_app) {
+			wb::agent::hub_state_review_provider(id, by_app);
 		});
 		/* The providers the compositor hosts (scripts' tools): listed now
 		 * and whenever they change, the approved ones opened. */

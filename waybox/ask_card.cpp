@@ -64,7 +64,8 @@ AskCard::AskCard(struct wb_server *server, const SwitcherStyle &style, AskModel 
 	if (!model_.question().reason.empty() && model_.question().confirm)
 		wlr_log(WLR_INFO, "wb-ask asked-by-program %u", model_.question().id);
 	wlr_log(WLR_INFO, "wb-ask open %u %s", model_.question().id,
-			model_.question().confirm ? ("confirm " + model_.question().kind).c_str()
+			model_.question().confirm ? ("confirm " + model_.question().kind +
+					(model_.question().role.empty() ? "" : " " + AskModel::escaped(model_.question().role, 16))).c_str()
 			: AskModel::escaped(model_.question().tool, 64).c_str());
 }
 
@@ -649,9 +650,9 @@ int AskCard::paint_head(cairo_t *cr, int w) const {
 		/* A confirmation: all of it the compositor's words, but the lines
 		 * (the settings' keys and values, in the well). */
 		bool resume = q.kind == "resume", binding = q.kind == "binding", provider = q.kind == "provider";
-		bool portal = q.kind == "portal";
+		bool portal = q.kind == "portal", offers = portal && q.role == "provider";
 		put(resume ? "Resume assistants?" : binding ? "Bind an assistant?"
-				: provider ? "Approve a tool provider?" : portal ? "Let an app use your desktop's tools?"
+				: provider ? "Approve a tool provider?" : offers ? "Let an app offer tools to your assistants?" : portal ? "Let an app use your desktop's tools?"
 				: "Allow assistants more?", normal.fg, title);
 		y += kGap - 2;
 		if (resume) {
@@ -670,7 +671,8 @@ int AskCard::paint_head(cairo_t *cr, int w) const {
 		} else if (portal) {
 			/* (a sandboxed app, through the Agent portal: its app id
 			 * certain, its name its own words) */
-			put("A sandboxed app asks to act as an assistant, at its profile's levels:",
+			put(offers ? "A sandboxed app asks to offer tools. You're shown them before any is offered:"
+					: "A sandboxed app asks to act as an assistant, at its profile's levels:",
 					normal.fg, font);
 			put("Allow only an app you're using for this now.", dimmed(normal.fg, 0.8), small);
 		} else if (binding) {

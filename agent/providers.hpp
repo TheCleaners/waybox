@@ -5,8 +5,9 @@
  * The hub's providers (doc/agent-tools.md, "Providers"), on its GLib main
  * loop: the compositor's own (its tools on the socket the compositor hands
  * the hub, AGENT_COMPOSITOR_TOOLS_FD, its manifest the one Hello names),
- * other programs' activated providers (approved by the user), and the
- * hub's own (desktop_tools). Registering providers come later.
+ * other programs' providers (approved by the user): activated, registering,
+ * or a sandboxed app's through the Agent portal; and the hub's own
+ * (desktop_tools).
  */
 #include <functional>
 #include <optional>
@@ -73,9 +74,26 @@ std::vector<std::string> providers_shown_languages(const std::string &id);
  * In `languages` (default: the ones it shows); none for an unknown id. */
 std::optional<json::Object> providers_details(const std::string &id,
 		const std::vector<std::string> *languages = nullptr);
-/* Told when an approved provider's tools wait for the user's review (the
- * hub shows them: their arguments, as assistants will read them). */
-void providers_on_review(std::function<void(const std::string &id)> f);
+/* Told when a provider's tools wait for the user's review (the hub shows
+ * them: their arguments, as assistants will read them): an approved one's,
+ * or a sandboxed app's as its session allows (`by_app`: its own doing). */
+void providers_on_review(std::function<void(const std::string &id, bool by_app)> f);
+
+/* A sandboxed app's provider (doc/agent-tools.md, "The Agent portal"),
+ * its app id verified by the portal. Its manifest is the one its exported
+ * desktop file carries, and no other. */
+/* Why `app_id` can't offer tools now: no usable manifest of its own, or
+ * refused by the user; "" if it can. Reads the manifests again. */
+std::string providers_app_refusal(const std::string &app_id);
+/* Its connection (`fd`, taken): MCP, the hub its client; nothing offered
+ * until the user approved its manifest and its tools as listed. The
+ * connection's number, or 0 and why. `may_review(approved)`: whether the
+ * user may be shown its tools now without having asked to see them. */
+unsigned providers_adopt(int fd, const std::string &app_id, std::function<bool(bool approved)> may_review,
+		std::string *why);
+bool providers_adopted_open(unsigned number);
+/* Closed (its session ended): that connection only, its calls ended. */
+void providers_adopted_close(unsigned number, const char *why);
 /* Refused (D-Bus may do this, never approve): offered to no agent, at
  * once; `unsaved`: why it couldn't be written (until it is, a restart would
  * read the old approval: tried again every few seconds), else left empty. */

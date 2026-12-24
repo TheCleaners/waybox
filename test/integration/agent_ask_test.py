@@ -349,11 +349,11 @@ def main():
         wait_for(lambda: f"wb-ask done {bc}" in text(), 5)
         # (a sandboxed app's, through the Agent portal: drawn as one, a
         # program's ask; Enter denies; Right then Enter allows)
-        for want in ("no", "yes"):
-            ac = confirm(kind="portal", app_id="org.example.Agent", app_name="Example", role="agent",
+        for want, role in (("no", "agent"), ("yes", "agent"), ("yes", "provider")):
+            ac = confirm(kind="portal", app_id="org.example.Agent", app_name="Example", role=role,
                          remember=True, by_program=True, can_mute=False,
                          lines=["App: Example (org.example.Agent)", "Profile: safe"])
-            if ac is None or not wait_for(lambda: f"wb-ask open {ac} confirm portal" in text()):
+            if ac is None or not wait_for(lambda: f"wb-ask open {ac} confirm portal {role}" in text()):
                 failures.append(f"a portal's confirmation wasn't shown: {ac}")
             time.sleep(0.45)
             if want == "yes":

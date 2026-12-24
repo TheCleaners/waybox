@@ -292,3 +292,35 @@ WB_TEST(portal_sessions_end_with_their_connection_or_binding) {
 	WB_CHECK(!ss.end("/s/3"));
 	WB_CHECK(ss.size() == 0 && ss.all().empty());
 }
+
+WB_TEST(portal_provider_tools_shown_once_a_session) {
+	PortalSessions ss(8);
+	std::string why;
+	auto started = [&](const char *handle, const char *app, PortalRole role, bool answered) {
+		PortalSession *s = ss.create(handle, ":1.5", app, &why);
+		WB_CHECK(ss.begin_start(*s, role, &why));
+		PortalSessions::started(*s, "safe", "");
+		s->answered = answered;
+		return s;
+	};
+	/* The user's own yes: shown once. */
+	PortalSession *s = started("/s/1", "org.example.App", PortalRole::Provider, true);
+	WB_CHECK(ss.may_review(*s, false, 1'000'000, 3));
+	WB_CHECK(!ss.may_review(*s, false, 2'000'000, 3));
+	WB_CHECK(!ss.may_review(*s, true, 2'000'000, 3));
+	/* A remembered answer: only for a manifest they approved already. */
+	PortalSession *r = started("/s/2", "org.example.App", PortalRole::Provider, false);
+	WB_CHECK(!ss.may_review(*r, false, 3'000'000, 3));
+	WB_CHECK(ss.may_review(*r, true, 3'000'000, 3));
+	/* The app's questions, all counted: at most so many a minute. */
+	PortalSession *q = started("/s/3", "org.example.App", PortalRole::Provider, true);
+	WB_CHECK(!ss.may_review(*q, false, 4'000'000, 2));
+	WB_CHECK(!q->reviewed && ss.may_review(*q, false, 70'000'000, 2));
+	/* Never an agent's session, nor one not started. */
+	PortalSession *a = started("/s/4", "org.example.Other", PortalRole::Agent, true);
+	WB_CHECK(!ss.may_review(*a, true, 80'000'000, 3));
+	PortalSession *n = ss.create("/s/5", ":1.5", "org.example.Third", &why);
+	WB_CHECK(ss.begin_start(*n, PortalRole::Provider, &why));
+	n->answered = true;
+	WB_CHECK(!ss.may_review(*n, true, 80'000'000, 3));
+}

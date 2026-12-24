@@ -44,7 +44,9 @@ struct PortalSession {
 	enum class State { Created, Starting, Started, Ended } state = State::Created;
 	std::string profile;   /* once started */
 	std::string binding;   /* its app's remembered answer, if any ("" if none) */
-	unsigned conn = 0;     /* its open socket's connection (0: none) */
+	unsigned conn = 0;     /* its open socket's connection, of its role's (0: none) */
+	bool answered = false;  /* started by the user's yes now, not a remembered one */
+	bool reviewed = false;  /* a provider's: its tools' card was shown for it */
 };
 
 class PortalSessions {
@@ -71,6 +73,12 @@ public:
 	 * monotonic time): at most `per_minute` questions a minute each app,
 	 * this one counted if so. */
 	bool may_ask(const std::string &app_id, int64_t now_us, size_t per_minute);
+
+	/* Whether a provider's tools may be shown to the user now without the
+	 * user asking to see them: once a session, only after the user's own yes
+	 * to its Start, or for a manifest they approved already (`approved`); a
+	 * question of its app's (may_ask). Counted if so. */
+	bool may_review(PortalSession &s, bool approved, int64_t now_us, size_t per_minute);
 
 	/* Ended, taken out: the session at `handle`; every session of a
 	 * sender's (its connection gone); every session a binding started (its

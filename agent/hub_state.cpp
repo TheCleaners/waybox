@@ -833,9 +833,12 @@ void hub_state_stopped() {
 	}
 }
 
-void hub_state_review_provider(const std::string &id) {
-	if (g)
-		confirm_provider(id);
+void hub_state_review_provider(const std::string &id, bool by_app) {
+	if (!g)
+		return;
+	compositor_confirm_asked_by({}, by_app);
+	confirm_provider(id);
+	compositor_confirm_asked_by({}, false);
 }
 
 void hub_state_changed() {
