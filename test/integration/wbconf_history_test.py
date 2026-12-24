@@ -11,6 +11,8 @@ application's launch options (a file made by it). Then:
 - a file changed outside wbconf since: said, and kept when cancelled or
   with "Undo the Rest"; replaced only when asked, and that can be undone;
 - an undo that can't write one of the files changes none, and says why;
+- an rc.xml that can't be read: put back from the history, and saving
+  works again;
 - changes not saved yet: nothing can be undone until they're dealt with;
 - nowhere to keep the history: FILE.bak, as private as the file, and the
   status says the save can't be undone;
@@ -175,6 +177,13 @@ def run_test(rig):
     rig.check(dumps and ";off" in dumps[0] and ";undo" not in dumps[0] and
               "not saved yet" in dumps[0], f"with unsaved changes: {dumps}")
     rig.check(not differing(before_failure), "undone over unsaved changes")
+
+    # rc.xml broken by hand: undone from here, and saving works again.
+    rig.write(rc, "<openbox_config", 0o600)
+    rig.run(["set:desktops.number=3", "save", "choice:undo-replace", "history-open",
+             "history-undo:0", "history-close", "set:desktops.number=5", "save"])
+    rig.check("<number>5</number>" in read(rc) and "changed by hand" in read(rc),
+              f"a broken rc.xml not repaired: {read(rc)}")
 
     # Monitor settings put back by themselves.
     count = len(os.listdir(rig.history))
