@@ -65,8 +65,9 @@ def main():
                ASAN_OPTIONS="detect_leaks=0")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
-    log = open(os.path.join(workdir, "waybox.log"), "w")
-    proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
+    log_path = os.path.join(workdir, "waybox.log")
+    log = open(log_path, "w")
+    proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
     sock = None
     for _ in range(50):
@@ -89,10 +90,12 @@ def main():
                 WAYBOX_PID=str(proc.pid), G_DEBUG="fatal-criticals",
                 WBCONF_TEST_SET="reload=1;reload=1;save=1")
     failures = []
+    window_up = wbtest.focus_waiter(log_path)
     app = subprocess.Popen([wbconf], env=wenv, stdout=subprocess.DEVNULL,
                            stderr=subprocess.PIPE, text=True)
     wbtest.reap_on_exit(app)
-    time.sleep(4)
+    window_up(app)
+    time.sleep(3)  # (a critical, fatal here, may come a little later)
     if app.poll() is not None:
         failures.append(f"wbconf ended ({app.returncode}): "
                         f"{[l for l in app.stderr.read().splitlines() if 'CRITICAL' in l][:2]}")

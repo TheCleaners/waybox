@@ -149,10 +149,11 @@ def main():
     failures = []
     app = None
     try:
+        window_up = wbtest.focus_waiter(log_path)
         app = subprocess.Popen([wbconf], env=cenv, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
         wbtest.reap_on_exit(app)
-        time.sleep(4)
+        window_up(app)
         if app.poll() is not None:
             raise RuntimeError(f"wbconf exited ({app.returncode})")
         subprocess.run(["wtype", "-M", "ctrl", "s", "-m", "ctrl"], env=cenv,

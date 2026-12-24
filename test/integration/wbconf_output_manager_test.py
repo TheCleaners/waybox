@@ -115,10 +115,12 @@ def main():
             log.close()
 
     def wbconf_run(cenv, save):
+        window_up = wbtest.focus_waiter(os.path.join(workdir, "waybox.log"))
         app = subprocess.Popen([wbconf], env=cenv, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
         wbtest.reap_on_exit(app)
-        time.sleep(4)
+        window_up(app)
+        time.sleep(1.5)
         alive = app.poll() is None
         if alive and save:
             subprocess.run(["wtype", "-M", "ctrl", "s", "-m", "ctrl"], env=cenv,

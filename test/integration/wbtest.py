@@ -10,6 +10,9 @@ the test does, however it ends: normally, on an exception the test doesn't
 catch, or when meson stops it (SIGTERM on a timeout). Otherwise it would
 keep running, orphaned, after a failed or timed-out test.
 
+focus_waiter(log_path): call it before starting a program; what it returns
+waits until Waybox's log says a window got the keyboard since then.
+
 start_xvfb(args, **popen): an Xvfb on a display of its own (-displayfd):
 (the process, ":N"), or (the process, None) if it didn't start.
 
@@ -25,6 +28,7 @@ import site
 import subprocess
 import sys
 import tempfile
+import time
 
 # Run by hand inside a Waybox session too, a test's clients mustn't reach
 # that session's Waybox: its socket and pid go (each test sets its own
@@ -80,6 +84,28 @@ def reap_on_exit(proc):
         atexit.register(_reap)
     _procs.append(proc)
     return proc
+
+
+def focus_waiter(log_path, timeout=30.0):
+    """wbconf's window takes seconds to come on a loaded machine (more when
+    sanitized): keys sent before go nowhere. True once a window has the
+    keyboard; False if none did, or the program (`app`) ended."""
+    def times():
+        with open(log_path, errors="replace") as f:
+            return f.read().count("Keyboard focus is now on surface")
+    before = times()
+
+    def wait(app=None):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if times() > before:
+                time.sleep(0.3)  # (its first frame drawn, its idle work done)
+                return True
+            if app is not None and app.poll() is not None:
+                return False
+            time.sleep(0.05)
+        return False
+    return wait
 
 
 _BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
