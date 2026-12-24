@@ -314,6 +314,14 @@ change_list_test = executable(
   )
 test('change_list', change_list_test, suite: 'unit')
 
+# wbconf's saves kept, and undoing one: outside changes, failed writes.
+config_history_test = executable(
+  'config_history_test',
+  ['config_history_test.cpp', 'wb_test_main.cpp', config_history_src, atomic_file_src, json_src],
+  include_directories: [inc_dir],
+  )
+test('config_history', config_history_test, suite: 'unit')
+
 # Problems wbconf shows beside settings: the pointer's.
 setting_problems_test = executable(
   'setting_problems_test',
@@ -1640,6 +1648,10 @@ if python.found() and not get_option('tests_only')
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 90]]
     integration_tests += [['wbconf_reload', 'wbconf_reload_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 60]]
+    integration_tests += [['wbconf_history', 'wbconf_history_test.py',
+        [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 180]]
+    integration_tests += [['wbconf_reset', 'wbconf_reset_test.py',
+        [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 120]]
     integration_tests += [['wbconf_save_status', 'wbconf_save_status_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 90]]
     integration_tests += [['location_agent', 'location_agent_test.py',

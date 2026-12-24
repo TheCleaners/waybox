@@ -70,7 +70,8 @@ For background, see
   design; for a blurred-desktop look, give swaylock a blurred screenshot
   (`grim - | magick - -blur 0x8 /tmp/lock.png && swaylock -i /tmp/lock.png`).
 - **wbconf**: a GTK4 settings tool in the style of obconf, with a live theme
-  preview.
+  preview. Its History lists past saves with what each changed, and can undo
+  any of them.
 
 ### Protocols
 

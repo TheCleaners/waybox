@@ -165,7 +165,7 @@ wb = {}
 ---@return string?
 function wb.read(path) end
 
---- A file to write on Save & Apply (only one in Files=; the old one kept as .bak).
+--- A file to write on Save & Apply (only one in Files=; the old one kept in wbconf's history).
 ---@param path string
 ---@param text string
 function wb.write(path, text) end

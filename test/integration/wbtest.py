@@ -21,6 +21,7 @@ read images (glycin's loaders, the MIME database), for a test that sets
 XDG_DATA_DIRS to its own folders: append them, or every image is unreadable.
 """
 import atexit
+import json
 import os
 import shutil
 import signal
@@ -84,6 +85,19 @@ def reap_on_exit(proc):
         atexit.register(_reap)
     _procs.append(proc)
     return proc
+
+
+def kept_by_wbconf(path, text, home=None):
+    """Whether wbconf's history (in this test's HOME, or `home`) has `path` as `text`,
+    and there's no FILE.bak beside it."""
+    folder = os.path.join(home or os.environ["HOME"], ".local", "state", "wbconf", "history")
+    found = False
+    for name in os.listdir(folder) if os.path.isdir(folder) else []:
+        with open(os.path.join(folder, name)) as f:
+            found = found or any(i.get("target") == path and
+                                 (i.get("before") or {}).get("text") == text
+                                 for i in json.load(f).get("items", []))
+    return found and not os.path.exists(path + ".bak")
 
 
 def focus_waiter(log_path, timeout=30.0):

@@ -1003,6 +1003,103 @@ void populate_rules(Ui *ui, const wb::RcDocument *doc) {
 	refresh_empty(ui);
 }
 
+namespace {
+
+/* Waybox's own rules (its rc.xml has none now, but may). */
+std::optional<std::vector<wb::AppRule>> default_rules() {
+	auto doc = wb::RcDocument::load_file(system_rc_path());
+	if (!doc)
+		return std::nullopt;
+	std::vector<wb::AppRule> out;
+	for (const wb::AppRuleEntry &e : doc->app_rules())
+		out.push_back(e.rule);
+	return out;
+}
+
+}  // namespace
+
+int rules_from_default(Ui *ui) {
+	auto want = default_rules();
+	if (!want || ui->rules_box == nullptr)
+		return 0;
+	int differ = 0;
+	for (auto &e : ui->rule_edits) {
+		if (!e->now || incomplete(e.get()))
+			continue;
+		if (auto it = std::ranges::find(*want, *e->now); it != want->end())
+			want->erase(it);
+		else
+			++differ;
+	}
+	return differ + static_cast<int>(want->size());
+}
+
+void reset_rules(Ui *ui) {
+	auto want = default_rules();
+	if (!want || ui->rules_box == nullptr)
+		return;
+	std::vector<RuleEdit *> rows;
+	for (auto &e : ui->rule_edits)
+		rows.push_back(e.get());
+	for (RuleEdit *e : rows) {
+		set_open(e, false);
+		if (!e->was) {
+			forget(e);
+			continue;
+		}
+		if (auto it = std::ranges::find(*want, *e->was); it != want->end()) {
+			e->now = e->was;
+			show_fields(e);
+			want->erase(it);
+		} else {
+			e->now.reset();
+		}
+		refresh_head(e);
+	}
+	for (const wb::AppRule &r : *want) {
+		auto e = std::make_shared<RuleEdit>();
+		e->now = r;
+		add_row(ui, e);
+	}
+	refresh_numbers(ui);
+	refresh_empty(ui);
+}
+
+Restore keep_rule_edits(Ui *ui) {
+	/* What each rule is, without its widgets, in the list's order. */
+	struct Kept {
+		std::optional<wb::AppRule> was, now;
+		std::optional<size_t> orig;
+		bool position_kept;
+		std::vector<std::string> kept;
+	};
+	std::vector<Kept> all;
+	for (auto &e : ui->rule_edits)
+		all.push_back({e->was, e->now, e->orig, e->position_kept, e->kept});
+	return [ui, all] {
+		if (ui->rules_box == nullptr)
+			return;
+		for (auto &e : ui->rule_edits)
+			gtk_box_remove(GTK_BOX(ui->rules_box), e->outer);
+		ui->rule_edits.clear();
+		for (const Kept &k : all) {
+			auto e = std::make_shared<RuleEdit>();
+			e->was = k.was;
+			e->now = k.now ? k.now : k.was;  /* (its editor is made from it) */
+			e->orig = k.orig;
+			e->position_kept = k.position_kept;
+			e->kept = k.kept;
+			RuleEdit *r = add_row(ui, e);
+			if (!k.now) {
+				r->now.reset();
+				refresh_head(r);
+			}
+		}
+		refresh_numbers(ui);
+		refresh_empty(ui);
+	};
+}
+
 void apply_rules(Ui *ui, wb::RcDocument &doc) {
 	auto &v = ui->rule_edits;
 	/* 1. Changed in place (indices as loaded still hold). */

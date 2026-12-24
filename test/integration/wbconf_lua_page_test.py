@@ -10,9 +10,10 @@ Integration files with Page=NAME.lua, two as a package installs them
   (Runs=). wbconf (driven by WBCONF_TEST_TOC) shows its values from the
   file; a timeout under a second shows a problem (on_change), and the
   change is listed as not saved; its button runs touch; Save & Apply has
-  wbconf write the new file (the old one kept as config.bak; the config a
+  wbconf write the new file (the old one kept in its history; the config a
   link into a dotfiles folder: written to its target, the link kept) and run the
-  page's reload (touch).
+  page's reload (touch). Undone from the history: the old file and
+  values are back.
 - broken: its script has a syntax error: the page says so, with the line,
   and wbconf goes on.
 - mine (the user's folder): its page waits, its runner not started,
@@ -263,9 +264,20 @@ def main():
         failures.append(f"the file as saved: {text!r}")
     if not os.path.islink(conf) or os.path.realpath(conf) != os.path.realpath(target):
         failures.append("saving replaced the link with a file (or moved it)")
-    bak = target + ".bak"
-    if not os.path.exists(bak) or open(bak).read() != original:
-        failures.append("no backup of the file as it was (beside its target)")
+    if not wbtest.kept_by_wbconf(target, original, wenv["HOME"]):
+        failures.append("the file as it was isn't in the history (alone)")
+    a = subprocess.Popen([wbconf], env=dict(wenv, WBCONF_TEST_TOC="luapage:demo;history-open;"
+                                            "history-undo:0;luapage:demo"),
+                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    wbtest.reap_on_exit(a)
+    time.sleep(0.8 * 6 + 1.5)
+    a.kill()
+    _, e = a.communicate()
+    undone = [l.split("|")[1:] for l in e.splitlines() if l.startswith("luapage-dump:demo")]
+    if len(undone) != 2 or "timeout=500" not in undone[0] or \
+            "timeout=7000" not in undone[1] or open(target).read() != original or \
+            not os.path.islink(conf):
+        failures.append(f"the save undone: {undone}, {open(target).read()!r}")
     # Approval: mine waits (its runner not started), runs once allowed, is
     # remembered; changed, it's asked about again.
     approvals = os.path.join(cfg, "waybox", "approved-pages")

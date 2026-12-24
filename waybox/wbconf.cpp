@@ -888,6 +888,14 @@ std::string RcDocument::to_string() const {
 	return out;
 }
 
+namespace {
+RcDocument::Keeper keeper;
+}
+
+void RcDocument::set_keeper(Keeper k) {
+	keeper = std::move(k);
+}
+
 bool RcDocument::save_file(const std::string &path, std::string *error) const {
 	namespace fs = std::filesystem;
 	auto fail = [error](const std::string &what) {
@@ -903,6 +911,14 @@ bool RcDocument::save_file(const std::string &path, std::string *error) const {
 	struct stat st {};
 	bool existed = ::stat(target.c_str(), &st) == 0;
 
+	if (keeper.before) {
+		std::string why;
+		bool kept = keeper.before(path, &why);
+		bool written = kept && wb::write_file_atomic(target.string(), to_string(), &why);
+		if (keeper.after)
+			keeper.after();
+		return written || fail((kept ? "could not save " : "could not keep the old file: ") + why);
+	}
 	if (existed) {
 		fs::path backup = target;
 		backup += ".bak";

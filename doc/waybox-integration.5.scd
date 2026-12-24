@@ -279,7 +279,7 @@ end
 *wb.write(*_path_*,* _text_*)*, *wb.run {* _program_*,* _arg_*, ... }*
 	A file to write and a program to run. wbconf does both on Save & Apply
 	(a button's runs at once), only for *Files* and *Runs*, and keeps the
-	file as it was as _path_*.bak*.
+	file as it was in its history, where the save can be undone.
 
 *wb.get(*_key_*)*, *wb.set(*_key_*, {* value, visible, enabled, problem, label *})*, *wb.problem(*_key_*,* _text_*)*
 	A setting's value; changing a control; a problem shown under it (*""*

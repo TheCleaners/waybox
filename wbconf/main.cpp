@@ -94,12 +94,18 @@ void on_save(GtkButton *, gpointer data) {
 		base.cursor_theme = ui->gtk.rc_cursor_theme;
 		base.cursor_size = ui->gtk.rc_cursor_size;
 	}
+	/* What changes, in words, for the history. */
+	std::vector<wb::ChangeItem> words;
+	for (UnsavedChange &c : unsaved_changes(ui))
+		words.push_back(std::move(c.item));
+	begin_save();
 	doc->apply(now, base);
 	apply_bindings(ui, *doc);
 	apply_shortcuts(ui, *doc);
 	apply_rules(ui, *doc);
 	std::string err;
 	if (!doc->save_file(path, &err)) {
+		end_save({});
 		set_status(ui, std::string(_("Not saved: ")) + err);
 		return;
 	}
@@ -140,6 +146,16 @@ void on_save(GtkButton *, gpointer data) {
 				not_saved = std::string(_("but not the launch options: ")) + err;
 		}
 	}
+	/* What's still unsaved (a file that failed, those after it) wasn't
+	 * part of it. */
+	for (const UnsavedChange &c : unsaved_changes(ui))
+		if (auto it = std::ranges::find_if(words, [&c](const wb::ChangeItem &w) {
+				return w.where == c.item.where && w.before == c.item.before &&
+						w.after == c.item.after;
+			}); it != words.end())
+			words.erase(it);
+	std::string not_kept = end_save(std::move(words));
+	forget_reset(ui);
 	refresh_save_state(ui);
 	if (not_saved.empty()) {
 		stop_moved_programs(ui);
@@ -175,6 +191,9 @@ void on_save(GtkButton *, gpointer data) {
 				(reload.kind == K::Refused
 						? std::string(" ") + _("Waybox kept its current settings: ") + reload.error
 						: std::string());
+	if (!not_kept.empty())
+		status += std::string(" ") + _("This save can't be undone here; the old files are beside "
+				"the new ones, as .bak. The history couldn't be written: ") + not_kept;
 	set_status(ui, status);
 	if (ui->status != nullptr)
 		g_object_set_data(G_OBJECT(ui->status), kUnsavedTag, nullptr);
@@ -199,36 +218,36 @@ void on_close(GtkButton *, gpointer data) {
 	gtk_window_close(ui->window);
 }
 
-/* Every setting back to its default (not saved until Save). */
-void on_reset_all(GtkButton *, gpointer data) {
-	auto *ui = static_cast<Ui *>(data);
-	reset_all_rows(ui);
-	gtk_list_box_unselect_all(ui->theme_list);
-	populate_monitors(ui, {});
-	for (auto &[name, check] : ui->hdr)
-		gtk_check_button_set_active(check, FALSE);
-	ui->hdr_others.clear();
-	for (auto &row : ui->programs)
-		gtk_switch_set_active(row->on, FALSE);
-	for (auto &b : ui->bindings)
-		gtk_switch_set_active(b->on, FALSE);
-	choose_input_method(ui, "");
-	preview_refresh(ui);
+std::string reload_editors(Ui *ui, const std::vector<std::string> &undone) {
+	std::string problem;
+	std::optional<wb::RcDocument> doc = load_document(&problem);
+	if (!doc)
+		return problem;
+	/* Switches set from the files: nothing is asked about them. */
+	bool ready = std::exchange(ui->ready, false);
+	forget_reset(ui);
+	reload_gtk(ui);
+	populate(ui, doc->read(), &*doc);
+	reload_sources(ui);
+	reload_launch_options();
+	reload_lua_pages(ui, undone);
+	ui->ready = ready;
+	/* It couldn't be read when wbconf started, and can now. */
+	ui->loaded = true;
+	if (ui->load_problem != nullptr)
+		gtk_widget_set_visible(ui->load_problem, FALSE);
 	refresh_save_state(ui);
+	return {};
 }
 
 namespace {
 
 /* Read rc.xml again, dropping changes not saved. */
 void reload_from_file(Ui *ui) {
-	std::string problem;
-	std::optional<wb::RcDocument> doc = load_document(&problem);
-	if (!doc) {
+	if (std::string problem = reload_editors(ui); !problem.empty()) {
 		set_status(ui, problem);
 		return;
 	}
-	populate(ui, doc->read(), &*doc);
-	refresh_save_state(ui);
 	set_status(ui, _("Reloaded from rc.xml."));
 }
 
@@ -324,6 +343,11 @@ void build_window(GtkApplication *app, Ui *ui) {
 	gtk_widget_set_tooltip_text(menu, _("Menu"));
 	GtkWidget *pop = gtk_popover_new();
 	GtkWidget *pbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+	gtk_box_append(GTK_BOX(pbox), menu_button_item(_("History"), G_CALLBACK(on_history), ui, pop));
+	gtk_box_append(GTK_BOX(pbox), menu_button_item(_("Compare with Defaults"),
+			G_CALLBACK(+[](GtkButton *, gpointer d) {
+		show_compare(static_cast<Ui *>(d), "rc.xml");
+	}), ui, pop));
 	gtk_box_append(GTK_BOX(pbox), menu_button_item(_("Reload from rc.xml"),
 			G_CALLBACK(on_reload), ui, pop));
 	gtk_box_append(GTK_BOX(pbox), menu_button_item(_("Reset All to Defaults"),
@@ -382,6 +406,7 @@ void build_window(GtkApplication *app, Ui *ui) {
 	gtk_label_set_ellipsize(GTK_LABEL(status), PANGO_ELLIPSIZE_END);
 	ui->status = GTK_LABEL(status);
 	gtk_box_append(GTK_BOX(actions), status);
+	gtk_box_append(GTK_BOX(actions), build_undo_reset_button(ui));
 
 	GtkWidget *close = gtk_button_new_with_label(_("Close"));
 	g_signal_connect(close, "clicked", G_CALLBACK(on_close), ui);
@@ -410,6 +435,7 @@ void build_window(GtkApplication *app, Ui *ui) {
 		gtk_widget_set_margin_start(banner, 12);
 		gtk_widget_set_margin_end(banner, 12);
 		gtk_box_prepend(GTK_BOX(vbox), banner);
+		ui->load_problem = banner;
 	}
 	g_signal_connect(ui->window, "close-request", G_CALLBACK(on_close_request), ui);
 	ui->ready = true;
@@ -499,6 +525,7 @@ int main(int argc, char **argv) {
 			fprintf(stderr, "wbconf: launch options: %s\n", line.c_str());
 	}
 
+	keep_rc_saves();
 	Ui ui;
 	GtkApplication *app = gtk_application_new("org.waybox.wbconf",
 			G_APPLICATION_DEFAULT_FLAGS);

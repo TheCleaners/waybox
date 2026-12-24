@@ -7,6 +7,10 @@ waybox/seat.cpp
 waybox/server.cpp
 waybox/xdg_shell.cpp
 wbconf/main.cpp
+wbconf/save_files.cpp
+wbconf/history_window.cpp
+wbconf/compare.cpp
+wbconf/reset_all.cpp
 wbconf/option_widgets.cpp
 wbconf/pages/wallpaper.cpp
 wbconf/monitor_arranger.cpp

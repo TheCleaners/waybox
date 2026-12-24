@@ -6,8 +6,8 @@
  * Every message is answered before wbconf goes on (a page has a short time
  * budget per call; past 3 s it's taken as stuck and shown unavailable).
  * Its changes count as wbconf's changes, listed and saved with Save &
- * Apply: then its writes are made (only files in Files=, each backed up as
- * FILE.bak) and its programs run (only Runs=), checked again here.
+ * Apply: then its writes are made (only files in Files=, each kept in the
+ * history first) and its programs run (only Runs=), checked again here.
  */
 #include <algorithm>
 #include "waybox/glib_ptr.hpp"
@@ -250,6 +250,11 @@ struct LuaPage {
 					"for the new command."));
 			return;
 		}
+		reopen();
+	}
+
+	/* The page read again from its files, what wasn't saved dropped. */
+	void reopen() {
 		stop();
 		dead = false;
 		fields.clear();
@@ -736,12 +741,6 @@ struct LuaPage {
 				}
 				path = rt->second;
 			}
-			/* A backup of what was there, then the new text. */
-			wb::GCharPtr old;
-			gsize len = 0;
-			if (g_file_get_contents(path.c_str(), wb::out_ptr(old), &len, nullptr))
-				g_file_set_contents((path + ".bak").c_str(), old.get(), static_cast<gssize>(len),
-						nullptr);
 			std::string dir = path.substr(0, path.rfind('/'));
 			g_mkdir_with_parents(dir.c_str(), 0755);
 			if (!write_file_atomic(path, w->str("text"), err))
@@ -1150,6 +1149,19 @@ bool save_lua_pages(Ui *ui, std::string *error) {
 		if (!p->save(error))
 			return false;
 	return true;
+}
+
+void reload_lua_pages(Ui *ui, const std::vector<std::string> &undone) {
+	for (LuaPage *p : live_pages(ui)) {
+		if (p->approval != nullptr)
+			continue;
+		bool touched = std::ranges::any_of(p->resolved, [&](const auto &r) {
+			return std::ranges::find(undone, r.second) != undone.end();
+		});
+		p->reopen();
+		if (touched && !std::holds_alternative<wb::reload::Unset>(p->in->reload))
+			p->reload();
+	}
 }
 
 void lua_page_test(Ui *ui, const std::string &id, const std::string &what,

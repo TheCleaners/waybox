@@ -37,12 +37,13 @@ using K = wb::MenuEntry::Kind;
 
 /* A change, as made: replayed on the file as loaded to get the copy. */
 struct Step {
-	enum class Op { Set, Insert, Remove, Move } op;
+	enum class Op { Set, Insert, Remove, Move, Replace } op;
 	Path path;        /* Set, Remove, Move: the entry; Insert: the parent */
 	Path to;          /* Move: the new parent */
 	size_t index = 0; /* Insert, Move: the place among its entries */
 	wb::MenuEntry entry;
 	std::string before, after;  /* for the unsaved changes */
+	std::string text = {};      /* Replace: the whole file's */
 };
 
 }  // namespace
@@ -60,13 +61,6 @@ struct MenuState {
 	GtkWidget *tree = nullptr, *undo = nullptr, *editor = nullptr;
 };
 
-namespace {
-
-std::string user_menu_path() {
-	std::string rc = user_rc_path();
-	return rc.empty() ? std::string() : (fs::path(rc).parent_path() / "menu.xml").string();
-}
-
 std::string default_menu_path() {
 	if (const char *t = getenv("WBCONF_DEFAULT_MENU"); t != nullptr && *t)
 		return t;
@@ -75,6 +69,13 @@ std::string default_menu_path() {
 #else
 	return {};
 #endif
+}
+
+namespace {
+
+std::string user_menu_path() {
+	std::string rc = user_rc_path();
+	return rc.empty() ? std::string() : (fs::path(rc).parent_path() / "menu.xml").string();
 }
 
 std::string read_text(const std::string &path) {
@@ -182,6 +183,10 @@ void rebuild(MenuState *st) {
 		case Step::Op::Move:
 			st->doc->move(st->id, s.path, s.to, s.index);
 			break;
+		case Step::Op::Replace:
+			if (auto doc = wb::MenuDocument::from_string(s.text))
+				st->doc = std::move(doc);
+			break;
 		}
 	}
 }
@@ -216,6 +221,10 @@ void step(Ui *ui, Step s) {
 		break;
 	case Step::Op::Move:
 		st->doc->move(st->id, s.path, s.to, s.index);
+		break;
+	case Step::Op::Replace:
+		if (auto doc = wb::MenuDocument::from_string(s.text))
+			st->doc = std::move(doc);
 		break;
 	}
 	changed(ui);
@@ -1132,12 +1141,47 @@ bool apply_menu(Ui *ui, std::string *error) {
 		return true;
 	std::error_code ec;
 	fs::create_directories(fs::path(st->path).parent_path(), ec);
-	if (!st->doc->save_file(st->path, error))
+	/* Waybox's own menu put back and not changed since: its very file. */
+	std::string text = st->steps.back().op == Step::Op::Replace ? st->steps.back().text
+			: st->doc->to_string();
+	if (!write_file_atomic(st->path, text, error))
 		return false;
-	st->loaded = st->doc->to_string();
+	st->loaded = text;
 	st->steps.clear();
 	render(ui);
 	return true;
+}
+
+bool menu_from_default(Ui *ui) {
+	MenuState *st = ui->menu.get();
+	if (st == nullptr || !st->doc)
+		return false;
+	auto shipped = wb::MenuDocument::from_string(read_text(default_menu_path()));
+	return shipped && shipped->to_string() != st->doc->to_string();
+}
+
+void reset_menu(Ui *ui) {
+	if (!menu_from_default(ui))
+		return;
+	MenuState *st = ui->menu.get();
+	st->open.reset();
+	Step s{.op = Step::Op::Replace, .path = {}, .to = {}, .entry = {},
+			.before = _("yours"), .after = _("Waybox's own menu"),
+			.text = read_text(default_menu_path())};
+	step(ui, std::move(s));
+}
+
+Restore keep_menu_edits(Ui *ui) {
+	MenuState *st = ui->menu.get();
+	if (st == nullptr)
+		return [] {};
+	return [ui, steps = st->steps] {
+		MenuState *st = ui->menu.get();
+		st->steps = steps;
+		st->open.reset();
+		rebuild(st);
+		render(ui);
+	};
 }
 
 void menu_changes(Ui *ui, const std::string &where, GtkWidget *target,

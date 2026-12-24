@@ -7,15 +7,7 @@
 #include <algorithm>
 #include "wbconf_ui.hpp"
 
-#include "waybox/atomic_file.hpp"
-
 namespace wbconf {
-
-/* Written whole or not at all (see wb::write_file_atomic: a temporary
- * file of its own beside it, the file's mode kept). */
-bool write_file_atomic(const std::string &path, const std::string &text, std::string *error) {
-	return wb::write_file_atomic(path, text, error);
-}
 
 namespace {
 
@@ -544,8 +536,6 @@ bool save_sources(Ui *ui, std::string *error) {
 	if (script_changed) {
 		std::string user = config_home() + "/waybox/autostart";
 		fs::create_directories(fs::path(user).parent_path(), ec);
-		if (ui->script_is_user)
-			fs::copy_file(user, user + ".bak", fs::copy_options::overwrite_existing, ec);
 		if (!write_file(user, script, error))
 			return false;
 		/* The session only runs it if it's executable. */
@@ -569,6 +559,20 @@ bool save_sources(Ui *ui, std::string *error) {
 			return false;
 	}
 	return true;
+}
+
+void reload_sources(Ui *ui) {
+	for (auto &r : ui->source_rows)
+		if (r->on != nullptr)
+			gtk_switch_set_active(r->on, r->saved);
+	refill_startup_sources(ui, false);
+}
+
+std::string default_autostart_path() {
+	/* Tests: the default from the source tree. */
+	if (const char *t = getenv("WBCONF_DEFAULT_AUTOSTART"); t != nullptr && *t)
+		return t;
+	return std::string(WB_SYSCONFDIR) + "/xdg/waybox/autostart";
 }
 
 void sources_saved(Ui *ui) {
