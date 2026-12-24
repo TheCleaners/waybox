@@ -10,7 +10,8 @@
  *   waybox-msg pick_color                      the color clicked next
  *   waybox-msg pick_window                     the window clicked next
  *   waybox-msg restart_program NAME            a startup program, again
- *   waybox-msg subscribe window,desktop,output,config
+ *   waybox-msg reconfigure                     rc.xml, read again
+ *   waybox-msg subscribe window,desktop,output,config,bell
  *   waybox-msg raw '{"request": ...}'
  *
  * The socket: $WAYBOX_SOCK, else $XDG_RUNTIME_DIR/waybox-$WAYLAND_DISPLAY.sock.
@@ -41,7 +42,7 @@ int usage() {
 		"       waybox-msg pick_window\n"
 		"       waybox-msg restart_program NAME\n"
 		"       waybox-msg reconfigure   (rc.xml read again; fails if it can't be)\n"
-		"       waybox-msg subscribe window,desktop,output,config\n"
+		"       waybox-msg subscribe window,desktop,output,config,bell\n"
 		"       waybox-msg raw JSON\n");
 	return 2;
 }
