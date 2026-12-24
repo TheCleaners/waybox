@@ -67,6 +67,8 @@ public:
 	bool on_button(uint32_t button, bool pressed);
 	bool on_key(xkb_keysym_t sym);
 	std::vector<Action> take_actions() { return std::move(pending_); }
+	/* That entry's label. */
+	std::string take_label() { return std::move(pending_label_); }
 
 	bool empty() const { return levels_.empty(); }
 
@@ -136,6 +138,7 @@ private:
 	std::unordered_map<std::string, CairoSurface> icon_cache_;  /* (a missing one: empty) */
 	std::vector<Level> levels_;
 	std::vector<Action> pending_;  /* actions of a chosen entry, for the caller */
+	std::string pending_label_;
 
 	/* Pipe menus: finished output (per pipe menu id, kept while the menu is
 	 * open; re-run the next time it opens, as Openbox does), running jobs,

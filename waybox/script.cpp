@@ -1437,10 +1437,7 @@ int wb_close_card(lua_State *L) {
 }
 
 wb::Notifier &notifier() {
-	struct wb_server *s = g->server;
-	if (s->notifier == nullptr)
-		s->notifier = std::make_unique<wb::Notifier>(*s->glib, s->main_queue);
-	return *s->notifier;
+	return *wb_notifier(g->server);  /* (its callers have seen that glib is there) */
 }
 
 const char *close_reason(uint32_t r) {

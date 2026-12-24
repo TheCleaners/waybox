@@ -37,7 +37,7 @@
 #include "waybox/xdg_shell.h"
 #include "waybox/seat.h"
 
-namespace wb { class MenuWidget; class SwitcherWidget; class DesktopPopup; class AboutCard; class ConfirmCard; class Notifier; }
+namespace wb { class MenuWidget; class SwitcherWidget; class DesktopPopup; class AboutCard; class ConfirmCard; class Notifier; class CommandFeedback; }
 struct wb_session_lock_state;
 struct wb_startup_state;
 struct wb_shortcuts_inhibit_state;
@@ -240,6 +240,13 @@ struct wb_server {
 	/* The notification daemon's client (notifier.hpp), made when first
 	 * used; it goes before the GLib thread. */
 	std::unique_ptr<wb::Notifier> notifier;
+	/* The commands the user's actions run, and the notice when one fails
+	 * (command_feedback.hpp), made when first used. */
+	std::unique_ptr<wb::CommandFeedback> command_feedback;
+	/* What the user did, as a notice names it ("Super+E", a menu item's
+	 * label), while its actions run (wb::UserAction); empty otherwise (a
+	 * script, a program or an agent runs them). */
+	std::string user_action;
 	/* main_sched's timers not fired yet (freed at shutdown). */
 	std::unordered_set<struct wb_main_timer *> main_timers;
 	struct wl_event_source *main_queue_source = nullptr;
@@ -295,12 +302,18 @@ bool wb_create_backend(struct wb_server *server);
 bool wb_start_server(struct wb_server *server);
 bool wb_terminate(struct wb_server *server);
 /* Run the actions of a chosen menu entry, on the window the menu was
- * opened for when it was the window menu. */
-void wb_run_menu_actions(struct wb_server *server, std::vector<wb::Action> actions);
+ * opened for when it was the window menu. `label`: the entry's. */
+void wb_run_menu_actions(struct wb_server *server, std::vector<wb::Action> actions,
+		const std::string &label);
 /* Open the window menu for the focused window (at the pointer when it is
  * over the window, else at the window's corner). */
 void wb_show_client_menu(struct wb_server *server);
 void wb_spawn(const char *cmd);
+/* An action's command: wb_spawn, and when the user started the action
+ * (server->user_action), a notice if it fails (command_feedback.hpp). */
+void wb_run_command(struct wb_server *server, const std::string &command);
+/* The notification daemon's client; there's none without the GLib thread. */
+wb::Notifier *wb_notifier(struct wb_server *server);
 /* Tests only (WAYBOX_TEST_GPU_RESET=1): as if the GPU was reset. */
 bool wb_test_renderer_lost(struct wb_server *server);
 /* Tests only (WAYBOX_TEST_OUTPUTS=1, the headless backend): a monitor

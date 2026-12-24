@@ -32,6 +32,7 @@ wb_src = [
   xml_strict_src,
   render_src,
   font_spec_src,
+  key_label_src,
   files(
     'action_xml.cpp',
     'conditions.cpp',
@@ -45,6 +46,8 @@ wb_src = [
     'startup_supervisor.cpp',
     'proc_group.cpp',
     'process_groups.cpp',
+    'command_watch.cpp',
+    'command_feedback.cpp',
     'cycle_outline.cpp',
     'shortcuts_inhibit.cpp',
     'ipc.cpp',

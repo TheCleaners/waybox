@@ -651,6 +651,7 @@ bool MenuWidget::on_button(uint32_t button, bool pressed) {
 		}
 		if (mi.kind == MenuItem::Kind::Entry) {
 			pending_ = mi.actions;  /* caller runs these after destroying us */
+			pending_label_ = mi.label;
 			return true;  /* dismiss */
 		}
 		return false;
@@ -731,6 +732,7 @@ bool MenuWidget::on_key(xkb_keysym_t sym) {
 			return false;
 		case MenuItem::Kind::Entry:
 			pending_ = level.menu->items[level.hovered].actions;
+			pending_label_ = level.menu->items[level.hovered].label;
 			return true;  /* dismiss; caller runs the actions */
 		case MenuItem::Kind::Separator:
 		case MenuItem::Kind::Text:
