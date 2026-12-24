@@ -13,7 +13,9 @@ server, behind a manifest naming two of its three tools. Preset=trusted.
 3. approved: started; echo offered (the manifest's description, not its
    live one) and called; extra, not in the manifest, never offered;
    arguments that don't fit echo's schema: refused (invalid params), not
-   sent;
+   sent; its live description, other than the manifest's, ignored and
+   logged; an error that echoes a secret argument (Secret=text): the
+   agent gets it as is, the audit redacted;
 4. its program ends (quit): started again;
 4b. only its live description changed (agents get the manifest's): still
    approved; its tools' definitions changed (an argument more, the manifest the
@@ -71,7 +73,7 @@ def main():
             f.write(f"[Provider]\nVersion=1\nId=org.example.Echo\nName=Echo\nMode=activated\n"
                     f"Exec={sys.executable} {os.path.join(HERE, 'echo_provider.py')}\n"
                     f"Description=Echoes text back\nIcon=echo-icon\n{extra}\n"
-                    "[Tool echo]\nSensitivity=read\nDescription=Says the text back\n\n"
+                    "[Tool echo]\nSensitivity=read\nSecret=text\nDescription=Says the text back\n\n"
                     "[Tool quit]\nSensitivity=read\nDescription=Ends the provider\n")
     write_manifest()
     variant = os.path.join(work, "echo-variant")
@@ -263,6 +265,17 @@ def main():
         r = a.answer(3) or {}
         if "echo: hello" not in json.dumps(r):
             failures.append(f"echo: {r}")
+        if "echo: its live description differs from the approved one: ignored" not in h.hub_log():
+            failures.append("a live description other than the approved one wasn't logged")
+        a.call(33, "echo__echo", {"text": "fail hunter2-x"})
+        r = a.answer(33) or {}
+        if "hunter2-x" not in r.get("error", {}).get("message", ""):
+            failures.append(f"a provider's error: not the agent's as it is: {r}")
+        ended = lambda: [l for l in h.audit() if l.get("event") == "call" and "error" in l]  # noqa: E731
+        wait(lambda: bool(ended()))
+        message = (ended() or [{}])[-1].get("error", {}).get("message", "")
+        if "hunter2-x" in json.dumps(h.audit()) or message != "can't say '<redacted>' (<redacted>)":
+            failures.append(f"a secret in a provider's error: not redacted in the audit: {message!r}")
         a.call(30, "echo__echo", {"text": 5})
         r = a.answer(30) or {}
         if r.get("error", {}).get("code") != -32602 or "text: a string" not in json.dumps(r):

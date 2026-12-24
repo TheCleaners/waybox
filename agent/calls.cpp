@@ -412,8 +412,12 @@ void dispatch(Call &c) {
 						record_flow(c);  /* (what reached the agent) */
 					}
 				} else {
-					extra["error"] = json::Object{{"message", body.count("message") && body.at("message").string()
-							? *body.at("message").string() : ""}};
+					/* (its text may echo the arguments: their secrets redacted) */
+					std::unordered_set<std::string> secrets(c.tool.manifest.secret.begin(),
+							c.tool.manifest.secret.end());
+					extra["error"] = json::Object{{"message", Audit::audit_text(
+							body.count("message") && body.at("message").string()
+									? *body.at("message").string() : "", c.args, secrets)}};
 					if (c.sink.fail) {
 						/* (its message the provider's: recorded first) */
 						record_flow(c);

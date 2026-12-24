@@ -12,6 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -235,6 +236,66 @@ json::Value Audit::audit_args(const json::Value &args, const std::unordered_set<
 				{"start", s->substr(0, at)}};
 	}
 	return args;
+}
+
+namespace {
+
+/* Each secret value's texts (a string's, a number's as JSON writes it). */
+void secret_texts(const json::Value &v, std::vector<std::string> &out) {
+	if (const json::Object *o = v.object()) {
+		for (const auto &[k, m] : *o)
+			secret_texts(m, out);
+	} else if (const json::Array *a = v.array()) {
+		for (const json::Value &m : *a)
+			secret_texts(m, out);
+	} else if (const std::string *s = v.string()) {
+		out.push_back(*s);
+		std::string escaped = json::dump(v);  /* (as a provider writing JSON would echo it) */
+		out.push_back(escaped.substr(1, escaped.size() - 2));
+	} else if (v.number() != nullptr) {
+		out.push_back(json::dump(v));
+	}
+}
+
+void secrets_in(const json::Value &args, const std::unordered_set<std::string> &secrets,
+		std::vector<std::string> &out) {
+	if (const json::Object *o = args.object()) {
+		for (const auto &[k, v] : *o) {
+			if (secrets.contains(k))
+				secret_texts(v, out);
+			else
+				secrets_in(v, secrets, out);
+		}
+	} else if (const json::Array *a = args.array()) {
+		for (const json::Value &v : *a)
+			secrets_in(v, secrets, out);
+	}
+}
+
+}  // namespace
+
+std::string Audit::audit_text(const std::string &text, const json::Value &args,
+		const std::unordered_set<std::string> &secrets) {
+	std::vector<std::string> found;
+	secrets_in(args, secrets, found);
+	std::erase(found, std::string());
+	if (found.empty())
+		return text;
+	/* Longest first: a secret that contains another is redacted whole. */
+	std::ranges::sort(found, [](const std::string &a, const std::string &b) { return a.size() > b.size(); });
+	std::string out;
+	for (size_t at = 0; at < text.size();) {
+		auto hit = std::ranges::find_if(found, [&](const std::string &s) {
+			return text.compare(at, s.size(), s) == 0;
+		});
+		if (hit != found.end()) {
+			out += "<redacted>";
+			at += hit->size();
+		} else {
+			out += text[at++];
+		}
+	}
+	return out;
 }
 
 }  // namespace wb::agent

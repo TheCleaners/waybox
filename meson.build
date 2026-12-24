@@ -166,6 +166,7 @@ session_store_src = files('waybox/session_store.cpp')
 atomic_file_src = files('waybox/atomic_file.cpp')
 location_agent_src = files('waybox/location_agent.cpp')
 threads_src = files('waybox/threads.cpp')
+file_saver_src = files('waybox/file_saver.cpp')
 trust_src = files('waybox/trust.cpp')
 xml_strict_src = files('waybox/xml_strict.cpp')
 

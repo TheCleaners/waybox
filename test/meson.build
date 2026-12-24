@@ -451,6 +451,15 @@ async_test = executable(
   )
 test('async', async_test, suite: 'unit')
 
+# A file saved on a worker (run under ThreadSanitizer with -Dtsan=true).
+file_saver_test = executable(
+  'file_saver_test',
+  ['file_saver_test.cpp', 'wb_test_main.cpp', file_saver_src, atomic_file_src, threads_src],
+  include_directories: [inc_dir],
+  dependencies: [threads_dep],
+  )
+test('file_saver', file_saver_test, suite: 'unit')
+
 # The shared GLib thread as a scheduler (where GLib is: not tests_only).
 glib_for_tests = dependency('glib-2.0', required: false)
 if glib_for_tests.found()
@@ -1284,6 +1293,25 @@ if python.found() and not get_option('tests_only')
     dependencies: [dependency('wayland-client')],
     )
 
+  # A recorder: one ext-image-copy-capture session held, of a monitor or
+  # a window.
+  capture_copy_xml = wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml'
+  capture_source_xml = wl_protocol_dir / 'staging/ext-image-capture-source/ext-image-capture-source-v1.xml'
+  toplevel_list_xml = wl_protocol_dir / 'staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml'
+  capture_session_client = executable(
+    'capture_session_client',
+    [
+      'integration' / 'capture_session_client.c',
+      wayland_scanner_client.process(capture_copy_xml),
+      wayland_scanner_code.process(capture_copy_xml),
+      wayland_scanner_client.process(capture_source_xml),
+      wayland_scanner_code.process(capture_source_xml),
+      wayland_scanner_client.process(toplevel_list_xml),
+      wayland_scanner_code.process(toplevel_list_xml),
+    ],
+    dependencies: [dependency('wayland-client')],
+    )
+
   # Session restore: a window that gets a session and names itself in it.
   session_xml = meson.project_source_root() / 'protocol' / 'xdg-session-management-v1.xml'
   session_client = executable(
@@ -1420,7 +1448,7 @@ if python.found() and not get_option('tests_only')
     ['cycle_outline', 'cycle_outline_test.py', [], 60],
     ['switcher_close', 'switcher_close_test.py', [], 60],
     ['exit_prompt', 'exit_prompt_test.py', [waybox_msg], 60],
-    ['setup_failure', 'setup_failure_test.py', [], 60],
+    ['setup_failure', 'setup_failure_test.py', [capture_session_client], 60],
     ['render_reset_output', 'render_reset_output_test.py', [], 60],
     ['osd_look', 'osd_look_test.py', [waybox_msg], 60],
     ['python_ipc', 'python_ipc_test.py', [touch_client, python_src_dir], 60],
@@ -1499,9 +1527,11 @@ if python.found() and not get_option('tests_only')
     ['pixel_icon', 'pixel_icon_test.py', [icon_buffer_client], 60],
     ['touch', 'touch_test.py', [touch_client, dnd_client, lock_client], 60],
     ['window_capture', 'window_capture_test.py', [lock_client], 60],
+    ['capture_session', 'capture_session_test.py',
+        [capture_session_client, session_client, lock_client], 120],
     ['window_menu', 'window_menu_test.py', [], 90],
     ['window_state', 'window_state_test.py', [], 60],
-    ['wlr_data_control', 'wlr_data_control_test.py', [wlr_dc_client, lock_client], 60],
+    ['wlr_data_control', 'wlr_data_control_test.py', [wlr_dc_client, lock_client, dnd_client], 60],
     ['workspace', 'workspace_test.py', [workspace_client], 60],
     ['urgency', 'urgency_test.py', [activate_client, workspace_client], 60],
     ['switcher_keys', 'switcher_keys_test.py', [activate_client], 60],

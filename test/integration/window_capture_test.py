@@ -109,10 +109,15 @@ def main():
     failures = []
     foot = None
 
-    def capture(identifier):
+    def capture(identifier, timeout=10):
         out = os.path.join(workdir, "win.ppm")
-        r = subprocess.run(["grim", "-t", "ppm", "-T", identifier, out], env=cenv,
-                           capture_output=True, text=True)
+        try:
+            r = subprocess.run(["grim", "-t", "ppm", "-T", identifier, out], env=cenv,
+                               capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # Refused, the session is stopped at once; grim (1.5) doesn't
+            # notice, and waits.
+            return None, "grim waited (the capture was refused)"
         if r.returncode != 0:
             return None, r.stderr.strip()
         size = subprocess.run(["magick", "identify", "-format", "%w %h", out],
@@ -165,7 +170,7 @@ def main():
         for _ in range(30):
             if "locked" in (locker.stdout.readline() or ""):
                 break
-        got, err = capture(ident)
+        got, err = capture(ident, timeout=3)
         expect(got is None or got[1] != BLUE,
                f"the window was captured while the screen was locked: {got}")
         locker.stdin.write("unlock\n")

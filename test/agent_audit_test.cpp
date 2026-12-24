@@ -8,6 +8,7 @@
 
 #include <fstream>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "../agent/audit.hpp"
@@ -181,6 +182,36 @@ WB_TEST(audit_args_redacted_and_cut) {
 	/* Never cut inside a character. */
 	json::Value utf = a.audit_args(json::Value("ééééééééé"), {});
 	WB_CHECK(utf.str("start") == "ééééé");
+}
+
+WB_TEST(audit_text_redacted) {
+	/* A provider's error text may echo its arguments: their secrets
+	 * redacted in it, wherever, however often, the rest kept. */
+	json::Value args = json::Object{
+		{"password", "hunter2"},
+		{"user", "sam"},
+		{"nested", json::Object{{"token", json::Array{"tok-abc", "tok-abcdef"}}, {"pin", 4711.0}}},
+		{"quoted", json::Object{{"password", "say \"hi\""}}},
+		{"empty", json::Object{{"password", ""}}},
+		{"accounts", json::Array{json::Object{{"password", "in-a-list"}}}},
+	};
+	std::unordered_set<std::string> secrets{"password", "token", "pin"};
+	WB_CHECK(Audit::audit_text("bad password hunter2 for sam (hunter2)", args, secrets) ==
+			"bad password <redacted> for sam (<redacted>)");
+	/* Nested, in lists, numbers; a secret that holds another: whole. */
+	WB_CHECK(Audit::audit_text("tokens tok-abcdef, tok-abc; pin 4711", args, secrets) ==
+			"tokens <redacted>, <redacted>; pin <redacted>");
+	WB_CHECK(Audit::audit_text("account in-a-list", args, secrets) == "account <redacted>");
+	/* As is, or escaped as JSON writes it. */
+	WB_CHECK(Audit::audit_text("got say \"hi\" and {\"p\":\"say \\\"hi\\\"\"}", args, secrets) ==
+			"got <redacted> and {\"p\":\"<redacted>\"}");
+	/* At the very start and end; nothing secret: kept as it is. */
+	WB_CHECK(Audit::audit_text("hunter2", args, secrets) == "<redacted>");
+	WB_CHECK(Audit::audit_text("hunter", args, secrets) == "hunter");
+	WB_CHECK(Audit::audit_text("for sam", args, secrets) == "for sam");
+	WB_CHECK(Audit::audit_text("", args, secrets).empty());
+	WB_CHECK(Audit::audit_text("hunter2", args, {}) == "hunter2");
+	WB_CHECK(Audit::audit_text("hunter2", json::Value("hunter2"), secrets) == "hunter2");
 }
 
 WB_TEST(audit_keeps_in_full) {

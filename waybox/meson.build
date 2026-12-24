@@ -21,6 +21,7 @@ wb_src = [
   app_menu_src,
   session_store_src,
   atomic_file_src,
+  file_saver_src,
   desktops_src,
   edge_tiling_src,
   client_menu_src,

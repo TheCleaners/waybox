@@ -4,18 +4,27 @@ protocol (cliphist, clipman) see the clipboard.
 
 A client speaking only zwlr_data_control watches the clipboard while
 wl-copy sets it twice; it sees both texts. A primary selection is set
-too. Then, with the screen locked:
+too, and a window (dnd_client paste), focused, gets the clipboard's offer.
+Then, with the screen locked:
 - a copy is refused (the manager doesn't see it), a primary one too, and
   clearing the clipboard as well;
 - what was copied before the lock can still be read (by a reader bound
-  before it, as clipboard managers are: decided in #397);
-- the primary selection's source exits.
-After unlocking, the clipboard is what it was before the lock, and the
-primary selection is empty (its source gone), not stale.
+  before it, as clipboard managers are: decided in #397), and so can the
+  manager's offers made before it, of the clipboard and of the primary
+  selection;
+- the window's offer from before gives nothing, at once: it lost the
+  keyboard to the lock screen (wlroots makes the offers of a window no
+  longer focused inert), and it gets no new one meanwhile;
+- the primary selection's source exits: its offer from before then gives
+  nothing (not stale text), and nothing hangs.
+After unlocking, the clipboard is what it was before the lock (the window,
+focused again, gets an offer of it), and the primary selection is empty
+(its source gone), not stale.
 
 Skips (exit 77) without wl-copy, or a headless display.
 
 Usage: wlr_data_control_test.py <waybox> <wlr_dc_client> <lock_client>
+       <dnd_client>
 """
 import os
 import queue
@@ -32,10 +41,10 @@ SKIP = 77
 
 
 def main():
-    if len(sys.argv) != 4:
+    if len(sys.argv) != 5:
         print(__doc__)
         sys.exit(2)
-    waybox, client_bin, lock_bin = sys.argv[1:]
+    waybox, client_bin, lock_bin, paste_bin = sys.argv[1:]
     if shutil.which("wl-copy") is None:
         print("SKIP: wl-copy not found", file=sys.stderr)
         sys.exit(SKIP)
@@ -70,10 +79,40 @@ def main():
         sys.exit(SKIP)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
-    client = subprocess.Popen([client_bin], env=cenv, stdout=subprocess.PIPE, text=True)
+    client = subprocess.Popen([client_bin], env=cenv, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True)
     lines = queue.Queue()
     threading.Thread(target=lambda: [lines.put(l.strip()) for l in client.stdout],
                      daemon=True).start()
+    # A window with a paste button: it keeps the clipboard's offer.
+    paster = subprocess.Popen([paste_bin, "paste"], env=cenv, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True)
+    pasted_lines = queue.Queue()
+    threading.Thread(target=lambda: [pasted_lines.put(l.strip()) for l in paster.stdout],
+                     daemon=True).start()
+
+    def answer(proc, q, request, prefix, timeout=5.0):
+        """What `proc` answers `request` with: its first line from `prefix`."""
+        proc.stdin.write(request + "\n")
+        proc.stdin.flush()
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                line = q.get(timeout=max(0.01, end - time.time()))
+            except queue.Empty:
+                break
+            if line == prefix or line.startswith(prefix + " ") or line == prefix + "-none":
+                return line
+        return None
+
+    def read_kept(which="read"):
+        """The manager's offer kept from before, read: its text, else None."""
+        line = answer(client, lines, which, which)
+        return line[len(which) + 1:] if line and not line.endswith("-none") else None
+
+    def paste_kept():
+        line = answer(paster, pasted_lines, "read", "read")
+        return line[len("read") + 1:] if line and line != "read-none" else None
 
     def wait_for(want, timeout=5.0):
         end = time.time() + timeout
@@ -90,6 +129,14 @@ def main():
     try:
         if not wait_for("ready"):
             raise RuntimeError("the clipboard manager couldn't bind zwlr_data_control")
+        for _ in range(50):
+            try:
+                if pasted_lines.get(timeout=0.1) == "configured":
+                    break
+            except queue.Empty:
+                pass
+        else:
+            raise RuntimeError("the paste window never showed")
         for text in ("first copy", "second copy"):
             # wl-copy stays to serve the selection until replaced.
             copiers.append(subprocess.Popen(["wl-copy", text], env=cenv,
@@ -104,6 +151,11 @@ def main():
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             copiers.append(primary)
             time.sleep(0.4)
+        # The offers kept read the clipboard, before the lock.
+        if read_kept() != "second copy":
+            failures.append(f"before the lock, the manager's offer read {read_kept()!r}")
+        if paste_kept() != "second copy":
+            failures.append(f"before the lock, the window's offer read {paste_kept()!r}")
 
         # Locked: a copy is refused (by any client: wl-copy uses data
         # control as clipboard managers do); unlocked, the clipboard is as
@@ -128,6 +180,10 @@ def main():
                 failures.append(f"while locked, the clipboard read {paste()!r}")
             if paste("--primary") != "primary before":
                 failures.append(f"while locked, the primary selection read {paste('--primary')!r}")
+            # The offers made before the lock still read it.
+            if read_kept("read-primary") != "primary before":
+                failures.append(f"while locked, the manager's primary offer from before read "
+                                f"{read_kept('read-primary')!r}")
             # A primary copy and a clear: refused too.
             copiers.append(subprocess.Popen(["wl-copy", "--primary", "primary locked"],
                                             env=cenv, stdout=subprocess.DEVNULL,
@@ -138,10 +194,35 @@ def main():
                 failures.append("a primary copy made while locked was taken")
             if paste() != "second copy":
                 failures.append("the clipboard was cleared while locked")
-            # The primary selection's source goes while locked.
+            # The primary selection's source goes while locked: the offer
+            # from before gives nothing, at once.
             primary.kill()
             primary.wait()
             time.sleep(0.3)
+            if not wait_for("primary-cleared", timeout=2.0):
+                failures.append("the manager wasn't told the primary selection went")
+            started = time.time()
+            got = read_kept("read-primary")
+            if got != "":
+                failures.append(f"while locked, the primary offer of a source gone read {got!r}")
+            if time.time() - started > 1.5:
+                failures.append("reading the primary offer of a source gone waited")
+        # Offers made before the lock, used during it (with wl-paste or
+        # not): the manager's reads the clipboard; the window's, no longer
+        # focused, gives nothing (at once), and it got no new one.
+        if read_kept() != "second copy":
+            failures.append(f"while locked, the manager's offer from before read {read_kept()!r}")
+        started = time.time()
+        got = paste_kept()
+        if got != "":
+            failures.append(f"while locked, the window's offer from before read {got!r}")
+        if time.time() - started > 1.5:
+            failures.append("reading the window's offer from before waited")
+        offered = []
+        while not pasted_lines.empty():
+            offered.append(pasted_lines.get())
+        if "selection" in offered:
+            failures.append(f"the window got a clipboard offer while locked: {offered}")
         locker.stdin.write("unlock\n")
         locker.stdin.flush()
         locker.wait(timeout=5)
@@ -152,6 +233,13 @@ def main():
             if pasted != "second copy":
                 failures.append(f"after unlocking, the clipboard is {pasted!r}, not the one "
                                 "from before the lock")
+        try:
+            while pasted_lines.get(timeout=5) != "selection":
+                pass
+        except queue.Empty:
+            failures.append("after unlocking, the window got no clipboard offer")
+        if paste_kept() != "second copy":
+            failures.append(f"after unlocking, the window's offer read {paste_kept()!r}")
             r = subprocess.run(["wl-paste", "-n", "--primary"], env=cenv, capture_output=True,
                                text=True, timeout=5)
             if r.returncode == 0 and r.stdout:
@@ -159,7 +247,7 @@ def main():
     except RuntimeError as e:
         failures.append(str(e))
     finally:
-        for c in copiers + [client]:
+        for c in copiers + [client, paster]:
             if c.poll() is None:
                 c.kill()
         time.sleep(0.3)
