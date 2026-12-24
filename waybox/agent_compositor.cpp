@@ -498,6 +498,8 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		}
 		if (question.kind == "provider")
 			question.provider_card = provider_facts(c);
+		if (question.kind == "portal")
+			question.role = text_of(c, "role");
 		gboolean by_program = FALSE, can_mute = TRUE;
 		g_variant_lookup(c, "by_program", "b", &by_program);
 		g_variant_lookup(c, "can_mute", "b", &can_mute);

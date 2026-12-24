@@ -57,6 +57,7 @@ WB_TEST(portal_remembered_answers_are_the_apps) {
 	WB_CHECK(!bindings_lookup(token));
 	WB_CHECK(bindings_app("org.example.App", "agent").has_value());
 	WB_CHECK(!bindings_app("org.example.App", "provider"));
+	WB_CHECK(b.label == "org.example.App");
 	WB_CHECK(!bindings_app("org.example.Other", "agent"));
 
 	/* Another app presenting it: refused; another role likewise. */
@@ -120,7 +121,8 @@ WB_TEST(portal_state_file_is_read_strictly) {
 			   "[Binding app:org.example.Weird]\nProfile=godmode\n";
 	d.reload();
 	WB_CHECK(bindings_app("org.example.App", "agent").has_value());
-	WB_CHECK(bindings_app("org.example.Two", "provider").has_value());
+	auto two = bindings_app("org.example.Two", "provider");
+	WB_CHECK(two && two->label == "org.example.Two (offers tools)");  /* (told apart in the settings) */
 	WB_CHECK(!bindings_app("org.example.Two", "agent"));
 	/* (a role inside that the section doesn't say: not read) */
 	WB_CHECK(!bindings_app("org.example.Odd", "agent") && !bindings_app("org.example.Odd", "provider"));

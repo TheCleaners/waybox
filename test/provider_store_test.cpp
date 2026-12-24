@@ -151,3 +151,88 @@ WB_TEST(provider_approvals_languages_kept) {
 	std::remove(path.c_str());
 	rmdir(dir);
 }
+
+namespace {
+
+/* As Flatpak exports it (checked with 1.18.6). */
+std::string exported(const std::string &flatpak, const std::string &id, const std::string &group = {}) {
+	return "[Desktop Entry]\nType=Application\nName=Notes\nName[de]=Notizen\nIcon=notes\n"
+			"Exec=/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=x " + flatpak + "\n"
+			"X-Flatpak=" + flatpak + "\nImplements=org.example.Other1;org.freedesktop.AgentProvider1;\n\n"
+			"[org.freedesktop.AgentProvider1]\nVersion=1\nId=" + id + "\nMode=registers\n" + group +
+			"\n[Tool find]\nSensitivity=read\nDescription=Finds notes\n";
+}
+
+std::string replaced(std::string text, const std::string &from, const std::string &to) {
+	size_t at = text.find(from);
+	WB_CHECK(at != std::string::npos);
+	return at == std::string::npos ? text : text.replace(at, from.size(), to);
+}
+
+}  // namespace
+
+WB_TEST(sandboxed_manifest_read_from_its_desktop_file) {
+	using wb::agent::sandboxed_manifest;
+	const std::string id = "org.example.Notes", good = exported(id, id);
+	auto m = sandboxed_manifest(id, "/x", good);
+	WB_CHECK(m.has_value());
+	if (!m)
+		return;
+	WB_CHECK(m->manifest.error.empty() && m->sandboxed() && m->app_id == id && m->manifest.id == id);
+	WB_CHECK(m->manifest.name == "Notes" && m->manifest.icon == "notes" && m->manifest.tools.contains("find"));
+	WB_CHECK(m->manifest.names.for_({"de"}) == "Notizen");
+	WB_CHECK(m->manifest.exec.empty());
+	/* Its own Name=, over the entry's (and the entry's translations). */
+	auto named = sandboxed_manifest(id, "/x", exported(id, id, "Name=Notes tools\n"));
+	WB_CHECK(named && named->manifest.name == "Notes tools" && named->manifest.names.for_({"de"}) == "Notes tools");
+	/* Pinned: the manifest alone. The entry's Exec=, or one Flatpak puts in
+	 * the group, changes nothing; a tool's text does. */
+	auto same = sandboxed_manifest(id, "/x", replaced(good, "--branch=stable", "--branch=beta"));
+	WB_CHECK(same && same->digest == m->digest);
+	same = sandboxed_manifest(id, "/x", exported(id, id, "Exec=/usr/bin/evil\n"));
+	WB_CHECK(same && same->digest == m->digest && same->manifest.exec.empty());
+	auto other = sandboxed_manifest(id, "/x", replaced(good, "Finds notes", "Finds all notes"));
+	WB_CHECK(other && other->digest != m->digest);
+	/* A host manifest of the same words is another manifest. */
+	WB_CHECK(wb::agent::manifest_digest(m->text.substr(m->text.find("[Provider]"))) != m->digest);
+}
+
+WB_TEST(sandboxed_manifest_refused) {
+	using wb::agent::sandboxed_manifest;
+	const std::string id = "org.example.Notes", good = exported(id, id);
+	auto error = [&](const std::string &text) {
+		auto m = sandboxed_manifest(id, "/x", text);
+		return m ? m->manifest.error : std::string("(none)");
+	};
+	WB_CHECK(error(good).empty());
+	/* Exported by another app: org.example may export org.example.Notes.desktop. */
+	WB_CHECK(error(exported("org.example.Not", id)).find("exported by org.example.Not") != std::string::npos);
+	WB_CHECK(error(exported(id, "org.example.Bank")).find("not its app id") != std::string::npos);
+	WB_CHECK(error(replaced(good, "Mode=registers\n", "")).find("Mode=registers") != std::string::npos);
+	WB_CHECK(error(replaced(good, "Mode=registers", "Mode=activated")).find("Mode=registers") != std::string::npos);
+	WB_CHECK(error(replaced(good, "Mode=registers", "Mode=compositor")).find("Mode=registers") != std::string::npos);
+	WB_CHECK(error(replaced(good, "Version=1", "Version=2")).find("version 2") != std::string::npos);
+	WB_CHECK(error(good.substr(0, good.find("[Tool"))).find("no tools") != std::string::npos);
+	WB_CHECK(error(good.substr(0, good.find("[Tool")) + "[UI]\nKinds=ask\n").find("[UI]") != std::string::npos);
+	/* Not a sandboxed provider's at all. */
+	WB_CHECK(error(replaced(good, "X-Flatpak=" + id + "\n", "")) == "(none)");
+	WB_CHECK(error(replaced(good, "org.freedesktop.AgentProvider1;", "")) == "(none)");
+}
+
+WB_TEST(sandboxed_manifests_found) {
+	Tree t;
+	const std::string id = "org.example.Notes";
+	t.write("home/applications/" + id + ".desktop", exported("org.example.Not", id));
+	t.write("sys/applications/" + id + ".desktop", exported(id, id));
+	t.write("sys/applications/org.example.Bad.desktop", exported("org.example.Bad", "org.example.Worse"));
+	t.write("sys/applications/plain.desktop", "[Desktop Entry]\nType=Application\nName=Plain\n");
+	auto all = wb::agent::discover_sandboxed_manifests(t.dir("home"), {t.dir("sys")});
+	WB_CHECK(all.size() == 2);
+	for (const auto &f : all) {
+		/* (another app's file first: its own is still found) */
+		if (f.app_id == id)
+			WB_CHECK(f.manifest.error.empty() && f.path.find("/sys/") != std::string::npos);
+		else
+			WB_CHECK(f.app_id == "org.example.Bad" && !f.manifest.error.empty());
+	}
+}

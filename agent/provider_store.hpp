@@ -22,12 +22,38 @@ namespace wb::agent {
 struct ManifestFile {
 	std::string path, text, digest;  /* digest: "sha256:" and the text's hash */
 	Manifest manifest;
+	/* A sandboxed app's, from its exported desktop file: its app id. It
+	 * connects through the Agent portal only, never started nor registering
+	 * on the host. "" for a host program's. */
+	std::string app_id;
+	bool sandboxed() const { return !app_id.empty(); }
 };
 
 /* Every .ini in agents/tools/: the user's data folder first, then each system
  * one; a file name seen already is skipped (the user's wins, as XDG has
  * it). Manifests that don't read come with their error. */
 std::vector<ManifestFile> discover_manifests(const std::string &data_home,
+		const std::vector<std::string> &data_dirs);
+
+/* The manifest a Flatpak's exported desktop file carries (doc/agent-tools.md,
+ * "Manifests from inside a sandbox"): Implements= naming
+ * org.freedesktop.AgentProvider1, [Provider]'s keys in the group of that
+ * name, the manifest's other groups ([Tool NAME]) under their own names.
+ * `app_id` is the file's name without ".desktop".
+ * - Nothing if it doesn't say it's a provider, or isn't one Flatpak
+ *   exported (no X-Flatpak=: a host program installs a manifest).
+ * - Its text is the manifest's alone, as an .ini has it, under a line
+ *   naming the app (so no approval of a host manifest is ever one of it,
+ *   nor the reverse): the rest of the desktop file isn't pinned. Name= and
+ *   Icon= are the entry's unless the group has them.
+ * - With an error (never used): X-Flatpak=, which Flatpak writes, naming
+ *   another app (an app may export files whose names extend its own id);
+ *   its Id another; a Mode= other than registers; no tools; a UI provider's. */
+std::optional<ManifestFile> sandboxed_manifest(const std::string &app_id, const std::string &path,
+		const std::string &desktop_text);
+/* Every one in the data folders' applications/, the user's first; an app's
+ * first usable one, else its first with the error. */
+std::vector<ManifestFile> discover_sandboxed_manifests(const std::string &data_home,
 		const std::vector<std::string> &data_dirs);
 
 std::string manifest_digest(const std::string &text);

@@ -2124,6 +2124,50 @@ manifest in its desktop file, as a sandboxed agent does its integration
 group of that name), which Flatpak exports as it is. Its `Id` is its app
 id, and checked against it.
 
+```ini
+# org.example.Notes.desktop
+[Desktop Entry]
+Type=Application
+Name=Example Notes
+Exec=example-notes
+Icon=org.example.Notes
+Implements=org.freedesktop.AgentProvider1
+
+[org.freedesktop.AgentProvider1]
+Version=1
+Id=org.example.Notes
+Mode=registers
+Description=Finds and reads your notes
+
+[Tool find]
+Sensitivity=read
+Description=Finds notes by their text
+```
+
+- **`[Provider]`'s keys** go in the interface's group; the manifest's
+  other groups (`[Tool NAME]`) keep their names. `Name=` and `Icon=` are
+  the desktop entry's unless the group has its own.
+- **Only the app's own file:** `APP_ID.desktop`, in the data folders'
+  `applications/` (Flatpak's exports are among `$XDG_DATA_DIRS`), whose
+  `X-Flatpak=`, which Flatpak writes over whatever the app put there, is
+  that same id. The file's name alone isn't enough: `org.example.Notes` may
+  export `org.example.Notes.Extra.desktop`, which could be another app's id.
+- **`Mode=registers`, written out:** any other mode is refused. Its `Exec=`
+  is ignored: nothing of a sandboxed app's is started on the host.
+- **What's pinned** is the manifest: these groups and the name and icon it
+  takes from the entry, not the rest of the desktop file.
+- **A host program's manifest** with the same `Id` is used instead, and the
+  app refused; so is one whose `Id` is the desktop's own provider's. An
+  approval of one is never an approval of the other.
+- **The limit today:** Flatpak removes, when it exports a desktop file,
+  every group that `Implements=` doesn't name, so `[Tool NAME]` groups get
+  through only if they're listed there too, which `desktop-file-validate`
+  rejects as they aren't interfaces' names. Carrying a manifest's tools in
+  the interface's one group needs a form this spec doesn't define yet. An
+  app whose tool groups were removed is refused, saying so.
+- **Snap** exports neither `Implements=` nor such groups, so a Snap has no
+  way to carry a manifest, and can't be a provider yet.
+
 **No static holes:** no `--talk-name`, no socket mounted into the sandbox.
 Portals are reachable from any sandbox, and the user's answer is the
 permission. (The interim bus name, under "Names", is the one exception
@@ -2180,9 +2224,28 @@ until the portal frontend does.
 - **Snap:** the label's profile must be enforced (a devmode snap's is
   only complained about, so it could take another's); the app id is
   `snap.INSTANCE`, xdg-desktop-portal's form.
-- **Providers:** role `provider` (`RegisterProvider`) isn't offered yet:
-  `Start` refuses it (`NotSupported`), and the session can't be started
-  again.
+- **A provider's `Start`** needs its manifest first (see "Manifests from
+  inside a sandbox"): an app without a usable one, or one the user refused,
+  is refused (`AccessDenied`, saying why) without a question. The question
+  names no profile, nor does the `Response`: a provider uses no tools.
+- **A yes to it lets the app connect, and offers nothing:** the app's
+  manifest and its tools are approved as any provider's, shown together,
+  once it has registered and listed them. Revoking the remembered answer
+  ends its sessions; the approval of its manifest is the provider's own,
+  taken back with `RefuseProvider`.
+- **Its tools' card comes up by itself** once a session, when the user
+  answered that session's `Start` themselves, or approved the manifest
+  already without having seen its tools; counted with the app's other
+  questions (`ProposeRate`). Otherwise (a session started by a restore
+  token, its manifest or tools changed since) it's `pending`, for the user
+  to review in the settings: an app can't raise the card again and again
+  by reconnecting.
+- **`RegisterProvider`'s `manifest`** may be left out: only the app's own
+  id is accepted. One connection an app: another session's is refused while
+  it's open. No token is made for it, and the hub's registration socket
+  refuses its `Id`.
+- **Not offered yet:** a sandboxed Agent UI provider (`[UI]` in its
+  manifest: refused).
 - **The backend** (`org.freedesktop.impl.portal.Agent`) comes with the
   portal frontend in xdg-desktop-portal; the interim frontend talks to the
   rest of the hub in-process.
@@ -2787,6 +2850,25 @@ log; "state" means the hub's D-Bus state (`PropertiesChanged`).
    knowing its app id and profile without a handshake. The socket closes
    with the session: when it's closed, when the app's bus connection goes,
    or when its remembered answer is revoked.
+
+### A sandboxed provider through the portal
+
+1. The app calls `CreateSession`, then `Start` (role `provider`). The hub
+   finds its manifest, in its exported desktop file; without one, refused.
+2. A restore token for this role: started at once. Otherwise the compositor
+   asks (`Confirm`, kind `portal`, `role` `provider`): the app's name and
+   id, that it offers tools, "remember".
+3. `RegisterProvider` returns a socket; the hub speaks MCP on it, its
+   client, as with any provider that registers.
+4. The user hasn't approved its manifest: once it has listed its tools, the
+   compositor shows them (`Confirm`, kind `provider`), as in "A new
+   provider"; yes: pinned and offered. Approved already, and its tools as
+   pinned: offered at once.
+5. The socket closes with the session: when it's closed, when the app's bus
+   connection goes, when its remembered answer is revoked, when the user
+   refuses the provider, or when its manifest or tools are no longer the
+   ones approved (a changed desktop file is seen when the manifests are next
+   read: at a `Start`, a `RegisterProvider` or a review).
 
 ### A program the agent started
 

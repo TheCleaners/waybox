@@ -1,4 +1,5 @@
-"""A sandboxed app using the Agent portal, for agent_portal_test.py: run
+"""A sandboxed app using the Agent portal, for agent_portal_test.py and
+agent_portal_provider_test.py: run
 inside a sandbox (bwrap, with a /.flatpak-info of the test's), it connects
 to the bus at argv[1] and does what it's told, one JSON line a command on
 its standard input, one JSON line an answer on its standard output:
@@ -9,8 +10,12 @@ its standard input, one JSON line an answer on its standard output:
                                          (wait false: {"request": path}, answered by "await")
   {"op": "await", "request": path, "timeout": s} -> {"response": u, …} | {"pending": true}
   {"op": "close_request", "request": path} -> {} | {"error": …}
-  {"op": "connect", "session": path, "method": "ConnectAgent"}
+  {"op": "connect", "session": path, "method": "ConnectAgent", "manifest": id?}
                                         -> {"slot": n} | {"error": …}
+  {"op": "serve", "slot": n, "tools": [definition…]} -> {}: an MCP server on
+                                         it from now on (RegisterProvider's),
+                                         each call answered "NAME: TEXT"
+  {"op": "hang_up", "slot": n}          -> {}: its end of the socket closed
   {"op": "mcp", "slot": n, "msg": {…}}  -> {"reply": {…}} (the answer to its id)
   {"op": "eof", "slot": n, "timeout": s} -> {"eof": bool}: the hub closed it
   {"op": "close", "session": path}      -> {} | {"error": …}
@@ -23,6 +28,7 @@ import os
 import select
 import socket
 import sys
+import threading
 import time
 
 import gi
@@ -41,6 +47,7 @@ class App:
         self.sender = self.conn.get_unique_name()[1:].replace(".", "_")
         self.next = 0
         self.slots = {}
+        self.ended = {}       # a served slot -> set once the hub closed it
         self.closed = set()
         self.responses = {}   # request path -> [(response, results)]
 
@@ -87,6 +94,41 @@ class App:
         self.conn.signal_subscribe(None, "org.freedesktop.portal.Session", "Closed", path, None,
                                    Gio.DBusSignalFlags.NO_MATCH_RULE, lambda *a: self.closed.add(path))
 
+    def serve(self, s, tools, ended):
+        """An MCP server of the older era (initialize), on a thread."""
+        buf = b""
+        while True:
+            try:
+                data = s.recv(65536)
+            except OSError:
+                data = b""
+            if not data:
+                break
+            buf += data
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                m = json.loads(line)
+                rid, method = m.get("id"), m.get("method")
+                if rid is None or method is None:
+                    continue
+                reply = {"jsonrpc": "2.0", "id": rid}
+                if method == "initialize":
+                    reply["result"] = {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
+                                       "serverInfo": {"name": "app", "version": "1"}}
+                elif method == "tools/list":
+                    reply["result"] = {"tools": tools}
+                elif method == "tools/call":
+                    p = m.get("params", {})
+                    text = f"{p.get('name')}: {p.get('arguments', {}).get('text', '')}"
+                    reply["result"] = {"content": [{"type": "text", "text": text}]}
+                else:
+                    reply["error"] = {"code": -32601, "message": "no such method"}
+                try:
+                    s.sendall((json.dumps(reply) + "\n").encode())
+                except OSError:
+                    pass
+        ended.set()
+
     def run(self, cmd):
         op = cmd["op"]
         if op == "unique":
@@ -122,7 +164,8 @@ class App:
             try:
                 r, fds = self.conn.call_with_unix_fd_list_sync(
                     NAME, PATH, IFACE, cmd.get("method", "ConnectAgent"),
-                    GLib.Variant("(oa{sv})", (cmd["session"], {})), GLib.VariantType("(h)"),
+                    GLib.Variant("(oa{sv})", (cmd["session"], {"manifest": GLib.Variant("s", cmd["manifest"])}
+                                              if "manifest" in cmd else {})), GLib.VariantType("(h)"),
                     Gio.DBusCallFlags.NONE, 5000, None, None)
             except GLib.Error as e:
                 return {"error": e.message}
@@ -149,6 +192,16 @@ class App:
                         return {"error": "closed"}
                     buf += data
             return {"error": "no answer"}
+        if op == "serve":
+            self.ended[cmd["slot"]] = threading.Event()
+            threading.Thread(target=self.serve, args=(self.slots[cmd["slot"]][0], cmd["tools"],
+                                                      self.ended[cmd["slot"]]), daemon=True).start()
+            return {}
+        if op == "hang_up":
+            self.slots[cmd["slot"]][0].shutdown(socket.SHUT_RDWR)
+            return {}
+        if op == "eof" and cmd["slot"] in self.ended:
+            return {"eof": self.ended[cmd["slot"]].wait(cmd.get("timeout", 3))}
         if op == "eof":
             s = self.slots[cmd["slot"]][0]
             end = time.time() + cmd.get("timeout", 3)

@@ -24,9 +24,12 @@
  * - **Sockets end with their session:** closed when it's closed, when the
  *   sender's connection goes, or when its remembered answer is revoked.
  *
- * Role "agent" so far: ConnectAgent hands out a socket that speaks MCP to
- * the hub, as a shim's does, without a handshake. Role "provider"
- * (RegisterProvider) isn't offered yet: Start refuses it.
+ * Role "agent": ConnectAgent hands out a socket that speaks MCP to the hub,
+ * as a shim's does, without a handshake. Role "provider": RegisterProvider
+ * hands out one the hub speaks MCP on, as its client (providers_adopt), for
+ * the manifest the app's exported desktop file carries; the user's yes to
+ * Start lets it connect, and its tools are offered only once they approved
+ * its manifest and them, as any provider's.
  */
 #include <cstdint>
 #include <string>
