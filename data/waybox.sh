@@ -36,13 +36,25 @@ shell_quote() {
     printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
-# Load the environment variables
-if test -f "$WB_USER_CONF_DIR/environment";
+# Load the environment variables: the system's file, then the user's over it
+# (so that one needs only what differs).
+if test -f "$WB_SYS_CONF_DIR/environment" || test -f "$WB_USER_CONF_DIR/environment";
 then
-    . "$WB_USER_CONF_DIR/environment";
-elif test -f "$WB_SYS_CONF_DIR/environment";
-then
-    . "$WB_SYS_CONF_DIR/environment"
+    if test -f "$WB_SYS_CONF_DIR/environment";
+    then
+        # A user's file that runs the X initialization itself (a copy of the
+        # system's does): only there, not twice.
+        if grep -qs '^[^#]*xinitrc\.d' "$WB_USER_CONF_DIR/environment";
+        then
+            WB_SKIP_XINITRC=yes
+        fi
+        . "$WB_SYS_CONF_DIR/environment"
+        unset WB_SKIP_XINITRC
+    fi
+    if test -f "$WB_USER_CONF_DIR/environment";
+    then
+        . "$WB_USER_CONF_DIR/environment"
+    fi
 elif test -f "$OB_USER_CONF_DIR/environment";
 then
     _ "WARNING: Using files from Openbox. These may not work correctly."

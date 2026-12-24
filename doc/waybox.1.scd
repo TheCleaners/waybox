@@ -31,21 +31,24 @@ a virtual terminal, or choose Waybox in a display manager.
 	Log informational messages to standard error, not only errors.
 
 *-s*, *--startup* _command_
-	Run _command_ with _sh -c_ once the compositor is running. The session
-	script uses this to run the autostart scripts.
+	Run _command_ with _sh -c_ once the compositor is running. It can be
+	given more than once: each is run. The session script uses this to run
+	the autostart scripts, so *waybox -s* _command_ runs both.
 
 *--config-file* _file_
 	Read _file_ instead of the usual *rc.xml*.
 
 *--sm-disable*
-	Accepted for compatibility with Openbox; has no effect.
+	Accepted for compatibility with Openbox; does nothing, as Waybox has no
+	session manager to disconnect from.
 
 # SESSION
 
 The session script does the following, in order:
 
-. Sources the first *environment* file found, so the variables it exports
-  reach Waybox and every program it starts.
+. Sources the system's *environment* file, then yours, so the variables
+  they export reach Waybox and every program it starts. Yours needs only
+  what differs from the system's.
 . Puts the launch options set in wbconf back in effect where a package
   update or an application rewrote a desktop entry
   (*wbconf --apply-launch-options*; see *LAUNCH OPTIONS* in *waybox*(5)).
@@ -57,7 +60,8 @@ The session script does the following, in order:
 
 Each file is looked up in _$XDG_CONFIG_HOME/waybox/_ (normally
 _~/.config/waybox/_), then in the system configuration directory (usually
-_/etc/xdg/waybox/_). If neither has one, Openbox's files are used, with a
+_/etc/xdg/waybox/_); of all but *environment*, only the first found is used.
+If neither has one, Openbox's files are used, with a
 warning.
 
 The default *autostart* starts a dock, a panel, a notification daemon, a
@@ -128,7 +132,7 @@ _~/.config/waybox/menu.xml_
 	The root menu; see *waybox*(5).
 
 _~/.config/waybox/environment_
-	A shell script sourced at session start.
+	A shell script sourced at session start, after the system's.
 
 _~/.config/waybox/autostart_
 	A shell script run when the session starts (it must be executable).
