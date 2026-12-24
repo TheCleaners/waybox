@@ -126,9 +126,11 @@ def main():
                     WAYBOX_SOCK=sock_path,
                     WBCONF_TEST_SET=f"desktops.number={number};gtk.scheme=prefer-dark",
                     WBCONF_TEST_TOC="save;status")
+        window_up = wbtest.focus_waiter(log_path)
         app = subprocess.Popen([wbconf], env=cenv, stdout=subprocess.DEVNULL,
                                stderr=subprocess.PIPE, text=True)
         wbtest.reap_on_exit(app)
+        window_up(app)
         time.sleep(5)
         app.kill()
         _, err = app.communicate()

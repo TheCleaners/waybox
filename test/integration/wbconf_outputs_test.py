@@ -138,11 +138,12 @@ def main():
         return {o["name"]: o for o in json.loads(out)}
 
     def run_wbconf(test_set, extra, then):
+        window_up = wbtest.focus_waiter(log_path)
         app = subprocess.Popen([wbconf], env=dict(cenv, WBCONF_TEST_SET=test_set, **extra),
                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         wbtest.reap_on_exit(app)
         try:
-            time.sleep(4)
+            window_up(app)
             if app.poll() is not None:
                 raise RuntimeError(f"wbconf exited ({app.returncode}): {app.stderr.read()[-500:]}")
             subprocess.run(["wtype", "-M", "ctrl", "s", "-m", "ctrl"], env=cenv,

@@ -104,8 +104,9 @@ def main():
                ASAN_OPTIONS="detect_leaks=0")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
-    log = open(os.path.join(workdir, "waybox.log"), "w")
-    proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
+    log_path = os.path.join(workdir, "waybox.log")
+    log = open(log_path, "w")
+    proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
     sock = None
     for _ in range(50):
@@ -128,9 +129,11 @@ def main():
                 WAYBOX_PID=str(proc.pid))
 
     def run(steps, wait=0.8 * 3 + 1.5, all_lines=False):
+        window_up = wbtest.focus_waiter(log_path)
         app = subprocess.Popen([wbconf], env=dict(wenv, WBCONF_TEST_TOC=steps),
                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         wbtest.reap_on_exit(app)
+        window_up(app)
         time.sleep(wait)
         app.kill()
         lines = app.communicate()[1].splitlines()
