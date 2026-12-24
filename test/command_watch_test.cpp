@@ -178,7 +178,13 @@ WB_TEST(command_watch_inherits_as_before) {
 	sigaddset(&block, SIGCHLD);
 	sigprocmask(SIG_BLOCK, &block, &before);
 	const std::string out = (dir.path / "out").string();
-	Run r("ps -o pid=,pgid=,sid= -p $$ > " + out + "; for f in 3 4 5 6 7 8 9; do "
+#if defined(__linux__)
+	/* (not ps: busybox's has no -p) */
+	const std::string ids = "sed 's/ (.*) [^ ]* [^ ]*//' /proc/$$/stat";
+#else
+	const std::string ids = "ps -o pid=,pgid=,sid= -p $$";
+#endif
+	Run r(ids + " > " + out + "; for f in 3 4 5 6 7 8 9; do "
 			"{ true >&$f; } 2>/dev/null && echo $f >> " + out + ".fds; done; "
 			"grep SigBlk /proc/self/status > " + out + ".mask", Via::Sibling);
 	/* (what this process has open and passes on, as any command gets) */
@@ -191,10 +197,8 @@ WB_TEST(command_watch_inherits_as_before) {
 	sigprocmask(SIG_SETMASK, &before, nullptr);
 	pid_t pid = 0, pgid = 0, sid = 0;
 	std::ifstream(out) >> pid >> pgid >> sid;
-	if (pid != 0) {  /* (ps there) */
-		WB_CHECK(pgid == sid && pgid != pid && sid != getsid(0));
-		WB_CHECK(kill(pgid, 0) != 0 && errno == ESRCH);
-	}
+	WB_CHECK(pid > 1 && pgid > 1 && pgid == sid && pgid != pid && sid != getsid(0));
+	WB_CHECK(pgid > 1 && kill(pgid, 0) != 0 && errno == ESRCH);
 	std::ifstream fds(out + ".fds");
 	WB_CHECK(std::string(std::istreambuf_iterator<char>(fds), {}) == passed);
 #if defined(__linux__)

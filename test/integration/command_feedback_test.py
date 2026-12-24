@@ -128,9 +128,9 @@ def main():
                    "for f in /proc/$$/fd/*; do l=$(readlink \"$f\") && "
                    "echo \"${f##*/} $l\"; done"
                    f" | sed 's,{workdir}/about[^ ]*,OUT,'\n"
-                   "set -- \"$1\" $(ps -o pgid=,sid= -p $$)\n"
-                   "echo \"leads: $([ $$ = $2 ] && echo yes || echo no) $([ $2 = $3 ] && echo same)"
-                   " $(kill -0 $2 2>/dev/null && echo there || echo gone)\"\n"
+                   "set -- \"$1\" $(sed 's/.*) //' /proc/$$/stat)\n"  # state ppid pgrp session
+                   "echo \"leads: $([ $$ = $4 ] && echo yes || echo no) $([ $4 = $5 ] && echo same)"
+                   " $([ -e /proc/$4 ] && echo there || echo gone)\"\n"
                    'mv "$1.new" "$1"\n')
     with open(path("waybox", "rc.xml"), "w") as f:
         f.write('<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -270,7 +270,7 @@ def main():
             a, b = ([l for l in open(p).read().splitlines()] for p in both)
             if a != b:
                 failures.append(f"inherits differently: {sorted(set(a) ^ set(b))}")
-            if shutil.which("ps") and "leads: no same gone" not in a:
+            if sys.platform.startswith("linux") and "leads: no same gone" not in a:
                 failures.append(f"its group and session: {a[-1:]}")
 
         # 6.
