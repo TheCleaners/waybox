@@ -149,18 +149,32 @@ std::string joined(const std::vector<std::string> &v) {
 	return out;
 }
 
-std::vector<std::string> tildes(const std::vector<std::string> &paths) {
+/* What was put back, short: files' names, and GSettings keys as one. */
+std::vector<std::string> short_names(const std::vector<std::string> &names) {
 	std::vector<std::string> out;
-	for (const std::string &p : paths)
-		out.push_back(p.starts_with('/') ? wb::tilde(p, home_dir()) : p.substr(p.find(' ') + 1));
+	for (const std::string &n : names) {
+		std::string name = n.starts_with('/') ? fs::path(n).filename().string()
+				: std::string(_("GTK's settings"));
+		if (std::ranges::find(out, name) == out.end())
+			out.push_back(std::move(name));
+	}
 	return out;
+}
+
+/* An error with its paths as ~/... */
+std::string with_tildes(std::string text) {
+	const std::string home = home_dir() + "/";
+	for (size_t at = 0; home.size() > 1 && (at = text.find(home, at)) != std::string::npos; ++at)
+		text.replace(at, home.size(), "~/");
+	return text;
 }
 
 void do_undo(Window *w, const H::Save &save, const std::vector<H::History::Planned> &plan,
 		bool replace) {
 	H::History::Result r = save_history().undo(save, plan, replace);
 	if (!r.ok && r.stuck.empty()) {
-		say(w, wb::printf_string(_("Not undone, and nothing was changed. %s"), r.error.c_str()),
+		say(w, wb::printf_string(_("Not undone, and nothing was changed. %s"),
+				with_tildes(r.error).c_str()),
 				true);
 		return;
 	}
@@ -176,11 +190,11 @@ void do_undo(Window *w, const H::Save &save, const std::vector<H::History::Plann
 	if (!r.ok) {
 		say(w, wb::printf_string(_("Undone only in part. %s. These were put back and couldn't be "
 				"returned to how they were: %s. Undo the newest entry to do that."),
-				r.error.c_str(), joined(tildes(r.stuck)).c_str()), true);
+				with_tildes(r.error).c_str(), joined(short_names(r.stuck)).c_str()), true);
 		return;
 	}
-	std::string text = wb::printf_string(_("Undone: %s as before that save."),
-			joined(tildes(r.done)).c_str());
+	std::string text = wb::printf_string(_("Undone. As they were before that save: %s."),
+			joined(short_names(r.done)).c_str());
 	if (reload.kind == ReloadResult::Refused)
 		text += std::string(" ") + _("Waybox kept its current settings: ") + reload.error;
 	if (!unread.empty())
@@ -290,18 +304,22 @@ GtkWidget *details_of(const H::Save &s) {
 	if (s.words.size() > kWordsShown)
 		gtk_box_append(GTK_BOX(box), label(wb::printf_string(_("and %zu more"),
 				s.words.size() - kWordsShown), "dim-label"));
+	bool gtk = false;
 	for (const H::Item &i : s.items) {
+		if (i.kind == H::Item::Kind::Setting && std::exchange(gtk, true))
+			continue;  /* its keys, one line */
 		GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-		std::string text = shown_name(i);
-		if (!i.before)
+		const bool file = i.kind == H::Item::Kind::File;
+		std::string text = file ? shown_name(i) : std::string(_("GTK's settings (GSettings)"));
+		if (file && !i.before)
 			text += std::string(" (") + _("made by this save") + ")";
-		else if (s.finished && !i.after)
+		else if (file && s.finished && !i.after)
 			text += std::string(" (") + _("removed by this save") + ")";
 		GtkWidget *name = label(text, "wb-path");
 		gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_MIDDLE);
 		gtk_widget_set_hexpand(name, TRUE);
 		gtk_box_append(GTK_BOX(line), name);
-		if (i.kind == H::Item::Kind::File && s.finished) {
+		if (file && s.finished) {
 			GtkWidget *b = gtk_button_new_with_label(_("View Changes"));
 			gtk_widget_add_css_class(b, "flat");
 			auto *item = new H::Item(i);

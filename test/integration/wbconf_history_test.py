@@ -117,7 +117,7 @@ def run_test(rig):
     dumps = said(out, "history-dump:")
     rig.check(not differing(first), f"not as before the save: {differing(first)}")
     rig.check(os.path.islink(menu), "undoing replaced the menu's link by a file")
-    rig.check(dumps and dumps[0].startswith("2|Undone: ") and ";-|note=Undone: " in dumps[0],
+    rig.check(dumps and dumps[0].startswith("2|Undone: ") and ";-|note=Undone. " in dumps[0],
               f"the history after an undo: {dumps}")
     changes = said(out, "changes-dump:")
     rig.check(changes and changes[0].startswith("0|"), f"unsaved after an undo: {changes}")

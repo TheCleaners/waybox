@@ -326,7 +326,15 @@ void on_reset_all(GtkButton *, gpointer data) {
 			d->checks.push_back(check);
 			gtk_box_append(GTK_BOX(list), check);
 		}
-		gtk_box_append(GTK_BOX(box), list);
+		/* As tall as its areas, up to what a small screen holds. */
+		GtkWidget *scroll = gtk_scrolled_window_new();
+		gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER,
+				GTK_POLICY_AUTOMATIC);
+		gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), TRUE);
+		gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), 420);
+		gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(scroll), FALSE);
+		gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), list);
+		gtk_box_append(GTK_BOX(box), scroll);
 	}
 	GtkWidget *rest = wrapped(_("Never reset: the autostart script and desktop autostart "
 			"entries, programs' own settings pages, and assistants."), true);
