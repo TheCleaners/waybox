@@ -392,6 +392,15 @@ WB_TEST(history_unreadable) {
 	WB_CHECK(state(h, id) == State::Unreadable);
 	undo(h, id, true);
 	WB_CHECK(fs::is_directory(b.path("a")));
+	/* Replacing leaves it out, and still undoes the others. */
+	id = save(h, b, {{"b", "new"}, {"c", "new"}});
+	fs::remove(b.path("b"));
+	fs::create_directory(b.path("b"));
+	b.put("c", "by hand");
+	auto r = undo(h, id, true);
+	WB_CHECK(r.ok && r.done == std::vector<std::string>{b.path("c")});
+	WB_CHECK(fs::is_directory(b.path("b")) && !fs::exists(b.path("c")));
+	WB_CHECK(!History::undone(h.list(), id));
 }
 
 /* No history to write to: said before the file is touched, and no undo
