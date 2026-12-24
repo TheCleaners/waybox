@@ -1,0 +1,3 @@
+/* Generated from doc/dbus/org.freedesktop.portal.Agent.xml: the interface as the
+ * spec defines it, served as is. */
+static const char kAgentPortalXml[] = R"WBXML(@AGENT_PORTAL_XML@)WBXML";

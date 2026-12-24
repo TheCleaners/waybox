@@ -14,7 +14,8 @@ reach it as a real keyboard's; a stand-in hub (agent_ask_standin.py) asks.
    show when it ends (Busy false);
 7. confirmations (Confirm, kind "level"): Keep As Is is the default
    (Enter: no); Right then Enter: yes; a binding's (kind "binding"),
-   Escape: no; a kind this version doesn't draw: refused;
+   Escape: no; a sandboxed app's (kind "portal"): Enter no, Right then
+   Enter yes; a kind this version doesn't draw: refused;
 7b. the stop key (Super+Escape): AssistantsStopped, Stopped; the
    question up closed with no answer; pressed again: the resume card
    (Stay Stopped the default: still stopped); the indicator shows the
@@ -346,6 +347,21 @@ def main():
         if confirmed_of(bc)[0] != "no":
             failures.append(f"a binding's confirmation, Escape: {confirmed_of(bc)}")
         wait_for(lambda: f"wb-ask done {bc}" in text(), 5)
+        # (a sandboxed app's, through the Agent portal: drawn as one, a
+        # program's ask; Enter denies; Right then Enter allows)
+        for want in ("no", "yes"):
+            ac = confirm(kind="portal", app_id="org.example.Agent", app_name="Example", role="agent",
+                         remember=True, by_program=True, can_mute=False,
+                         lines=["App: Example (org.example.Agent)", "Profile: safe"])
+            if ac is None or not wait_for(lambda: f"wb-ask open {ac} confirm portal" in text()):
+                failures.append(f"a portal's confirmation wasn't shown: {ac}")
+            time.sleep(0.45)
+            if want == "yes":
+                key("Right")
+            key("Return")
+            if confirmed_of(ac)[0] != want:
+                failures.append(f"a portal's confirmation, {want}: {confirmed_of(ac)}")
+            wait_for(lambda: f"wb-ask done {ac}" in text(), 5)
         # (a provider's: drawn as one, its arguments in the well; Escape: not approved)
         pc = confirm(kind="provider", lines=["Provider: Echo (org.example.Echo)",
                                              "Tool echo (read): Says it back", "  text (string): what to say"])

@@ -195,7 +195,8 @@ std::string AskModel::label_for(Button b, uint32_t timed_for, bool confirm, cons
 	switch (b) {
 	case Button::ShowAll: return "Show all";
 	case Button::Deny:
-		return resume ? "Stay Stopped" : kind == "provider" ? "Not Now" : confirm ? "Keep As Is" : "Deny";
+		return resume ? "Stay Stopped" : kind == "provider" ? "Not Now" : kind == "portal" ? "Deny"
+				: confirm ? "Keep As Is" : "Deny";
 	case Button::Confirm: return resume ? "Resume" : kind == "provider" ? "Approve" : "Allow";
 	case Button::Once: return "Allow Once";
 	case Button::Session: return "Allow This Session";
@@ -228,6 +229,8 @@ AskModel::Outcome AskModel::outcome_of(const Answer &a, bool confirm, const std:
 				? "until tomorrow" : a.mute_for >= 3600 ? "for an hour" : "for 5 minutes"), false};
 	if (confirm && kind == "provider")
 		return a.answer == "yes" ? Outcome{"Approved", true} : Outcome{"Not approved", false};
+	if (confirm && kind == "portal")
+		return a.answer == "yes" ? Outcome{"Allowed", true} : Outcome{"Not allowed", false};
 	if (confirm)
 		return a.answer == "yes" ? Outcome{"Allowed", true} : Outcome{"Kept as is", false};
 	if (a.answer == "once")

@@ -25,6 +25,19 @@ namespace wb::agent {
  * tunables (MaxFrame, MaxQueued, MaxAgents, MaxListens, HandshakeWait). */
 bool agents_listen(const std::string &path, const std::string &hub_version,
 		const Tunables &t);
+/* A sandboxed agent's socket from the Agent portal (the hub's end, `fd`,
+ * taken): no handshake (the portal verified its app id; its profile is
+ * the one its Start gave), otherwise as any agent. Its connection's id, or
+ * 0 if it can't be taken now (MaxAgents, not listening: `fd` closed). */
+struct PortalAgent {
+	std::string app_id, profile;
+	std::string binding;  /* its app's remembered answer ("": none) */
+};
+unsigned agents_adopt(int fd, const PortalAgent &a);
+/* Whether a connection is still open. */
+bool agents_open(unsigned conn);
+/* Closed by the hub (its portal session ended): its calls end with it. */
+void agents_close(unsigned conn, const char *why);
 /* Closes every agent's connection and the socket. */
 void agents_stop();
 /* The screen is locked (or not): calls are refused meanwhile (the
@@ -32,6 +45,8 @@ void agents_stop();
 void agents_set_locked(bool locked);
 /* Where connections are recorded (the hub's audit). */
 void agents_set_audit(class Audit *audit);
+/* The profile an agent without a binding gets (the settings' preset). */
+std::string agents_default_profile();
 /* The levels the settings give tools. */
 void agents_set_levels(const class LevelSettings &levels);
 /* A binding removed: the connections it bound closed (they come back with
