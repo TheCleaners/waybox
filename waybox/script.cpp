@@ -2978,6 +2978,10 @@ std::unique_ptr<wb::MenuFile> script_build_menu(struct wb_server *, const std::s
 	return file;
 }
 
+bool script_has_menu(const std::string &id) {
+	return g != nullptr && g->menu_providers.contains(id);
+}
+
 std::string script_menu_label(struct wb_server *, const std::string &id) {
 	if (g == nullptr)
 		return "";
@@ -3169,6 +3173,10 @@ void script_card_motion(struct wb_server *, double, double) {}
 std::unique_ptr<wb::MenuFile> script_build_menu(struct wb_server *, const std::string &) {
 	return nullptr;
 }
+bool script_has_menu(const std::string &) {
+	return false;
+}
+
 std::string script_menu_label(struct wb_server *, const std::string &) { return ""; }
 void script_menu_call(struct wb_server *, int) {}
 void script_menu_reset(struct wb_server *) {}

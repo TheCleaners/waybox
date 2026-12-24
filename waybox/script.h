@@ -69,6 +69,8 @@ void scripts_reap(struct wb_server *server);
  * provider's items for `id`, or nullptr if no script provides it. */
 std::unique_ptr<wb::MenuFile> script_build_menu(struct wb_server *server, const std::string &id);
 /* The label a script gave the menu `id` (wb.menu_provider), or "". */
+/* Whether a script gives the menu of that id. */
+bool script_has_menu(const std::string &id);
 std::string script_menu_label(struct wb_server *server, const std::string &id);
 /* A menu entry a script gave a function was chosen. */
 void script_menu_call(struct wb_server *server, int callback);
