@@ -1795,10 +1795,21 @@ void init_window_capture(struct wb_server *server) {
 			[server](void *data) {
 		auto *request = static_cast<
 				struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request *>(data);
+		/* Refused, the source is still made, inert (accepted as none): a
+		 * session of it is stopped at once. Left unmade, the client's next
+		 * request names an object that doesn't exist, a protocol error
+		 * that disconnects it (a screen-sharing portal, every session it
+		 * holds with it). */
+		auto refuse = [request] {
+			wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(
+					request, nullptr);
+		};
 		/* Locked: no window is captured (its scene isn't under the lock
 		 * screen); asked again after unlocking, it is. */
-		if (session_locked(server))
+		if (session_locked(server)) {
+			refuse();
 			return;
+		}
 		struct wb_toplevel *t;
 		wl_list_for_each(t, &server->toplevels, link) {
 			if (t->foreign_toplevel_handle != request->toplevel_handle)
@@ -1807,8 +1818,11 @@ void init_window_capture(struct wb_server *server) {
 					window_capture_source(t))
 				wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(
 						request, source);
+			else
+				refuse();
 			return;
 		}
+		refuse();
 	});
 #else
 	(void) server;

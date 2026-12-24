@@ -73,6 +73,7 @@ static void xs_configure(void *d, struct xdg_surface *xs, uint32_t serial) {
 	xdg_surface_ack_configure(xs, serial);
 	int w = pending_w > 0 ? pending_w : 300, h = pending_h > 0 ? pending_h : 200;
 	wl_surface_attach(surface, make_buffer(w, h), 0, 0);
+	wl_surface_damage_buffer(surface, 0, 0, w, h);  /* (as toolkits do) */
 	wl_surface_commit(surface);
 	printf("configured %d %d\n", w, h);
 	fflush(stdout);
