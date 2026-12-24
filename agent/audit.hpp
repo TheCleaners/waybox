@@ -48,6 +48,12 @@ public:
 	 * redacted, strings past AuditCut cut and marked (`cut` false: none). */
 	json::Value audit_args(const json::Value &args, const std::unordered_set<std::string> &secrets,
 			bool cut = true) const;
+	/* A provider's own text (its error message), which may echo its
+	 * arguments: each value of a `secrets` argument in `args` (at any depth,
+	 * as audit_args finds them; each string in it, each number) redacted
+	 * wherever it appears, as is, or escaped as JSON writes it. */
+	static std::string audit_text(const std::string &text, const json::Value &args,
+			const std::unordered_set<std::string> &secrets);
 	/* `content` kept in full beside the audit, in audit.d (0600, in a 0700
 	 * folder), named for `call`: its path from the audit's folder
 	 * ("audit.d/c-…"), or "" if it's larger than AuditKeepMax or can't be

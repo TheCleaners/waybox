@@ -315,7 +315,8 @@ Description=Play or pause the current media player
   confirmation shows both. The user's yes pins exactly the definitions
   shown, as a digest; ones that changed while the card was up aren't
   pinned, and are shown again. Agents get that definition (with the
-  manifest's description); a provider whose later list differs has its
+  manifest's description), never a live one: a live schema that differs
+  is ignored and logged, and a provider whose later list differs has its
   approval withdrawn: stopped, pending, its next confirmation saying its
   tools changed. Arguments are checked against the tool's input schema
   before a call is dispatched (every provider's, the compositor's and the
@@ -1289,7 +1290,8 @@ The hub appends one JSON line per event to
   `locked`, `audit`.
 - **Arguments** with secrets redacted (each tool's `Secret`); a string
   longer than `AuditCut` is cut, marked so (`"cut": true` and its full
-  length).
+  length). A provider's error text (`error`) may echo its arguments: their
+  secrets are redacted in it too.
 - **Kept in full for `exec`:** an `exec` call's arguments that `AuditCut`
   would cut (`run_lua`'s code, `run_command`'s command line,
   `write_config`'s rc.xml) go, whole and with their secrets still

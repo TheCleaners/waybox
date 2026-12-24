@@ -56,6 +56,10 @@ struct Provider {
 	guint discover_wait = 0;
 	size_t max_frame = 0;
 	std::vector<OfferedTool> offered;
+	/* Its tools' definitions as listed when their digest was found to be
+	 * the one the user approved (pinned): what agents get, never a later
+	 * list's. Empty until then. */
+	json::Array approved_tools;
 	std::unordered_map<unsigned, std::string> calls;  /* handle → the client's call id */
 	/* An activated one's process. */
 	GPid pid = 0;
@@ -244,7 +248,8 @@ void offer(Provider *p) {
 		return;
 	}
 	std::vector<std::string> notes;
-	p->offered = merge_tools(p->manifest, p->client->tools(), notes, p->compositor);
+	p->offered = merge_tools(p->manifest, p->client->tools(),
+			p->compositor ? nullptr : &p->approved_tools, notes, p->compositor);
 	for (const std::string &n : notes)
 		say("{}: {}", p->id, n);
 	say("{}: {} tools (MCP {})", p->id, p->offered.size(),
@@ -288,8 +293,10 @@ bool definitions_pinned(Provider *p) {
 		}
 		return true;
 	}
-	if (pinned == now)
+	if (pinned == now) {
+		p->approved_tools = p->client->tools();  /* (the very definitions approved) */
 		return true;
+	}
 	say("{}: its tools' definitions changed since the user approved it: pending again", p->id);
 	g.approvals.forget(p->id);
 	persist();
@@ -1104,6 +1111,7 @@ bool providers_approve(const std::string &id, const std::string &digest,
 	bool pinned = false;
 	if (!definitions.empty() && p && p->client && definitions_digest(*p) == definitions) {
 		g.approvals.pin_definitions(id, definitions);
+		p->approved_tools = p->client->tools();  /* (as shown: their digest the one approved) */
 		say("{}: its tools approved", id);
 		k->second.restarts.clear();  /* (a fresh approval: its restarts counted anew) */
 		pinned = true;
