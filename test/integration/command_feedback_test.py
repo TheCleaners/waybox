@@ -35,7 +35,7 @@ import wbtest
 
 SKIP = 77
 HERE = os.path.dirname(os.path.abspath(__file__))
-SECRET = "hunter2-secret"
+ARGUMENT = "only-in-the-arguments"
 PACE = 0.4  # seconds between notices of the same failure
 
 
@@ -135,8 +135,8 @@ def main():
     with open(path("waybox", "rc.xml"), "w") as f:
         f.write('<?xml version="1.0" encoding="UTF-8"?>\n'
                 '<openbox_config xmlns="http://openbox.org/3.4/rc"><keyboard>\n'
-                + bind("F1", f"wb-missing --token={SECRET}")
-                + '<keybind key="C-F2">' + bind("b", f"TOKEN={SECRET} wb-missing-b {SECRET} &")
+                + bind("F1", f"wb-missing --token={ARGUMENT}")
+                + '<keybind key="C-F2">' + bind("b", f"TOKEN={ARGUMENT} wb-missing-b {ARGUMENT} &")
                 + '</keybind>\n'
                 + bind("F3", plain) + bind("W-F4", "kill -SEGV $$")
                 + bind("F5", launcher) + bind("F6", f"touch {path('zero')}") + bind("F7", stays)
@@ -150,7 +150,7 @@ def main():
         f.write('<?xml version="1.0" encoding="UTF-8"?>\n'
                 '<openbox_menu xmlns="http://openbox.org/3.4/menu"><menu id="root-menu" label="M">'
                 '<item label="My Editor"><action name="Execute"><command>wb-missing-editor '
-                f'{SECRET}</command></action></item></menu></openbox_menu>\n')
+                f'{ARGUMENT}</command></action></item></menu></openbox_menu>\n')
     os.makedirs(path("run"), 0o700)
     failures = []
 
@@ -189,7 +189,7 @@ def main():
         if any(m in text for m in ("Sanitizer", "Assertion", "runtime error")):
             failures.append("sanitizer/assert output")
             sys.stderr.write(text)
-        if SECRET in text:
+        if ARGUMENT in text:
             failures.append(f"an argument is in {log_name}")
 
     def keys(cenv, *args):
