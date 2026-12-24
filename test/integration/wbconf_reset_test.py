@@ -53,7 +53,8 @@ SCRIPT = "#!/bin/sh\nfirst-program &\n"
 APP = "[Desktop Entry]\nType=Application\nName={0}\nExec={0} %u\n"
 
 # Changes not saved, one or more in each editor.
-EDITS = ["set:desktops.names=One,Two", "set:gtk.size=40", "menu-set:1=label=Console",
+EDITS = ["set:desktops.names=One,Two", "set:gtk.size=40",
+         "set:monitor.HEADLESS-1.rotation=90", "menu-set:1=label=Console",
          "menu-add:item", "menu-set:2=label=Second", "menu-option:2=command=second",
          "rule-set:1=title=main*", "rule-remove:2", "rule-add", "rule-set:3=program=mpv",
          "rule-set:3=layer=below", "shortcut-add:W-F8=Close", "shortcut-keys:W-F9=W-F7",
@@ -75,6 +76,7 @@ def run_test(rig):
     files = {rig.path("config", "waybox", "rc.xml"): RC,
              rig.path("config", "waybox", "menu.xml"): MENU,
              rig.path("config", "waybox", "autostart"): SCRIPT}
+    rig.env["WBCONF_TEST_CHOICE"] = "monitors-keep"
     for path, text in files.items():
         rig.write(path, text)
     for app in ("browser", "player"):
@@ -149,13 +151,14 @@ def run_test(rig):
         f"{f}:\n{plain.get(f)}\n--- not\n{now.get(f)}" for f in {*now, *plain}
         if now.get(f) != plain.get(f)))
     rig.check(plain != first, "the edits saved nothing")
+    rig.check('transform="90"' in plain["config/waybox/rc.xml"], "the monitor edit wasn't saved")
 
     # Edits since the reset; an area left out; saved, and undone from the
     # history.
     out = rig.run(["reset-open", "reset-check:menu", "reset-go", "set:desktops.number=9",
                    "choice:cancel", "reset-undo", "reset-dump", "choice:undo-reset", "reset-undo",
-                   "reset-dump", "changes", "reset-open", "reset-check:menu", "reset-go", "save",
-                   "status", "reset-dump"])
+                   "reset-dump", "changes", "reset-open", "reset-check:menu", "reset-go",
+                   "choice:monitors-keep", "save", "status", "reset-dump"])
     dumps = said(out, "reset-dump:")
     rig.check(len(dumps) == 3 and dumps[0].endswith("undo:shown"),
               f"edits made since the reset lost without asking: {dumps[:1]}")
