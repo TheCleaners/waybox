@@ -19,6 +19,7 @@
 #endif
 
 #include "waybox/contains.hpp"
+#include "waybox/platform.hpp"
 #include "waybox/unique_fd.hpp"
 
 namespace wb {
@@ -53,14 +54,37 @@ bool is_crash(int sig) {
 	_exit(127);
 }
 
-/* fork(), the child being this process's parent's: -1 where that can't be
- * done (these architectures' clone takes or returns things differently). */
+/* clone's plain system call, its flags first and its result as fork's (on
+ * these two architectures it isn't). */
+#if defined(SYS_clone) && !defined(__s390__) && !defined(__sparc__)
+#define WB_PLAIN_CLONE 1
+#endif
+
+/* fork(), the child being this process's parent's; -1 where there's no such
+ * thing, and the Helper does. */
 pid_t fork_sibling() {
-#if defined(__linux__) && defined(SYS_clone) && !defined(__s390__) && !defined(__sparc__)
+#if defined(__linux__) && defined(WB_PLAIN_CLONE)
 	return static_cast<pid_t>(syscall(SYS_clone, CLONE_PARENT | SIGCHLD, 0, 0, 0, 0));
-#else
-	errno = ENOSYS;
+#elif defined(__linux__) || defined(__FreeBSD__) || defined(__DragonFly__) || \
+		defined(__NetBSD__) || defined(__OpenBSD__)
 	return -1;
+#else
+	WB_PLATFORM_FALLBACK("a command's status is had through a helper process");
+	return -1;
+#endif
+}
+
+void close_all() {
+#if defined(__FreeBSD__) || defined(__DragonFly__) || defined(__NetBSD__) || defined(__OpenBSD__)
+	closefrom(0);
+#elif defined(__linux__)
+	const int fds = static_cast<int>(std::clamp(sysconf(_SC_OPEN_MAX), 256L, 65536L));
+	for (int fd = 0; fd < fds; ++fd)
+		close(fd);
+#else
+	WB_PLATFORM_FALLBACK("descriptors past 1023 stay open for 2 s in a command's helper");
+	for (int fd = 0; fd < 1024; ++fd)
+		close(fd);
 #endif
 }
 
@@ -68,13 +92,7 @@ pid_t fork_sibling() {
  * once kRightAway has gone by. It holds none of the compositor's
  * descriptors meanwhile (a client's connection would stay open). */
 [[noreturn]] void pass_on_status(pid_t child) {
-#if defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__)
-	closefrom(0);
-#else
-	const int fds = static_cast<int>(std::clamp(sysconf(_SC_OPEN_MAX), 256L, 65536L));
-	for (int fd = 0; fd < fds; ++fd)
-		close(fd);
-#endif
+	close_all();
 	constexpr std::chrono::milliseconds kStep{20};
 	for (auto waited = std::chrono::milliseconds{0}; waited < kRightAway; waited += kStep) {
 		int status = 0;

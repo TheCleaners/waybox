@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <poll.h>
 #include <string>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -201,6 +202,21 @@ WB_TEST(command_watch_inherits_as_before) {
 	std::ifstream(out + ".mask") >> label >> mask;
 	WB_CHECK(!mask.empty() && mask.find_first_not_of('0') == std::string::npos);
 #endif
+}
+
+/* What this process closes is closed, whichever process watches (a client
+ * would else not see its connection end for 2 s). */
+WB_TEST(command_watch_keeps_no_descriptor) {
+	for (Via via : kWays) {
+		int fds[2];
+		WB_CHECK(pipe2(fds, O_CLOEXEC) == 0);
+		Run r("exec sleep 1.5", via);
+		close(fds[1]);
+		struct pollfd end = {.fd = fds[0], .events = POLLIN, .revents = 0};
+		WB_CHECK(poll(&end, 1, 1000) == 1 && (end.revents & POLLHUP) != 0);
+		close(fds[0]);
+		WB_CHECK(r.ended() && r.told == 0);
+	}
 }
 
 /* A callback may run another command. */
