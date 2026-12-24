@@ -1350,6 +1350,14 @@ void fill_ui_choice(Page *p) {
 	}
 }
 
+/* What a bound one may do, as its row says it: its profile, or that it
+ * offers tools (a sandboxed app: it uses none, so it has no profile). */
+std::string bound_as(const Record &b) {
+	if (b.contains("role") && b.at("role") == "provider")
+		return _("offers tools");
+	return b.contains("profile") ? b.at("profile") : "";
+}
+
 void fill_lists(Page *p) {
 	fill_connected(p);
 	fill_ui_choice(p);
@@ -1361,9 +1369,7 @@ void fill_lists(Page *p) {
 		gtk_widget_set_hexpand(name, TRUE);
 		gtk_box_append(GTK_BOX(row), name);
 		const bool app = b.contains("app_id") && !b.at("app_id").empty();
-		const bool provider = b.contains("role") && b.at("role") == "provider";
-		gtk_box_append(GTK_BOX(row), row_label(provider ? _("offers tools")
-				: b.contains("profile") ? b.at("profile") : "", true));
+		gtk_box_append(GTK_BOX(row), row_label(bound_as(b), true));
 		if (auto it = p->added_for.find(id); it != p->added_for.end())
 			if (const wb::AgentClient *c = client_of(p, it->second))
 				gtk_box_append(GTK_BOX(row), row_label(c->name, true));
@@ -1798,6 +1804,9 @@ std::string assistants_test(const std::string &step) {
 	}
 	if (step != "dump")
 		return "";
+	std::string bound;  /* LABEL:SHOWN,... */
+	for (const Record &b : p->bindings)
+		bound += (bound.empty() ? "" : ",") + (b.contains("label") ? b.at("label") : "") + ":" + bound_as(b);
 	auto list = [](const std::vector<Record> &rs) {
 		std::string out;
 		for (const Record &r : rs)
@@ -1876,7 +1885,7 @@ std::string assistants_test(const std::string &step) {
 			"|provider_tools={}|mutes={}|interfaces={}|bind_form={}|fills={}|ui={}|window_mutes={}|muted_agents={}"
 			"|searched={}",
 			gtk_switch_get_active(p->enabled) ? "on" : "off", clients, list(p->agents),
-			list(p->bindings), gtk_label_get_text(GTK_LABEL(p->status)), rows, shared, providers, tools,
+			bound, gtk_label_get_text(GTK_LABEL(p->status)), rows, shared, providers, tools,
 			mutes, ifaces, bind_form, p->connected_fills, ui, window_mutes, muted_agents, searched);
 }
 

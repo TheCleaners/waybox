@@ -108,7 +108,10 @@ def bind(profile, label):
     token = os.path.join(tokens, f"{label}.token")
     with open(token, "w") as f:
         f.write("secret\n")
-    bindings.append({"id": bid, "label": label, "profile": profile, "token_file": token})
+    bindings.append({"id": bid, "label": label, "profile": profile, "token_file": token, "role": "agent"})
+    if label == "boxed":  # (the same app offers tools too: remembered apart)
+        bindings.append({"id": "b-app", "label": "org.example.Boxed", "app_id": "org.example.Boxed",
+                         "role": "provider", "profile": "", "token_file": ""})
     changed("Bindings", bindings)
     return False
 

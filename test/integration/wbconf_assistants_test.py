@@ -355,6 +355,10 @@ def main():
         boxed = open(boxed_runs).read() if os.path.exists(boxed_runs) else ""
         if boxed != f"run|--command=touch|org.example.Boxed|{marker}|\n":
             failures.append(f"a sandboxed app's ShellOff= not run in its sandbox: {boxed!r}")
+        # A sandboxed app that offers tools: said so, in place of a profile.
+        bound = (field(dumps[3], "bound") or "").split(",")
+        if "org.example.Boxed:offers tools" not in bound or "boxed:safe" not in bound:
+            failures.append(f"the bound rows: {bound}")
         # Another assistant: the command to add by hand, shown.
         if "waybox-mcp" not in (field(dumps[3], "status") or "") or \
                 "elsewhere.token" not in (field(dumps[3], "status") or ""):
