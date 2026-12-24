@@ -73,6 +73,7 @@ struct AskQuestion {
 	 * itself, not the hub; id 0. */
 	bool local = false;
 	ProviderFacts provider_card;  /* (a provider's confirmation, as fields) */
+	std::string role;  /* a "portal" confirmation's: "agent" or "provider" */
 	bool by_program = false;  /* a program asked for this confirmation on its own */
 	bool can_mute = true;     /* and there's one to mute (not a bare interpreter) */
 };

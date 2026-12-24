@@ -20,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "json_schema.hpp"
 #include "waybox/unique_fd.hpp"
@@ -64,6 +65,10 @@ struct Provider {
 	/* An activated one's process. */
 	GPid pid = 0;
 	guint child_watch = 0;
+	/* A sandboxed app's, through the Agent portal: its connection's number
+	 * (0: not one), and whether the user may be shown its tools unasked. */
+	unsigned adopted = 0;
+	std::function<bool(bool approved)> may_review;
 	~Provider() {
 		if (discover_wait != 0)
 			g_source_remove(discover_wait);
@@ -130,6 +135,9 @@ struct State {
 	std::unordered_map<unsigned, std::unique_ptr<Registering>> registering;
 	std::map<std::string, wb::GObjectPtr<GSocketConnection>> held;
 	unsigned next_registering = 1;
+	unsigned next_adopted = 1;
+	/* Sandboxed apps whose manifest can't be used, and why (by app id). */
+	std::unordered_map<std::string, std::string> app_problems;
 	std::vector<std::string> languages;  /* the user's, most preferred first (no "C") */
 	/* Providers the compositor hosts (ListProviders): Id and manifest. */
 	std::vector<std::pair<std::string, std::string>> hosted;
@@ -217,7 +225,7 @@ void send_lines(Provider *p, std::vector<std::string> lines) {
 
 bool definitions_pinned(Provider *p);
 void offer(Provider *p);
-std::function<void(const std::string &)> g_on_review;
+std::function<void(const std::string &, bool)> g_on_review;
 
 /* The client's state may have moved on: a new tool list is merged with
  * the manifest and offered. */
@@ -286,10 +294,12 @@ bool definitions_pinned(Provider *p) {
 	if (pinned.empty()) {
 		/* Approved to run, its tools not yet seen by the user: they're shown
 		 * to them first (the hub asks), and offered once they say yes. */
-		if (g.approvals.state(p->id, p->digest) == Approvals::State::Approved) {
+		bool approved = g.approvals.state(p->id, p->digest) == Approvals::State::Approved;
+		/* (a sandboxed app's, as its session allows, approved or not) */
+		if (p->adopted != 0 ? p->may_review && p->may_review(approved) : approved) {
 			say("{}: its tools are waiting for the user's review", p->id);
 			if (g_on_review)
-				g_on_review(p->id);
+				g_on_review(p->id, p->adopted != 0);
 		}
 		return true;
 	}
@@ -483,6 +493,8 @@ void reg_line(Registering &r, std::string_view line) {
 	auto k = g.known.find(id);
 	if (k == g.known.end() || k->second.file.manifest.mode != "registers")
 		return refuse("no registering provider " + id + " (no manifest of that Id with Mode=registers)");
+	if (k->second.file.sandboxed())
+		return refuse(id + ": a sandboxed app's: it registers through the Agent portal");
 	if (k->second.state == Approvals::State::Refused)
 		return refuse(id + ": refused by the user");
 	if (running(id) || g.held.contains(id) || ui_providers_connected(id))
@@ -782,14 +794,37 @@ void providers_rescan() {
 	if (!g.started)
 		return;
 	std::map<std::string, Known> next;
+	std::unordered_set<std::string> reserved{std::string(kUiBuiltin)};  /* the desktop's own Ids */
+	auto add = [&next](ManifestFile f) {
+		Known k;
+		std::string id = f.manifest.id;
+		/* (what's pinned: the untranslated text and the pinned languages'
+		 * translations; for one not yet approved, the user's now) */
+		k.languages = g.approvals.languages(id).value_or(g.languages);
+		f.digest = approval_digest(f.text, k.languages);
+		k.state = g.approvals.state(id, f.digest);
+		if (k.state == Approvals::State::Approved)
+			for (const std::string &l : translated_languages(f.text))
+				if (std::ranges::find(g.languages, l) != g.languages.end() &&
+						std::ranges::find(k.languages, l) == k.languages.end())
+					k.new_languages.push_back(l);
+		k.file = std::move(f);
+		if (auto old = g.known.find(id); old != g.known.end() && old->second.file.digest == k.file.digest) {
+			k.restarts = old->second.restarts;
+			k.tools_changed = old->second.tools_changed && k.state == Approvals::State::Pending;
+		}
+		next[id] = std::move(k);
+	};
 	for (ManifestFile &f : discover_manifests(g_get_user_data_dir(), data_dirs())) {
 		const Manifest &m = f.manifest;
 		if (!m.error.empty()) {
 			say("{}: {}", f.path, m.error);
 			continue;
 		}
-		if (m.mode == "compositor")
+		if (m.mode == "compositor") {
+			reserved.insert(m.id);
 			continue;  /* (the compositor's own: its socket, not ours to start) */
+		}
 		if (m.mode == "hosted") {
 			say("{}: Mode=hosted: only the compositor names those", f.path);
 			continue;
@@ -802,24 +837,23 @@ void providers_rescan() {
 			say("{}: Id {} is another manifest's too: skipped", f.path, m.id);
 			continue;
 		}
-		Known k;
-		/* (what's pinned: the untranslated text and the pinned languages'
-		 * translations; for one not yet approved, the user's now) */
-		k.languages = g.approvals.languages(m.id).value_or(g.languages);
-		f.digest = approval_digest(f.text, k.languages);
-		k.state = g.approvals.state(m.id, f.digest);
-		if (k.state == Approvals::State::Approved)
-			for (const std::string &l : translated_languages(f.text))
-				if (std::ranges::find(g.languages, l) != g.languages.end() &&
-						std::ranges::find(k.languages, l) == k.languages.end())
-					k.new_languages.push_back(l);
-		std::string id = m.id;
-		k.file = std::move(f);
-		if (auto old = g.known.find(id); old != g.known.end() && old->second.file.digest == k.file.digest) {
-			k.restarts = old->second.restarts;
-			k.tools_changed = old->second.tools_changed && k.state == Approvals::State::Pending;
+		add(std::move(f));
+	}
+	/* Sandboxed apps' own, in the desktop files they export: they connect
+	 * through the Agent portal. A host manifest of the same Id wins. */
+	g.app_problems.clear();
+	for (ManifestFile &f : discover_sandboxed_manifests(g_get_user_data_dir(), data_dirs())) {
+		std::string why = f.manifest.error;
+		if (why.empty() && reserved.contains(f.app_id))
+			why = "its Id is one of the desktop's own";
+		if (why.empty() && next.contains(f.app_id))
+			why = "a host program's manifest has its Id";
+		if (why.empty()) {
+			add(std::move(f));
+			continue;
 		}
-		next[id] = std::move(k);
+		say("{}: {}", f.path, why);
+		g.app_problems[f.app_id] = why;
 	}
 	/* The compositor's hosted ones (scripts' tools): approved as any other,
 	 * the approval pinned to their manifest, which holds the script's
@@ -918,9 +952,10 @@ std::map<std::string, json::Value> listed_schemas(const Provider *p) {
 
 std::optional<json::Object> providers_details(const std::string &id, const std::vector<std::string> *languages) {
 	std::vector<std::string> shown = languages != nullptr ? *languages : providers_shown_languages(id);
-	auto from_manifest = [&](const Manifest &m, const Provider *p, const char *state, bool builtin) {
+	auto from_manifest = [&](const Manifest &m, const Provider *p, const char *state, bool builtin,
+			bool sandboxed = false) {
 		json::Object o{{"id", m.id}, {"state", state}, {"builtin", builtin},
-				{"program", m.mode == "hosted" ? m.script : m.exec}};
+				{"program", m.mode == "hosted" ? m.script : sandboxed ? m.id + " (Flatpak)" : m.exec}};
 		if (m.mode == "hosted") {
 			o["hosted"] = true;  /* (a script's tools: run by the compositor) */
 			if (!m.loads.empty()) {
@@ -978,7 +1013,7 @@ std::optional<json::Object> providers_details(const std::string &id, const std::
 		return std::nullopt;
 	bool review = k->second.state == Approvals::State::Approved && g.approvals.definitions(id).empty();
 	return from_manifest(k->second.file.manifest, running(id).get(),
-			review ? "review" : Approvals::name(k->second.state), false);
+			review ? "review" : Approvals::name(k->second.state), false, k->second.file.sandboxed());
 }
 
 std::optional<ProviderReview> providers_review(const std::string &id) {
@@ -1020,6 +1055,8 @@ std::optional<ProviderReview> providers_review(const std::string &id) {
 		r.lines.push_back("Script: " + m.script + " (run by the compositor)");
 		for (const std::string &l : m.loads)
 			r.lines.push_back("Loads: " + l);  /* (pinned with it) */
+	} else if (known.file.sandboxed()) {
+		r.lines.push_back("App: " + m.id + " (Flatpak)");  /* (the portal's word, not its own) */
 	} else {
 		r.lines.push_back("Program: " + m.exec);
 	}
@@ -1102,7 +1139,8 @@ bool providers_approve(const std::string &id, const std::string &digest,
 		k->second.restarts.clear();
 		k->second.tools_changed = false;
 		say("{}: approved to run", id);
-		if (k->second.file.manifest.mode == "registers")
+		/* (a sandboxed app's identity is its app id: no token) */
+		if (k->second.file.manifest.mode == "registers" && !k->second.file.sandboxed())
 			mint_token(id);
 	}
 	/* Its tools, as shown: pinned, and offered (shown other than they are
@@ -1137,8 +1175,73 @@ std::vector<std::string> providers_shown_languages(const std::string &id) {
 	return out;
 }
 
-void providers_on_review(std::function<void(const std::string &id)> f) {
+void providers_on_review(std::function<void(const std::string &id, bool by_app)> f) {
 	g_on_review = std::move(f);
+}
+
+std::string providers_app_refusal(const std::string &app_id) {
+	providers_rescan();  /* (its manifest as it is now) */
+	auto k = g.known.find(app_id);
+	if (k != g.known.end() && k->second.file.sandboxed())
+		return k->second.state == Approvals::State::Refused ? "refused by the user" : std::string();
+	if (auto p = g.app_problems.find(app_id); p != g.app_problems.end())
+		return "its manifest can't be used: " + p->second;
+	return "no manifest: its exported desktop file doesn't carry one (Implements=org.freedesktop.AgentProvider1)";
+}
+
+unsigned providers_adopt(int fd, const std::string &app_id, std::function<bool(bool approved)> may_review,
+		std::string *why) {
+	wb::UniqueFd held(fd);
+	if (*why = providers_app_refusal(app_id); !why->empty())
+		return 0;
+	if (running(app_id)) {
+		*why = "registered already (another of its sessions)";
+		return 0;
+	}
+	wb::GErrorPtr err;
+	wb::GObjectPtr<GSocket> sock(g_socket_new_from_fd(held.get(), wb::out_ptr(err)));
+	if (!sock) {
+		*why = std::string("its socket: ") + err->message;
+		return 0;
+	}
+	held.release();
+	const Known &k = g.known.at(app_id);
+	auto p = std::make_shared<Provider>();
+	p->id = app_id;
+	p->manifest = k.file.manifest;
+	p->digest = k.file.digest;
+	p->adopted = g.next_adopted++;
+	p->may_review = std::move(may_review);
+	say("{}: registered through the Agent portal ({})", app_id, Approvals::name(k.state));
+	unsigned number = p->adopted;
+	connect(p, std::move(sock));
+	changed();
+	return number;
+}
+
+namespace {
+
+std::shared_ptr<Provider> adopted(unsigned number) {
+	if (number != 0)
+		for (const auto &[id, p] : g.running)
+			if (p->adopted == number)
+				return p;
+	return nullptr;
+}
+
+}  // namespace
+
+bool providers_adopted_open(unsigned number) {
+	return adopted(number) != nullptr;
+}
+
+void providers_adopted_close(unsigned number, const char *why) {
+	auto p = adopted(number);
+	if (!p)
+		return;
+	stop_one(p->id, why);
+	say("{}: closed: {}", p->id, why);
+	changed();
 }
 
 bool providers_refuse(const std::string &id, std::string *unsaved) {

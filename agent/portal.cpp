@@ -26,6 +26,7 @@
 #include "mcp_agent.hpp"
 #include "portal_identity.hpp"
 #include "portal_sessions.hpp"
+#include "providers.hpp"
 #include "say.hpp"
 #include "waybox/agent_clients.hpp"
 #include "waybox/glib_ptr.hpp"
@@ -126,7 +127,9 @@ void respond(const std::string &request, const std::string &sender, guint32 resp
 /* A session ended (`why`): its socket closed, its Start's question no
  * longer awaited; Closed sent when the hub ended it, not its app. */
 void ended(const PortalSession &s, const char *why, bool by_hub) {
-	if (s.conn != 0 && agents_open(s.conn))
+	if (s.role == PortalRole::Provider)
+		providers_adopted_close(s.conn, why);
+	else if (s.conn != 0 && agents_open(s.conn))
 		agents_close(s.conn, why);
 	unregister(g->session_regs, s.handle);
 	std::erase_if(g->pending, [&](auto &kv) {
@@ -332,14 +335,20 @@ void create_session(GDBusMethodInvocation *inv, const AppIdentity &app, GVariant
 void start_answered(PortalSession &s, const std::string &request, const std::string &profile,
 		const std::string &binding, const std::string &restore_token, const char *how) {
 	PortalSessions::started(s, profile, binding);
-	json::Object results{{"profile", profile}};
+	/* (a provider uses no tools: it has no profile) */
+	const bool agent = s.role == PortalRole::Agent;
+	json::Object results;
+	if (agent)
+		results["profile"] = profile;
 	if (!restore_token.empty())
 		results["restore_token"] = restore_token;
 	respond(request, s.sender, 0, results);
-	say("portal: {}'s session started as {} ({}), profile {}{}", s.app_id, portal_role_name(s.role), how, profile,
-			binding.empty() ? "" : (", remembered: " + binding).c_str());
+	say("portal: {}'s session started as {} ({}){}{}", s.app_id, portal_role_name(s.role), how,
+			agent ? ", profile " + profile : std::string(), binding.empty() ? "" : (", remembered: " + binding).c_str());
 	json::Object line{{"what", "start"}, {"app_id", s.app_id}, {"session", s.handle},
-			{"role", portal_role_name(s.role)}, {"answer", how}, {"profile", profile}};
+			{"role", portal_role_name(s.role)}, {"answer", how}};
+	if (agent)
+		line["profile"] = profile;
 	if (!binding.empty())
 		line["binding"] = binding;
 	note(std::move(line), true);
@@ -368,12 +377,15 @@ void start(GDBusMethodInvocation *inv, const AppIdentity &app, GVariant *params)
 				json::Object{{"app_id", app.app_id}, {"session", s->handle}});
 		return;
 	}
-	if (*role == PortalRole::Provider) {
-		PortalSessions::refused(*s);
-		refuse(inv, "org.freedesktop.DBus.Error.NotSupported",
-				"role \"provider\": not offered by this version of the hub", json::Object{{"app_id", app.app_id}});
-		return;
-	}
+	const bool provider = *role == PortalRole::Provider;
+	/* (nothing to ask the user about without a manifest, or one they refused) */
+	if (provider)
+		if (why = providers_app_refusal(app.app_id); !why.empty()) {
+			PortalSessions::refused(*s);
+			refuse(inv, "org.freedesktop.DBus.Error.AccessDenied", why,
+					json::Object{{"app_id", app.app_id}, {"session", s->handle}, {"role", "provider"}});
+			return;
+		}
 	auto request = portal_object_path("request", sender, token_for(options.get(), "handle_token"));
 	if (!request || g->request_regs.contains(*request)) {
 		PortalSessions::refused(*s);
@@ -429,15 +441,15 @@ void start(GDBusMethodInvocation *inv, const AppIdentity &app, GVariant *params)
 	gboolean persist = FALSE;
 	g_variant_lookup(options.get(), "persist", "b", &persist);
 	/* The profile it would get: its remembered answer's, else the default
-	 * an unbound agent gets. */
+	 * an unbound agent gets (a provider's record holds the least, unused). */
 	auto existing = bindings_app(app.app_id, role_name);
-	Pending p{s->handle, sender, *request, app.app_id, existing ? existing->profile : agents_default_profile(),
+	Pending p{s->handle, sender, *request, app.app_id, existing ? existing->profile : provider ? "safe" : agents_default_profile(),
 			existing ? existing->id : std::string(), persist != FALSE, 0};
 	std::string name = app_shown(app.app_id);
 	json::Array lines{std::string("App: ") + (name.empty() ? app.app_id : name + " (" + app.app_id + ")"),
 			std::string(app.kind == AppIdentity::Kind::Flatpak ? "Sandbox: Flatpak" : "Sandbox: Snap"),
-			std::string("Uses your desktop's tools as an assistant"),
-			"Profile: " + p.profile,
+			std::string(provider ? "Offers tools to your assistants" : "Uses your desktop's tools as an assistant"),
+			provider ? std::string("Its tools: offered only once you've approved them") : "Profile: " + p.profile,
 			std::string("Remember: ") + (p.persist ? "yes, until revoked in the settings" : "no, this session only")};
 	std::string all;
 	for (const json::Value &l : lines)
@@ -445,7 +457,7 @@ void start(GDBusMethodInvocation *inv, const AppIdentity &app, GVariant *params)
 	wb::GCharPtr d(g_compute_checksum_for_string(G_CHECKSUM_SHA256, all.c_str(), -1));
 	json::Object change{{"kind", "portal"}, {"app_id", app.app_id}, {"app_name", name}, {"role", role_name},
 			{"remember", p.persist}, {"lines", lines},
-			{"title", "Let an app use your desktop's tools?"},
+			{"title", provider ? "Let an app offer tools to your assistants?" : "Let an app use your desktop's tools?"},
 			{"digest", std::string("sha256:") + d.get()}, {"input_pause_ms", 500.0}};
 	std::string req = *request;
 	g->pending.emplace(req, std::move(p));
@@ -474,16 +486,28 @@ void start(GDBusMethodInvocation *inv, const AppIdentity &app, GVariant *params)
 	say("portal: {} asks to start as {}: asked", app.app_id, role_name);
 }
 
-void connect_agent(GDBusMethodInvocation *inv, const AppIdentity &app, GVariant *params) {
+/* ConnectAgent and RegisterProvider: a socket for the session, of its role
+ * only; the hub's end is an agent's connection or a provider's. */
+void connect_socket(GDBusMethodInvocation *inv, const AppIdentity &app, GVariant *params, PortalRole role) {
 	std::string sender = g_dbus_method_invocation_get_sender(inv);
 	const char *handle = nullptr;
-	g_variant_get(params, "(&o@a{sv})", &handle, nullptr);
+	GVariant *options_raw = nullptr;
+	g_variant_get(params, "(&o@a{sv})", &handle, &options_raw);
+	wb::GVariantPtr options(options_raw);
+	const bool provider = role == PortalRole::Provider;
 	std::string why;
 	PortalSession *s = g->sessions.owned(handle, sender, &why);
-	if (s == nullptr || !PortalSessions::may_connect(*s, PortalRole::Agent, agents_open(s->conn), &why)) {
+	auto denied = [&] {
 		refuse(inv, "org.freedesktop.DBus.Error.AccessDenied", why,
 				json::Object{{"app_id", app.app_id}, {"session", handle}});
-		return;
+	};
+	if (s == nullptr || !PortalSessions::may_connect(*s, role,
+			provider ? providers_adopted_open(s->conn) : agents_open(s->conn), &why))
+		return denied();
+	/* ("manifest", its Id: only its own app id can be) */
+	if (std::string id = str_option(options.get(), "manifest"); provider && !id.empty() && id != s->app_id) {
+		why = "manifest " + id + ": not its app id, " + s->app_id;
+		return denied();
 	}
 	if (!(g_dbus_connection_get_capabilities(g->conn.get()) & G_DBUS_CAPABILITY_FLAGS_UNIX_FD_PASSING)) {
 		refuse(inv, "org.freedesktop.DBus.Error.NotSupported", "the bus can't pass a socket");
@@ -495,38 +519,39 @@ void connect_agent(GDBusMethodInvocation *inv, const AppIdentity &app, GVariant 
 		return;
 	}
 	wb::UniqueFd theirs{pair[1]};
-	unsigned conn = agents_adopt(pair[0], PortalAgent{s->app_id, s->profile, s->binding});
-	if (conn == 0) {
-		refuse(inv, "org.freedesktop.DBus.Error.LimitsExceeded", "the hub takes no more agents now (MaxAgents)");
-		return;
+	unsigned conn = 0;
+	if (provider) {
+		conn = providers_adopt(pair[0], s->app_id, [session = s->handle](bool approved) {
+			PortalSession *s = g ? g->sessions.find(session) : nullptr;
+			return s != nullptr &&
+					g->sessions.may_review(*s, approved, g_get_monotonic_time(), g->t.propose_rate);
+		}, &why);
+		if (conn == 0)
+			return denied();
+	} else {
+		conn = agents_adopt(pair[0], PortalAgent{s->app_id, s->profile, s->binding});
+		if (conn == 0) {
+			refuse(inv, "org.freedesktop.DBus.Error.LimitsExceeded", "the hub takes no more agents now (MaxAgents)");
+			return;
+		}
 	}
 	s->conn = conn;
 	wb::GObjectPtr<GUnixFDList> fds(g_unix_fd_list_new());
 	if (g_unix_fd_list_append(fds.get(), theirs.get(), nullptr) < 0) {
-		agents_close(conn, "its socket couldn't be passed");
+		constexpr const char *kWhy = "its socket couldn't be passed";
+		if (provider)
+			providers_adopted_close(conn, kWhy);
+		else
+			agents_close(conn, kWhy);
 		s->conn = 0;
 		g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.Failed", "no socket to pass");
 		return;
 	}
 	g_dbus_method_invocation_return_value_with_unix_fd_list(inv, g_variant_new("(h)", 0), fds.get());
-	say("portal: {}'s session {}: an agent socket (agent {})", s->app_id, s->handle, conn);
-	note(json::Object{{"what", "socket"}, {"app_id", s->app_id}, {"session", s->handle}, {"role", "agent"},
-			{"conn", static_cast<double>(conn)}});
-}
-
-void register_provider(GDBusMethodInvocation *inv, const AppIdentity &app, GVariant *params) {
-	std::string sender = g_dbus_method_invocation_get_sender(inv);
-	const char *handle = nullptr;
-	g_variant_get(params, "(&o@a{sv})", &handle, nullptr);
-	std::string why;
-	PortalSession *s = g->sessions.owned(handle, sender, &why);
-	if (s == nullptr || !PortalSessions::may_connect(*s, PortalRole::Provider, agents_open(s->conn), &why)) {
-		refuse(inv, "org.freedesktop.DBus.Error.AccessDenied", why,
-				json::Object{{"app_id", app.app_id}, {"session", handle}});
-		return;
-	}
-	/* (unreachable until role "provider" is offered: Start refuses it) */
-	refuse(inv, "org.freedesktop.DBus.Error.NotSupported", "providers: not offered by this version of the hub");
+	say("portal: {}'s session {}: {} socket ({} {})", s->app_id, s->handle, provider ? "a provider" : "an agent",
+			portal_role_name(role), conn);
+	note(json::Object{{"what", "socket"}, {"app_id", s->app_id}, {"session", s->handle},
+			{"role", portal_role_name(role)}, {"conn", static_cast<double>(conn)}});
 }
 
 void portal_method(GDBusConnection *, const char *sender_c, const char *, const char *, const char *method_c,
@@ -554,9 +579,9 @@ void portal_method(GDBusConnection *, const char *sender_c, const char *, const 
 		} else if (method == "Start") {
 			start(inv, *app, p.get());
 		} else if (method == "ConnectAgent") {
-			connect_agent(inv, *app, p.get());
+			connect_socket(inv, *app, p.get(), PortalRole::Agent);
 		} else if (method == "RegisterProvider") {
-			register_provider(inv, *app, p.get());
+			connect_socket(inv, *app, p.get(), PortalRole::Provider);
 		} else {
 			g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.UnknownMethod",
 					"no such method");
@@ -690,6 +715,7 @@ bool portal_confirmed(uint32_t id, bool yes, const std::string &closed) {
 			say("portal: {}'s answer couldn't be remembered: {}", p.app_id, error);
 		}
 	}
+	s->answered = true;
 	start_answered(*s, request, p.profile, binding, token, "yes");
 	return true;
 }

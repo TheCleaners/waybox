@@ -11,7 +11,8 @@ sandboxed apps run in bwrap with a /.flatpak-info of the test's
    whose /.flatpak-info is a folder or a link, refused; a sandboxed one
    known by its /.flatpak-info's app id.
 3. One role: no socket before Start; an unknown role refused; "provider"
-   refused (not offered yet); Start refused by the user: Response 1, the
+   without a manifest refused, unasked (with one: agent_portal_provider_test);
+   Start refused by the user: Response 1, the
    session unusable (started again: refused).
 4. Start, remembered: the compositor asked (kind "portal": app id, role,
    remember, the profile); a restore token; started again, as the other
@@ -234,8 +235,9 @@ def main():
         if "not started" not in a.do(op="connect", session=s).get("error", ""):
             failures.append("a socket on a refused session")
         p = a.do(op="create").get("session", "")
-        if "not offered" not in a.do(op="start", session=p, role="provider").get("error", ""):
-            failures.append("role provider wasn't refused")
+        if "no manifest" not in a.do(op="start", session=p, role="provider").get("error", "") or \
+                len(portal_confirms()) != 1:
+            failures.append("role provider without a manifest wasn't refused")
         a.do(op="close", session=p)
         a.do(op="close", session=s)
         # 4
