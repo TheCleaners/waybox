@@ -165,11 +165,14 @@ def main():
                 failures.append(f"{layout}: waybox exit status {proc.returncode}")
 
     def count(cenv, box, colour):
-        """Pixels of `colour` in the titlebar strip's left 60 px."""
+        """Pixels of `colour` in the titlebar's left 60 px: down to the
+        window's top (y) only, as foot's cursor and background have colors
+        of their own."""
         x, y, w, h = box
         shot = os.path.join(workdir, "shot.png")
-        subprocess.run(["grim", "-g", f"{x},{max(y - 40, 0)} 60x40", shot], env=cenv,
-                       capture_output=True)
+        top = max(y - 40, 0)
+        subprocess.run(["grim", "-g", f"{x},{top} 60x{y - top}", shot], env=cenv,
+                       capture_output=True, check=True)
         out = subprocess.run(["magick", shot, "-fill", "black", "+opaque", colour,
                               "-fill", "white", "-opaque", colour, "-format",
                               "%[fx:int(mean*w*h+0.5)]", "info:"],

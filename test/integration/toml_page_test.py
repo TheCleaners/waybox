@@ -20,6 +20,8 @@ import sys
 import tempfile
 import time
 
+import wbtest  # noqa: F401 (a home folder of its own)
+
 CONFIG = """# Alacritty
 [window]
 opacity = 0.9   # a bit see-through
