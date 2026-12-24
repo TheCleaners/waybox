@@ -279,9 +279,10 @@ def main():
             t0 = time.time()
             keys("-M", "logo", "-k", "l", "-m", "logo")
         text = logtext()
-        if text.count("took longer than its time budget") != 3:
-            failures.append(f"the endless loop wasn't stopped by the budget "
-                            f"({text.count('took longer than its time budget')} times)")
+        # (the binding's only: a busy machine may stop a slow script too)
+        stopped = len(re.findall(r"error in a key binding: .*took longer than its time budget", text))
+        if stopped != 3:
+            failures.append(f"the endless loop wasn't stopped by the budget ({stopped} times)")
         if "turned off: it kept running too long" not in text:
             failures.append("the looping binding wasn't turned off")
         r = ipc(runtime, sock, {"request": "get_version"})
