@@ -95,7 +95,12 @@ def main():
         with open(wb_log, "w") as out:
             app = subprocess.Popen([wbconf], env=cenv, stdout=out, stderr=subprocess.STDOUT)
             wbtest.reap_on_exit(app)
-            time.sleep(6)  # past the three seconds the hanging one gets
+            # (the hanging one gets three seconds, from when wbconf is up:
+            # that alone takes several on a busy machine)
+            end = time.monotonic() + 40
+            while time.monotonic() < end and app.poll() is None and not all(
+                    f"version of {name}: " in open(wb_log).read() for name in ("wbt-bar", "wbt-hang")):
+                time.sleep(0.1)
             app.terminate()
             app.wait(timeout=5)
         text = open(wb_log).read()
