@@ -70,9 +70,14 @@ def wait_for(cond, timeout=30.0):
 
 def alive(pid):
     """Running (a zombie, where nothing reaps orphans, isn't)."""
-    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True,
-                         text=True).stdout.strip()
-    return out != "" and not out.startswith("Z")
+    try:
+        os.kill(pid, 0)
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return not os.path.exists("/proc/self/stat")  # (no Linux /proc: it's there)
 
 
 def main():
