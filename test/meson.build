@@ -314,6 +314,14 @@ change_list_test = executable(
   )
 test('change_list', change_list_test, suite: 'unit')
 
+# wbconf's saves kept, and undoing one: outside changes, failed writes.
+config_history_test = executable(
+  'config_history_test',
+  ['config_history_test.cpp', 'wb_test_main.cpp', config_history_src, atomic_file_src, json_src],
+  include_directories: [inc_dir],
+  )
+test('config_history', config_history_test, suite: 'unit')
+
 # Problems wbconf shows beside settings: the pointer's.
 setting_problems_test = executable(
   'setting_problems_test',
