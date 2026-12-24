@@ -1566,6 +1566,8 @@ if python.found() and not get_option('tests_only')
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 60]]
     integration_tests += [['wbconf_monitors', 'wbconf_monitors_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 60]]
+    integration_tests += [['wbconf_monitor_query', 'wbconf_monitor_query_test.py',
+        [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 120]]
     integration_tests += [['wbconf_outputs', 'wbconf_outputs_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 60]]
     # Waybox's own Agent UI window, started by the hub, driven as a user would.

@@ -129,6 +129,7 @@ wb::WayboxSettings shown_settings(Ui *ui) {
 		s.cursor_size = ui->gtk.rc_cursor_size;
 	}
 	s.icon_theme = ui->gtk.rc_icon_theme;
+	ui->outputs_base = ui->outputs_filled;
 	return s;
 }
 
