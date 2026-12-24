@@ -1,5 +1,10 @@
 """Shared by the integration tests.
 
+Importing it gives the test a home folder of its own (HOME, with the XDG
+state, data, cache and config folders at their places in it), removed when
+the test ends: what a test's programs save never reaches the user's files.
+Every test imports it.
+
 reap_on_exit(proc): the Waybox (or other program) a test started goes when
 the test does, however it ends: normally, on an exception the test doesn't
 catch, or when meson stops it (SIGTERM on a timeout). Otherwise it would
@@ -14,9 +19,12 @@ XDG_DATA_DIRS to its own folders: append them, or every image is unreadable.
 """
 import atexit
 import os
+import shutil
 import signal
+import site
 import subprocess
 import sys
+import tempfile
 
 # Run by hand inside a Waybox session too, a test's clients mustn't reach
 # that session's Waybox: its socket and pid go (each test sets its own
@@ -30,6 +38,32 @@ os.environ["DBUS_SESSION_BUS_ADDRESS"] = "disabled:"
 _procs = []
 
 
+def _on_sigterm(signum, frame):
+    sys.exit(128 + signum)  # unwinds: finally blocks, then atexit
+
+
+def _private_home():
+    """HOME, a new folder. The XDG folders' variables go rather than being
+    set: a session may export them (they'd win over HOME), and a test that
+    sets a HOME of its own gets them in that one. A helper a test starts
+    keeps the test's."""
+    if "WB_TEST_HOME" in os.environ:
+        return
+    home = tempfile.mkdtemp(prefix="wbtest-home-")
+    pid = os.getpid()
+    atexit.register(lambda: os.getpid() == pid and shutil.rmtree(home, ignore_errors=True))
+    if signal.getsignal(signal.SIGTERM) in (signal.SIG_DFL, None):
+        signal.signal(signal.SIGTERM, _on_sigterm)
+    # (Python packages installed for the user are still found)
+    os.environ.setdefault("PYTHONUSERBASE", site.getuserbase())
+    os.environ["HOME"] = os.environ["WB_TEST_HOME"] = home
+    for name in ("STATE", "DATA", "CACHE", "CONFIG"):
+        os.environ.pop(f"XDG_{name}_HOME", None)
+
+
+_private_home()
+
+
 def _reap():
     for proc in _procs:
         if proc.poll() is None:
@@ -41,15 +75,9 @@ def _reap():
                 proc.wait()
 
 
-def _on_sigterm(signum, frame):
-    sys.exit(128 + signum)  # unwinds: finally blocks, then atexit
-
-
 def reap_on_exit(proc):
     if not _procs:
         atexit.register(_reap)
-        if signal.getsignal(signal.SIGTERM) in (signal.SIG_DFL, None):
-            signal.signal(signal.SIGTERM, _on_sigterm)
     _procs.append(proc)
     return proc
 

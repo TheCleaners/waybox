@@ -21,6 +21,8 @@ import subprocess
 import sys
 import tempfile
 
+import wbtest  # noqa: F401 (a home folder of its own)
+
 CONFIG = """# my launcher
 font=Iosevka:size=13
 prompt="❯ "

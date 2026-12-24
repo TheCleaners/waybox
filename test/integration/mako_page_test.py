@@ -23,6 +23,8 @@ import subprocess
 import sys
 import tempfile
 
+import wbtest  # noqa: F401 (a home folder of its own)
+
 CONFIG = """# my notifications
 font = Inter 11
 background-color=#1e1e2eee

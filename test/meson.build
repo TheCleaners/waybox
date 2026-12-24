@@ -3,6 +3,16 @@
 # dependencies, so these build and run anywhere (including CI without a
 # compositor or sanitizer runtime).
 
+# Never the user's own folders: a session may export these. (The integration
+# tests get a home folder each: integration/wbtest.py.)
+test_home = meson.current_build_dir() / 'home'
+add_test_setup('ownfolders', is_default: true, env: {
+  'XDG_STATE_HOME': test_home / 'state',
+  'XDG_DATA_HOME': test_home / 'data',
+  'XDG_CACHE_HOME': test_home / 'cache',
+  'XDG_CONFIG_HOME': test_home / 'config',
+})
+
 action_test = executable(
   'action_test',
   ['action_test.cpp', 'wb_test_main.cpp', action_src],
