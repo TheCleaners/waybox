@@ -6,20 +6,25 @@ WAYBOX_TEST_FAIL=toplevel,capture makes each of those steps fail once:
 
 1. The first window's scene tree "can't be made": that client is refused
    (no_memory), Waybox goes on; a second window opens normally.
-2. The first capture of that window "can't be made": grim gets nothing;
-   asked again, it captures it (a capture that failed isn't kept failed).
+2. The first capture of that window "can't be made": a recorder asking
+   for it gets a session stopped at once, and stays connected (the source
+   refused is made inert, not left unmade: a protocol error); asked again,
+   it captures the window, and so does grim (a capture that failed isn't
+   kept failed).
 
 Skips (exit 77) without foot or grim with -T, a headless display, or
 wlroots 0.20.
 
-Usage: setup_failure_test.py <waybox>
+Usage: setup_failure_test.py <waybox> <capture_session_client>
 """
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import wbtest
 
@@ -27,10 +32,10 @@ SKIP = 77
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) != 3:
         print(__doc__)
         sys.exit(2)
-    waybox = sys.argv[1]
+    waybox, capture_bin = sys.argv[1:]
     for tool in ("foot", "grim"):
         if shutil.which(tool) is None:
             print(f"SKIP: {tool} not found", file=sys.stderr)
@@ -107,6 +112,26 @@ def main():
         else:
             ident = re.findall(r"wb-toplevel second id (\S+)", text())[-1]
             time.sleep(0.5)
+            recorder = subprocess.Popen([capture_bin, "window", "second"], env=cenv,
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        text=True)
+            kids.append(recorder)
+            said = queue.Queue()
+            threading.Thread(target=lambda: [said.put(l.strip()) for l in recorder.stdout],
+                             daemon=True).start()
+
+            def hear(want, timeout=5.0):
+                end = time.time() + timeout
+                heard = []
+                while time.time() < end:
+                    try:
+                        line = said.get(timeout=max(0.01, end - time.time()))
+                    except queue.Empty:
+                        break
+                    heard.append(line)
+                    if line.startswith(want):
+                        return heard
+                return heard + ["(nothing more)"]
             out = os.path.join(workdir, "win.ppm")
 
             def grab():
@@ -115,11 +140,27 @@ def main():
                 r = subprocess.run(["grim", "-t", "ppm", "-T", ident, out], env=cenv,
                                    capture_output=True, text=True, timeout=10)
                 return r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 0
-            # 2. The first capture fails; the next works.
-            if grab():
-                failures.append("the capture made to fail captured anyway")
+            # 2. The first capture fails (refused: stopped, the recorder
+            # still connected); the next works.
+            heard = hear("stopped")
+            if heard[-1] != "stopped":
+                failures.append(f"the capture made to fail wasn't refused as stopped: {heard}")
             if "wb-test-fail capture" not in text():
                 failures.append("the capture wasn't made to fail")
+            if recorder.poll() is None:
+                recorder.stdin.write("new\nframe\n")  # (it reads lines whole)
+                recorder.stdin.flush()
+                heard = hear("frame")
+                if not heard[-1].startswith("frame") or not any(
+                        l.startswith("constraints") for l in heard):
+                    failures.append(f"asked again, the recorder got no frame: {heard}")
+            else:
+                failures.append("the recorder was disconnected by the refused capture")
+            # (Done with it before grim: a second session of a window source
+            # already capturing gets its first frame only once the window
+            # changes, as wlroots has it.)
+            recorder.kill()
+            recorder.wait()
             if not grab():
                 failures.append("after one failed, the window couldn't be captured again")
         if proc.poll() is not None:

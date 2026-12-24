@@ -12,10 +12,15 @@
  *   an xdg_toplevel_drag, and a new 200x100 window (app_id dnd-torn) is
  *   attached at offset 20,10 and mapped during the drag. Prints
  *   "torn-mapped" once it's shown.
- * Both print "configured" once shown. A touch on the source window starts
+ * paste: a window (app_id dnd-paste) that keeps the clipboard's offer it
+ *   gets while focused ("selection" each time, "selection-none" when
+ *   there's none), as an app with a paste button does. "read" on stdin
+ *   reads it: "read TEXT" (empty when it gives nothing), or "read-none".
+ * All print "configured" once shown. A touch on the source window starts
  * a drag too (as a finger does). Runs until killed.
  */
 #define _GNU_SOURCE
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,7 +41,8 @@ static struct xdg_wm_base *wm_base;
 static struct wl_data_device_manager *ddm;
 static struct wl_data_device *device;
 static struct wl_surface *surface;
-static int is_source, is_tearoff, configured;
+static int is_source, is_tearoff, is_paste, configured;
+static struct wl_display *display;
 static struct xdg_toplevel_drag_manager_v1 *tdm;
 
 static void say(const char *s) {
@@ -189,7 +195,40 @@ static void dd_drop(void *d, struct wl_data_device *dd) {
 	wl_data_offer_destroy(current);
 	current = NULL;
 }
-static void dd_selection(void *d, struct wl_data_device *dd, struct wl_data_offer *o) {}
+/* ---- paste side ---- */
+static struct wl_data_offer *clipboard;
+static void dd_selection(void *d, struct wl_data_device *dd, struct wl_data_offer *o) {
+	if (!is_paste)
+		return;
+	if (clipboard != NULL && clipboard != o)
+		wl_data_offer_destroy(clipboard);
+	clipboard = o;
+	say(o != NULL ? "selection" : "selection-none");
+}
+static void read_clipboard(void) {
+	if (clipboard == NULL) {
+		say("read-none");
+		return;
+	}
+	int fds[2];
+	if (pipe(fds) < 0)
+		return;
+	wl_data_offer_receive(clipboard, MIME, fds[1]);
+	close(fds[1]);
+	wl_display_flush(display);
+	char buf[256] = {0};
+	size_t n = 0;
+	struct pollfd pfd = { .fd = fds[0], .events = POLLIN };
+	while (n < sizeof buf - 1 && poll(&pfd, 1, 2000) > 0) {
+		ssize_t r = read(fds[0], buf + n, sizeof buf - 1 - n);
+		if (r <= 0)
+			break;
+		n += (size_t) r;
+	}
+	close(fds[0]);
+	printf("read %s\n", buf);
+	fflush(stdout);
+}
 static const struct wl_data_device_listener dd_listener = {
 	.data_offer = dd_data_offer, .enter = dd_enter, .leave = dd_leave,
 	.motion = dd_motion, .drop = dd_drop, .selection = dd_selection,
@@ -243,7 +282,8 @@ static const struct xdg_wm_base_listener wm_listener = { .ping = wm_ping };
 static void xs_configure(void *d, struct xdg_surface *xs, uint32_t serial) {
 	xdg_surface_ack_configure(xs, serial);
 	if (!configured) {
-		wl_surface_attach(surface, make_buffer(300, 200, is_source ? 0xff3060a0 : 0xff30a060), 0, 0);
+		wl_surface_attach(surface, make_buffer(300, 200,
+				is_source ? 0xff3060a0 : is_paste ? 0xffa06030 : 0xff30a060), 0, 0);
 		wl_surface_commit(surface);
 		configured = 1;
 		say("configured");
@@ -281,7 +321,8 @@ static const struct wl_registry_listener reg_listener = {
 int main(int argc, char **argv) {
 	is_tearoff = argc > 1 && strcmp(argv[1], "tearoff") == 0;
 	is_source = is_tearoff || (argc > 1 && strcmp(argv[1], "source") == 0);
-	struct wl_display *display = wl_display_connect(NULL);
+	is_paste = argc > 1 && strcmp(argv[1], "paste") == 0;
+	display = wl_display_connect(NULL);
 	if (!display)
 		return 1;
 	struct wl_registry *reg = wl_display_get_registry(display);
@@ -303,9 +344,42 @@ int main(int argc, char **argv) {
 	xdg_surface_add_listener(xs, &xs_listener, NULL);
 	struct xdg_toplevel *tl = xdg_surface_get_toplevel(xs);
 	xdg_toplevel_add_listener(tl, &tl_listener, NULL);
-	xdg_toplevel_set_app_id(tl, is_source ? "dnd-source" : "dnd-target");
+	xdg_toplevel_set_app_id(tl, is_source ? "dnd-source" : is_paste ? "dnd-paste" : "dnd-target");
 	wl_surface_commit(surface);
-	while (wl_display_dispatch(display) >= 0) {
+	if (!is_paste) {
+		while (wl_display_dispatch(display) >= 0) {
+		}
+		return 0;
+	}
+	struct pollfd fds[2] = {
+		{ .fd = wl_display_get_fd(display), .events = POLLIN },
+		{ .fd = STDIN_FILENO, .events = POLLIN },
+	};
+	char line[64];
+	size_t have = 0;
+	for (;;) {
+		wl_display_flush(display);
+		if (poll(fds, 2, -1) < 0)
+			break;
+		if ((fds[0].revents & (POLLIN | POLLHUP | POLLERR)) && wl_display_dispatch(display) < 0)
+			break;
+		if (!(fds[1].revents & (POLLIN | POLLHUP)))
+			continue;
+		/* A byte at a time: commands are short and rare. */
+		char c;
+		if (read(STDIN_FILENO, &c, 1) != 1) {
+			fds[1].fd = -1;
+			continue;
+		}
+		if (c != '\n') {
+			if (have < sizeof line - 1)
+				line[have++] = c;
+			continue;
+		}
+		line[have] = '\0';
+		have = 0;
+		if (strcmp(line, "read") == 0)
+			read_clipboard();
 	}
 	return 0;
 }
