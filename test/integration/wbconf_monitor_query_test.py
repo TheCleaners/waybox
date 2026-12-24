@@ -15,7 +15,7 @@ says is read from wbconf's debug messages).
    monitors changed (not saved) and asked again: the cards stay while it
    takes its time; the answer has one of those two unplugged and a third
    one: both changes are there to save, and a rule for a monitor not
-   connected stays as it was. Rules taken away by a reset (not saved)
+   connected stays as it was, as do HDR's. Rules taken away by a reset (not saved)
    stay away when the monitors found have changed.
 5. Closed while it's asking: wbconf ends, and wlr-randr with it.
 Skips (exit 77) without wtype or a headless display.
@@ -43,6 +43,7 @@ RC = """<?xml version="1.0" encoding="UTF-8"?>
       <output name="B-1" position="0,0"/>
       <output name="ELSEWHERE-1" scale="3"/>
     </outputs>
+    <hdr outputs="ELSEWHERE-1 B-1"/>
   </waybox>
   <keyboard><keybind key="A-F4"><action name="Close"/></keybind></keyboard>
 </openbox_config>
@@ -176,6 +177,10 @@ def main():
         with open(rc_path) as f:
             return dict(re.findall(r'<output name="([^"]+)"([^>]*?)/?>', f.read()))
 
+    def hdr():
+        with open(rc_path) as f:
+            return re.findall(r'<hdr outputs="([^"]*)"', f.read())
+
     def expect(what, got, want):
         if got != want:
             failures.append(f"{what}: {got}, not {want}")
@@ -263,6 +268,7 @@ def main():
         expect("slow", w.answers(), [(2, "")])
         if rules() != {"B-1": ' position="0,0"', "ELSEWHERE-1": ' scale="3"'}:
             failures.append(f"rules changed by a save before the monitors were known: {rules()}")
+        expect("HDR's monitors, saved before they were known", hdr(), ["ELSEWHERE-1 B-1"])
         w.end()
 
         reset_rc()
@@ -281,6 +287,7 @@ def main():
         attrs = lambda: {n: dict(re.findall(r'(\w+)="([^"]*)"', a)) for n, a in rules().items()}
         if not wait_for(lambda: attrs() == want, 10):
             failures.append(f"saved after asking again: {attrs()}, not {want}")
+        expect("HDR's monitors, saved after asking again", hdr(), ["ELSEWHERE-1 B-1"])
         w.end()
 
         # The rules taken away (Reset All), not saved, and other monitors found:
