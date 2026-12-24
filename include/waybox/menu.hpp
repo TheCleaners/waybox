@@ -125,7 +125,10 @@ Rect place_submenu(const Rect &parent, int item_y, int w, int h,
 
 /* Parse Openbox menu.xml contents into a MenuFile (defined in menu_parse.cpp,
  * which links libxml; declared here so the pure model stays libxml-free). */
-MenuFile parse_menu_xml(std::string_view contents);
+/* (with an XML error: no menus, and `problem` says what and where; `name`
+ * is the file's, for that) */
+MenuFile parse_menu_xml(std::string_view contents, std::string *problem = nullptr,
+		const std::string &name = "menu.xml");
 
 /* Parse a pipe menu's output (an <openbox_pipe_menu> document) into a
  * MenuFile whose menu `id` (labelled `label`) holds the top-level items;

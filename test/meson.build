@@ -943,7 +943,7 @@ if not get_option('tests_only')
     'menu_parse_test',
     ['menu_parse_test.cpp', 'wb_test_main.cpp', menu_src,
      action_src, conditions_src, applications_src,
-     files('../waybox/menu_parse.cpp', '../waybox/action_xml.cpp')],
+     files('../waybox/menu_parse.cpp', '../waybox/action_xml.cpp', '../waybox/xml_strict.cpp')],
     include_directories: [inc_dir],
     dependencies: [libxml2],
     )

@@ -19,7 +19,7 @@ namespace {
 /* The single source of truth for known actions. Adding a row here is all that
  * is needed to register a new action name for parsing; wire its behaviour into
  * run_action() to make it do something. */
-constexpr std::array<ActionSpec, 94> kRegistry = {{
+constexpr std::array<ActionSpec, 109> kRegistry = {{
 	{"Execute",        ActionType::Execute,        true},
 	{"NextWindow",     ActionType::NextWindow,     false},
 	{"PreviousWindow", ActionType::PreviousWindow, false},
@@ -60,6 +60,22 @@ constexpr std::array<ActionSpec, 94> kRegistry = {{
 	{"ShowMenu",       ActionType::ShowMenu,       true},
 	{"GoToDesktop",    ActionType::GoToDesktop,    false},
 	{"SendToDesktop",  ActionType::SendToDesktop,  false},
+	/* Openbox 3.4's names, where to in them (Desktop: a <desktop>). */
+	{"Desktop", ActionType::GoToDesktop, false},
+	{"DesktopLast", ActionType::GoToDesktop, false, "last"},
+	{"SendToDesktopLast", ActionType::SendToDesktop, false, "last"},
+	{"DesktopNext", ActionType::GoToDesktop, false, "next"},
+	{"SendToDesktopNext", ActionType::SendToDesktop, false, "next"},
+	{"DesktopPrevious", ActionType::GoToDesktop, false, "previous"},
+	{"SendToDesktopPrevious", ActionType::SendToDesktop, false, "previous"},
+	{"DesktopLeft", ActionType::GoToDesktop, false, "left"},
+	{"SendToDesktopLeft", ActionType::SendToDesktop, false, "left"},
+	{"DesktopRight", ActionType::GoToDesktop, false, "right"},
+	{"SendToDesktopRight", ActionType::SendToDesktop, false, "right"},
+	{"DesktopUp", ActionType::GoToDesktop, false, "up"},
+	{"SendToDesktopUp", ActionType::SendToDesktop, false, "up"},
+	{"DesktopDown", ActionType::GoToDesktop, false, "down"},
+	{"SendToDesktopDown", ActionType::SendToDesktop, false, "down"},
 	{"ToggleOmnipresent", ActionType::ToggleOmnipresent, false},
 	{"SendToTopLayer",    ActionType::SendToLayer,   false, "top"},
 	{"SendToNormalLayer", ActionType::SendToLayer,   false, "normal"},
@@ -130,7 +146,10 @@ std::span<const ActionSpec> action_registry() {
 }
 
 const ActionSpec *action_spec_from_name(std::string_view name) {
-	auto it = std::ranges::find_if(kRegistry, [name](const ActionSpec &spec) { return spec.name == name; });
+	/* (in any case, as Openbox: its own rc.xml writes "if") */
+	auto it = std::ranges::find_if(kRegistry, [name](const ActionSpec &spec) {
+		return std::ranges::equal(spec.name, name, {}, enum_names_detail::lower, enum_names_detail::lower);
+	});
 	return it != kRegistry.end() ? &*it : nullptr;
 }
 
@@ -267,7 +286,8 @@ std::optional<Action> make_action(std::string_view name, std::string_view comman
 	if (spec->takes_command)
 		action.set_option("command", command);
 	if (!spec->direction.empty())
-		action.set_option("direction", spec->direction);
+		action.set_option(std::holds_alternative<DesktopOptions>(action.options) ? "to" : "direction",
+				spec->direction);
 	return action;
 }
 

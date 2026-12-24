@@ -8,6 +8,12 @@
    current settings are kept, and the binding still works. (Read leniently,
    the broken file lost the whole <keyboard> section.)
 3. An empty rc.xml is no error: it just has no settings.
+4. Openbox's names for modifiers and actions work, in any case; a key with
+   a modifier Waybox doesn't know isn't bound, above all not to the bare
+   letter, and the log says so.
+5. A broken menu.xml is refused too: on reconfigure everything stays as it
+   was (rc.xml's change as well), at startup the rest still works. In a good
+   one, a reference to a menu that isn't there gets no entry.
 
 D-Bus is pointed at nothing, so the error notifications Waybox sends can't
 reach a real desktop.
@@ -156,6 +162,93 @@ def main():
     expect("Configuration error" not in open(log_path).read(),
            "an empty rc.xml is reported as an error")
     stop(proc, log, "empty")
+
+    def wait(cond, seconds=5):
+        end = time.time() + seconds
+        while time.time() < end:
+            if cond():
+                return True
+            time.sleep(0.05)
+        return cond()
+
+    def press(sock, key, *mods):
+        args = [a for m in mods for a in ("-M", m)] + ["-k", key] + [a for m in mods for a in ("-m", m)]
+        subprocess.run(["wtype", *args], env=dict(env, WAYLAND_DISPLAY=sock), capture_output=True)
+
+    def ran(name):
+        return wait(lambda: os.path.exists(os.path.join(workdir, name)))
+
+    def logged(path, text):
+        return wait(lambda: text in open(path).read())
+
+    # 4. Openbox's names; an unknown modifier never binds the bare key.
+    keys = {"Mod4-e": ("e", "logo"), "super-Control-r": ("r", "logo", "ctrl"), "c-a-t": ("t", "ctrl", "alt"),
+            "Mod1-f": ("f", "alt"), "W-c": ("c", "logo"), "Foo-x": ("x",)}
+    binds = "".join(f'<keybind key="{k}"><action name="execute"><command>touch {workdir}/{k}</command></action>'
+                    "</keybind>" for k in keys)
+    head = '<openbox_config xmlns="http://openbox.org/3.4/rc"><keyboard>'
+    done = f'<keybind key="F9"><action name="Execute"><command>touch {workdir}/NAME</command></action></keybind>'
+    with open(rc, "w") as f:
+        f.write(head + binds + done.replace("NAME", "all-typed") +
+                '<keybind key="F8"><action name="NoSuch"/></keybind></keyboard></openbox_config>')
+    proc, log, log_path, sock = run_waybox("names")
+    logs.append(log_path)
+    try:
+        time.sleep(0.3)
+        for letter, *_ in keys.values():
+            press(sock, letter)
+        press(sock, "F9")
+        expect(ran("all-typed"), "F9's command didn't run")
+        bare = [k for k in keys if os.path.exists(os.path.join(workdir, k))]
+        expect(not bare, f"typing a plain letter ran the commands of {bare}")
+        for k, (letter, *mods) in keys.items():
+            if k != "Foo-x":
+                press(sock, letter, *mods)
+                expect(ran(k), f"{k} doesn't work")
+        expect(logged(log_path, 'key "Foo-x"'), "no word of the unknown modifier")
+        expect(logged(log_path, 'no action "NoSuch"'), "no word of the unknown action")
+    finally:
+        stop(proc, log, "names")
+
+    # 5. menu.xml: refused with an error, as rc.xml is.
+    menu = os.path.join(cfg, "waybox", "menu.xml")
+    good_menu = ('<openbox_menu><menu id="root-menu" label="M"><item label="a"/>'
+                 '<menu id="client-list-menu"/></menu></openbox_menu>')
+    with open(menu, "w") as f:
+        f.write(good_menu)
+    show = '<keybind key="F7"><action name="showmenu"><menu>root-menu</menu></action></keybind>'
+    with open(rc, "w") as f:
+        f.write(head + show + done.replace("NAME", "before") + "</keyboard></openbox_config>")
+    proc, log, log_path, sock = run_waybox("menu")
+    logs.append(log_path)
+    try:
+        time.sleep(0.3)
+        press(sock, "F7")
+        expect(logged(log_path, 'no menu "client-list-menu": left out'), "a menu that isn't there has an entry")
+        press(sock, "Escape")
+        with open(menu, "w") as f:
+            f.write(good_menu.replace('"a"', '"Rock & Roll"'))
+        with open(rc, "w") as f:
+            f.write(head + done.replace("NAME", "after") + "</keyboard></openbox_config>")
+        proc.send_signal(signal.SIGUSR1)
+        expect(logged(log_path, "Keeping the current settings") and
+               re.search(r"menu\.xml, line 1: ", open(log_path).read()) is not None,
+               "a broken menu.xml on reconfigure isn't reported with its line")
+        press(sock, "F9")
+        expect(ran("before") and not os.path.exists(os.path.join(workdir, "after")),
+               "a broken menu.xml didn't keep the settings in force")
+    finally:
+        stop(proc, log, "menu")
+    proc, log, log_path, sock = run_waybox("menu-start")
+    logs.append(log_path)
+    try:
+        expect(logged(log_path, "Using the default menu until it is fixed"),
+               "a broken menu.xml at startup isn't reported")
+        time.sleep(0.3)
+        press(sock, "F9")
+        expect(ran("after"), "a broken menu.xml at startup lost the key bindings")
+    finally:
+        stop(proc, log, "menu-start")
 
     contents = "".join(open(p).read() for p in logs)
     if any(s in contents for s in ("Sanitizer", "Assertion", "runtime error",
