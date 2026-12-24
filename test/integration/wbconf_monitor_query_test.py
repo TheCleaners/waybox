@@ -15,7 +15,8 @@ says is read from wbconf's debug messages).
    monitors changed (not saved) and asked again: the cards stay while it
    takes its time; the answer has one of those two unplugged and a third
    one: both changes are there to save, and a rule for a monitor not
-   connected stays as it was.
+   connected stays as it was. Rules taken away by a reset (not saved)
+   stay away when the monitors found have changed.
 5. Closed while it's asking: wbconf ends, and wlr-randr with it.
 Skips (exit 77) without wtype or a headless display.
 
@@ -280,6 +281,18 @@ def main():
         attrs = lambda: {n: dict(re.findall(r'(\w+)="([^"]*)"', a)) for n, a in rules().items()}
         if not wait_for(lambda: attrs() == want, 10):
             failures.append(f"saved after asking again: {attrs()}, not {want}")
+        w.end()
+
+        # The rules taken away (Reset All), not saved, and other monitors found:
+        # they stay away.
+        reset_rc()
+        answers(says(two), says([monitor("A-1", 0), monitor("B-1", 1920), monitor("C-1", 3840)]))
+        w = Window("monitors-reset=1;monitors-look=wait")
+        wait_for(lambda: len(w.answers()) >= 2)
+        expect("a third monitor after a reset", w.answers(), [(2, ""), (3, "")])
+        w.key("s")
+        if not wait_for(lambda: rules() == {}, 10):
+            failures.append(f"rules back after a reset and asking again: {rules()}")
         w.end()
 
         # 5.

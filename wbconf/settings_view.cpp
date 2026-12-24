@@ -1743,6 +1743,9 @@ void apply_test_values(Ui *ui, const char *spec) {
 		/* "output-manager-stop=1": the Monitors notice's Stop. */
 		if (eq != std::string::npos && item.substr(0, eq) == "output-manager-stop")
 			output_manager_test_stop(ui);
+		/* "monitors-reset=1": no rule for any, as Reset All does. */
+		if (eq != std::string::npos && item.substr(0, eq) == "monitors-reset")
+			populate_monitors(ui, {});
 		/* "monitors-look=1": click Look Again; "=wait": and wait for it. */
 		if (eq != std::string::npos && item.substr(0, eq) == "monitors-look") {
 			g_signal_emit_by_name(ui->monitors_page.look, "clicked");
