@@ -206,6 +206,7 @@ def main():
         found = re.findall(r"wb-geom mapped (\d+)x(\d+)\+(-?\d+)\+(-?\d+)", logtext())
         return tuple(map(int, found[-1])) if found else None
 
+    linux = sys.platform.startswith("linux")
     try:
         # 1. DISPLAY reaches programs Waybox starts.
         keys("-M", "logo", "-k", "x", "-m", "logo")
@@ -392,6 +393,12 @@ def main():
             expect(os.WIFSTOPPED(status), f"{p.pid} didn't stop")
 
         def state_of(pid):
+            if linux:  # (busybox's ps can't be asked for one process)
+                try:
+                    with open(f"/proc/{pid}/stat") as f:
+                        return f.read().rsplit(")", 1)[1].split()[0]
+                except OSError:
+                    return ""
             return subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
                                   capture_output=True, text=True).stdout.strip()
 
@@ -402,7 +409,6 @@ def main():
             expect(settle(lambda: f"wb-kill x11 {name}" in logtext()[mark:]), f"Kill didn't cut {name} off")
             return [l for l in logtext()[mark:].splitlines() if "wb-kill" in l]
 
-        linux = sys.platform.startswith("linux")
         _, beside = x11_program("beside")
         pause(beside)
         for name, paused, share in (("running", False, False), ("stuck", True, False),
