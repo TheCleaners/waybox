@@ -4,7 +4,9 @@
 (echo; quit, which ends it after answering; and extra, which its manifest
 doesn't name). Writes its pid to the file ECHO_PIDS names, one a start;
 reads ECHO_VARIANT (a file): "2" lists echo with an argument more; "3"
-gives echo another live description (which agents never see).
+gives echo another live description (which agents never see). Echo
+with text starting "fail" answers an error that says the text back (as
+providers' errors may echo their arguments).
 """
 import json
 import os
@@ -51,6 +53,10 @@ def main():
         elif method == "tools/call":
             name = msg.get("params", {}).get("name")
             args = msg.get("params", {}).get("arguments", {})
+            if name == "echo" and str(args.get("text", "")).startswith("fail"):
+                send({"jsonrpc": "2.0", "id": rid, "error": {
+                    "code": -32000, "message": f"can't say {args['text']!r} ({args['text']})"}})
+                continue
             send({"jsonrpc": "2.0", "id": rid, "result": {
                 "content": [{"type": "text", "text": f"echo: {args.get('text', '')}" if name == "echo"
                              else "bye"}]}})

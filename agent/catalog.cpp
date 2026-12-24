@@ -227,12 +227,43 @@ bool reserved_short_name(const std::string &shrt, bool compositor) {
 	return shrt == "waybox" && !compositor;
 }
 
+namespace {
+
+/* A tool's annotations that contradict its manifest: its MCP hints say
+ * otherwise than the sensitivity and reach imply. */
+bool contradicts(const json::Value &def, bool known, bool reads, bool destroys, bool outside) {
+	const json::Value *a = def.get("annotations");
+	if (a == nullptr)
+		return false;
+	auto hint = [&](const char *k) -> const bool * {
+		const json::Value *v = a->get(k);
+		return v != nullptr ? v->boolean() : nullptr;
+	};
+	const bool *ro = hint("readOnlyHint");
+	const bool *ds = hint("destructiveHint");
+	const bool *ow = hint("openWorldHint");
+	return (ro && known && *ro != reads) || (ds && known && *ds != destroys) || (ow && *ow && !outside);
+}
+
+const json::Value *named_in(const json::Array &defs, const std::string &tool) {
+	for (const json::Value &d : defs)
+		if (d.str("name") == tool)
+			return &d;
+	return nullptr;
+}
+
+}  // namespace
+
 std::vector<OfferedTool> merge_tools(const Manifest &m, const json::Array &live,
-		std::vector<std::string> &notes, bool compositor) {
+		const json::Array *approved, std::vector<std::string> &notes, bool compositor) {
 	std::vector<OfferedTool> out;
 	std::string shrt = short_name(m.id);
 	if (reserved_short_name(shrt, compositor)) {
 		notes.push_back(m.id + ": its short name (" + shrt + ") is reserved: refused");
+		return out;
+	}
+	if (approved == nullptr && !compositor) {
+		notes.push_back(m.id + ": its tools' definitions aren't approved: none offered");
 		return out;
 	}
 	for (const json::Value &def : live) {
@@ -240,6 +271,13 @@ std::vector<OfferedTool> merge_tools(const Manifest &m, const json::Array &live,
 		auto it = m.tools.find(tool);
 		if (it == m.tools.end()) {
 			notes.push_back(tool + ": not in the manifest: refused");
+			continue;
+		}
+		/* What agents get of it: its definition as approved (pinned), the
+		 * live one only where there's none (the compositor's). */
+		const json::Value *pinned = approved != nullptr ? named_in(*approved, tool) : &def;
+		if (pinned == nullptr) {
+			notes.push_back(tool + ": not among the tools the user approved: refused");
 			continue;
 		}
 		const ManifestTool &mt = it->second;
@@ -250,24 +288,26 @@ std::vector<OfferedTool> merge_tools(const Manifest &m, const json::Array &live,
 				mt.sensitivity == "input";
 		bool outside = mt.reach == "outside" || mt.sensitivity == "exec" || mt.sensitivity == "input";
 		/* Its own hints may not contradict the manifest. */
-		if (const json::Value *a = def.get("annotations")) {
-			auto hint = [&](const char *k) -> const bool * {
-				const json::Value *v = a->get(k);
-				return v != nullptr ? v->boolean() : nullptr;
-			};
-			const bool *ro = hint("readOnlyHint");
-			const bool *ds = hint("destructiveHint");
-			const bool *ow = hint("openWorldHint");
-			if ((ro && known && *ro != reads) || (ds && known && *ds != destroys) ||
-					(ow && *ow && !outside)) {
-				notes.push_back(tool + ": its hints contradict its manifest: refused");
-				continue;
-			}
+		if (contradicts(def, known, reads, destroys, outside) ||
+				contradicts(*pinned, known, reads, destroys, outside)) {
+			notes.push_back(tool + ": its hints contradict its manifest: refused");
+			continue;
 		}
 		std::string name = offered_name(shrt, tool);
 		if (name.empty()) {
 			notes.push_back(tool + ": its name is too long to offer: refused");
 			continue;
+		}
+		/* What it says live and the approval doesn't: ignored, logged (the
+		 * compositor's descriptions are its own shorter ones: not logged). */
+		if (pinned != &def) {
+			for (const char *k : {"inputSchema", "outputSchema"}) {
+				const json::Value *now = def.get(k), *then = pinned->get(k);
+				if ((now == nullptr) != (then == nullptr) || (now != nullptr && !(*now == *then)))
+					notes.push_back(tool + ": its live " + k + " differs from the approved one: ignored");
+			}
+			if (const json::Value *d = def.get("description"); d != nullptr && !(*d == json::Value(mt.description)))
+				notes.push_back(tool + ": its live description differs from the approved one: ignored");
 		}
 		OfferedTool t;
 		t.provider = m.id;
@@ -276,18 +316,18 @@ std::vector<OfferedTool> merge_tools(const Manifest &m, const json::Array &live,
 		t.name = name;
 		t.manifest = mt;
 		t.compositor = compositor;
-		/* The manifest's description, its schemas, the hints the manifest
-		 * implies (all three: MCP's defaults would otherwise apply). */
+		/* The manifest's description, the approved schemas, the hints the
+		 * manifest implies (all three: MCP's defaults would otherwise apply). */
 		t.definition = json::Object{
 			{"name", name},
 			{"description", mt.description},
-			{"inputSchema", def.get("inputSchema") != nullptr ? *def.get("inputSchema")
+			{"inputSchema", pinned->get("inputSchema") != nullptr ? *pinned->get("inputSchema")
 					: json::Value(json::Object{{"type", "object"}})},
 			{"annotations", json::Object{{"readOnlyHint", known ? reads : false},
 					{"destructiveHint", known ? destroys : true},
 					{"openWorldHint", outside}}},
 		};
-		if (const json::Value *o = def.get("outputSchema"))
+		if (const json::Value *o = pinned->get("outputSchema"))
 			t.definition["outputSchema"] = *o;
 		/* (agents get the untranslated title, as the description: it
 		 * doesn't change with the locale) */

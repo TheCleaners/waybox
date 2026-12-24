@@ -10,9 +10,9 @@
  *   implies; a tool whose own hints contradict the manifest is refused;
  * - each tool's name as agents see it (`waybox__list_windows`);
  * - the level a preset gives a tool.
- * Pinning a provider's definitions at approval comes with approval
- * itself (other providers); the compositor's are taken as listed. Pure;
- * unit-tested.
+ * Another provider's definitions are pinned at its approval (providers.cpp)
+ * and passed in as approved: agents get those, never the live ones; the
+ * compositor's are taken as listed. Pure; unit-tested.
  */
 #include <map>
 #include <string>
@@ -104,12 +104,18 @@ std::string short_name(const std::string &id);
  * "" if longer than 48 (refused: the hashed form comes with approval). */
 std::string offered_name(const std::string &short_name, const std::string &tool);
 
-/* The live tools, as the manifest allows them; what's refused, and why, in
- * `notes`. `compositor`: the compositor's own provider (named in Hello),
- * the only one that may have its short name; `desktop` and `ui` are the
- * hub's own. */
+/* The live tools, as the manifest and the approval allow them; what's
+ * refused or ignored, and why, in `notes`.
+ * - `approved`: the tools' definitions as the user approved them (pinned):
+ *   what agents get of each (its schemas; the description is the
+ *   manifest's). A live tool not among them is refused; a live schema or
+ *   description that differs is ignored and logged. nullptr: the
+ *   compositor's own, taken as listed (another provider's: none offered).
+ * - `compositor`: the compositor's own provider (named in Hello), the only
+ *   one that may have its short name; `desktop` and `ui` are the hub's
+ *   own. */
 std::vector<OfferedTool> merge_tools(const Manifest &m, const json::Array &live,
-		std::vector<std::string> &notes, bool compositor);
+		const json::Array *approved, std::vector<std::string> &notes, bool compositor);
 /* Short names no other provider may take. */
 bool reserved_short_name(const std::string &short_name, bool compositor);
 
