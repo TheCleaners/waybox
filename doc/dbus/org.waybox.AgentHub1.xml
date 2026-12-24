@@ -112,8 +112,9 @@
 
     <!--
       Agents bound to profiles (no secrets):
-        id (s, "b-" and its token hash's start: Revoke takes it), profile
-        (s), label (s), token_file (s, its path; "" for a sandboxed app),
+        id (s, "b-" and its token hash's start: Revoke takes it), role (s,
+        "agent", or "provider" for a sandboxed app that offers tools),
+        profile (s; "" for a provider, which uses none), label (s), token_file (s, its path; "" for a sandboxed app),
         app_id (s, a sandboxed app's, verified by the portal), integration
         (s, the app id of the agent integration file it was set up for, as
         the settings said: unverified, used only to find that agent's
@@ -260,7 +261,9 @@
                             its own claim), when it has one
          program (s)        its Exec=; a hosted one's (a script's tools): its
                             Script=, with hosted (b) true and loads (as):
-                            the code the script loaded ([Loads])
+                            the code the script loaded ([Loads]); a
+                            sandboxed app's: its app id, with sandbox (s):
+                            "flatpak"
          description (s)    what it says it does; description_plain (s)
                             what assistants read, where a translation differs
          state (s)          as Providers; builtin (b) as Providers

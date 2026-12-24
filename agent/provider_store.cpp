@@ -8,8 +8,10 @@
 #include <glib/gstdio.h>
 
 #include <algorithm>
+#include <charconv>
 #include <filesystem>
 #include <format>
+#include <map>
 #include <ranges>
 #include <unordered_map>
 #include <unordered_set>
@@ -56,6 +58,39 @@ std::string_view line_language(std::string_view line) {
 		return {};
 	return key.substr(open + 1, key.size() - open - 2);
 }
+
+/* "Tool3" or "Tool3-KEY": the tool's number and its key ("" for the name);
+ * nullopt: neither. */
+std::optional<std::pair<unsigned, std::string_view>> tool_key(std::string_view key) {
+	constexpr std::string_view kTool = "Tool";
+	if (!key.starts_with(kTool))
+		return std::nullopt;
+	key.remove_prefix(kTool.size());
+	const size_t digits = std::min(key.find_first_not_of("0123456789"), key.size());
+	unsigned number = 0;
+	if (digits == 0 || digits > 4 || key.front() == '0' ||
+			std::from_chars(key.data(), key.data() + digits, number).ec != std::errc())
+		return std::nullopt;
+	key.remove_prefix(digits);
+	if (key.empty())
+		return std::pair{number, key};
+	if (key.front() != '-' || key.size() == 1)
+		return std::nullopt;
+	return std::pair{number, key.substr(1)};
+}
+
+/* A tool's name as MCP has them. */
+bool valid_tool_name(std::string_view name) {
+	return !name.empty() && name.size() <= 128 && std::ranges::all_of(name, [](char c) {
+		return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+				c == '_' || c == '-' || c == '.';
+	});
+}
+
+/* A desktop file's numbered tools, as a manifest has them ([Tool NAME]). */
+struct NumberedTool {
+	std::string name, keys;
+};
 
 }  // namespace
 
@@ -150,20 +185,36 @@ std::optional<ManifestFile> sandboxed_manifest(const std::string &app_id, const 
 	auto has = [&](std::string_view key) {
 		return std::ranges::any_of(keys, [&](const auto &kv) { return kv.first == key; });
 	};
-	for (const auto &[k, v] : keys)
-		if (k != "Exec")
+	std::map<unsigned, NumberedTool> tools;
+	std::string tools_error;
+	for (const auto &[k, v] : keys) {
+		if (auto t = tool_key(k)) {
+			auto &[number, key] = *t;
+			if (key.empty())
+				tools[number].name = v;
+			else
+				tools[number].keys += std::format("{}={}\n", key, v);
+		} else if (k != "Exec") {
 			text += std::format("{}={}\n", k, v);
+		}
+	}
 	const bool own_name = has("Name"), own_icon = has("Icon");
 	for (const auto &[k, v] : doc.entries(kEntry))
 		if ((!own_name && (k == "Name" || k.starts_with("Name["))) || (!own_icon && k == "Icon"))
 			text += std::format("{}={}\n", k, v);
-	for (const std::string &section : doc.sections()) {
-		if (!section.starts_with("Tool ") && section != "UI")
-			continue;
-		text += std::format("\n[{}]\n", section);
-		for (const auto &[k, v] : doc.entries(section))
-			text += std::format("{}={}\n", k, v);
+	std::unordered_set<std::string_view> names;
+	for (const auto &[number, t] : tools) {
+		if (!valid_tool_name(t.name))
+			tools_error = t.name.empty() ? std::format("Tool{0}-…= without Tool{0}=, its name", number)
+					: std::format("Tool{}={}: a name has letters, digits, _, - and .", number, t.name);
+		else if (!names.insert(t.name).second)
+			tools_error = std::format("Tool{}={}: another has that name", number, t.name);
+		if (!tools_error.empty())
+			break;
+		text += std::format("\n[Tool {}]\n{}", t.name, t.keys);
 	}
+	const std::vector<std::string> sections = doc.sections();
+	const bool ui = std::ranges::find(sections, "UI") != sections.end();
 
 	ManifestFile m;
 	m.path = path;
@@ -180,10 +231,12 @@ std::optional<ManifestFile> sandboxed_manifest(const std::string &app_id, const 
 		error = std::format("its Id is {}, not its app id, {}", m.manifest.id, app_id);
 	else if (m.manifest.mode != "registers")
 		error = "a sandboxed provider connects through the Agent portal: Mode=registers";
-	else if (!m.manifest.ui_kinds.empty())
+	else if (!tools_error.empty())
+		error = tools_error;
+	else if (ui)
 		error = "[UI]: a sandboxed UI provider isn't supported by this version of the hub";
 	else if (m.manifest.tools.empty())
-		error = "it names no tools ([Tool NAME]; Flatpak exports only the groups Implements= lists)";
+		error = "it names no tools (Tool1=NAME, Tool1-Sensitivity=… in the interface's group)";
 	return m;
 }
 

@@ -122,7 +122,7 @@ WB_TEST(portal_state_file_is_read_strictly) {
 	d.reload();
 	WB_CHECK(bindings_app("org.example.App", "agent").has_value());
 	auto two = bindings_app("org.example.Two", "provider");
-	WB_CHECK(two && two->label == "org.example.Two (offers tools)");  /* (told apart in the settings) */
+	WB_CHECK(two && two->label == "org.example.Two" && two->role == "provider");
 	WB_CHECK(!bindings_app("org.example.Two", "agent"));
 	/* (a role inside that the section doesn't say: not read) */
 	WB_CHECK(!bindings_app("org.example.Odd", "agent") && !bindings_app("org.example.Odd", "provider"));

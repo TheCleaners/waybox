@@ -87,8 +87,8 @@ def main():
                     f"Exec=/usr/bin/flatpak run {app_id}\nX-Flatpak={flatpak or app_id}\n"
                     "Implements=org.freedesktop.AgentProvider1;\n\n"
                     f"[org.freedesktop.AgentProvider1]\nVersion=1\nId={mid or app_id}\nMode={mode}\n"
-                    f"Exec=/usr/bin/touch {ran}\nDescription=Your notes\n\n"
-                    f"[Tool find]\nSensitivity=read\nDescription={says}\n")
+                    f"Exec=/usr/bin/touch {ran}\nDescription=Your notes\n"
+                    f"Tool1=find\nTool1-Sensitivity=read\nTool1-Description={says}\n")
 
     h = Harness(hub, work, xml, env_extra={"DBUS_SESSION_BUS_ADDRESS": address})
     failures = []
@@ -247,6 +247,7 @@ def main():
         check("slot" in first, f"RegisterProvider: {first}")
         check(wait(lambda: len(cards("provider")) == n + 1), "its tools weren't shown by themselves")
         c = cards("provider")[-1] if cards("provider") else {}
+        check(c.get("sandbox") == "flatpak" and APP in c.get("exec", ""), f"not said to be sandboxed: {c}")
         check(c.get("by_program") and c.get("exec") == f"{APP} (Flatpak)" and
               [t.get("name") for t in c.get("tools", [])] == ["find"] and c.get("arguments_known") and
               "  text (string): what to look for" in c.get("lines", []) and
@@ -323,9 +324,10 @@ def main():
         # 9
         r = register(a, s, tools=changed)
         check(agent.offers("notes__find"), f"its manifest back as approved: {r}, {state()}")
-        ids = {b.get("label"): b.get("id") for b in prop("Bindings") if b.get("app_id") == APP}
-        check(set(ids) == {APP, f"{APP} (offers tools)"}, f"its remembered answers: {ids}")
-        hub_call("Revoke", GLib.Variant("(s)", (ids.get(f"{APP} (offers tools)", ""),)))
+        kept = {b.get("role"): b for b in prop("Bindings") if b.get("app_id") == APP}
+        check(set(kept) == {"agent", "provider"} and kept["provider"]["profile"] == "" and
+              kept["agent"]["profile"] != "", f"its remembered answers: {kept}")
+        hub_call("Revoke", GLib.Variant("(s)", (kept.get("provider", {}).get("id", ""),)))
         check(closed(a, r) and a.do(op="closed", session=s).get("closed") and wait(lambda: names() == []),
               "the session outlived its revoked answer")
         h.confirm_answers = [True]

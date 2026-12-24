@@ -1153,7 +1153,9 @@ the session bus (`doc/dbus/org.waybox.AgentHub1.xml` until renamed; see
 "Names").
 
 **Properties:**
-- `Bindings`: agents bound to profiles: id, profile, label, the token
+- `Bindings`: agents bound to profiles: id, role (`agent`, or `provider`
+  for a sandboxed app that offers tools: it has no profile), profile,
+  label, the token
   file's path (never the token), remote, an app id for a sandboxed one
   (verified by the portal), and the agent integration it was set up for
   (`integration`: unverified, a pointer to its description).
@@ -2138,15 +2140,26 @@ Version=1
 Id=org.example.Notes
 Mode=registers
 Description=Finds and reads your notes
-
-[Tool find]
-Sensitivity=read
-Description=Finds notes by their text
+Tool1=find_notes
+Tool1-Sensitivity=read
+Tool1-Description=Finds notes by their text
+Tool1-Description[de]=Findet Notizen nach ihrem Text
+Tool2=add_note
+Tool2-Sensitivity=act
+Tool2-Description=Adds a note
 ```
 
-- **`[Provider]`'s keys** go in the interface's group; the manifest's
-  other groups (`[Tool NAME]`) keep their names. `Name=` and `Icon=` are
-  the desktop entry's unless the group has its own.
+- **`[Provider]`'s keys** go in the interface's group. `Name=` and `Icon=`
+  are the desktop entry's unless the group has its own.
+- **Its tools go in that group too, numbered:** `ToolN=` is the tool's
+  name, and `ToolN-KEY=` each key its `[Tool NAME]` group would have.
+  Flatpak drops, when it exports a desktop file, every group `Implements=`
+  doesn't name, and a name with `_` can't be part of a desktop file's key.
+  - The numbers start at 1, without zeros before them; one may be left
+    out. They only keep a tool's keys together.
+  - A name is letters, digits, `_`, `-` and `.`. A tool with keys and no
+    name, or two of one name, and the app is refused, saying so.
+  - `[Tool NAME]` groups in a desktop file aren't read.
 - **Only the app's own file:** `APP_ID.desktop`, in the data folders'
   `applications/` (Flatpak's exports are among `$XDG_DATA_DIRS`), whose
   `X-Flatpak=`, which Flatpak writes over whatever the app put there, is
@@ -2154,18 +2167,12 @@ Description=Finds notes by their text
   export `org.example.Notes.Extra.desktop`, which could be another app's id.
 - **`Mode=registers`, written out:** any other mode is refused. Its `Exec=`
   is ignored: nothing of a sandboxed app's is started on the host.
-- **What's pinned** is the manifest: these groups and the name and icon it
+- **What's pinned** is the manifest: this group and the name and icon it
   takes from the entry, not the rest of the desktop file.
 - **A host program's manifest** with the same `Id` is used instead, and the
   app refused; so is one whose `Id` is the desktop's own provider's. An
   approval of one is never an approval of the other.
-- **The limit today:** Flatpak removes, when it exports a desktop file,
-  every group that `Implements=` doesn't name, so `[Tool NAME]` groups get
-  through only if they're listed there too, which `desktop-file-validate`
-  rejects as they aren't interfaces' names. Carrying a manifest's tools in
-  the interface's one group needs a form this spec doesn't define yet. An
-  app whose tool groups were removed is refused, saying so.
-- **Snap** exports neither `Implements=` nor such groups, so a Snap has no
+- **Snap** exports neither `Implements=` nor such a group, so a Snap has no
   way to carry a manifest, and can't be a provider yet.
 
 **No static holes:** no `--talk-name`, no socket mounted into the sandbox.

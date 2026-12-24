@@ -123,7 +123,8 @@
       - "input_pause_ms" (u): as Ask's;
       - for "provider": "id", "name", "exec" (s; a hosted one's: its script,
         with "hosted" (b) true and "loads" (as): the code the script loaded,
-        pinned with it), "tools_changed" (b: since
+        pinned with it; a sandboxed app's: its app id, with "sandbox" (s):
+        "flatpak", so it isn't said to run as the user), "tools_changed" (b: since
         the user approved it), "description_plain" (s), "icon" (s, its manifest's
         Icon=, when it has one: its own claim), "description" (s), "note"
         (s: what a yes does now: run it, offer its tools, show its
