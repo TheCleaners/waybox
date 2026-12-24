@@ -5,7 +5,7 @@
  * $XDG_STATE_HOME/waybox/sessions.json and, when the app asks before a
  * window's first commit, opens it where it was. See xdg_session.h.
  */
-#include "waybox/atomic_file.hpp"
+#include "waybox/file_saver.hpp"
 #include "waybox/xdg_session.h"
 
 #include <algorithm>
@@ -13,12 +13,9 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
-#include <fcntl.h>
-#include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
-#include <sys/stat.h>
-#include <unistd.h>
 #include <vector>
 
 #include "xdg-session-management-v1-protocol.h"
@@ -27,8 +24,6 @@
 #include "waybox/server.h"
 #include "waybox/session_store.hpp"
 #include "waybox/xdg_shell.h"
-
-namespace fs = std::filesystem;
 
 struct wb_session;
 
@@ -56,9 +51,9 @@ struct wb_session_state {
 	struct wl_global *global = nullptr;
 	wb::SessionStore store;
 	std::string path;  /* sessions.json */
+	std::optional<wb::FileSaver> saver;  /* its writer */
 	std::vector<struct wb_session *> sessions;  /* live, not inert */
 	struct wl_event_source *save_timer = nullptr;
-	bool dirty = false;
 	bool armed = false;  /* the save timer is set */
 	/* The file is a newer Waybox's: read nothing from it, write nothing. */
 	bool read_only = false;
@@ -89,57 +84,49 @@ std::string state_path() {
 	return dir + "/waybox/sessions.json";
 }
 
-/* Written whole (a temporary file, synced, renamed over, the directory
- * synced), or not at all; true if saved. */
-bool write_store(struct wb_session_state *st) {
-	std::error_code ec;
-	fs::path dir = fs::path(st->path).parent_path();
-	fs::create_directories(dir, ec);
-	/* A new file of its own (mkstemp: no link followed, no FIFO opened),
-	 * private, renamed over. */
-	std::string err;
-	if (!wb::write_file_atomic(st->path, st->store.to_json(), &err, 0600)) {
-		wlr_log(WLR_ERROR, "sessions: can't write %s", err.c_str());
-		return false;
-	}
-	/* The rename itself kept across a crash. */
-	int dfd = open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-	if (dfd >= 0) {
-		fsync(dfd);
-		close(dfd);
-	}
-	return true;
-}
-
-void save_now(struct wb_session_state *st) {
-	if (st->path.empty() || st->read_only) {
-		st->dirty = false;
-		return;
-	}
-	st->store.expire(now_seconds());
-	if (write_store(st)) {
-		st->dirty = false;
-		st->retry_ms = 0;
-		return;
-	}
-	/* Still to save: again later, waiting longer each time (5 s to 1 min). */
-	st->dirty = true;
-	st->retry_ms = st->retry_ms == 0 ? 5000 : std::min(st->retry_ms * 2, 60000);
+void save_later(struct wb_session_state *st, int ms) {
 	if (st->save_timer != nullptr && !st->armed) {
-		wl_event_source_timer_update(st->save_timer, st->retry_ms);
+		wl_event_source_timer_update(st->save_timer, ms);
 		st->armed = true;
 	}
+}
+
+/* Written on a worker: a busy disk can take seconds, and this is the
+ * compositor's thread. */
+void save_store(struct wb_session_state *st) {
+	if (st->path.empty() || st->read_only)
+		return;
+	st->store.expire(now_seconds());
+	struct wb_server *server = st->server;
+	st->saver->save(st->store.to_json(), *server->worker_sched, server->main_queue,
+			[server](const std::string &error) {
+		struct wb_session_state *st = server->sessions;
+		if (st == nullptr)
+			return;
+		if (error.empty()) {
+			st->retry_ms = 0;
+			return;
+		}
+		wlr_log(WLR_ERROR, "sessions: can't write %s", error.c_str());
+		/* Still to save: again later, waiting longer each time (5 s to 1 min). */
+		st->retry_ms = st->retry_ms == 0 ? 5000 : std::min(st->retry_ms * 2, 60000);
+		save_later(st, st->retry_ms);
+	});
+}
+
+/* The windows as they are now: one snapshot for many changes. */
+void snapshot_all(struct wb_session_state *st) {
+	for (struct wb_session *s : st->sessions)
+		for (struct wb_toplevel_session *h : s->toplevels)
+			if (h->toplevel != nullptr)
+				xdg_session_snapshot(h->toplevel);
 }
 
 int on_save_timer(void *data) {
 	auto *st = static_cast<struct wb_session_state *>(data);
 	st->armed = false;
-	/* The windows as they are now: one snapshot for many changes. */
-	for (struct wb_session *s : st->sessions)
-		for (struct wb_toplevel_session *h : s->toplevels)
-			if (h->toplevel != nullptr)
-				xdg_session_snapshot(h->toplevel);
-	save_now(st);
+	snapshot_all(st);
+	save_store(st);
 	return 0;
 }
 
@@ -147,11 +134,7 @@ int on_save_timer(void *data) {
  * a window that changes all the time (a video's every commit) still gets
  * saved. */
 void schedule_save(struct wb_session_state *st) {
-	st->dirty = true;
-	if (st->save_timer != nullptr && !st->armed) {
-		wl_event_source_timer_update(st->save_timer, kSaveDelayMs);
-		st->armed = true;
-	}
+	save_later(st, kSaveDelayMs);
 }
 
 /* The handle no longer stands for a window (its session or window went,
@@ -444,6 +427,7 @@ void init_xdg_session(struct wb_server *server) {
 	st->server = server;
 	st->path = state_path();
 	if (!st->path.empty()) {
+		st->saver.emplace(st->path, 0600);
 		std::ifstream f(st->path, std::ios::binary);
 		if (f) {
 			/* No more than a store can be (a bigger file isn't one). */
@@ -460,8 +444,13 @@ void init_xdg_session(struct wb_server *server) {
 					wlr_log(WLR_ERROR, "sessions: %s isn't readable; starting afresh",
 							st->path.c_str());
 				}
+			} else {
+				st->saver->set_on_disk(std::move(text));
 			}
 			st->store.expire(now_seconds());
+		} else if (errno == ENOENT) {
+			/* None, and none made till there's something to save. */
+			st->saver->set_on_disk(st->store.to_json());
 		}
 	}
 	st->save_timer = wl_event_loop_add_timer(server->wl_event_loop, on_save_timer, st);
@@ -476,13 +465,16 @@ void finish_xdg_session(struct wb_server *server) {
 	struct wb_session_state *st = server->sessions;
 	if (st == nullptr)
 		return;
-	/* The windows as they are, then out to disk. */
-	if (st->save_timer != nullptr) {
-		on_save_timer(st);
+	/* The windows as they are, then out to disk: waited for, if there's
+	 * anything the file doesn't have. */
+	snapshot_all(st);
+	if (st->save_timer != nullptr)
 		wl_event_source_remove(st->save_timer);
-		st->save_timer = nullptr;
-	} else if (st->dirty) {
-		save_now(st);
+	st->save_timer = nullptr;
+	if (!st->path.empty() && !st->read_only) {
+		st->store.expire(now_seconds());
+		if (std::string error = st->saver->save_now(st->store.to_json()); !error.empty())
+			wlr_log(WLR_ERROR, "sessions: can't write %s", error.c_str());
 	}
 	for (struct wb_session *s : std::vector<struct wb_session *>(st->sessions))
 		make_inert(s);
