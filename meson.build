@@ -179,7 +179,11 @@ tests_only = get_option('tests_only')
 
 if not tests_only
   if get_option('wlroots-version') != ''
+    # (the version alone, or the pkg-config module's whole name)
     wlroots_version = get_option('wlroots-version')
+    if not wlroots_version.startswith('wlroots')
+      wlroots_version = 'wlroots-' + wlroots_version
+    endif
   else
     wlroots_version = ['wlroots-0.20', 'wlroots-0.19']
   endif
@@ -241,6 +245,38 @@ if not tests_only
   if gtk4.found() and json_glib.found()
     subdir('wbconf')
   endif
+
+  wbconf_missing = []
+  if not gtk4.found()
+    wbconf_missing += 'GTK 4'
+  endif
+  if not json_glib.found()
+    wbconf_missing += 'JSON-GLib'
+  endif
+
+  # What's built, and why the rest isn't: [the part, whether it's in, the
+  # option that turns it off (or ''), what it needs]
+  parts = [
+    ['Settings (wbconf)', gtk4.found() and json_glib.found(), 'wbconf',
+      ' and '.join(wbconf_missing)],
+    ['SVG icons', rsvg.found(), 'svg', 'librsvg'],
+    ['Lua scripting', lua.found(), 'lua', 'LuaJIT, or Lua 5.4 or later'],
+    ['Pointer settings', libinput.found(), '', 'libinput'],
+    ['Translations', msgfmt.found(), '', 'msgfmt (gettext)'],
+    ['Manual pages', scdoc.found(), 'man-pages', 'scdoc'],
+    ['Info manual', makeinfo.found(), 'info', 'makeinfo (Texinfo)'],
+  ]
+  summary('wlroots', wlroots.version())
+  foreach part : parts
+    if part[1]
+      state = 'yes'
+    elif part[2] != '' and get_option(part[2]).disabled()
+      state = 'no (-D' + part[2] + '=disabled)'
+    else
+      state = 'no: ' + part[3] + ' not found'
+    endif
+    summary(part[0], state, section: 'Optional parts')
+  endforeach
 endif
 
 # waybox-check-integration: an integration file checked as wbconf reads it,

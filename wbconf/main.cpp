@@ -10,6 +10,7 @@
  * All user-visible strings are wrapped in _() for translation (text domain
  * "waybox").
  */
+#include "waybox/glib_ptr.hpp"
 #include "wbconf_ui.hpp"
 #include "version.h"
 
@@ -175,14 +176,15 @@ void on_save(GtkButton *, gpointer data) {
 		status = _("Saved; asked Waybox to reload.");
 		break;
 	case K::Refused:
-		status = std::string(_("Saved, but Waybox kept its current settings: ")) + reload.error;
+		status = wb::printf_string(_("Saved, but Waybox kept its current settings: %s"),
+				reload.error.c_str());
 		break;
 	case K::Several:
-		status = std::string(_("Saved to ")) + path + " " +
-				_("(not reloaded: several Waybox sessions run, and this wbconf isn't in one).");
+		status = wb::printf_string(_("Saved to %s (not reloaded: several Waybox sessions run, and "
+				"this wbconf isn't in one)."), path.c_str());
 		break;
 	case K::NoWaybox:
-		status = std::string(_("Saved to ")) + path + " " + _("(no running waybox to reload).");
+		status = wb::printf_string(_("Saved to %s (no running waybox to reload)."), path.c_str());
 		break;
 	}
 	if (!not_saved.empty())

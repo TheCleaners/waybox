@@ -3,7 +3,8 @@
 
 import json
 import os
-import shlex
+import shutil
+import signal
 import subprocess
 import sys
 import xml.dom.minidom as dom
@@ -53,6 +54,67 @@ def item_command(item):
     return None
 
 
+def shell(command):
+    # As Waybox runs a menu's commands: /bin/sh, in a session of its own.
+    return ['/bin/sh', '-c', command]
+
+
+def pipe_menu(command):
+    """What a pipe menu's command prints, or None (said on stderr)."""
+    proc = subprocess.Popen(shell(command), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, start_new_session=True)
+    try:
+        out = proc.communicate(timeout=10)[0]
+    except subprocess.TimeoutExpired:
+        # The shell's children too: they hold the pipe open.
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.stdout.close()
+        proc.wait()
+        print('waybox-menu: a pipe menu took too long: %s' % command, file=sys.stderr)
+        return None
+    if proc.returncode != 0 and not out.strip():
+        print('waybox-menu: a pipe menu failed (status %d): %s' % (proc.returncode, command),
+              file=sys.stderr)
+        return None
+    return out
+
+
+def tell(label, problem):
+    print('waybox-menu: %s: %s' % (label, problem), file=sys.stderr, flush=True)
+    if shutil.which('notify-send'):
+        subprocess.run(['notify-send', '-a', 'Waybox', '-i', 'dialog-error', '--',
+                        label, problem], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+
+
+def run_entry(command, label):
+    """Start an entry's command, detached: it outlives this script and rofi.
+    A child stays 2 seconds to say if it couldn't run (rofi waits for this
+    script, not for the child)."""
+    sys.stdout.flush()
+    if os.fork() != 0:
+        return
+    try:
+        os.setsid()
+        null = os.open(os.devnull, os.O_RDWR)
+        os.dup2(null, 0)
+        os.dup2(null, 1)
+        proc = subprocess.Popen(shell(command), stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        status = proc.wait(timeout=2)
+        # (Any other status isn't always an error: a canceled launcher's.)
+        if status == 127:
+            tell(label, 'command not found')
+        elif status == 126:
+            tell(label, "can't be run (no permission, or not a program)")
+    except subprocess.TimeoutExpired:
+        pass
+    except OSError as e:
+        tell(label, "couldn't be started (%s)" % e.strerror)
+    finally:
+        os._exit(0)
+
+
 def get_menu_items(menu, indent, expand):
     menu_id = menu.getAttribute('id')
     label = menu.getAttribute('label').replace('_', '') or menu_id
@@ -69,7 +131,7 @@ def get_menu_items(menu, indent, expand):
             if cmd is None:
                 continue
             label = child.getAttribute('label').replace('_', '')
-            row(cmd, {'exec': cmd}, icon=child.getAttribute('icon'),
+            row(cmd, {'exec': cmd, 'label': label}, icon=child.getAttribute('icon'),
                 display='%s %s' % (indent, label))
         elif child.tagName == 'menu':
             if child.getAttribute('execute') == '':
@@ -77,13 +139,14 @@ def get_menu_items(menu, indent, expand):
                 continue
             # A pipe menu: a broken or missing script mustn't stop the menu.
             try:
-                out = subprocess.run(shlex.split(child.getAttribute('execute')),
-                                     capture_output=True, timeout=10).stdout
+                out = pipe_menu(child.getAttribute('execute'))
+                if out is None:
+                    continue
                 for m in dom.parseString(out).getElementsByTagName('menu'):
                     get_menu_items(m, indent, True)
-            except (OSError, ValueError, subprocess.SubprocessError,
-                    xml.parsers.expat.ExpatError):
-                pass
+            except (OSError, ValueError, xml.parsers.expat.ExpatError) as e:
+                print('waybox-menu: a pipe menu: %s: %s' % (child.getAttribute('execute'), e),
+                      file=sys.stderr)
 
 
 menu_xml = os.getenv('WB_MENU_XML') or 'menu.xml'
@@ -97,10 +160,7 @@ if info is not None:
     except ValueError:
         obj = {}
     if 'exec' in obj:
-        # Detach: the program outlives this script and rofi.
-        subprocess.Popen(shlex.split(obj['exec']), stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+        run_entry(obj['exec'], obj.get('label') or obj['exec'])
         sys.exit(0)
     elif 'menu' in obj:
         for menu in document.getElementsByTagName('menu'):

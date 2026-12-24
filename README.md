@@ -99,9 +99,11 @@ headless integration tests run in CI.
 ## Building
 
 You need Meson (or muon), a C++20 compiler and wlroots 0.19 or 0.20, plus
-the libraries below. librsvg (SVG menu icons), GTK4 (wbconf), LuaJIT or Lua
-5.4+ (scripting, see `waybox-lua(5)`) and Xwayland (X11 programs, needed at
-run time only) are optional. Waybox builds and runs on Linux and FreeBSD.
+the libraries below. librsvg (SVG menu icons), GTK4 and JSON-GLib (wbconf),
+LuaJIT or Lua 5.4+ (scripting, see `waybox-lua(5)`), gettext (translations),
+scdoc and Texinfo (the manuals) and Xwayland (X11 programs, needed at run time
+only) are optional: `meson setup` ends with what it left out and why. Waybox
+builds and runs on Linux and FreeBSD.
 
 **Debian / Ubuntu**
 
@@ -109,14 +111,15 @@ run time only) are optional. Waybox builds and runs on Linux and FreeBSD.
 sudo apt install meson ninja-build g++ pkg-config libwlroots-0.20-dev \
   libwayland-dev wayland-protocols libxkbcommon-dev libxml2-dev libevdev-dev \
   libinput-dev libcairo2-dev libpango1.0-dev librsvg2-dev libgtk-4-dev \
-  libluajit-5.1-dev xwayland
+  libjson-glib-dev libluajit-5.1-dev gettext scdoc texinfo xwayland
 ```
 
 **Alpine**
 
 ```sh
 apk add meson g++ wlroots-dev wayland-dev wayland-protocols libxkbcommon-dev \
-  libxml2-dev libevdev-dev libinput-dev cairo-dev pango-dev luajit-dev xwayland
+  libxml2-dev libevdev-dev libinput-dev cairo-dev pango-dev librsvg-dev \
+  gtk4.0-dev json-glib-dev luajit-dev gettext scdoc texinfo xwayland
 ```
 
 **FreeBSD**
@@ -124,7 +127,7 @@ apk add meson g++ wlroots-dev wayland-dev wayland-protocols libxkbcommon-dev \
 ```sh
 pkg install meson ninja pkgconf wlroots020 wayland wayland-protocols \
   libxkbcommon libxml2 libevdev evdev-proto libinput cairo pango librsvg2-rust \
-  gtk4 luajit-openresty xwayland
+  gtk4 json-glib luajit-openresty gettext-tools scdoc texinfo xwayland
 ```
 
 Then build and test:
@@ -149,7 +152,11 @@ meson test -C build
 `ninja -C build install` installs a `waybox` session script and a
 `waybox.desktop` session entry. Start `waybox` from a TTY, or choose Waybox
 in your display manager. To try it inside another Wayland session without
-installing, run `build/waybox/waybox`.
+installing, give it the configuration files too:
+
+```sh
+WB_RC_XML=data/rc.xml WB_MENU_XML=data/menu.xml TERMINAL=foot build/waybox/waybox
+```
 
 Default bindings (from [`data/rc.xml`](data/rc.xml)):
 
@@ -172,19 +179,24 @@ Default bindings (from [`data/rc.xml`](data/rc.xml)):
 ### Multiple GPUs
 
 Waybox drives displays on every GPU and draws the desktop on the first one
-it opens. To choose the GPUs, or their order, set `WLR_DRM_DEVICES` (e.g.
-`/dev/dri/card0:/dev/dri/card1`) in `~/.config/waybox/environment`.
+it opens. To choose the GPUs, or their order, put this in
+`~/.config/waybox/environment`:
+
+```sh
+export WLR_DRM_DEVICES=/dev/dri/card0:/dev/dri/card1
+```
 
 ## Configuration
 
 Waybox reads `rc.xml`, `menu.xml`, `environment` and `autostart` from
 `$XDG_CONFIG_HOME/waybox/` (normally `~/.config/waybox/`). For any file not
 found there, it uses the system copy in `<sysconfdir>/xdg/waybox/`, which is
-installed from [`data/`](data). The session script falls back to Openbox's
-files if it finds no Waybox ones.
+installed from [`data/`](data). Your `environment` is read after the system's,
+so it needs only what differs. To use your Openbox configuration, copy its
+`rc.xml` and `menu.xml` there.
 
 The [manual and the manual pages](https://github.com/TheCleaners/waybox/wiki)
-are on the wiki too; `waybox(5)` lists every setting.
+are on the wiki too; `waybox(5)` describes the settings and actions.
 
 The format follows Openbox. A `<waybox>` block holds settings specific to this
 fork: menu behavior, switcher options, titlebar sizing, and optionally
@@ -267,13 +279,13 @@ has files for programs whose packages don't yet.
 |---|---|
 | Panel | [Waybar](https://github.com/Alexays/Waybar), [yambar](https://codeberg.org/dnkl/yambar) |
 | Dock | [Cairo-Dock](https://github.com/dkondor/cairo-dock-core/) (Wayland port), [LavaLauncher](https://sr.ht/~leon_plickat/LavaLauncher/) |
-| Wallpaper | [swaybg](https://github.com/swaywm/swaybg), [wpaperd](https://github.com/danyspin97/wpaperd), [hyprpaper](https://github.com/hyprwm/hyprpaper) | The default autostart starts `waybox-wallpaper`, which picks a random image and uses whichever of these is installed.
+| Wallpaper | [swaybg](https://github.com/swaywm/swaybg), [wpaperd](https://github.com/danyspin97/wpaperd), [hyprpaper](https://github.com/hyprwm/hyprpaper); the default `autostart` runs `waybox-wallpaper`, which shows a random image with whichever is installed |
 | Displays | [wlr-randr](https://sr.ht/~emersion/wlr-randr/), [kanshi](https://sr.ht/~emersion/kanshi/) (profiles) |
 | Launcher | [rofi-wayland](https://github.com/lbonn/rofi) or any dmenu-like tool |
 | Notifications | [mako](https://wayland.emersion.fr/mako/) |
 | Password prompts | a polkit agent, e.g. KDE's, GNOME's or [lxqt-policykit](https://github.com/lxqt/lxqt-policykit); the default `autostart` starts the first one installed |
 | Clipboard | [wl-clipboard](https://github.com/bugaevc/wl-clipboard) |
-| Screenshots | [grim](https://git.sr.ht/~emersion/grim) + [slurp](https://github.com/emersion/slurp) |
+| Screenshots | [grim](https://git.sr.ht/~emersion/grim) + [slurp](https://github.com/emersion/slurp), saved in your pictures folder with [xdg-user-dirs](https://www.freedesktop.org/wiki/Software/xdg-user-dirs/), else in your home folder |
 | Screen recording | [wf-recorder](https://github.com/ammen99/wf-recorder) |
 
 ## Contributing

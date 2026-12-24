@@ -833,7 +833,7 @@ Ui::ProgramRow *add_program_row(Ui *ui, GtkWidget *parent, const wb::Integration
 	gtk_editable_set_text(GTK_EDITABLE(row->command), command.c_str());
 	/* "NAME Settings", folded unless kept open, around what it holds. */
 	auto fold = [&row, in](GtkWidget *child) {
-		std::string title = in->name + " " + _("Settings");
+		std::string title = wb::printf_string(_("%s Settings"), in->name.c_str());
 		GtkWidget *e = gtk_expander_new(title.c_str());
 		gtk_widget_add_css_class(e, "wb-page-expander");
 		gtk_widget_set_margin_top(child, 6);
@@ -1077,7 +1077,7 @@ std::vector<wb::SettingDef> program_settings(Ui *ui) {
 		std::string list;
 		for (const std::string &m : missing)
 			list += (list.empty() ? "" : ", ") + m;
-		other.description += std::string(" ") + _("Also supported when installed: ") + list + ".";
+		other.description += " " + wb::printf_string(_("Also supported when installed: %s."), list.c_str());
 	}
 	/* (where entries of their own come from: waybox-integration(5)) */
 	other.description += std::string(" ") + _("A program gets an entry of its own from its integration file, "
@@ -1136,7 +1136,7 @@ void binding_status(Ui *ui, Ui::BindingRow *b) {
 		bool ours = b->saved && b->saved->first == key;
 		if (!ours && std::ranges::find(ui->bound_keys, key) !=
 				ui->bound_keys.end()) {
-			text = key + " " + _("already does something else: saving replaces it");
+			text = wb::printf_string(_("%s already does something else: saving replaces it"), key.c_str());
 			warn = true;
 		}
 	}

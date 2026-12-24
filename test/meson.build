@@ -886,6 +886,30 @@ test('proc_info', proc_info_test, suite: 'unit')
 test('platform_branches', find_program('python3'),
   args: [files('platform_branches_test.py'), meson.project_source_root()], suite: 'unit')
 
+# What the documentation and the translations say, against the code.
+test('documented_settings', find_program('python3'),
+  args: [files('documented_settings_test.py'), meson.project_source_root()], suite: 'unit')
+test('translations', find_program('python3'),
+  args: [files('translations_test.py'), meson.project_source_root()], suite: 'unit')
+
+# The scripts Waybox installs, and its default screenshot keys.
+test('session_script', find_program('python3'),
+  args: [files('session_script_test.py'), meson.project_source_root()], suite: 'unit')
+test('waybox_menu', find_program('python3'),
+  args: [files('waybox_menu_test.py'), meson.project_source_root() / 'data' / 'menu'],
+  suite: 'unit', timeout: 60)
+test('screenshot_keys', find_program('python3'),
+  args: [files('screenshot_keys_test.py'), meson.project_source_root() / 'data' / 'rc.xml'],
+  suite: 'unit')
+
+# Waybox configured again, with other options.
+meson_program = find_program('meson', required: false)
+if not get_option('tests_only') and meson_program.found()
+  test('build_options', find_program('python3'),
+    args: [files('build_options_test.py'), meson_program, meson.project_source_root(),
+      wlroots.version()], suite: 'unit', timeout: 300)
+endif
+
 # The waybox Python module, against a fake socket (no compositor needed).
 test('python_module', find_program('python3'),
   args: [files('python/waybox_module_test.py'), python_src_dir], suite: 'unit')
@@ -1512,6 +1536,7 @@ if python.found() and not get_option('tests_only')
     ['placement', 'placement_test.py', [default_rc], 60],
     ['pointer_grab', 'pointer_grab_test.py', [constraint_client, layer_client, vpointer_client], 60],
     ['pointer_lock', 'pointer_lock_test.py', [constraint_client], 60],
+    ['options', 'options_test.py', [], 60],
     ['reconfigure', 'reconfigure_test.py', [], 60],
     ['render_reset', 'render_reset_test.py', [scale_client, touch_client], 60],
     ['robustness', 'robustness_test.py', [layer_client, nested_popup_client], 90],

@@ -15,7 +15,7 @@ attacker could do with it.
 
 Waybox and everything in this repository:
 
-- the compositor, including its IPC socket (off by default), session lock,
+- the compositor, including its scripting socket (on by default), session lock,
   input handling and the protocols it offers clients;
 - wbconf and its Lua pages (`wbconf-lua`, sandboxed);
 - the agent tools: `waybox-agent-hub`, `waybox-mcp` and the compositor's

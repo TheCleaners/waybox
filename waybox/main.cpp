@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <unistd.h>
 
+#include <vector>
+
 #include "script.h"
 #include "waybox/agent_compositor.hpp"
 #include "waybox/server.h"
@@ -24,7 +26,7 @@ bool show_help(char *name) {
 	printf(_("  --version           Display the version and exit\n"));
 	/* TRANSLATORS: If you translate FILE, be sure the text remains aligned. */
 	printf(_("  --config-file FILE  Specify the path to the config file to use\n"));
-	printf(_("  --sm-disable        Disable connection to the session manager\n"));
+	printf(_("  --sm-disable        Accepted for Openbox compatibility; does nothing\n"));
 	printf(_("  --startup CMD       Run CMD after starting\n"));
 	printf(_("  --debug             Display debugging output\n"));
 	printf(_("\nOther Openbox options aren't accepted, "
@@ -69,16 +71,17 @@ int main(int argc, char **argv) {
 	textdomain(GETTEXT_PACKAGE);
 #endif
 
-	char *startup_cmd = nullptr;
+	/* Each --startup's: the session script passes its own (the autostart
+	 * scripts) before the user's. */
+	std::vector<const char *> startup_cmds;
 	enum wlr_log_importance debuglevel = WLR_ERROR;
 	if (argc > 1) {
-		int i;
-		for (i = 0; i < argc; i++) {
+		for (int i = 1; i < argc; i++) {
 			if (strcmp("--debug", argv[i]) == 0 || strcmp("-v", argv[i]) == 0) {
 				debuglevel = WLR_INFO;
 			} else if (strcmp("--startup", argv[i]) == 0 || strcmp("-s", argv[i]) == 0) {
 				if (i < argc - 1) {
-					startup_cmd = argv[i + 1];
+					startup_cmds.push_back(argv[++i]);
 				} else {
 					fprintf(stderr, _("%s requires an argument\n"), argv[i]);
 				}
@@ -90,15 +93,12 @@ int main(int argc, char **argv) {
 				return 0;
 			} else if (strcmp("--config-file", argv[i]) == 0) {
 				if (i < argc - 1) {
-					server.config_file = argv[i + 1];
+					server.config_file = argv[++i];
 				} else {
 					fprintf(stderr, _("%s requires an argument\n"), argv[i]);
 				}
 			} else if (strcmp("--sm-disable", argv[i]) == 0) {
-				fprintf(stderr, _("%s hasn't been implemented yet.\n"), argv[i]);
-				if (i == argc - 1) {
-					fprintf(stderr, _("%s requires an argument\n"), argv[i]);
-				}
+				/* Openbox's; there's no session manager to leave out. */
 			} else if (argv[i][0] == '-') {
 				show_help(argv[0]);
 				return 1;
@@ -139,9 +139,8 @@ int main(int argc, char **argv) {
 	/* The input method's variables first: the autostart script, and what
 	 * it starts and hands to D-Bus, need them too. */
 	startup_apply_env(&server);
-	if (startup_cmd) {
-		wb_spawn(startup_cmd);  /* the scripting socket open: it gets WAYBOX_SOCK */
-	}
+	for (const char *cmd : startup_cmds)
+		wb_spawn(cmd);  /* the scripting socket open: it gets WAYBOX_SOCK */
 	startup_apply(&server);
 	idle_reconfigured(&server);  /* start counting for <idle screenOff> */
 

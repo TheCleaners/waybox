@@ -134,6 +134,9 @@ a word Waybox doesn't know isn't bound, and the log says so.
 A *<keybind>* containing other *<keybind>* elements is a key chain: press
 the outer key, then one of the inner ones. Any other key cancels the chain.
 
+*repeat="yes"* (Waybox's own) on a *<keybind>* runs its actions again and
+again while the key is held, at the keyboard's repeat rate.
+
 ## Mouse
 
 ```
@@ -250,11 +253,21 @@ name a program gives a window (xdg-toplevel-tag, such as "preferences" or
 "player"), and never matches a window without one. Patterns may contain
 *\** and *?*; omitted attributes match anything.
 
+*match="regex"* (Waybox's own) reads the rule's patterns as POSIX extended
+regular expressions, as *egrep* does: found anywhere in the text, unless
+anchored with *^* and *$*. *match="iregex"* ignores case too.
+
 [[ *Element*
 :[ *Effect*
-|  *<position><x>*_N_*</x><y>*_N_*</y></position>*
-:[ position, relative to the usable area
-|  *<size><width>*_N_*</width><height>*_N_*</height></size>*
+|  *<x>* and *<y>* in *<position>*
+:[ position, relative to the usable area: pixels from its left or top;
+   negative, from its right or bottom; _N_*%* of its width or height; or
+   *center*
+|  *<monitor>* in *<position>*
+:[ the monitor to open on: a number (1 is the leftmost), a name (*DP-1*),
+   *mouse* (the pointer's), *active* (the focused window's) or *primary*
+   (the first)
+|  *<width>* and *<height>* in *<size>*
 :[ size of the window contents
 |  *<maximized>*, *<fullscreen>*
 :[ open maximized or fullscreen
@@ -268,6 +281,11 @@ name a program gives a window (xdg-toplevel-tag, such as "preferences" or
 :[ the desktop to open on (1, 2, ...), or *all*
 |  *<layer>*
 :[ *above* (always on top), *normal* or *below* (always on bottom)
+|  *<private>*
+:[ Waybox's own: *yes* keeps the window out of what assistants capture and
+   its title from them; *no* shows it even if its program asks to be kept
+   private. The first matching rule that has it decides, even after
+   another rule applied
 
 ## Waybox extensions
 
@@ -276,6 +294,10 @@ name a program gives a window (xdg-toplevel-tag, such as "preferences" or
   <menu source="builtin" submenuOpen="hover" hoverDelay="100" wrap="yes" icons="yes"/>
   <switcher order="mru" osd="yes" wrap="yes" icons="yes" close="yes"
             closeKey="Delete" killKey="S-Delete"/>
+  <startup>
+    <program name="panel">waybar</program>
+  </startup>
+  <idle screenOff="600"/>
   <edgeTiling enabled="yes" range="10"/>
   <sessionRestore enabled="yes"/>
   <activation focus="smart"/>
@@ -326,10 +348,35 @@ name a program gives a window (xdg-toplevel-tag, such as "preferences" or
 	row and the one under the pointer) does as *closeKey*; Shift-click, as
 	*killKey*.
 
+*<startup>*
+	Programs to start with the session, one *<program>* each, its text the
+	command (run with *sh -c*). *name* is what it's known by (default: the
+	command's program; each name once). *enabled="no"* leaves it out.
+	*restart*: start it again if it crashes (default *yes*), waiting longer
+	each time, and giving up after 5 crashes in a minute. *Reconfigure*
+	starts, stops or restarts only what changed.
+
+*<idle>*
+	*screenOff*: switch the screens off after this many seconds without
+	input, up to 86400 (a day); the next key press or pointer movement
+	switches them back on. A program that asks to keep them on (a video
+	player) does. *0*, or unset: never.
+
+*<inputMethod>*
+	*command* is an input method (IBus, Fcitx 5) to start and keep running.
+	Each *<env name="*_NAME_*" value="*_VALUE_*"/>* in it is an environment
+	variable for the programs Waybox starts, such as *XMODIFIERS*.
+
+*<scripts>*
+	Lua scripts to load, one *<script>* each, and *budget*, the
+	milliseconds a call into one may take (default 10, at most 1000). See
+	*waybox-lua*(5).
+
 *<edgeTiling>*
 	Dragging a window to a monitor edge tiles it: the left or right half,
 	a quarter near a corner, or maximized at the top edge. A preview shows
 	where it will go. Dragging a tiled window away restores its size.
+	*enabled="no"* turns it off.
 	*range* is how close to the edge the pointer must be, in pixels. Only
 	outer edges count, not the edges between two monitors.
 
@@ -354,18 +401,35 @@ name a program gives a window (xdg-toplevel-tag, such as "preferences" or
 	_$XDG_STATE_HOME/waybox/sessions.json_ (normally
 	_~/.local/state/waybox_); sessions unused for 90 days are forgotten.
 	*enabled="no"*: nothing is kept or restored.
+
+*<titlebar>*
 	Server-side decoration sizes in pixels: *paddingY* (above and below the
 	title), *buttonSize* (0 picks one from the title height) and
 	*resizeGrab* (an invisible border for resizing).
 
 *<virtualInput>*
 	Input from virtual keyboards and pointers (*wtype*, *wlrctl*, on-screen
-	keyboards, remote-desktop tools): *unlocked* (default) ignores it while
-	the screen is locked, *always* accepts it, *never* ignores it.
+	keyboards, remote-desktop tools). *allow* is *unlocked* (default:
+	ignored while the screen is locked), *always* or *never*.
+
+*<ipc>*
+	*enabled="no"* turns the scripting socket off (*$WAYBOX_SOCK*, which
+	*waybox-msg* and wbconf's previews use). On by default; only your own
+	programs can reach it.
+
+*<shortcutsInhibit>*
+	*allow*: a focused program that asks (a virtual machine viewer, a remote
+	desktop) gets the keys Waybox's bindings would take, until
+	Super+Escape (default *yes*).
+
+*<tearing>*
+	*allow*: a fullscreen game that asks shows its frames without waiting
+	for the display's refresh, for less latency, with tearing (default
+	*no*). It needs the GPU's and the driver's support.
 
 *<xwayland>*
-	Run X11 programs through Xwayland, started when the first one
-	connects (default *yes*).
+	*enabled*: run X11 programs through Xwayland, started when the first
+	one connects (default *yes*).
 
 *<osd>*
 	The on-screen displays: the window switcher, the desktop name, the
@@ -524,8 +588,8 @@ an action Waybox doesn't have, which is ignored.
 	- *<shaded>*, *<maximized>*, *<maximizedhorizontal>*,
 	  *<maximizedvertical>*, *<iconified>*, *<fullscreen>*, *<focused>*,
 	  *<focusable>*, *<undecorated>*, *<omnipresent>*, *<urgent>*:
-	  *yes* or *no*. Waybox keeps no urgency, so *<urgent>yes</urgent>*
-	  never holds.
+	  *yes* or *no*. A window is urgent when it asked to be shown and
+	  wasn't (see *<activation>*), until it's focused.
 	- *<desktop>*: a number, *current*, *other* or *last*.
 	- *<activedesktop>*: the number of the desktop shown. It holds even
 	  with no window.
@@ -799,6 +863,11 @@ popup's squares *osd.hilight.bg* (the desktop shown) and
 out comes from its menu: *menu.items.bg*, *menu.items.text.color*,
 *menu.items.active.bg*, the border, *waybox.menu.corner.radius* and
 *waybox.menu.opacity*. *<osd>* in rc.xml goes over both.
+
+A *themerc* can also have keys of Waybox's own, which Openbox ignores:
+*waybox.window.corner.radius* and *waybox.menu.corner.radius* (rounded
+corners, in pixels), *waybox.menu.item.spacing* (pixels between a menu's
+items) and *waybox.menu.opacity* (0.0 to 1.0).
 
 # THE LOCKED SCREEN
 
