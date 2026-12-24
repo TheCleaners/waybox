@@ -13,6 +13,7 @@
 #include "waybox/monitor_layout.hpp"
 #include "waybox/contains.hpp"
 #include <algorithm>
+#include <array>
 #include "waybox/find_ptr.hpp"
 
 namespace wbconf {
@@ -1597,6 +1598,11 @@ void populate_rows(Ui *ui, const wb::RcDocument *doc) {
 	}
 }
 
+bool test_values_need_monitors(std::string_view spec) {
+	return std::ranges::any_of(std::array{"monitor", "arrange.", "identify=", "output-manager"},
+			[&](const char *what) { return spec.find(what) != spec.npos; });
+}
+
 void apply_test_values(Ui *ui, const char *spec) {
 	/* "id=value;id=;..." (empty: reset): as if changed in the window. */
 	std::string all = spec;
@@ -1737,6 +1743,15 @@ void apply_test_values(Ui *ui, const char *spec) {
 		/* "output-manager-stop=1": the Monitors notice's Stop. */
 		if (eq != std::string::npos && item.substr(0, eq) == "output-manager-stop")
 			output_manager_test_stop(ui);
+		/* "monitors-reset=1": no rule for any, as Reset All does. */
+		if (eq != std::string::npos && item.substr(0, eq) == "monitors-reset")
+			populate_monitors(ui, {});
+		/* "monitors-look=1": click Look Again; "=wait": and wait for it. */
+		if (eq != std::string::npos && item.substr(0, eq) == "monitors-look") {
+			g_signal_emit_by_name(ui->monitors_page.look, "clicked");
+			if (item.substr(eq + 1) == "wait")
+				monitors_test_wait(ui);
+		}
 		/* "identify=1": click Identify. */
 		if (eq != std::string::npos && item.substr(0, eq) == "identify" &&
 				ui->arranger.identify != nullptr)

@@ -19,83 +19,6 @@ std::string format_hz(double hz) {
 	return s;
 }
 
-/* The connected monitors, or nullopt (with why) when wlr-randr can't say. */
-std::optional<std::vector<MonitorInfo>> query_monitors(std::string *why) {
-	wb::GCharPtr out;
-	gint status = 0;
-	if (!g_spawn_command_line_sync("wlr-randr --json", wb::out_ptr(out), nullptr, &status, nullptr) ||
-			!g_spawn_check_wait_status(status, nullptr)) {
-		*why = _("Monitors are listed with wlr-randr; install it to set them here.");
-		return std::nullopt;
-	}
-	std::vector<MonitorInfo> list;
-	wb::GObjectPtr<JsonParser> parser(json_parser_new());
-	if (json_parser_load_from_data(parser.get(), out.get(), -1, nullptr)) {
-		JsonNode *root = json_parser_get_root(parser.get());
-		JsonArray *arr = JSON_NODE_HOLDS_ARRAY(root) ? json_node_get_array(root) : nullptr;
-		for (guint i = 0; arr != nullptr && i < json_array_get_length(arr); i++) {
-			JsonObject *o = json_array_get_object_element(arr, i);
-			if (o == nullptr || !json_object_has_member(o, "name"))
-				continue;
-			MonitorInfo m;
-			auto str = [o](const char *key) -> std::string {
-				const char *v = json_object_has_member(o, key)
-						? json_object_get_string_member_with_default(o, key, nullptr) : nullptr;
-				return v != nullptr ? v : "";
-			};
-			/* Valid UTF-8 whatever the monitor's EDID says. */
-			bool identity_ok = true;
-			auto valid = [&identity_ok](const std::string &s) {
-				std::string out = wb::GCharPtr(g_utf8_make_valid(s.c_str(),
-						static_cast<gssize>(s.size()))).get();
-				identity_ok = identity_ok && out == s;
-				return out;
-			};
-			m.name = valid(str("name"));
-			m.description = valid(str("description"));
-			identity_ok = true;  /* the name and description don't go in rules */
-			m.make = valid(str("make"));
-			m.model = valid(str("model"));
-			m.serial = valid(str("serial"));
-			m.identity_ok = identity_ok;
-			m.adaptive_sync = json_object_get_boolean_member_with_default(o, "adaptive_sync",
-					FALSE);
-			m.enabled = json_object_get_boolean_member_with_default(o, "enabled", TRUE);
-			m.scale = json_object_get_double_member_with_default(o, "scale", 1);
-			if (std::string t = str("transform"); !t.empty())
-				m.transform = t;
-			if (JsonObject *pos = json_object_has_member(o, "position")
-					? json_object_get_object_member(o, "position") : nullptr) {
-				m.x = static_cast<int>(json_object_get_int_member_with_default(pos, "x", 0));
-				m.y = static_cast<int>(json_object_get_int_member_with_default(pos, "y", 0));
-			}
-			if (json_object_has_member(o, "modes")) {
-				JsonArray *modes = json_object_get_array_member(o, "modes");
-				for (guint j = 0; j < json_array_get_length(modes); j++) {
-					JsonObject *md = json_array_get_object_element(modes, j);
-					if (md == nullptr)
-						continue;
-					if (json_object_get_boolean_member_with_default(md, "current", FALSE)) {
-						m.width = static_cast<int>(json_object_get_int_member(md, "width"));
-						m.height = static_cast<int>(json_object_get_int_member(md, "height"));
-					}
-					std::string v = std::to_string(json_object_get_int_member(md, "width")) +
-							"x" + std::to_string(json_object_get_int_member(md, "height"));
-					double hz = json_object_get_double_member(md, "refresh");
-					if (hz > 0)
-						v += "@" + format_hz(hz);
-					if (std::ranges::find(m.modes, v) == m.modes.end())
-						m.modes.push_back(v);
-				}
-			}
-			list.push_back(m);
-		}
-	}
-	if (list.empty())
-		*why = _("No monitors found.");
-	return list;
-}
-
 namespace {
 
 wb::OutputMatch identity_of(const Ui::Monitor &m) {
@@ -229,7 +152,44 @@ bool monitor_test_set(Ui *ui, const std::string &name, const std::string &key,
 	return false;
 }
 
+namespace {
+
+Ui::Monitor::State state_of(const Ui::Monitor &m) {
+	return {.enabled = gtk_switch_get_active(m.enabled) != FALSE,
+			.flip = gtk_check_button_get_active(m.flip) != FALSE,
+			.follow = gtk_switch_get_active(m.follow) != FALSE,
+			.mode = selected_value(m.mode, m.modes),
+			.scale = selected_value(m.scale, m.scales),
+			.position = gtk_editable_get_text(GTK_EDITABLE(m.position)),
+			.transform = selected_value(m.transform, m.rotations),
+			.adaptive = gtk_drop_down_get_selected(m.adaptive)};
+}
+
+/* The controls that differ between `from` and `to`, set as `to` has them. */
+void change_state(Ui::Monitor &m, const Ui::Monitor::State &from, const Ui::Monitor::State &to) {
+	if (to.enabled != from.enabled)
+		gtk_switch_set_active(m.enabled, to.enabled);
+	if (to.mode != from.mode)
+		select_value(m.mode, m.modes, to.mode);
+	if (to.scale != from.scale)
+		select_value(m.scale, m.scales, to.scale);
+	if (to.position != from.position)
+		gtk_editable_set_text(GTK_EDITABLE(m.position), to.position.c_str());
+	if (to.transform != from.transform)
+		select_value(m.transform, m.rotations, to.transform);
+	if (to.flip != from.flip)
+		gtk_check_button_set_active(m.flip, to.flip);
+	if (to.adaptive != from.adaptive)
+		gtk_drop_down_set_selected(m.adaptive, to.adaptive);
+	if (to.follow != from.follow)
+		gtk_switch_set_active(m.follow, to.follow);
+}
+
+}  // namespace
+
 void populate_monitors(Ui *ui, const std::vector<wb::OutputSetting> &outputs) {
+	if (&outputs != &ui->outputs_filled)
+		ui->outputs_filled = outputs;
 	/* Which rule applies to each connected monitor, as Waybox decides. */
 	std::vector<int> applying;
 	for (const Ui::Monitor &m : ui->monitors)
@@ -324,23 +284,18 @@ void populate_monitors(Ui *ui, const std::vector<wb::OutputSetting> &outputs) {
 			gtk_widget_set_tooltip_text(GTK_WIDGET(m.follow), _("This monitor doesn't say its "
 					"make, model or serial."));
 		show_matched_by(ui, m);
+		m.filled = state_of(m);
 	}
 	arranger_changed(ui);
 }
 
-/* One block per connected monitor. */
-GtkWidget *build_monitors_block(Ui *ui) {
-	GtkWidget *inner = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+namespace {
 
-	std::string why;
-	auto monitors = query_monitors(&why);
-	if (!monitors || monitors->empty()) {
-		GtkWidget *msg = gtk_label_new(why.c_str());
-		gtk_label_set_wrap(GTK_LABEL(msg), TRUE);
-		gtk_label_set_xalign(GTK_LABEL(msg), 0);
-		gtk_box_append(GTK_BOX(inner), msg);
-		return inner;
-	}
+/* One card per monitor of `monitors`, under the arranger. */
+void build_cards(Ui *ui, const std::vector<std::pair<MonitorInfo, bool>> &monitors) {
+	GtkWidget *inner = ui->monitors_page.content;
+	if (monitors.empty())
+		return;
 	ui->arranger.manager_notice = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 	gtk_widget_set_visible(ui->arranger.manager_notice, FALSE);
 	gtk_box_append(GTK_BOX(inner), ui->arranger.manager_notice);
@@ -349,13 +304,15 @@ GtkWidget *build_monitors_block(Ui *ui) {
 		refresh_output_manager_notice(static_cast<Ui *>(data));
 	}, ui);
 	gtk_box_append(GTK_BOX(inner), build_arranger(ui));
-	ui->monitors.reserve(monitors->size());
-	for (const MonitorInfo &info : *monitors) {
+	ui->monitors.reserve(monitors.size());
+	for (const auto &[info, gone] : monitors) {
 		std::string title = info.name;
 		std::string caption = wb::monitor_caption(info.make, info.model, info.description,
 				info.name);
 		if (!caption.empty())
 			title += "  " + caption;
+		if (gone)
+			title += std::string("  ") + _("(not connected now)");
 		/* A framed card per monitor. */
 		GtkWidget *frame = gtk_frame_new(nullptr);
 		GtkWidget *label = gtk_label_new(nullptr);
@@ -373,6 +330,7 @@ GtkWidget *build_monitors_block(Ui *ui) {
 		Ui::Monitor m;
 		m.name = info.name;
 		m.info = info;
+		m.gone = gone;
 		m.card = frame;
 		m.enabled = add_switch(grid, 0, _("On:"));
 		m.modes.push_back("");
@@ -441,7 +399,150 @@ GtkWidget *build_monitors_block(Ui *ui) {
 	}
 	arranger_select(ui, 0);
 	arranger_changed(ui);
-	return inner;
+}
+
+/* `found` are the monitors connected now: the cards made again if that's
+ * not what they show, with the changes not saved yet. */
+void show_monitors(Ui *ui, const std::vector<MonitorInfo> &found) {
+	auto &page = ui->monitors_page;
+	std::vector<std::pair<MonitorInfo, bool>> now, shown;
+	for (const MonitorInfo &i : found)
+		now.emplace_back(i, false);
+	/* A changed card's monitor unplugged: its card stays until that's
+	 * saved or undone. */
+	std::map<std::string, std::pair<Ui::Monitor::State, Ui::Monitor::State>> changed;
+	for (const Ui::Monitor &m : ui->monitors) {
+		shown.emplace_back(m.info, m.gone);
+		const Ui::Monitor::State s = state_of(m);
+		if (s == m.filled)
+			continue;
+		changed[m.name] = {m.filled, s};
+		if (std::ranges::none_of(found, [&](const MonitorInfo &i) { return i.name == m.name; }))
+			now.emplace_back(m.info, true);
+	}
+	if (page.listed && now == shown)
+		return;
+	page.listed = true;
+	std::vector<std::string> hdr = ui->hdr_others;
+	for (const auto &[name, check] : ui->hdr)
+		if (gtk_check_button_get_active(check))
+			hdr.push_back(name);
+	auto &a = ui->arranger;
+	const std::string selected = a.selected >= 0 && a.selected < static_cast<int>(ui->monitors.size())
+			? ui->monitors[a.selected].name : "";
+	const bool all = a.advanced != nullptr && gtk_check_button_get_active(a.advanced);
+
+	/* The widgets go first: their signals point into the list. */
+	while (GtkWidget *c = gtk_widget_get_first_child(page.content))
+		gtk_box_remove(GTK_BOX(page.content), c);
+	ui->monitors.clear();
+	ui->hdr.clear();
+	a = {};
+	build_cards(ui, now);
+
+	/* What saving compares with, from the same rules as before; then what
+	 * was shown: other rules (Reset All), and each card's changes. */
+	const std::vector<wb::OutputSetting> filled = ui->outputs_filled;
+	populate_monitors(ui, ui->outputs_base);
+	ui->shown.outputs = collect(ui).outputs;
+	if (filled != ui->outputs_filled)
+		populate_monitors(ui, filled);
+	for (Ui::Monitor &m : ui->monitors)
+		if (auto it = changed.find(m.name); it != changed.end())
+			change_state(m, it->second.first, it->second.second);
+	ui->hdr_others.clear();
+	for (const std::string &n : hdr) {
+		if (auto it = ui->hdr.find(n); it != ui->hdr.end())
+			gtk_check_button_set_active(it->second, TRUE);
+		else
+			ui->hdr_others.push_back(n);
+	}
+	if (all && a.advanced != nullptr)
+		gtk_check_button_set_active(a.advanced, TRUE);
+	for (size_t i = 0; i < ui->monitors.size(); ++i)
+		if (ui->monitors[i].name == selected)
+			arranger_select(ui, static_cast<int>(i));
+}
+
+/* The line over the cards: what's said, and whether it's asking now. */
+void show_monitors_line(Ui *ui, const std::string &text, bool asking) {
+	auto &page = ui->monitors_page;
+	gtk_label_set_text(page.message, text.c_str());
+	gtk_widget_set_visible(page.spinner, asking);
+	gtk_spinner_set_spinning(GTK_SPINNER(page.spinner), asking);
+	gtk_widget_set_sensitive(page.look, !asking);
+	std::string line = text;
+	std::ranges::replace(line, '\n', ' ');
+	g_log("wbconf", G_LOG_LEVEL_DEBUG, "monitors: %zu shown: %s", ui->monitors.size(),
+			line.c_str());
+}
+
+void monitors_answered(Ui *ui, const MonitorsAnswer &answer) {
+	/* Not under a monitor being dragged: once it's dropped. */
+	if (ui->arranger.dragging >= 0) {
+		struct Later {
+			Ui *ui;
+			MonitorsAnswer answer;
+		};
+		g_timeout_add_full(G_PRIORITY_DEFAULT, 200, [](gpointer data) -> gboolean {
+			auto *later = static_cast<Later *>(data);
+			/* (asked again meanwhile, or the window closed: dropped) */
+			if (later->ui->window != nullptr && !later->ui->monitors_page.query.running())
+				monitors_answered(later->ui, later->answer);
+			return G_SOURCE_REMOVE;
+		}, new Later{ui, answer}, [](gpointer data) { delete static_cast<Later *>(data); });
+		return;
+	}
+	std::string text = monitors_answer_text(answer);
+	if (answer.kind == MonitorsAnswer::Kind::Listed)
+		show_monitors(ui, answer.monitors);
+	else if (!ui->monitors.empty())
+		text += std::string("\n") + _("Those found before are still shown.");
+	show_monitors_line(ui, text, false);
+	if (ui->ready)
+		refresh_save_state(ui);
+}
+
+}  // namespace
+
+void refresh_monitors(Ui *ui) {
+	show_monitors_line(ui, _("Looking for monitors…"), true);
+	ui->monitors_page.query.start([ui](const MonitorsAnswer &answer) {
+		monitors_answered(ui, answer);
+	});
+}
+
+void monitors_test_wait(Ui *ui) {
+	while (ui->monitors_page.query.running())
+		g_main_context_iteration(nullptr, TRUE);
+}
+
+GtkWidget *build_monitors_block(Ui *ui) {
+	auto &page = ui->monitors_page;
+	GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	page.spinner = gtk_spinner_new();
+	gtk_box_append(GTK_BOX(line), page.spinner);
+	page.message = GTK_LABEL(gtk_label_new(""));
+	gtk_label_set_wrap(page.message, TRUE);
+	gtk_label_set_xalign(page.message, 0);
+	gtk_widget_set_hexpand(GTK_WIDGET(page.message), TRUE);
+	gtk_box_append(GTK_BOX(line), GTK_WIDGET(page.message));
+	page.look = gtk_button_new_with_label(_("Look Again"));
+	gtk_widget_set_valign(page.look, GTK_ALIGN_START);
+	gtk_widget_set_tooltip_text(page.look, _("See which monitors are connected now; changes not "
+			"saved yet are kept"));
+	g_signal_connect_swapped(page.look, "clicked", G_CALLBACK(refresh_monitors), ui);
+	gtk_box_append(GTK_BOX(line), page.look);
+	gtk_box_append(GTK_BOX(outer), line);
+	page.content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_box_append(GTK_BOX(outer), page.content);
+	/* The window closed: no answer wanted, and wlr-randr isn't left. */
+	g_signal_connect_swapped(outer, "destroy", G_CALLBACK(+[](Ui *ui) {
+		ui->monitors_page.query.cancel();
+	}), ui);
+	refresh_monitors(ui);
+	return outer;
 }
 
 }  // namespace wbconf

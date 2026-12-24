@@ -85,6 +85,43 @@ struct MonitorInfo {
 	/* Its make, model and serial came as valid UTF-8, so a rule can match
 	 * them exactly (else following it is off). */
 	bool identity_ok = true;
+	bool operator==(const MonitorInfo &) const = default;
+};
+
+/* What asking for them gave (monitor_query.cpp). */
+struct MonitorsAnswer {
+	enum class Kind {
+		Listed,      /* `monitors`, maybe none */
+		NoHelper,    /* wlr-randr isn't installed */
+		Failed,      /* it couldn't be started or ended with an error: `why` */
+		TimedOut,    /* stopped, `why` its seconds */
+		Unreadable,  /* not a list of monitors */
+	};
+	Kind kind;
+	std::vector<MonitorInfo> monitors;
+	std::string why;
+};
+/* That in words; "" for a list with monitors in it. */
+std::string monitors_answer_text(const MonitorsAnswer &a);
+
+/* Asks for them without waiting: `done` is called on the main loop once
+ * wlr-randr has answered, failed or taken too long (it's ended then), or
+ * from start() itself where it can't be started. Asked again or destroyed
+ * meanwhile, the last question is dropped. */
+class MonitorQuery {
+public:
+	MonitorQuery() = default;
+	~MonitorQuery();
+	MonitorQuery(const MonitorQuery &) = delete;
+	MonitorQuery &operator=(const MonitorQuery &) = delete;
+	void start(std::function<void(MonitorsAnswer)> done);
+	void cancel();
+	bool running() const { return job_ != nullptr; }
+
+private:
+	struct Job;
+	struct Pending;
+	std::shared_ptr<Job> job_;
 };
 
 /* ---- A lightweight font picker: family + size + bold ----------------- */
@@ -264,6 +301,16 @@ struct Ui {
 		std::map<std::string, std::string> shared_attrs;
 		std::vector<std::string> shared_with;
 		MonitorInfo info;
+		/* Not in the last list, its card kept for its unsaved changes. */
+		bool gone = false;
+		/* What its controls hold, and held once filled in. */
+		struct State {
+			bool enabled = true, flip = false, follow = false;
+			std::string mode, scale, position, transform;
+			guint adaptive = 0;
+			bool operator==(const State &) const = default;
+		};
+		State filled;
 		GtkWidget *card = nullptr;      /* its settings, shown when selected */
 		GtkLabel *looks_like = nullptr;  /* its size on the desktop */
 	};
@@ -284,6 +331,18 @@ struct Ui {
 	} arranger;
 	/* Rules for monitors that aren't connected now: passed through as is. */
 	std::vector<wb::OutputSetting> other_outputs;
+	/* The rules the cards were last filled from, and those that saving
+	 * compares with (ui->shown): the cards are made again from them when
+	 * the monitors connected have changed. */
+	std::vector<wb::OutputSetting> outputs_filled, outputs_base;
+	/* The Monitors page: its cards (`content`) under a line saying how the
+	 * last question went, with its Look Again. */
+	struct {
+		MonitorQuery query;
+		GtkWidget *content = nullptr, *spinner = nullptr, *look = nullptr;
+		GtkLabel *message = nullptr;
+		bool listed = false;  /* `content` shows a list (maybe none) */
+	} monitors_page;
 
 	/* HDR: per-monitor checks; names in <hdr outputs> for monitors that
 	 * aren't connected; and the attribute as loaded (kept as written when
@@ -581,7 +640,12 @@ bool monitor_test_set(Ui *ui, const std::string &name, const std::string &key,
 		const std::string &value);
 std::string running_waybox_version();
 std::string format_hz(double hz);
-std::optional<std::vector<MonitorInfo>> query_monitors(std::string *why);
+/* Ask which monitors are connected, the cards kept as they are (and in
+ * use) meanwhile; then make them again if that has changed, with the
+ * changes not saved yet. */
+void refresh_monitors(Ui *ui);
+/* For tests: until that's done. */
+void monitors_test_wait(Ui *ui);
 void populate_monitors(Ui *ui, const std::vector<wb::OutputSetting> &outputs);
 int index_of(const char *const *list, const std::string &value, int fallback);
 GtkWidget *make_page();
@@ -781,6 +845,9 @@ void populate_rows(Ui *ui, const wb::RcDocument *doc);
 void rows_saved(Ui *ui);
 /* WBCONF_TEST_SET: change settings as the window would (tests). */
 void apply_test_values(Ui *ui, const char *spec);
+/* Whether it names something of the Monitors page, there once wlr-randr has
+ * answered. */
+bool test_values_need_monitors(std::string_view spec);
 wb::SettingDef gtk_appearance_setting();
 GtkWidget *build_gtk_block(Ui *ui);
 int gtk_unsaved(Ui *ui);

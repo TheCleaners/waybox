@@ -415,8 +415,11 @@ void build_window(GtkApplication *app, Ui *ui) {
 	ui->ready = true;
 	if (const char *choice = getenv("WBCONF_TEST_CHOICE"))
 		ui->test_choice = choice;
-	if (const char *set = getenv("WBCONF_TEST_SET"))
+	if (const char *set = getenv("WBCONF_TEST_SET")) {
+		if (test_values_need_monitors(set))
+			monitors_test_wait(ui);
 		apply_test_values(ui, set);
+	}
 	if (const char *toc = getenv("WBCONF_TEST_TOC"))
 		start_toc_script(ui, toc);
 	refresh_save_state(ui);
