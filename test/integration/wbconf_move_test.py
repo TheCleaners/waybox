@@ -57,11 +57,26 @@ wbt-sun &
 INTEGRATION = "[Integration]\nName={name}\nCategory=Other\nComment=test\nExec={name}\n"
 
 
+RUNTIME = None  # the test's own XDG_RUNTIME_DIR, once made
+
+
+def in_this_test(pid):
+    """Not another test run's (or the user's): by its environment, where
+    it can be read (Linux); elsewhere all count."""
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            return f"XDG_RUNTIME_DIR={RUNTIME}".encode() in f.read().split(b"\0")
+    except FileNotFoundError:
+        return not os.path.exists("/proc/self/environ")
+    except OSError:
+        return False
+
+
 def pids_named(name):
     out = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "comm="], capture_output=True,
                          text=True).stdout
     return {int(p) for p, c in (l.split(None, 1) for l in out.splitlines() if l.strip())
-            if c.strip() == name}
+            if c.strip() == name and in_this_test(int(p))}
 
 
 def pids_running(path):
@@ -107,7 +122,8 @@ def main():
     with open(script_path, "w") as f:
         f.write(SCRIPT)
     os.chmod(script_path, 0o755)
-    runtime = os.path.join(workdir, "run")
+    global RUNTIME
+    runtime = RUNTIME = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
     path = bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin")
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
@@ -158,11 +174,12 @@ def main():
                     WBCONF_SCHEMA_DIR=schema, WAYBOX_PID=str(proc.pid))
 
         def run_wbconf(test_set, choice):
+            window_up = wbtest.focus_waiter(log_path)
             app = subprocess.Popen([wbconf], env=dict(cenv, WBCONF_TEST_SET=test_set,
                                                       WBCONF_TEST_CHOICE=choice),
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             wbtest.reap_on_exit(app)
-            time.sleep(4)
+            window_up(app)
             if app.poll() is not None:
                 raise RuntimeError(f"wbconf exited ({app.returncode})")
             subprocess.run(["wtype", "-M", "ctrl", "s", "-m", "ctrl"], env=cenv,

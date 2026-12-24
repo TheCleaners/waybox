@@ -93,11 +93,12 @@ def main():
                                open(rc_path).read()))
 
     def run_wbconf(test_set, extra, wait):
+        window_up = wbtest.focus_waiter(log_path)
         app = subprocess.Popen([wbconf], env=dict(cenv, WBCONF_TEST_SET=test_set, **extra),
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wbtest.reap_on_exit(app)
         try:
-            time.sleep(4)
+            window_up(app)
             if app.poll() is not None:
                 raise RuntimeError(f"wbconf exited ({app.returncode})")
             subprocess.run(["wtype", "-M", "ctrl", "s", "-m", "ctrl"], env=cenv,
