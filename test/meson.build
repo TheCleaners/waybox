@@ -6,16 +6,16 @@
 # Never the user's own folders: a session may export these. (The integration
 # tests get a home folder each: integration/wbtest.py.)
 test_home = meson.current_build_dir() / 'home'
-# The integration tests' X servers stay off the low displays, which a session
-# may use (x_display_floor.cpp; preloaded by integration/wbtest.py).
-x_display_floor = shared_module('wb_x_display_floor', 'x_display_floor.cpp',
+# Preloaded into what the integration tests start (integration/wbtest.py): no
+# X display a session may use, and sanitizer reports where the test sees them.
+test_preload = shared_module('wb_test_preload', 'test_preload.cpp',
   # (not sanitized: it's loaded into foot, Xvfb and the rest too)
   cpp_args: ['-DWB_TEST_X_FIRST=10', '-fno-sanitize=all'],
   link_args: ['-fno-sanitize=all'],
-  dependencies: [dependency('dl', required: false)],
+  dependencies: [cpp.find_library('dl', required: false)],
   )
 add_test_setup('ownfolders', is_default: true, env: {
-  'WB_TEST_X_FLOOR': x_display_floor.full_path(),
+  'WB_TEST_PRELOAD': test_preload.full_path(),
   'XDG_STATE_HOME': test_home / 'state',
   'XDG_DATA_HOME': test_home / 'data',
   'XDG_CACHE_HOME': test_home / 'cache',
@@ -1579,6 +1579,7 @@ if python.found() and not get_option('tests_only')
     ['startup_programs', 'startup_programs_test.py', [], 60],
     ['stuck_button', 'stuck_button_test.py', [touch_client, vpointer_client], 60],
     ['switcher_icons', 'switcher_icons_test.py', [], 60],
+    ['startup_signal', 'startup_signal_test.py', [], 90],
     ['switcher_order', 'switcher_order_test.py', [], 60],
     ['tags', 'tags_test.py', [tag_client], 60],
     ['tearing', 'tearing_test.py', [tearing_client], 60],
@@ -1591,7 +1592,6 @@ if python.found() and not get_option('tests_only')
         [capture_session_client, session_client, lock_client], 120],
     ['window_menu', 'window_menu_test.py', [], 90],
     ['window_state', 'window_state_test.py', [], 60],
-    ['startup_signal', 'startup_signal_test.py', [], 90],
     ['wlr_data_control', 'wlr_data_control_test.py', [wlr_dc_client, lock_client, dnd_client], 60],
     ['workspace', 'workspace_test.py', [workspace_client], 60],
     ['urgency', 'urgency_test.py', [activate_client, workspace_client], 60],

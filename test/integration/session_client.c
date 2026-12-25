@@ -212,6 +212,7 @@ int main(int argc, char **argv) {
 			say("ok");
 		}
 	}
-	wl_display_disconnect(display);
-	return 0;
+	/* (the connection goes with the process: closed here, the objects still
+	 * in use would be leaks) */
+	exit(0);
 }
