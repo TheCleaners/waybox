@@ -197,6 +197,20 @@ struct LuaPage {
 	std::map<std::string, std::string> resolved; /* each (expanded) -> its target, at open */
 	guint refresh_source = 0;
 	std::weak_ptr<LuaPage> self;
+	/* Each file (its target) as the page last read it, or wbconf wrote it:
+	 * another text there since is someone else's. */
+	std::map<std::string, std::optional<std::string>> base;
+	/* What the page answered to being saved, not written yet. */
+	struct Plan {
+		std::vector<json::Value> replies;
+		std::string error;  /* why nothing of it is written */
+	};
+	std::optional<Plan> plan;
+
+	std::string target_of(const std::string &path) const {
+		auto it = resolved.find(path);
+		return it != resolved.end() ? it->second : path;
+	}
 
 	std::map<std::string, std::string> options_now() const {
 		if (!command)
@@ -316,6 +330,10 @@ struct LuaPage {
 					continue;
 				if (v->get("done") != nullptr)
 					return out;
+				if (const json::Value *w = v->get("write"))
+					if (const json::Value *was = w->get("read"))
+						base[target_of(w->str("path"))] = was->string() != nullptr
+								? std::optional(*was->string()) : std::nullopt;
 				out.push_back(std::move(*v));
 			}
 			gint64 left = end - g_get_monotonic_time() / 1000;
@@ -338,8 +356,8 @@ struct LuaPage {
 		}
 	}
 
-	/* Errors shown at the page's top: "page.lua:17: message". */
-	void show_errors(const std::vector<json::Value> &replies) {
+	/* The errors among `replies`: "page.lua:17: message", one a line. */
+	std::string errors_in(const std::vector<json::Value> &replies) const {
 		std::string text;
 		for (const json::Value &r : replies)
 			if (const json::Value *e = r.get("error")) {
@@ -351,6 +369,12 @@ struct LuaPage {
 					text += "\n";
 				text += where + ": " + e->str("message");
 			}
+		return text;
+	}
+
+	/* Errors shown at the page's top. */
+	void show_errors(const std::vector<json::Value> &replies) {
+		std::string text = errors_in(replies);
 		/* A page that stopped keeps saying why. */
 		if (error == nullptr || (text.empty() && dead))
 			return;
@@ -632,6 +656,7 @@ struct LuaPage {
 		}
 		pid = fork();
 		if (pid == 0) {
+			signal(SIGPIPE, SIG_DFL);  /* (wbconf ignores it) */
 			dup2(in_pipe[0], 0);
 			dup2(out_pipe[1], 1);
 			for (int fd : {in_pipe[0], in_pipe[1], out_pipe[0], out_pipe[1]})
@@ -660,10 +685,13 @@ struct LuaPage {
 		 * (a link changed later is refused, not followed). */
 		json::Array targets;
 		resolved.clear();
+		base.clear();
+		plan.reset();
 		for (const std::string &f : allowed) {
 			files.emplace_back(f);
 			std::string t = page::resolve_path(page::expand_home(f, home ? home : ""));
 			resolved[page::expand_home(f, home ? home : "")] = t;
+			base[t] = file_text(t);
 			targets.emplace_back(t);
 		}
 		for (const std::string &r : in->runs)
@@ -701,7 +729,47 @@ struct LuaPage {
 		return page::page_values(model);
 	}
 
-	bool save(std::string *err) {
+	/* Its changes given to the page's on_save, and the answer kept: nothing
+	 * written yet. */
+	void prepare() {
+		plan.reset();
+		if (approval != nullptr)
+			return;
+		bool changed_any = false;
+		json::Object vals;
+		for (const auto &[k, v] : values()) {
+			vals[k] = v;
+			changed_any = changed_any || saved[k] != v;
+		}
+		if (!changed_any)
+			return;
+		plan.emplace();
+		plan->replies = ask(json::Object{{"save", std::move(vals)}});
+		plan->error = errors_in(plan->replies);
+		plan->error = plan->error.substr(0, plan->error.find('\n'));  /* (the page shows all) */
+		if (dead)
+			plan->error = _("its settings page stopped. Reload from rc.xml to start it again.");
+	}
+
+	/* The files the page would write that aren't as it read them. */
+	std::vector<OutsideChange> changed_outside() const {
+		std::vector<OutsideChange> out;
+		if (!plan || !plan->error.empty())
+			return out;
+		for (const json::Value &r : plan->replies) {
+			const json::Value *w = r.get("write");
+			if (w == nullptr || !page::path_allowed(w->str("path"), allowed, g_get_home_dir()))
+				continue;
+			OutsideChange c{target_of(w->str("path")), {}};
+			c.now = file_text(c.path);
+			auto it = base.find(c.path);
+			if (it != base.end() && it->second != c.now && std::ranges::find(out, c) == out.end())
+				out.push_back(std::move(c));
+		}
+		return out;
+	}
+
+	bool save(const std::vector<OutsideChange> &accepted, std::string *err) {
 		/* Still asking: nothing of the page's done, and said so (the
 		 * program itself starts as its row says, allowed or not). */
 		if (approval != nullptr) {
@@ -710,16 +778,16 @@ struct LuaPage {
 						"yet, so its settings were left as they were."), in->name.c_str()));
 			return true;
 		}
-		bool changed_any = false;
-		json::Object vals;
-		for (const auto &[k, v] : values()) {
-			vals[k] = v;
-			changed_any = changed_any || saved[k] != v;
+		std::optional<Plan> now = std::exchange(plan, std::nullopt);
+		if (!now)
+			return true;  /* no changes */
+		std::vector<json::Value> &replies = now->replies;
+		if (!now->error.empty()) {
+			show_errors(replies);
+			*err = in->name + ": " + now->error;
+			return false;
 		}
-		if (!changed_any || dead)
-			return true;
-		auto replies = ask(json::Object{{"save", std::move(vals)}});
-		std::vector<std::vector<std::string>> runs;
+		/* (one more look: another page may just have written it) */
 		for (const json::Value &r : replies) {
 			const json::Value *w = r.get("write");
 			if (w == nullptr)
@@ -742,10 +810,19 @@ struct LuaPage {
 				}
 				path = rt->second;
 			}
+			if (auto b = base.find(path); b != base.end()) {
+				OutsideChange c{path, file_text(path)};
+				if (c.now != b->second && std::ranges::find(accepted, c) == accepted.end()) {
+					*err = in->name + ": " + wb::printf_string(_("%s changed since it was read: "
+							"save again to choose what to keep"), path.c_str());
+					return false;
+				}
+			}
 			std::string dir = path.substr(0, path.rfind('/'));
 			g_mkdir_with_parents(dir.c_str(), 0755);
 			if (!write_file_atomic(path, w->str("text"), err))
 				return false;
+			base[path] = w->str("text");
 		}
 		/* Errors said; runs (reloading the program) after the writes. */
 		std::vector<json::Value> rest;
@@ -1145,11 +1222,33 @@ void unfold_program_settings(Ui *ui, Ui::ProgramRow *row) {
 		gtk_expander_set_expanded(GTK_EXPANDER(row->settings), TRUE);
 }
 
-bool save_lua_pages(Ui *ui, std::string *error) {
+std::vector<OutsideChange> prepare_lua_pages(Ui *ui) {
+	std::vector<OutsideChange> out;
+	for (LuaPage *p : live_pages(ui)) {
+		p->prepare();
+		for (OutsideChange &c : p->changed_outside())
+			if (std::ranges::find(out, c) == out.end())
+				out.push_back(std::move(c));
+	}
+	return out;
+}
+
+bool save_lua_pages(Ui *ui, const std::vector<OutsideChange> &accepted, std::string *error) {
+	bool all = true;
+	for (LuaPage *p : live_pages(ui)) {
+		std::string why;
+		if (!p->save(accepted, &why) && std::exchange(all, false))
+			*error = why;
+	}
+	return all;
+}
+
+void reread_lua_pages(Ui *ui, const std::vector<OutsideChange> &files) {
 	for (LuaPage *p : live_pages(ui))
-		if (!p->save(error))
-			return false;
-	return true;
+		if (std::ranges::any_of(p->changed_outside(), [&files](const OutsideChange &c) {
+				return std::ranges::find(files, c.path, &OutsideChange::path) != files.end();
+			}))
+			p->reopen();
 }
 
 void reload_lua_pages(Ui *ui, const std::vector<std::string> &undone) {

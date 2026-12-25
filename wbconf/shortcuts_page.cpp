@@ -23,6 +23,7 @@
 
 #include "waybox/action_catalog.hpp"
 #include "waybox/binding_clash.hpp"
+#include "waybox/glib_ptr.hpp"
 #include "waybox/key_label.hpp"
 #include "waybox/contains.hpp"
 
@@ -1703,8 +1704,14 @@ Restore keep_shortcut_edits(Ui *ui) {
 	};
 }
 
-void apply_shortcuts(Ui *ui, wb::RcDocument &doc) {
+bool apply_shortcuts(Ui *ui, wb::RcDocument &doc, std::string *error) {
 	end_capture(ui);
+	auto written = [error](bool ok, const std::string &which) {
+		if (!ok)
+			*error = wb::printf_string(_("the binding on %s isn't in rc.xml as it was read. Reload "
+					"from rc.xml to see what's there now."), which.c_str());
+		return ok;
+	};
 	/* Keys and places given up first (removed or moved), so a binding
 	 * moving onto ones another just left finds them free. */
 	for (auto &e : ui->shortcut_edits) {
@@ -1727,15 +1734,17 @@ void apply_shortcuts(Ui *ui, wb::RcDocument &doc) {
 			const auto &n = *e->mnow;
 			bool same_place = e->mwas && e->mwas->context == n.context &&
 					e->mwas->button == n.button && e->mwas->event == n.event;
-			doc.set_mousebinding(same_place ? e->mwas : std::nullopt, e->mnow);
+			if (!written(doc.set_mousebinding(same_place ? e->mwas : std::nullopt, e->mnow),
+					mouse_text(n)))
+				return false;
 		} else {
 			bool same_keys = e->was && e->was->chain == e->now->chain;
-			if (same_keys)
-				doc.set_keybinding(e->was->chain, e->now, &e->was->actions);
-			else
-				doc.set_keybinding({}, e->now);
+			if (!written(same_keys ? doc.set_keybinding(e->was->chain, e->now, &e->was->actions)
+					: doc.set_keybinding({}, e->now), chain_caps_text(e->now->chain)))
+				return false;
 		}
 	}
+	return true;
 }
 
 void shortcut_changes(Ui *ui, const std::string &widget, const std::string &where,

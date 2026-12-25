@@ -174,7 +174,7 @@ def main():
             failures.append(f"a run not in Runs=: {replies}")
         replies = r.ask({"click": "whole"})
         if replies != [{"write": {"path": os.path.join(home, ".config", "demo", "config"),
-                                  "text": "height=30\n"}}]:
+                                  "text": "height=30\n", "read": "timeout=7000\n"}}]:
             failures.append(f"a whole number written to an INI file: {replies}")
         # 4. Save.
         replies = r.ask({"save": {"timeout": "3000", "anchor": "top-left", "icons": ""}})

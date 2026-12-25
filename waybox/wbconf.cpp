@@ -1400,6 +1400,21 @@ std::vector<xmlNode *> app_nodes(xmlNode *root) {
 
 }  // namespace
 
+std::vector<std::optional<size_t>> find_app_rules(const std::vector<AppRule> &was,
+		const std::vector<AppRule> &now) {
+	std::vector<std::optional<size_t>> out(was.size());
+	for (size_t i = 0; i < was.size(); ++i) {
+		/* Among equals, the same one of them: they're all still there. */
+		auto nth = std::count(was.begin(), was.begin() + static_cast<long>(i), was[i]);
+		if (std::ranges::count(was, was[i]) != std::ranges::count(now, was[i]))
+			continue;
+		for (size_t k = 0; k < now.size() && !out[i]; ++k)
+			if (now[k] == was[i] && nth-- == 0)
+				out[i] = k;
+	}
+	return out;
+}
+
 std::vector<AppRuleEntry> RcDocument::app_rules() const {
 	std::vector<AppRuleEntry> out;
 	for (xmlNode *n : app_nodes(xmlDocGetRootElement(doc_.get()))) {

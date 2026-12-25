@@ -14,11 +14,17 @@
 #include "wbconf_ui.hpp"
 #include "version.h"
 
+#include <csignal>
+
+#include "waybox/setting_problems.hpp"
+
 namespace wbconf {
 
 void set_status(Ui *ui, const std::string &text) {
 	if (ui->status != nullptr) {
 		gtk_label_set_text(ui->status, text.c_str());
+		/* (all of it, where the window's too narrow for it) */
+		gtk_widget_set_tooltip_text(GTK_WIDGET(ui->status), text.empty() ? nullptr : text.c_str());
 		g_object_set_data(G_OBJECT(ui->status), "wb-unsaved-status", nullptr);
 	}
 }
@@ -34,6 +40,14 @@ const char *kUnsavedTag = "wb-unsaved-status";
  * and the number of unsaved changes then, plus one. It stays until that
  * number moves (the changes button beside it shows the count). */
 const char *kSaveResultTag = "wb-save-result";
+
+/* A status that stays until what's unsaved changes. */
+void set_lasting_status(Ui *ui, const std::string &text) {
+	set_status(ui, text);
+	if (ui->status != nullptr)
+		g_object_set_data(G_OBJECT(ui->status), kSaveResultTag,
+				GINT_TO_POINTER(static_cast<int>(unsaved_changes(ui).size()) + 1));
+}
 
 }  // namespace
 
@@ -62,11 +76,73 @@ void refresh_save_state(Ui *ui) {
 	}
 }
 
-void on_save(GtkButton *, gpointer data) {
-	auto *ui = static_cast<Ui *>(data);
+namespace {
+
+void save(Ui *ui, const std::vector<OutsideChange> &accepted);
+
+std::string file_names(const std::vector<OutsideChange> &files) {
+	std::string names;
+	for (const OutsideChange &f : files)
+		names += (names.empty() ? "" : ", ") + fs::path(f.path).filename().string();
+	return names;
+}
+
+/* The answer: 0 nothing done, 1 those files read again, 2 saved anyway. */
+void answer_changed_outside(Ui *ui, const std::vector<OutsideChange> &files, int button) {
+	if (button == 2) {
+		save(ui, files);
+	} else if (button == 1) {
+		if (auto menu = menu_changed_outside(ui); menu &&
+				std::ranges::find(files, menu->path, &OutsideChange::path) != files.end())
+			populate_menu(ui);
+		reread_lua_pages(ui, files);
+		refresh_save_state(ui);
+		set_lasting_status(ui, wb::printf_string(_("Reloaded %s. Nothing was saved."),
+				file_names(files).c_str()));
+	}
+}
+
+/* menu.xml or a program's file changed since it was read here: the user
+ * says which version stays. */
+void ask_changed_outside(Ui *ui, std::vector<OutsideChange> files) {
+	std::string names = file_names(files), list;
+	for (const OutsideChange &f : files)
+		list += wb::tilde(f.path, home_dir()) + "\n";
+	set_lasting_status(ui, std::string(_("Not saved: ")) + wb::printf_string(
+			_("%s changed since it was read."), names.c_str()));
+	if (ui->test_choice.starts_with("changed-")) {
+		answer_changed_outside(ui, files, ui->test_choice == "changed-anyway" ? 2
+				: ui->test_choice == "changed-reload" ? 1 : 0);
+		return;
+	}
+	wb::GObjectPtr<GtkAlertDialog> dialog(gtk_alert_dialog_new("%s", files.size() == 1
+			? wb::printf_string(_("%s changed since it was read"), names.c_str()).c_str()
+			: _("Files changed since they were read")));
+	gtk_alert_dialog_set_detail(dialog.get(), (list + "\n" + _("Reload shows what's "
+			"there now and drops your changes to it. Save Anyway writes yours over it; the "
+			"other version is kept in the history.")).c_str());
+	const char *buttons[] = {_("Cancel"), _("Reload"), _("Save Anyway"), nullptr};
+	gtk_alert_dialog_set_buttons(dialog.get(), buttons);
+	gtk_alert_dialog_set_cancel_button(dialog.get(), 0);
+	gtk_alert_dialog_set_default_button(dialog.get(), 0);
+	struct Asked {
+		Ui *ui;
+		std::vector<OutsideChange> files;
+	};
+	gtk_alert_dialog_choose(dialog.get(), ui->window, nullptr,
+			[](GObject *source, GAsyncResult *result, gpointer data) {
+		std::unique_ptr<Asked> a(static_cast<Asked *>(data));
+		answer_changed_outside(a->ui, a->files, gtk_alert_dialog_choose_finish(
+				GTK_ALERT_DIALOG(source), result, nullptr));
+	}, new Asked{ui, std::move(files)});
+}
+
+/* `accepted`: files changed by something else since they were read, to be
+ * written over as they were when the user said so. */
+void save(Ui *ui, const std::vector<OutsideChange> &accepted) {
 	std::string path = user_rc_path();
 	if (path.empty()) {
-		set_status(ui, _("Could not determine the rc.xml path."));
+		set_lasting_status(ui, _("Could not determine the rc.xml path."));
 		return;
 	}
 	std::error_code ec;
@@ -77,7 +153,18 @@ void on_save(GtkButton *, gpointer data) {
 	std::string problem;
 	std::optional<wb::RcDocument> doc = load_document(&problem);
 	if (!doc) {
-		set_status(ui, problem);
+		set_lasting_status(ui, problem);
+		return;
+	}
+	/* Before anything is written: is each file as it was read? (rc.xml is
+	 * read again and changed in place, so needs no asking.) */
+	std::vector<OutsideChange> outside = prepare_lua_pages(ui);
+	if (auto menu = menu_changed_outside(ui))
+		outside.insert(outside.begin(), std::move(*menu));
+	if (std::ranges::any_of(outside, [&accepted](const OutsideChange &c) {
+			return std::ranges::find(accepted, c) == accepted.end();
+		})) {
+		ask_changed_outside(ui, std::move(outside));
 		return;
 	}
 	for (auto &r : ui->rows)
@@ -99,15 +186,17 @@ void on_save(GtkButton *, gpointer data) {
 	std::vector<wb::ChangeItem> words;
 	for (UnsavedChange &c : unsaved_changes(ui))
 		words.push_back(std::move(c.item));
-	begin_save();
 	doc->apply(now, base);
 	apply_bindings(ui, *doc);
-	apply_shortcuts(ui, *doc);
-	apply_rules(ui, *doc);
 	std::string err;
+	if (!apply_shortcuts(ui, *doc, &err) || !apply_rules(ui, *doc, &err)) {
+		set_lasting_status(ui, std::string(_("Not saved: ")) + err);
+		return;
+	}
+	begin_save();
 	if (!doc->save_file(path, &err)) {
 		end_save({});
-		set_status(ui, std::string(_("Not saved: ")) + err);
+		set_lasting_status(ui, std::string(_("Not saved: ")) + err);
 		return;
 	}
 	/* The cards from the rules as written: each knows the rule it edits by
@@ -139,12 +228,19 @@ void on_save(GtkButton *, gpointer data) {
 			not_saved = std::string(_("but not the menu: ")) + err;
 		} else {
 			ui->save_notes.clear();
-			if (!save_lua_pages(ui, &err))
-				not_saved = std::string(_("but not a program's own settings: ")) + err;
-			else if (!save_gtk(ui, &err))
-				not_saved = std::string(_("but not the GTK settings: ")) + err;
+			/* (a page that can't be saved, stopped say, doesn't keep the
+			 * ones after it from being) */
+			std::string page_err;
+			if (!save_lua_pages(ui, accepted, &page_err))
+				not_saved = std::string(_("but not a program's own settings: ")) + page_err;
+			err.clear();
+			std::string rest;
+			if (!save_gtk(ui, &err))
+				rest = std::string(_("but not the GTK settings: ")) + err;
 			else if (!save_launch_options(ui, &err))
-				not_saved = std::string(_("but not the launch options: ")) + err;
+				rest = std::string(_("but not the launch options: ")) + err;
+			if (!rest.empty())
+				not_saved += (not_saved.empty() ? "" : "; ") + rest;
 		}
 	}
 	/* What's still unsaved (a file that failed, those after it) wasn't
@@ -213,6 +309,12 @@ void on_save(GtkButton *, gpointer data) {
 			text += " " + note;
 		set_status(ui, text);
 	}
+}
+
+}  // namespace
+
+void on_save(GtkButton *, gpointer data) {
+	save(static_cast<Ui *>(data), {});
 }
 
 void on_close(GtkButton *, gpointer data) {
@@ -527,6 +629,8 @@ int main(int argc, char **argv) {
 			fprintf(stderr, "wbconf: launch options: %s\n", line.c_str());
 	}
 
+	/* A page's process that ended is an error to show, not wbconf's end. */
+	signal(SIGPIPE, SIG_IGN);
 	keep_rc_saves();
 	Ui ui;
 	GtkApplication *app = gtk_application_new("org.waybox.wbconf",

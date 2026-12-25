@@ -448,33 +448,40 @@ int gtk_unsaved(Ui *ui) {
 bool save_gtk(Ui *ui, std::string *error) {
 	if (gtk_unsaved(ui) == 0)
 		return true;
-	Ui::GtkLook l = current_look(ui);
+	/* Only what was changed here: a program may have set the rest since,
+	 * or it's rc.xml's pointer that's shown, not GTK's. */
+	const Ui::GtkLook l = current_look(ui), &was = ui->gtk.saved;
+	std::string refused;
 	if (GSettings *s = interface_settings()) {
-		auto set = [s](const char *key, const std::string &v) {
-			if (!has_key(s, key))
+		auto set = [s, &refused](const char *key, bool changed, GVariant *value) {
+			wb::GVariantPtr v(g_variant_ref_sink(value));
+			if (!changed || !has_key(s, key))
 				return;
 			keep_setting(kSchema, key);
-			g_settings_set_string(s, key, v.c_str());
+			if (!g_settings_set_value(s, key, v.get()))
+				refused = std::string(kSchema) + " " + key + ": " + _("it can't be changed");
 		};
-		set("icon-theme", l.icons);
-		set("gtk-theme", l.theme);
-		set("cursor-theme", l.cursor);
-		if (has_key(s, "cursor-size")) {
-			keep_setting(kSchema, "cursor-size");
-			g_settings_set_int(s, "cursor-size", l.size);
-		}
-		set("color-scheme", l.scheme);
+		set("icon-theme", l.icons != was.icons, g_variant_new_string(l.icons.c_str()));
+		set("gtk-theme", l.theme != was.theme, g_variant_new_string(l.theme.c_str()));
+		set("cursor-theme", l.cursor != was.cursor, g_variant_new_string(l.cursor.c_str()));
+		set("cursor-size", l.size != was.size, g_variant_new_int32(l.size));
+		set("color-scheme", l.scheme != was.scheme, g_variant_new_string(l.scheme.c_str()));
 		g_settings_sync();
 		g_object_unref(s);
 	}
 	/* settings.ini: the ones that exist (else, with no GSettings, GTK 4's). */
-	std::map<std::string, std::string> keys = {
-		{"gtk-icon-theme-name", l.icons}, {"gtk-theme-name", l.theme},
-		{"gtk-cursor-theme-name", l.cursor},
-		{"gtk-cursor-theme-size", std::to_string(l.size)},
-		{"gtk-application-prefer-dark-theme", l.scheme == "prefer-dark" ? "true"
-				: l.scheme == "prefer-light" ? "false" : ""},
-	};
+	std::map<std::string, std::string> keys;
+	if (l.icons != was.icons)
+		keys["gtk-icon-theme-name"] = l.icons;
+	if (l.theme != was.theme)
+		keys["gtk-theme-name"] = l.theme;
+	if (l.cursor != was.cursor)
+		keys["gtk-cursor-theme-name"] = l.cursor;
+	if (l.size != was.size)
+		keys["gtk-cursor-theme-size"] = std::to_string(l.size);
+	if (l.scheme != was.scheme)
+		keys["gtk-application-prefer-dark-theme"] = l.scheme == "prefer-dark" ? "true"
+				: l.scheme == "prefer-light" ? "false" : "";
 	bool have_gsettings = have_interface_schema();
 	for (const char *v : {"gtk-3.0", "gtk-4.0"}) {
 		fs::path p = fs::path(config_home()) / v / "settings.ini";
@@ -488,6 +495,10 @@ bool save_gtk(Ui *ui, std::string *error) {
 		fs::create_directories(p.parent_path(), ec);
 		if (!write_file_atomic(p.string(), ini_set(ss.str(), keys), error))
 			return false;
+	}
+	if (!refused.empty()) {
+		*error = refused;
+		return false;
 	}
 	ui->gtk.saved = l;
 	return true;

@@ -323,19 +323,31 @@ bool starts_line(std::string_view t, size_t at) {
 	return true;
 }
 
-/* After `at`: spaces, then a comma? Its position, or npos. */
+/* After the value ending at `at`: spaces and comments, then a comma? Its
+ * position, or npos. */
 size_t comma_after(std::string_view t, size_t at) {
-	while (at < t.size() && (t[at] == ' ' || t[at] == '\t' || t[at] == '\n' || t[at] == '\r'))
-		++at;
-	return at < t.size() && t[at] == ',' ? at : std::string_view::npos;
+	Reader r;
+	r.t = t;
+	r.p = at;
+	return r.skip() && r.p < t.size() && t[r.p] == ',' ? r.p : std::string_view::npos;
 }
 
-/* The end of the line `at` is on, if the rest of it is only spaces and a
- * // comment (where a new line can go); else npos. */
+/* The end of the line `at` is on, if the rest of it is only spaces and
+ * comments that end on it (where a new line can go); else npos. */
 size_t quiet_line_end(std::string_view t, size_t at) {
 	size_t i = at;
-	while (i < t.size() && (t[i] == ' ' || t[i] == '\t'))
-		++i;
+	while (i < t.size()) {
+		if (t[i] == ' ' || t[i] == '\t') {
+			++i;
+			continue;
+		}
+		if (t[i] != '/' || i + 1 >= t.size() || t[i + 1] != '*')
+			break;
+		size_t e = t.find("*/", i + 2);
+		if (e == std::string_view::npos || wb::contains(t.substr(i, e - i), '\n'))
+			return std::string_view::npos;
+		i = e + 2;
+	}
 	if (i + 1 < t.size() && t[i] == '/' && t[i + 1] == '/')
 		i = t.find('\n', i);
 	else if (i < t.size() && t[i] != '\n' && t[i] != '\r')
@@ -390,8 +402,8 @@ bool rewrite_lines(const std::string &t, const Node &old, const Value &value,
 	/* '[' and the rest of its line. */
 	size_t first_line = line_start(old.items[0].start);
 	size_t head_end = after_line(old.start);
-	if (head_end > first_line)
-		return false;  /* an item on the '[' line */
+	if (head_end > first_line || quiet_line_end(t, old.start + 1) == std::string::npos)
+		return false;  /* an item, or a comment that goes on below, on the '[' line */
 	struct Item {
 		std::string lead;    /* comment and blank lines above it */
 		std::string indent, text, after;  /* its line: the value, then a comment */
@@ -413,16 +425,19 @@ bool rewrite_lines(const std::string &t, const Node &old, const Value &value,
 		size_t eol = t.find('\n', it.end);
 		if (eol == std::string::npos)
 			eol = t.size();
-		if (comma != std::string::npos && comma < eol) {
+		if (comma != std::string::npos) {
+			if (comma > eol)
+				return false;  /* the comma on a line further down */
+			item.text = t.substr(it.start, comma - it.start);  /* (a comment before it too) */
 			rest = comma + 1;
 			if (k + 1 == old.items.size())
 				trailing_comma = true;
 		}
 		item.after = t.substr(rest, eol - rest);
-		/* Another item, or the ']', on its line: not one a line. */
-		if (item.after.find_first_not_of(" \t") != std::string::npos &&
-				!wb::contains(item.after, "//") &&
-				!wb::contains(item.after, "/*"))
+		/* Another item, the ']', or a comment that goes on below, on its
+		 * line: not one a line. */
+		size_t quiet = quiet_line_end(t, rest);
+		if (quiet != eol && !(quiet != std::string::npos && quiet + 1 == eol && t[quiet] == '\r'))
 			return false;
 		item.value = to_value(it);
 		prev = after_line(it.end);
@@ -466,7 +481,72 @@ bool rewrite_lines(const std::string &t, const Node &old, const Value &value,
 	return true;
 }
 
+/* `root` with the value at `path` set, or taken away (nullptr): what an
+ * edit is to give. nullopt: there's no such place. */
+std::optional<Value> changed(Value root, const Path &path, const Value *value) {
+	Value *at = &root;
+	for (size_t i = 0; i < path.size(); ++i) {
+		bool last = i + 1 == path.size();
+		if (const auto *key = std::get_if<std::string>(&path[i])) {
+			if (at->type != Type::Object)
+				return std::nullopt;
+			auto it = std::ranges::find(at->members, *key, &Value::Member::first);
+			if (last && value == nullptr) {
+				if (it == at->members.end())
+					return std::nullopt;
+				at->members.erase(it);
+				return root;
+			}
+			if (it == at->members.end()) {
+				Value fresh;
+				fresh.type = Type::Object;
+				at->members.emplace_back(*key, std::move(fresh));
+				it = at->members.end() - 1;
+			}
+			at = &it->second;
+		} else {
+			size_t n = std::get<size_t>(path[i]);
+			if (at->type != Type::Array || n > at->items.size() ||
+					(n == at->items.size() && value == nullptr))
+				return std::nullopt;
+			if (last && value == nullptr) {
+				at->items.erase(at->items.begin() + static_cast<long>(n));
+				return root;
+			}
+			if (n == at->items.size()) {
+				at->items.emplace_back();
+				at->items.back().type = Type::Object;
+			}
+			at = &at->items[n];
+		}
+	}
+	if (value == nullptr)
+		return std::nullopt;
+	*at = *value;
+	return root;
+}
+
 }  // namespace
+
+bool same(const Value &a, const Value &b) {
+	auto number = [](const Value &v) {
+		return v.type == Type::Integer ? static_cast<double>(v.integer) : v.number;
+	};
+	if (a.type == Type::Array)
+		return b.type == Type::Array && std::ranges::equal(a.items, b.items, same);
+	if (a.type == Type::Object) {
+		return b.type == Type::Object && a.members.size() == b.members.size() &&
+				std::ranges::all_of(a.members, [&b](const Value::Member &m) {
+					auto it = std::ranges::find(b.members, m.first, &Value::Member::first);
+					return it != b.members.end() && same(m.second, it->second);
+				});
+	}
+	/* (30 and 30.0 are one number) */
+	if (a.type != b.type && (a.type == Type::Number || b.type == Type::Number) &&
+			(a.type == Type::Integer || b.type == Type::Integer))
+		return number(a) == number(b);
+	return same_scalar(a, b);
+}
 
 std::string serialize(const Value &v, const std::string &indent, const std::string &unit) {
 	switch (v.type) {
@@ -593,8 +673,33 @@ std::string Document::indent_unit() const {
 }
 
 bool Document::set(const Path &path, const Value &value) {
+	return checked(path, &value);
+}
+
+bool Document::remove(const Path &path) {
+	return checked(path, nullptr);
+}
+
+/* The edit made, and kept only if the text still parses and says just
+ * what was asked for: else it's as it was. */
+bool Document::checked(const Path &path, const Value *value) {
 	if (!ok())
 		return false;
+	Value empty;
+	empty.type = Type::Object;
+	std::optional<Value> want = changed(root_ ? to_value(*root_) : std::move(empty), path, value);
+	if (!want)
+		return false;
+	std::string before = text_;
+	if ((value != nullptr ? write(path, *value) : take_out(path)) && root_ &&
+			same(to_value(*root_), *want))
+		return true;
+	text_ = std::move(before);
+	reparse();
+	return false;
+}
+
+bool Document::write(const Path &path, const Value &value) {
 	std::string unit = indent_unit();
 	if (!root_) {
 		/* Nothing yet: an object, or the value itself; on a line of its
@@ -696,8 +801,8 @@ bool Document::set(const Path &path, const Value &value) {
 	return ok();
 }
 
-bool Document::remove(const Path &path) {
-	if (!ok() || path.empty())
+bool Document::take_out(const Path &path) {
+	if (path.empty())
 		return false;
 	const Node *parent = find(Path(path.begin(), path.end() - 1));
 	if (!parent)
@@ -741,7 +846,7 @@ bool Document::remove(const Path &path) {
 		} else if (i > 0 && starts_line(text_, s)) {
 			prev_comma = comma_after(text_, end_of(i - 1));
 		} else if (i > 0) {
-			s = end_of(i - 1);  /* the comma before it goes */
+			s = comma_after(text_, end_of(i - 1));  /* the comma before it goes */
 		}
 		bool whole_line = false;
 		/* A line of its own: the line goes. */
