@@ -593,8 +593,8 @@ an action Waybox doesn't have, which is ignored.
 	- *<desktop>*: a number, *current*, *other* or *last*.
 	- *<activedesktop>*: the number of the desktop shown. It holds even
 	  with no window.
-	- *<monitor>*: a number, counting the monitors in the order *waybox-msg
-	  get_outputs* lists them.
+	- *<monitor>*: a number, counting the monitors from the left (1 is the
+	  leftmost), as window rules and *MoveResizeTo* do.
 	- *<title>*, *<class>*, *<name>*, *<role>*, *<type>*: text to match,
 	  with *type="pattern"* (a pattern with *\** and *?*, the default),
 	  *"regex"* (found anywhere) or *"exact"*. Wayland programs have one

@@ -818,6 +818,10 @@ void emit_changed(Snapshot *snap, const char *name, bool value) {
 
 namespace {
 
+/* The most of a settings file that's read (a regular file: a FIFO there
+ * would hold up the compositor). */
+constexpr size_t kMaxSettings = 1024 * 1024;
+
 /* Agent tools are on: Enabled= in the spec's settings.ini, the first file
  * that sets it (the user's, then the system's: key by key, as every
  * setting there). A file that can't be read: off, as nothing says
@@ -827,15 +831,19 @@ bool agent_tools_enabled() {
 	if (!files.ignored.empty())  /* (said here too: the hub may not run) */
 		wlr_log(WLR_INFO, "agent tools: the user's settings.ini is ignored: %s", files.ignored.c_str());
 	for (const std::string &path : files.by_preference()) {
+		auto text = wb::read_regular_file(path, kMaxSettings);
+		std::error_code ec;
+		if (!text && !std::filesystem::exists(path, ec) && !ec)
+			continue;
 		wb::GKeyFilePtr kf(g_key_file_new());
 		wb::GErrorPtr err;
-		bool loaded = g_key_file_load_from_file(kf.get(), path.c_str(), G_KEY_FILE_NONE, wb::out_ptr(err));
-		bool missing = !loaded && g_error_matches(err.get(), G_FILE_ERROR, G_FILE_ERROR_NOENT);
-		if (!loaded && !missing) {
-			wlr_log(WLR_ERROR, "agent tools: %s: %s", path.c_str(), err->message);
+		if (!text || !g_key_file_load_from_data(kf.get(), text->data(), text->size(), G_KEY_FILE_NONE,
+				wb::out_ptr(err))) {
+			wlr_log(WLR_ERROR, "agent tools: %s: %s", path.c_str(),
+					err ? err->message : "no regular file, or it can't be read");
 			return false;
 		}
-		if (loaded && g_key_file_has_key(kf.get(), "Agent Tools", "Enabled", nullptr))
+		if (g_key_file_has_key(kf.get(), "Agent Tools", "Enabled", nullptr))
 			return g_key_file_get_boolean(kf.get(), "Agent Tools", "Enabled", nullptr);
 	}
 	return false;
@@ -849,7 +857,8 @@ void read_stop_key(AgentCompositor *ac) {
 	for (const std::string &path : wb::agent_settings_files().by_preference()) {
 		wb::GKeyFilePtr kf(g_key_file_new());
 		wb::GCharPtr v;
-		if (g_key_file_load_from_file(kf.get(), path.c_str(), G_KEY_FILE_NONE, nullptr))
+		auto text = wb::read_regular_file(path, kMaxSettings);
+		if (text && g_key_file_load_from_data(kf.get(), text->data(), text->size(), G_KEY_FILE_NONE, nullptr))
 			v.reset(g_key_file_get_string(kf.get(), "Agent Tools", "StopKey", nullptr));
 		if (v) {
 			spec = v.get();
@@ -1354,9 +1363,6 @@ void emit_ask_about(const std::string &window, const std::string &ask, const std
 	g_variant_builder_add(&details, "{sv}", "app_id", g_variant_new_string(app_id.c_str()));
 	emit_signal("AskAbout", g_variant_new("(ssa{sv})", window.c_str(), ask.c_str(), &details));
 }
-
-/* The most of a settings file that's read. */
-constexpr size_t kMaxSettings = 1024 * 1024;
 
 /* The agent settings' files, the user's first: AskPrivate= is read from
  * the first that says it (app ids, ;-separated, or "any"). */

@@ -6,16 +6,16 @@
 # Never the user's own folders: a session may export these. (The integration
 # tests get a home folder each: integration/wbtest.py.)
 test_home = meson.current_build_dir() / 'home'
-# The integration tests' X servers stay off the low displays, which a session
-# may use (x_display_floor.cpp; preloaded by integration/wbtest.py).
-x_display_floor = shared_module('wb_x_display_floor', 'x_display_floor.cpp',
+# Preloaded into what the integration tests start (integration/wbtest.py): no
+# X display a session may use, and sanitizer reports where the test sees them.
+test_preload = shared_module('wb_test_preload', 'test_preload.cpp',
   # (not sanitized: it's loaded into foot, Xvfb and the rest too)
   cpp_args: ['-DWB_TEST_X_FIRST=10', '-fno-sanitize=all'],
   link_args: ['-fno-sanitize=all'],
-  dependencies: [dependency('dl', required: false)],
+  dependencies: [cpp.find_library('dl', required: false)],
   )
 add_test_setup('ownfolders', is_default: true, env: {
-  'WB_TEST_X_FLOOR': x_display_floor.full_path(),
+  'WB_TEST_PRELOAD': test_preload.full_path(),
   'XDG_STATE_HOME': test_home / 'state',
   'XDG_DATA_HOME': test_home / 'data',
   'XDG_CACHE_HOME': test_home / 'cache',
@@ -701,6 +701,14 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 60)
+  # What's under way as it's stopped, runs out of time, is cancelled or the
+  # hub ends: a notice, a prompt, a file chooser, a capture, a provider's call.
+  test('integration_agent_held', find_program('python3'),
+    args: [files('integration' / 'agent_held_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml',
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.waybox.AgentUI1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 90)
   test('integration_agent_replace', find_program('python3'),
     args: [files('integration' / 'agent_replace_test.py'), agent_hub_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
@@ -915,6 +923,17 @@ proc_info_test = executable(
   )
 test('proc_info', proc_info_test, suite: 'unit')
 
+# Which process had a connection an X server cut off (Kill on FreeBSD), on
+# this test's own; what decides it, on every system.
+socket_peer_test = executable(
+  'socket_peer_test',
+  ['socket_peer_test.cpp', 'wb_test_main.cpp',
+   meson.project_source_root() / 'waybox' / 'socket_peer.cpp',
+   meson.project_source_root() / 'waybox' / 'proc_info.cpp'],
+  include_directories: [inc_dir],
+  )
+test('socket_peer', socket_peer_test, suite: 'unit')
+
 # Code that depends on the system names each one, and says so on any
 # other (include/waybox/platform.hpp).
 test('platform_branches', find_program('python3'),
@@ -1073,6 +1092,9 @@ integration_env = {
   # The hub starts Waybox's own Agent UI window only where a test asks
   # (agent_ui_window_builtin): an installed one never.
   'WAYBOX_AGENT_UI': '',
+  # Nor GIO's gvfs module, where one is installed: it starts services of its
+  # own on a test's bus, and leaks a little in the hub.
+  'GIO_USE_VFS': 'local',
   # Nor the session's D-Bus: a test's Waybox reporting a broken rc.xml (as
   # tests make on purpose) would notify the user's desktop, and anything a
   # test starts could reach that session's services. Tests that need a
@@ -1266,12 +1288,14 @@ if python.found() and not get_option('tests_only')
 
   # Makes and drops idle inhibitors, for the idle test.
   idle_inhibit_xml = wl_protocol_dir / 'unstable/idle-inhibit/idle-inhibit-unstable-v1.xml'
+  inhibit_layer_xml = meson.project_source_root() / 'protocol' / 'wlr-layer-shell-unstable-v1.xml'
   inhibit_client = executable(
     'inhibit_client',
     [
       'integration' / 'inhibit_client.c',
-      wayland_scanner_client.process(idle_inhibit_xml),
-      wayland_scanner_code.process(idle_inhibit_xml),
+      wayland_scanner_client.process(idle_inhibit_xml, inhibit_layer_xml),
+      wayland_scanner_code.process(idle_inhibit_xml, inhibit_layer_xml),
+      wayland_scanner_code.process(wl_protocol_dir / 'stable/xdg-shell/xdg-shell.xml'),
     ],
     dependencies: [dependency('wayland-client')],
     )
@@ -1479,6 +1503,20 @@ if python.found() and not get_option('tests_only')
     dependencies: [dependency('wayland-client')],
     )
 
+  # Windows and layer surfaces by name, and what each is told.
+  xdg_decoration_xml = wl_protocol_dir / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml'
+  input_client = executable(
+    'input_client',
+    [
+      'integration' / 'input_client.c',
+      wayland_scanner_client.process(layer_shell_xml, xdg_shell_xml, xdg_decoration_xml,
+        idle_inhibit_xml, files('integration/foreign_toplevel.xml')),
+      wayland_scanner_code.process(layer_shell_xml, xdg_shell_xml, xdg_decoration_xml,
+        idle_inhibit_xml, files('integration/foreign_toplevel.xml')),
+    ],
+    dependencies: [dependency('wayland-client')],
+    )
+
   # A panel's popup with a popup of its own (a tray submenu).
   nested_popup_client = executable(
     'nested_popup_client',
@@ -1491,6 +1529,15 @@ if python.found() and not get_option('tests_only')
     ],
     dependencies: [dependency('wayland-client')],
     )
+
+  # xcb as it is on an unlucky day (x_events_test.py).
+  if xcb.found()
+    x_events_held = shared_module('wb_x_events_held', 'x_events_held.cpp',
+      cpp_args: ['-fno-sanitize=all'],
+      link_args: ['-fno-sanitize=all'],
+      dependencies: [xcb, cpp.find_library('dl', required: false)],
+      )
+  endif
 
   # The integration tests: [name, script in integration/, arguments after the
   # Waybox binary, timeout in seconds]. Each runs with integration_env and
@@ -1535,6 +1582,7 @@ if python.found() and not get_option('tests_only')
     ['desktop_context', 'desktop_context_test.py', [desktop_client, vpointer_client], 60],
     ['openbox_actions', 'openbox_actions_test.py', [touch_client], 60],
     ['if_foreach', 'if_foreach_test.py', [touch_client], 60],
+    ['held_input', 'input_test.py', ['held', input_client, vpointer_client, lock_client], 60],
     ['key_chain', 'key_chain_test.py', [], 60],
     ['key_repeat', 'key_repeat_test.py', [], 60],
     ['lock_popup', 'lock_popup_test.py', [popup_client, lock_client], 60],
@@ -1543,6 +1591,7 @@ if python.found() and not get_option('tests_only')
     ['lua', 'lua_test.py', [touch_client, meson.project_source_root() / 'data' / 'scripts'], 60],
     ['lua_policy', 'lua_policy_test.py', [touch_client, meson.project_source_root() / 'data' / 'scripts'], 60],
     ['lua_spawn', 'lua_spawn_test.py', [], 60],
+    ['lua_budget', 'lua_budget_test.py', [touch_client], 60],
     ['lua_menu', 'lua_menu_test.py', [touch_client, meson.project_source_root() / 'data' / 'scripts'], 60],
     ['lua_ui', 'lua_ui_test.py', [touch_client, vpointer_client,
         meson.project_source_root() / 'data' / 'scripts'], 90],
@@ -1556,11 +1605,13 @@ if python.found() and not get_option('tests_only')
     ['desktops_per_monitor', 'desktops_per_monitor_test.py', [waybox_msg, workspace_client], 90],
     ['protocol_inventory', 'protocol_inventory_test.py', [], 60],
     ['mouse_contexts', 'mouse_contexts_test.py', [], 60],
+    ['monitors', 'monitors_test.py', [input_client, vpointer_client, lock_client], 60],
     ['multi_output', 'multi_output_test.py', [layer_client], 60],
     ['output_hotplug', 'output_hotplug_test.py', [layer_client], 60],
     ['output_power', 'output_power_test.py', [power_client], 60],
     ['output_rules', 'output_rules_test.py', [], 60],
     ['panel_reflow', 'panel_reflow_test.py', [layer_client], 60],
+    ['layer_keyboard', 'input_test.py', ['layers', input_client, vpointer_client, lock_client], 60],
     ['layer_order', 'layer_order_test.py', [layer_client, desktop_client], 60],
     ['pipe_menu', 'pipe_menu_test.py', [], 60],
     ['apps_menu', 'apps_menu_test.py', [], 60],
@@ -1573,12 +1624,12 @@ if python.found() and not get_option('tests_only')
     ['options', 'options_test.py', [], 60],
     ['reconfigure', 'reconfigure_test.py', [], 60],
     ['render_reset', 'render_reset_test.py', [scale_client, touch_client], 60],
-    ['robustness', 'robustness_test.py', [layer_client, nested_popup_client], 90],
+    ['robustness', 'robustness_test.py', [layer_client, nested_popup_client, session_client], 90],
     ['sandbox', 'sandbox_test.py', [sandbox_client], 60],
     ['agent_compositor', 'agent_compositor_test.py', [lock_client], 60],
     ['agent_script_tools', 'agent_script_tools_test.py', [], 90],
     ['agent_ui_window', 'agent_ui_window_test.py', [activate_client, vpointer_client], 60],
-    ['agent_ask', 'agent_ask_test.py', [lock_client, dialog_client, vpointer_client], 150],
+    ['agent_ask', 'agent_ask_test.py', [lock_client, dialog_client, vpointer_client, input_client], 150],
     ['agent_ask_hub', 'agent_ask_hub_test.py', [agent_hub_exe, agent_shim_exe, dialog_client], 180],
     ['agent_hub', 'agent_hub_test.py', [agent_hub_exe, lock_client], 90],
     ['agent_shim', 'agent_shim_test.py', [agent_hub_exe, agent_shim_exe], 90],
@@ -1594,6 +1645,7 @@ if python.found() and not get_option('tests_only')
     ['menu_icon_cache', 'menu_icon_cache_test.py', [], 60],
     ['session_lock', 'session_lock_test.py', [lock_client], 60],
     ['session_lock_virtual_always', 'session_lock_test.py', [lock_client, 'always'], 60],
+    ['session_lock_outputs', 'session_lock_outputs_test.py', [lock_client, screencopy_client], 60],
     ['shortcuts_inhibit', 'shortcuts_inhibit_test.py', [kbinhibit_client], 60],
     ['small_protocols', 'small_protocols_test.py', [fixes_client, gestures_client], 60],
     ['ssd', 'ssd_test.py', [], 60],
@@ -1601,6 +1653,7 @@ if python.found() and not get_option('tests_only')
     ['startup_programs', 'startup_programs_test.py', [], 60],
     ['stuck_button', 'stuck_button_test.py', [touch_client, vpointer_client], 60],
     ['switcher_icons', 'switcher_icons_test.py', [], 60],
+    ['startup_signal', 'startup_signal_test.py', [], 90],
     ['switcher_order', 'switcher_order_test.py', [], 60],
     ['tags', 'tags_test.py', [tag_client], 60],
     ['tearing', 'tearing_test.py', [tearing_client], 60],
@@ -1612,6 +1665,7 @@ if python.found() and not get_option('tests_only')
     ['capture_session', 'capture_session_test.py',
         [capture_session_client, session_client, lock_client], 120],
     ['window_menu', 'window_menu_test.py', [], 90],
+    ['window_geometry', 'window_geometry_test.py', [input_client, vpointer_client], 60],
     ['window_state', 'window_state_test.py', [], 60],
     ['wlr_data_control', 'wlr_data_control_test.py', [wlr_dc_client, lock_client, dnd_client], 60],
     ['workspace', 'workspace_test.py', [workspace_client], 60],
@@ -1624,6 +1678,9 @@ if python.found() and not get_option('tests_only')
   ]
   # Those above test Waybox (suite "compositor"); those below, wbconf and
   # its pages (suite "wbconf").
+  if xcb.found()
+    integration_tests += [['x_events', 'x_events_test.py', [x_events_held], 90]]
+  endif
   compositor_count = integration_tests.length()
   # wbconf is built only with GTK 4.
   if is_variable('wbconf_exe')
@@ -1744,7 +1801,7 @@ if python.found() and not get_option('tests_only')
   # every Waybox instance reserves an X display (wlroots tries up to :32, a
   # test's from :10), so with many tests in parallel the one that needs Xwayland could
   # find none left.
-  run_alone = ['xwayland', 'edge_tiling']
+  run_alone = ['xwayland', 'edge_tiling', 'x_events']
   i = 0
   foreach t : integration_tests
     test(

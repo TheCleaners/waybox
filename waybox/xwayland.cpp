@@ -13,8 +13,13 @@
 
 #if WLR_HAS_XWAYLAND
 
+#include <poll.h>
+#include <xcb/xcbext.h>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <fcntl.h>
+#include <memory>
 #include <unistd.h>
 
 #include "waybox/xwayland.h"
@@ -24,6 +29,8 @@
 #include "waybox/xdg_shell.h"
 #include "waybox/output.h"
 #include "waybox/proc_info.hpp"
+#include "waybox/socket_peer.hpp"
+#include "waybox/unique_fd.hpp"
 #include "config.h"
 #include "decoration.h"
 
@@ -167,8 +174,15 @@ void x11_map(struct wb_toplevel *t) {
 	struct wlr_xwayland_surface *xs = t->xsurface;
 	/* Start from where and how big the client asked to be; map_toplevel()
 	 * places it from there (and centres dialogs over their parent). */
-	t->geometry = {xs->x, xs->y, xs->width, xs->height};
-	bool screen_sized = covers_an_output(t->server, xs, t->geometry);
+	const struct wlr_box own = t->x11_restore && xs->width == t->geometry.width &&
+			xs->height == t->geometry.height
+			? *t->x11_restore  /* the size its state gave it: not its own */
+			: wlr_box{xs->x, xs->y, xs->width, xs->height};
+	bool screen_sized = !t->x11_restore && covers_an_output(t->server, xs, own);
+	t->x11_restore.reset();
+	t->geometry = own;
+	if (own.width != xs->width || own.height != xs->height)
+		view_set_size(t, own.width, own.height);
 	t->surface_tree = wlr_scene_subsurface_tree_create(t->scene_tree, xs->surface);
 	if (t->surface_tree != nullptr) {
 		assign_scene_descriptor(&t->surface_tree->node,
@@ -181,6 +195,10 @@ void x11_map(struct wb_toplevel *t) {
 		});
 	}
 	map_toplevel(t);
+	/* Maximized as it was unmapped, or asked for before it mapped: its X
+	 * properties say so. */
+	if (xs->maximized_horz || xs->maximized_vert)
+		set_toplevel_maximized(t, wb::MaxAxes{xs->maximized_horz, xs->maximized_vert});
 	if (screen_sized || xs->fullscreen) {
 		/* Back over the monitor it asked for, then fullscreen there. */
 		t->geometry = {xs->x, xs->y, xs->width, xs->height};
@@ -192,6 +210,13 @@ void x11_map(struct wb_toplevel *t) {
 void x11_unmap(struct wb_toplevel *t) {
 	if (!t->mapped)
 		return;
+	t->x11_restore.reset();
+	if (t->max_horz || t->max_vert)
+		t->x11_restore = t->restore_maximize;
+	else if (t->tiled)
+		t->x11_restore = t->restore_tile;
+	else if (t->fullscreen)
+		t->x11_restore = t->restore_fullscreen;
 	unmap_toplevel(t);
 	/* The capture scene shows the surface, which is going away. */
 	drop_window_capture(t);
@@ -366,12 +391,65 @@ void handle_new_surface(struct wb_server *server, void *data) {
 		new_managed(server, xs);
 }
 
+/* libxcb, writing to the X server, also reads what has come, and keeps the
+ * events in memory. wlroots 0.19 to 0.20.3 looks there only when more comes
+ * from the server, so a window opened at that moment didn't show until some
+ * X11 program did something else. Later wlroots looks after every event (its
+ * 3ced153d). Here: whenever something was written, the server is asked
+ * something cheap, and its answer has wlroots read, what's in memory first.
+ *
+ * Looked at after each round of the event loop, as a checked source is; the
+ * pipe is only there to have one, and nothing is ever written to it. */
+class QueuedEvents {
+public:
+	explicit QueuedEvents(struct wb_server *server) : server_(server) {
+		int fds[2];
+		if (pipe2(fds, O_CLOEXEC) != 0)
+			return;
+		read_.reset(fds[0]);
+		write_.reset(fds[1]);
+		source_ = wl_event_loop_add_fd(server->wl_event_loop, read_.get(), WL_EVENT_READABLE,
+				[](int, uint32_t, void *data) {
+			static_cast<QueuedEvents *>(data)->look();
+			return 0;  /* (nothing more to do this round) */
+		}, this);
+		if (source_ != nullptr)
+			wl_event_source_check(source_);
+	}
+	~QueuedEvents() {
+		if (source_ != nullptr)
+			wl_event_source_remove(source_);
+	}
+	QueuedEvents(const QueuedEvents &) = delete;
+	QueuedEvents &operator=(const QueuedEvents &) = delete;
+
+private:
+	void look() {
+		xcb_connection_t *c = wlr_xwayland_get_xwm_connection(server_->xwayland);
+		if (c == nullptr || (c == connection_ && xcb_total_written(c) == written_))
+			return;
+		xcb_discard_reply(c, xcb_get_input_focus(c).sequence);
+		xcb_flush(c);
+		connection_ = c;
+		written_ = xcb_total_written(c);
+	}
+
+	struct wb_server *server_;
+	wb::UniqueFd read_, write_;
+	struct wl_event_source *source_ = nullptr;
+	xcb_connection_t *connection_ = nullptr;
+	uint64_t written_ = 0;
+};
+std::unique_ptr<QueuedEvents> g_queued_events;
+
 }  // namespace
 
 void xwayland_update_cursor(struct wb_server *server) {
 	if (server->xwayland == nullptr || server->cursor == nullptr ||
 			server->cursor->xcursor_manager == nullptr)
 		return;
+	/* (loaded so far only at the scales the cursor was shown at) */
+	wlr_xcursor_manager_load(server->cursor->xcursor_manager, 1);
 	if (struct wlr_xcursor *xc = wlr_xcursor_manager_get_xcursor(
 			server->cursor->xcursor_manager, "default", 1)) {
 		struct wlr_xcursor_image *img = xc->images[0];
@@ -410,6 +488,7 @@ void init_xwayland(struct wb_server *server) {
 		wlr_log(WLR_INFO, "Xwayland ready on DISPLAY=%s",
 				server->xwayland->display_name);
 	});
+	g_queued_events = std::make_unique<QueuedEvents>(server);
 	setenv("DISPLAY", server->xwayland->display_name, true);
 	wlr_log(WLR_INFO, "Xwayland on DISPLAY=%s (starts on first use)",
 			server->xwayland->display_name);
@@ -451,6 +530,62 @@ bool x11_pinging(struct wb_toplevel *t) {
 	return t->xsurface != nullptr && t->xsurface->pinging;
 }
 
+/* The window's client cut off, and the X server's word that it did: false
+ * if it had none (its window gone already), or didn't answer in time (it
+ * may be waiting for Waybox: never for long). */
+static bool kill_client_answered(xcb_connection_t *c, xcb_window_t window) {
+	using clock = std::chrono::steady_clock;
+	xcb_void_cookie_t cut = xcb_kill_client_checked(c, window);
+	xcb_get_input_focus_cookie_t sync = xcb_get_input_focus(c);
+	xcb_flush(c);
+	const auto until = clock::now() + std::chrono::milliseconds(250);
+	void *reply = nullptr;
+	xcb_generic_error_t *err = nullptr;
+	while (xcb_poll_for_reply(c, sync.sequence, &reply, &err) == 0) {
+		auto left = std::chrono::ceil<std::chrono::milliseconds>(until - clock::now()).count();
+		if (left <= 0) {
+			xcb_discard_reply(c, sync.sequence);
+			xcb_discard_reply(c, cut.sequence);
+			return false;
+		}
+		struct pollfd p {.fd = xcb_get_file_descriptor(c), .events = POLLIN, .revents = 0};
+		poll(&p, 1, static_cast<int>(left));
+	}
+	bool answered = reply != nullptr;
+	free(reply);
+	free(err);
+	if (!answered)
+		return false;
+	err = xcb_request_check(c, cut);  /* (answered already: it doesn't wait) */
+	bool done = err == nullptr;
+	free(err);
+	return done;
+}
+
+/* Cut off where the X server names no process (FreeBSD's), a paused
+ * program ended all the same: its process is the one whose connection
+ * went (socket_peer.hpp), or nothing is signaled. (One held by a tracer
+ * ends when that lets it go or exits: FreeBSD keeps a SIGKILL until then.) */
+static void kill_unnamed_client(struct wb_toplevel *t, xcb_connection_t *c,
+		const wb::ServerConnections &before) {
+	if (!kill_client_answered(c, t->xsurface->window_id)) {
+		wlr_log(WLR_INFO, "%s", "wb-kill x11: its process isn't known (the X server didn't confirm)");
+		return;
+	}
+	wb::CutClient cut = wb::cut_client(before);
+	if (!cut.holder) {
+		wlr_log(WLR_INFO, "wb-kill x11: its process isn't known (%.*s)",
+				static_cast<int>(cut.why.size()), cut.why.data());
+		return;
+	}
+	pid_t pid = cut.holder->pid;
+	if (wb::cut_client_paused(*cut.holder, t->appeared) && kill(pid, SIGKILL) == 0)
+		wlr_log(WLR_INFO, "wb-kill x11 %d KILL (paused)", static_cast<int>(pid));
+	else
+		wlr_log(WLR_INFO, "wb-kill x11 %d: left alone (running, or not certainly its process)",
+				static_cast<int>(pid));
+}
+
 bool x11_kill_client(struct wb_toplevel *t) {
 	xcb_connection_t *c = t->xsurface != nullptr && t->server->xwayland != nullptr
 			? wlr_xwayland_get_xwm_connection(t->server->xwayland) : nullptr;
@@ -459,6 +594,11 @@ bool x11_kill_client(struct wb_toplevel *t) {
 	/* Its process, as the X server knows it (XRes: the connection's
 	 * credentials), read before it's cut off. */
 	pid_t pid = t->xsurface->pid;
+	if (pid <= 1)
+		if (auto before = wb::server_connections(xcb_get_file_descriptor(c))) {
+			kill_unnamed_client(t, c, *before);
+			return true;
+		}
 	xcb_kill_client(c, t->xsurface->window_id);
 	xcb_flush(c);
 	/* A paused program (stopped, or held by a tracer) can't end on losing
@@ -466,8 +606,7 @@ bool x11_kill_client(struct wb_toplevel *t) {
 	 * locks. The user's own, and paused: ended (a proxy, ssh -X's, isn't
 	 * paused while it serves). */
 	if (pid <= 1 || pid == getpid()) {
-		/* (the X server didn't say: FreeBSD's gives no process for a
-		 * connection) */
+		/* (the X server didn't say, nor could the system) */
 		wlr_log(WLR_INFO, "%s", "wb-kill x11: its process isn't known");
 	} else {
 		/* (its process held first, where the system can: the signal goes
@@ -490,6 +629,7 @@ bool x11_kill_client(struct wb_toplevel *t) {
 void finish_xwayland(struct wb_server *server) {
 	if (server->xwayland == nullptr)
 		return;
+	g_queued_events.reset();
 	server->new_xwayland_surface.disconnect();
 	server->xwayland_ready.disconnect();
 	wlr_xwayland_destroy(server->xwayland);

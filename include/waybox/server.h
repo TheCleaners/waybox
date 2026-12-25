@@ -101,6 +101,11 @@ struct wb_server {
 	/* color-management-v1, when the renderer supports it (else null). */
 	struct wlr_color_manager_v1 *color_manager = nullptr;
 	struct wlr_scene *scene;
+	/* The session: everything on screen but the lock screen (windows, panels,
+	 * menus, cards). Disabled while locked, so nothing of it can be drawn
+	 * or pointed at, whatever happens to the outputs meanwhile: what the
+	 * lock screen doesn't cover is black. */
+	struct wlr_scene_tree *session_tree = nullptr;
 	/* Container for all xdg toplevels, kept at a fixed z between the lower
 	 * (background, bottom) and upper (top, overlay) layer-shell trees so panels
 	 * like Waybar correctly render above ordinary windows. */
@@ -271,6 +276,7 @@ struct wb_server {
 	struct wb_startup_state *startup = nullptr;
 	/* <idle screenOff>: */
 	struct wl_event_source *idle_timer = nullptr;
+	bool idle_inhibited = false;
 	int64_t idle_last_activity_ms = 0;  /* <startup> programs */
 	/* A key or a pointer button last pressed (wb::ask_now_ms's clock): the
 	 * user typing or clicking, as the agent tools' focus guard sees it. */

@@ -23,6 +23,7 @@
 
 #include "say.hpp"
 #include "waybox/agent_settings_files.hpp"
+#include "waybox/atomic_file.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "agents.hpp"
 #include "ask_hub.hpp"
@@ -240,12 +241,12 @@ wb::agent::Tunables read_tunables() {
 	wb::agent::Tunables t;
 	std::vector<std::string> notes;
 	auto apply = [&](const std::string &path, bool system) {
-		wb::GCharPtr text;
-		gsize len = 0;
-		if (!g_file_get_contents(path.c_str(), wb::out_ptr(text), &len, nullptr))
+		/* (a regular file: a FIFO there would hold up the hub) */
+		auto text = wb::read_regular_file(path, 1024 * 1024);
+		if (!text)
 			return;
 		std::vector<std::string> mine;
-		wb::agent::apply_tunables(t, std::string_view(text.get(), len), system, mine);
+		wb::agent::apply_tunables(t, *text, system, mine);
 		for (const std::string &n : mine)
 			say("{}: {}", path.c_str(), n.c_str());
 	};

@@ -49,6 +49,25 @@ static void note_output(struct wb_toplevel *t) {
 	t->on_dy = t->geometry.y - box.y;
 }
 
+/* A taskbar told which monitors it's on (each it's partly on, whether it's
+ * shown there now or not; one off every monitor, the nearest). wlroots sends
+ * only what changed. */
+static void update_foreign_outputs(struct wb_toplevel *t) {
+	if (t->wlr_foreign_handle == nullptr)
+		return;
+	struct wlr_output *nearest = get_active_output(t);
+	struct wb_output *o;
+	wl_list_for_each(o, &t->server->outputs, link) {
+		struct wlr_box box, on;
+		wlr_output_layout_get_box(t->server->output_layout, o->wlr_output, &box);
+		if (!wlr_box_empty(&box) && (o->wlr_output == nearest ||
+				wlr_box_intersection(&on, &box, &t->geometry)))
+			wlr_foreign_toplevel_handle_v1_output_enter(t->wlr_foreign_handle, o->wlr_output);
+		else
+			wlr_foreign_toplevel_handle_v1_output_leave(t->wlr_foreign_handle, o->wlr_output);
+	}
+}
+
 void position_toplevel(struct wb_toplevel *toplevel) {
 	if (toplevel == nullptr || toplevel->scene_tree == nullptr)
 		return;
@@ -60,6 +79,7 @@ void position_toplevel(struct wb_toplevel *toplevel) {
 	wlr_scene_node_set_position(&toplevel->scene_tree->node,
 			toplevel->geometry.x - in.left, toplevel->geometry.y - in.top);
 	note_output(toplevel);
+	update_foreign_outputs(toplevel);
 	follow_monitor_desktop(toplevel);
 	view_moved(toplevel);
 }
@@ -96,8 +116,7 @@ static void create_foreign_handle(struct wb_toplevel *toplevel) {
 
 	wlr_foreign_toplevel_handle_v1_set_app_id(handle, view_app_id(toplevel));
 	wlr_foreign_toplevel_handle_v1_set_title(handle, view_title(toplevel));
-	if (struct wlr_output *output = get_active_output(toplevel))
-		wlr_foreign_toplevel_handle_v1_output_enter(handle, output);
+	update_foreign_outputs(toplevel);
 
 	/* While the screen is locked, a taskbar (any client outside a sandbox
 	 * may bind this) changes nothing behind the lock screen. */
@@ -125,7 +144,7 @@ static void create_foreign_handle(struct wb_toplevel *toplevel) {
 			return;
 		auto *e = static_cast<
 				struct wlr_foreign_toplevel_handle_v1_fullscreen_event *>(data);
-		set_toplevel_fullscreen(toplevel, e->fullscreen);
+		set_toplevel_fullscreen(toplevel, e->fullscreen, e->output);
 	});
 	toplevel->foreign_request_minimize.connect(&handle->events.request_minimize,
 			[toplevel](void *data) {
@@ -396,8 +415,6 @@ void lower_toplevel(struct wb_toplevel *toplevel) {
 	wl_list_insert(toplevel->server->toplevels.prev, &toplevel->link);
 }
 
-static void switch_desktop(struct wb_server *server, wb::DesktopIndex desktop, bool refocus);
-
 void toggle_show_desktop(struct wb_server *server, struct wb_output *only) {
 	auto here = [only](struct wb_toplevel *t) {
 		return only == nullptr || get_active_output(t) == only->wlr_output;
@@ -509,6 +526,8 @@ pid_t view_pid(struct wb_toplevel *t, uid_t *uid) {
 	return pid;
 }
 
+static void show_desktop_of(struct wb_toplevel *toplevel);
+
 void unfocus_toplevel(struct wb_toplevel *toplevel) {
 	struct wb_server *server = toplevel->server;
 	struct wlr_surface *s = view_surface(toplevel);
@@ -592,7 +611,7 @@ void focus_toplevel(struct wb_toplevel *toplevel) {
 	/* Focusing a window on another desktop (taskbar, activation request,
 	 * Alt+Tab) goes to that desktop, as in Openbox. */
 	if (toplevel->mapped && !toplevel_on_current_desktop(toplevel))
-		switch_desktop(toplevel->server, toplevel->desktop, false);
+		show_desktop_of(toplevel);
 
 	struct wlr_surface *surface = view_surface(toplevel);
 	wlr_log(WLR_INFO, "%s: %s", _("Keyboard focus is now on surface"),
@@ -791,6 +810,7 @@ static void update_desktop_visibility(struct wb_toplevel *toplevel) {
 	if (toplevel->scene_tree != nullptr)
 		wlr_scene_node_set_enabled(&toplevel->scene_tree->node,
 				toplevel_on_current_desktop(toplevel) && !toplevel->minimized);
+	idle_update_inhibited(toplevel->server);
 }
 
 void toplevel_update_visibility(struct wb_toplevel *toplevel) {
@@ -939,6 +959,14 @@ static void switch_desktop_on(struct wb_server *server, struct wb_output *on,
 	cursor_refresh_focus(server);
 }
 
+/* The window's desktop shown: on its own monitor (desktops per monitor). */
+static void show_desktop_of(struct wb_toplevel *toplevel) {
+	struct wb_server *server = toplevel->server;
+	struct wlr_output *out = get_active_output(toplevel);
+	switch_desktop_on(server, desktops_per_monitor(server) && out != nullptr
+			? static_cast<struct wb_output *>(out->data) : nullptr, toplevel->desktop, false);
+}
+
 void wb_go_to_desktop(struct wb_server *server, wb::DesktopIndex desktop) {
 	switch_desktop(server, desktop, true);
 }
@@ -974,9 +1002,7 @@ void wb_send_to_desktop(struct wb_toplevel *toplevel, wb::DesktopIndex desktop, 
 	wlr_log(WLR_INFO, "wb-desktop send %s to %d", view_app_id(toplevel),
 			desktop.number());
 	if (follow) {
-		struct wlr_output *out = get_active_output(toplevel);
-		switch_desktop_on(server, desktops_per_monitor(server) && out != nullptr
-				? static_cast<struct wb_output *>(out->data) : nullptr, desktop, false);
+		show_desktop_of(toplevel);
 		focus_toplevel(toplevel);
 	} else if (was_active && !toplevel_on_current_desktop(toplevel)) {
 		focus_current_desktop(server);
@@ -1006,17 +1032,42 @@ static void remember_runtime_desktops(struct wb_server *server, int count) {
 	server->runtime_desktops = count;
 }
 
+/* The desktop "current" means for adding and removing one: with desktops
+ * per monitor, the focused window's monitor's. */
+static int current_desktop_index(struct wb_server *server) {
+	wb::DesktopIndex current, last;
+	desktop_action_state(server, &current, &last);
+	return current.index;
+}
+
+/* Desktops per monitor, one added or removed: what each monitor shows (and
+ * showed last) renumbered, as its windows are. */
+template <typename Renumber>
+static void renumber_output_desktops(struct wb_server *server, Renumber renumber) {
+	if (!desktops_per_monitor(server))
+		return;
+	renumber(server->current_desktop.index);
+	struct wb_output *o;
+	wl_list_for_each(o, &server->outputs, link) {
+		renumber(o->desktop.index);
+		renumber(o->last_desktop.index);
+	}
+}
+
 void add_desktop(struct wb_server *server, bool after_current) {
 	if (server->config == nullptr || server->config->desktops.number >= wb::kMaxDesktops)
 		return;
 	/* (positions: the desktops from `at` on move one up) */
-	int at = after_current ? server->current_desktop.index + 1 : server->config->desktops.number;
+	int at = after_current ? current_desktop_index(server) + 1 : server->config->desktops.number;
+	auto renumber = [at](int &index) {
+		if (index >= at)
+			++index;
+	};
 	struct wb_toplevel *t;
 	wl_list_for_each(t, &server->toplevels, link)
-		if (t->desktop.index >= at)
-			++t->desktop.index;
-	if (server->last_desktop.index >= at)
-		++server->last_desktop.index;
+		renumber(t->desktop.index);
+	renumber(server->last_desktop.index);
+	renumber_output_desktops(server, renumber);
 	/* The names move with their desktops: the new one has none. */
 	auto &names = server->config->desktops.names;
 	if (static_cast<int>(names.size()) > at)
@@ -1034,17 +1085,21 @@ void remove_desktop(struct wb_server *server, bool current) {
 	if (server->config == nullptr || server->config->desktops.number <= 1)
 		return;
 	/* (positions: the desktops after `gone` move one down) */
-	int gone = current ? server->current_desktop.index : server->config->desktops.number - 1;
+	int gone = current ? current_desktop_index(server) : server->config->desktops.number - 1;
 	/* Its windows to the one before it (the first's to the next, which
 	 * then becomes the first). */
 	int to = gone > 0 ? gone - 1 : 0;
+	auto renumber = [gone, to](int &index) {
+		if (index == gone)
+			index = to;
+		else if (index > gone)
+			--index;
+	};
 	struct wb_toplevel *t;
-	wl_list_for_each(t, &server->toplevels, link) {
-		if (t->desktop.index == gone)
-			t->desktop.index = to;
-		else if (t->desktop.index > gone)
-			--t->desktop.index;
-	}
+	wl_list_for_each(t, &server->toplevels, link)
+		renumber(t->desktop.index);
+	/* (its monitors show the desktop its windows went to) */
+	renumber_output_desktops(server, renumber);
 	if (server->last_desktop.index > gone)
 		--server->last_desktop.index;
 	/* Its name goes with it; the others stay with their desktops. */
@@ -1052,10 +1107,8 @@ void remove_desktop(struct wb_server *server, bool current) {
 	if (static_cast<int>(names.size()) > gone)
 		names.erase(names.begin() + gone);
 	wb::DesktopIndex shown = server->current_desktop;
-	if (shown.index > gone)
-		--shown.index;
-	else if (shown.index == gone)
-		shown.index = to;
+	if (!desktops_per_monitor(server))
+		renumber(shown.index);
 	remember_runtime_desktops(server, server->config->desktops.number - 1);
 	--server->config->desktops.number;
 	wlr_log(WLR_INFO, "wb-desktop remove %d (of %d)", wb::DesktopIndex{gone}.number(),
@@ -1065,6 +1118,9 @@ void remove_desktop(struct wb_server *server, bool current) {
 	} else {
 		wl_list_for_each(t, &server->toplevels, link)
 			update_desktop_visibility(t);
+		/* (nothing was focused on it, maybe: a window shown there now is) */
+		if (desktops_per_monitor(server) && current)
+			focus_current_desktop_on(server, desktop_action_output(server));
 	}
 	desktops_reconfigured(server);
 	workspace_schedule_sync(server);
@@ -1137,6 +1193,16 @@ struct wlr_output *rule_output(struct wb_server *server, const std::string &spec
 		}
 	std::optional<size_t> i = wb::rule_monitor(places, spec);
 	return i ? outs[*i] : nullptr;
+}
+
+int output_number(struct wb_server *server, struct wlr_output *output) {
+	int n = 1;
+	while (struct wlr_output *o = rule_output(server, std::to_string(n))) {
+		if (o == output)
+			return n;
+		++n;
+	}
+	return 0;
 }
 
 /* Focus the most-recently-focused mapped toplevel other than `except`, e.g.
@@ -1221,16 +1287,9 @@ void arrange_toplevels(struct wb_server *server) {
 			continue;
 		}
 
-		if (toplevel->tiled) {
-			/* Panels or the monitor changed: re-fit the tile. */
-			tile_toplevel(toplevel, toplevel->tile_zone, get_active_output(toplevel));
-			continue;
-		}
-
-		if (toplevel->max_horz || toplevel->max_vert) {
-			/* Re-apply the (possibly partial) maximized geometry against the
-			 * new usable area; this does not re-snapshot the restore rect. */
-			set_toplevel_maximized(toplevel, wb::MaxAxes{toplevel->max_horz, toplevel->max_vert}, /*raise=*/false);
+		if (toplevel->tiled || toplevel->max_horz || toplevel->max_vert) {
+			/* Panels or the monitor changed (what it goes back to stays). */
+			refit_toplevel(toplevel);
 			continue;
 		}
 
@@ -1600,16 +1659,19 @@ void map_toplevel(struct wb_toplevel *toplevel) {
 	 * players, games) was just placed like any window: apply fullscreen
 	 * again, on the monitor it was placed on, with that placement as the
 	 * size to return to. */
+	struct wlr_output *asked_on = toplevel->kind == wb_view_kind::Xdg &&
+			toplevel->xdg_toplevel != nullptr
+			? toplevel->xdg_toplevel->requested.fullscreen_output : nullptr;
 	if (toplevel->fullscreen) {
 		toplevel->fullscreen = false;
-		set_toplevel_fullscreen(toplevel, true);
+		set_toplevel_fullscreen(toplevel, true, asked_on);
 	}
 	/* Asked before the first commit (a game, a video player, a browser
 	 * starting maximized): those requests were ignored then (wlroots can't
 	 * take them yet), and clients don't ask again. */
 	if (toplevel->kind == wb_view_kind::Xdg && toplevel->xdg_toplevel != nullptr) {
 		if (toplevel->xdg_toplevel->requested.fullscreen && !toplevel->fullscreen)
-			set_toplevel_fullscreen(toplevel, true);
+			set_toplevel_fullscreen(toplevel, true, asked_on);
 		else if (toplevel->xdg_toplevel->requested.maximized &&
 				!(toplevel->max_horz && toplevel->max_vert))
 			set_toplevel_maximized(toplevel, wb::MaxAxes::both());
@@ -1665,6 +1727,11 @@ static void xdg_toplevel_unmap(struct wb_toplevel *toplevel, void *data) {
 	if (toplevel->xdg_toplevel->base->role != WLR_XDG_SURFACE_ROLE_TOPLEVEL)
 		return;
 	unmap_toplevel(toplevel);
+	/* Its frame goes too (it's beside the client's surface in the scene, not
+	 * in it): made again as it maps. */
+	toplevel->frame.reset();
+	if (toplevel->server->frame_pressed == toplevel)
+		toplevel->server->frame_pressed = nullptr;
 }
 
 void unmap_toplevel(struct wb_toplevel *toplevel) {
@@ -1676,6 +1743,19 @@ void unmap_toplevel(struct wb_toplevel *toplevel) {
 		reset_cursor_mode(toplevel->server);  /* only a drag of this window */
 	destroy_foreign_handle(toplevel);
 	cancel_switcher_for(toplevel);
+	/* Its states end with it (xdg-shell says so): mapped again, it's a new
+	 * window's place and size. (An X11 one's maximized is an X property,
+	 * which stays: x11_map maximizes it again.) */
+	toplevel->max_horz = toplevel->max_vert = false;
+	toplevel->fullscreen = false;
+	toplevel->tiled = false;
+	toplevel->drawn_width = toplevel->drawn_height = 0;
+	toplevel->tile_zone = wb::TileZone::None;
+	if (toplevel->shaded) {
+		toplevel->shaded = false;
+		if (toplevel->surface_tree != nullptr)
+			wlr_scene_node_set_enabled(&toplevel->surface_tree->node, true);
+	}
 
 	/* Focus the next most-recently-used toplevel, if any. */
 	focus_next_after(toplevel->server, toplevel);
@@ -1705,8 +1785,36 @@ static void xdg_toplevel_commit(struct wb_toplevel *toplevel, void *data) {
 					toplevel->session_restore->width, toplevel->session_restore->height);
 		else
 			wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, 0, 0);
+		/* Hidden and now shown again: wlroots keeps the states from before,
+		 * the window doesn't (unmap_toplevel). */
+		wlr_xdg_toplevel_set_maximized(toplevel->xdg_toplevel, false);
+		wlr_xdg_toplevel_set_fullscreen(toplevel->xdg_toplevel, false);
 		if (toplevel->decoration != nullptr)
 			wl_signal_emit_mutable(&toplevel->decoration->events.request_mode, toplevel->decoration);
+	}
+	/* Resized by hand, or by the program: that's its size now (what it goes
+	 * back to after maximized or fullscreen). Only once it has answered every
+	 * size asked for: until then it's still drawn at an older one. And only
+	 * when it drew another size than before: a window that doesn't take the
+	 * size it was given (a rule's, a layout's) keeps its place all the same. */
+	struct wlr_box drawn = view_geometry(toplevel);
+	if (toplevel->mapped && drawn.width > 0 && drawn.height > 0 &&
+			base->configure_idle == nullptr && wl_list_empty(&base->configure_list)) {
+		bool changed = toplevel->drawn_width > 0 &&
+			(drawn.width != toplevel->drawn_width || drawn.height != toplevel->drawn_height);
+		toplevel->drawn_width = drawn.width;
+		toplevel->drawn_height = drawn.height;
+		if (changed && !toplevel->fullscreen && !toplevel->tiled &&
+				!toplevel->max_horz && !toplevel->max_vert &&
+				(drawn.width != toplevel->geometry.width || drawn.height != toplevel->geometry.height)) {
+			toplevel->geometry.width = drawn.width;
+			toplevel->geometry.height = drawn.height;
+			/* What it's told next (activated or not, say) comes with a size:
+			 * this one, not the last it was given. */
+			toplevel->xdg_toplevel->scheduled.width = drawn.width;
+			toplevel->xdg_toplevel->scheduled.height = drawn.height;
+			position_toplevel(toplevel);  /* (its middle moved: maybe onto another monitor) */
+		}
 	}
 	if (toplevel->session_handle != nullptr && toplevel->mapped)
 		xdg_session_toplevel_changed(toplevel);  /* resized, maybe */
@@ -1866,20 +1974,27 @@ void destroy_toplevel(struct wb_toplevel *toplevel) {
 	delete toplevel;
 }
 
+/* The handle's title and app id, both as they are now: wlroots compares and
+ * copies them all, and the other's string may be gone since it was last set
+ * (an unmapped xdg window's are freed). */
+static void update_foreign_state(struct wb_toplevel *toplevel) {
+	const struct wlr_ext_foreign_toplevel_handle_v1_state state = {
+		.title = view_title(toplevel),
+		.app_id = view_app_id(toplevel),
+	};
+	wlr_ext_foreign_toplevel_handle_v1_update_state(toplevel->foreign_toplevel_handle, &state);
+}
+
 void toplevel_app_id_changed(struct wb_toplevel *toplevel) {
 	toplevel_update_icon(toplevel);
-	toplevel->foreign_toplevel_state.app_id = view_app_id(toplevel);
-	wlr_ext_foreign_toplevel_handle_v1_update_state(
-			toplevel->foreign_toplevel_handle, &toplevel->foreign_toplevel_state);
+	update_foreign_state(toplevel);
 	if (toplevel->wlr_foreign_handle != nullptr)
 		wlr_foreign_toplevel_handle_v1_set_app_id(
 				toplevel->wlr_foreign_handle, view_app_id(toplevel));
 }
 
 void toplevel_title_changed(struct wb_toplevel *toplevel) {
-	toplevel->foreign_toplevel_state.title = view_title(toplevel);
-	wlr_ext_foreign_toplevel_handle_v1_update_state(
-			toplevel->foreign_toplevel_handle, &toplevel->foreign_toplevel_state);
+	update_foreign_state(toplevel);
 	if (toplevel->wlr_foreign_handle != nullptr)
 		wlr_foreign_toplevel_handle_v1_set_title(
 				toplevel->wlr_foreign_handle, view_title(toplevel));
@@ -1978,10 +2093,10 @@ void tile_toplevel(struct wb_toplevel *toplevel, wb::TileZone zone,
 		/* The top edge maximizes, on the monitor it was dropped on. */
 		if (toplevel->tiled)
 			untile_toplevel(toplevel, false);
-		struct wlr_box box;
-		wlr_output_layout_get_box(server->output_layout, output, &box);
-		toplevel->geometry.x = box.x + (box.width - toplevel->geometry.width) / 2;
-		toplevel->geometry.y = box.y;
+		/* (what it goes back to: at the top, its titlebar in view) */
+		wb::Rect area = tile_frame_area(server, output);
+		toplevel->geometry.x = area.x + (area.width - toplevel->geometry.width) / 2;
+		toplevel->geometry.y = area.y + toplevel_insets(toplevel).top;
 		set_toplevel_maximized(toplevel, wb::MaxAxes::both());
 		return;
 	}
@@ -2039,9 +2154,36 @@ void set_toplevel_frame(struct wb_toplevel *toplevel, wb::Rect frame) {
 			frame.y);
 }
 
+/* Back to the place it had before it was maximized, fullscreen or tiled:
+ * that may have been on a monitor gone since. `shown_on`: the one it was on
+ * in that state; all of it goes onto that one then. */
+static void keep_restored_on_screen(struct wb_toplevel *toplevel, struct wlr_output *shown_on) {
+	struct wb_server *server = toplevel->server;
+	if (shown_on == nullptr || toplevel->fullscreen || toplevel->tiled ||
+			toplevel->max_horz || toplevel->max_vert ||
+			wlr_output_layout_output_at(server->output_layout,
+					toplevel->geometry.x + toplevel->geometry.width / 2.0,
+					toplevel->geometry.y + toplevel->geometry.height / 2.0) != nullptr)
+		return;
+	struct wlr_box u = output_usable_area(server, shown_on);
+	clamp_frame_into_area(toplevel, wb::Rect{u.x, u.y, u.width, u.height});
+	position_toplevel(toplevel);
+}
+
+void refit_toplevel(struct wb_toplevel *toplevel) {
+	if (toplevel->fullscreen)
+		return;
+	if (toplevel->tiled)
+		tile_toplevel(toplevel, toplevel->tile_zone, get_active_output(toplevel));
+	else if (toplevel->max_horz || toplevel->max_vert)
+		set_toplevel_maximized(toplevel, wb::MaxAxes{toplevel->max_horz, toplevel->max_vert},
+				/*raise=*/false);
+}
+
 void untile_toplevel(struct wb_toplevel *toplevel, bool restore_position) {
 	if (!toplevel->tiled)
 		return;
+	struct wlr_output *shown_on = get_active_output(toplevel);
 	toplevel->tiled = false;
 	toplevel->tile_zone = wb::TileZone::None;
 	if (restore_position) {
@@ -2053,6 +2195,7 @@ void untile_toplevel(struct wb_toplevel *toplevel, bool restore_position) {
 	view_set_size(toplevel, toplevel->geometry.width, toplevel->geometry.height);
 	position_toplevel(toplevel);
 	update_toplevel_decoration(toplevel);
+	keep_restored_on_screen(toplevel, shown_on);
 	log_geometry(toplevel, "untile");
 }
 
@@ -2066,12 +2209,25 @@ void set_toplevel_maximized(struct wb_toplevel *toplevel, wb::MaxAxes axes,
 
 	const bool was_any = toplevel->max_horz || toplevel->max_vert;
 	const bool now_any = horz || vert;
+	struct wlr_output *shown_on = get_active_output(toplevel);
 	/* Snapshot the floating geometry the first time we maximize any axis. */
 	if (!was_any && now_any)
-		toplevel->restore_maximize = toplevel->geometry;
+		toplevel->restore_maximize = toplevel->fullscreen
+				? toplevel->restore_fullscreen : toplevel->geometry;
 
 	toplevel->max_horz = horz;
 	toplevel->max_vert = vert;
+
+	if (toplevel->fullscreen) {
+		/* It stays fullscreen: this is how it is after that. */
+		if (!now_any && was_any)
+			toplevel->restore_fullscreen = toplevel->restore_maximize;
+		view_set_maximized(toplevel, axes);
+		if (toplevel->wlr_foreign_handle != nullptr)
+			wlr_foreign_toplevel_handle_v1_set_maximized(
+					toplevel->wlr_foreign_handle, horz && vert);
+		return;
+	}
 
 	wb::Rect restore{toplevel->restore_maximize.x, toplevel->restore_maximize.y,
 			toplevel->restore_maximize.width, toplevel->restore_maximize.height};
@@ -2089,28 +2245,43 @@ void set_toplevel_maximized(struct wb_toplevel *toplevel, wb::MaxAxes axes,
 				toplevel->wlr_foreign_handle, horz && vert);
 	view_set_size(toplevel, g.width, g.height);
 	position_toplevel(toplevel);
+	keep_restored_on_screen(toplevel, shown_on);
 	log_geometry(toplevel, now_any ? "maximize-on" : "maximize-off");
 	update_toplevel_decoration(toplevel);
 }
 
-void set_toplevel_fullscreen(struct wb_toplevel *toplevel, bool fullscreen) {
+void drop_toplevel_maximized(struct wb_toplevel *toplevel) {
+	toplevel->max_horz = toplevel->max_vert = false;
+	view_set_maximized(toplevel, wb::MaxAxes::none());
+	if (toplevel->wlr_foreign_handle != nullptr)
+		wlr_foreign_toplevel_handle_v1_set_maximized(toplevel->wlr_foreign_handle, false);
+	update_toplevel_decoration(toplevel);
+}
+
+void set_toplevel_fullscreen(struct wb_toplevel *toplevel, bool fullscreen,
+		struct wlr_output *on) {
 	if (!view_ready(toplevel))
 		return;
+	struct wlr_output *shown_on = get_active_output(toplevel);
+	if (on == nullptr || wlr_output_layout_get(toplevel->server->output_layout, on) == nullptr)
+		on = shown_on;
+	/* Fullscreen already, and asked for on another monitor: moved there. */
+	const bool other = fullscreen && toplevel->fullscreen && on != shown_on;
 	/* No-op if the state is already what was asked for. Clients (notably GTK)
 	 * send redundant unset_fullscreen requests while managing their state;
 	 * acting on them would corrupt geometry (restoring an unset restore rect)
 	 * or needlessly re-fullscreen. */
-	if (fullscreen == toplevel->fullscreen)
+	if (fullscreen == toplevel->fullscreen && !other)
 		return;
 	toplevel->fullscreen = fullscreen;
 	/* (the user may be busy now, or no longer: questions held or shown) */
 	ask_update(toplevel->server);
 
 	if (fullscreen) {
-		toplevel->restore_fullscreen = toplevel->geometry;
-		struct wlr_output *wlr_output = get_active_output(toplevel);
+		if (!other)
+			toplevel->restore_fullscreen = toplevel->geometry;
 		struct wb_output *output = static_cast<struct wb_output *>(
-				wlr_output ? wlr_output->data : nullptr);
+				on != nullptr ? on->data : nullptr);
 		if (output != nullptr)
 			toplevel->geometry = output->geometry;  /* layout box: pos + size */
 	} else {
@@ -2131,6 +2302,11 @@ void set_toplevel_fullscreen(struct wb_toplevel *toplevel, bool fullscreen) {
 	log_geometry(toplevel, fullscreen ? "fullscreen-on" : "fullscreen-off");
 	/* Fullscreen hides the frame; leaving it restores it. */
 	update_toplevel_decoration(toplevel);
+	if (!fullscreen) {
+		/* Maximized (since, maybe) or tiled: as that has it now. */
+		refit_toplevel(toplevel);
+		keep_restored_on_screen(toplevel, shown_on);
+	}
 }
 
 static void xdg_toplevel_request_fullscreen(
@@ -2144,8 +2320,8 @@ static void xdg_toplevel_request_fullscreen(
 	 * surface is initialized; the client can re-request. */
 	if (!toplevel->xdg_toplevel->base->initialized)
 		return;
-	set_toplevel_fullscreen(toplevel,
-			toplevel->xdg_toplevel->requested.fullscreen);
+	set_toplevel_fullscreen(toplevel, toplevel->xdg_toplevel->requested.fullscreen,
+			toplevel->xdg_toplevel->requested.fullscreen_output);
 }
 
 static void xdg_toplevel_request_maximize(struct wb_toplevel *toplevel, void *data) {
@@ -2286,6 +2462,7 @@ void set_toplevel_shaded(struct wb_toplevel *toplevel, bool shaded) {
 	 * down shows it exactly as it was. */
 	if (toplevel->surface_tree != nullptr)
 		wlr_scene_node_set_enabled(&toplevel->surface_tree->node, !shaded);
+	idle_update_inhibited(toplevel->server);
 	update_toplevel_decoration(toplevel);
 	log_geometry(toplevel, shaded ? "shade-on" : "shade-off");
 }
@@ -2590,8 +2767,9 @@ bool register_toplevel(struct wb_toplevel *toplevel) {
 		wlr_log(WLR_ERROR, "%s", "a new window: no scene tree for it (out of memory?)");
 		return false;
 	}
+	const struct wlr_ext_foreign_toplevel_handle_v1_state unnamed = {};
 	toplevel->foreign_toplevel_handle = wlr_ext_foreign_toplevel_handle_v1_create(
-			server->foreign_toplevel_list, &toplevel->foreign_toplevel_state);
+			server->foreign_toplevel_list, &unnamed);
 	assign_scene_descriptor(&toplevel->scene_tree->node,
 			wb_scene_descriptor_type::Toplevel, toplevel);
 	toplevel->desktop = server->current_desktop;

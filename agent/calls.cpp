@@ -45,6 +45,7 @@ struct Call {
 	guint timeout = 0, deadline = 0;
 	bool high_impact = false;
 	bool holds_slot = false;  /* from dispatch until the provider answers or goes */
+	bool dropping = false;    /* ended, its cancel being sent (see unknown) */
 	Level level = Level::Allow;
 	std::string purpose;
 	std::string decision = "allowed", why = "level";
@@ -265,7 +266,9 @@ void erase(const std::string &id) {
 }
 
 /* Dispatched and no answer will come in time: outcome unknown. The
- * provider is asked to stop; an answer later is recorded, not sent. */
+ * provider is asked to stop; an answer later is recorded, not sent.
+ * `c` may be gone after: the hub's own providers (a capture, Agent UI)
+ * answer a cancel at once, and a call's answer drops it. */
 void unknown(Call &c, const char *why) {
 	if (c.state != State::Dispatched && c.state != State::CancellationRequested)
 		return;
@@ -275,10 +278,14 @@ void unknown(Call &c, const char *why) {
 			{"isError", true},
 		});
 	c.sink = {};
-	providers_cancel(c.handle);
 	end(c, "outcome-unknown", why);
 	/* (kept for a late answer: dropped when it comes, or with the
-	 * provider) */
+	 * provider; one that comes from in here is only our own cancel's) */
+	c.dropping = true;
+	std::string id = c.id;
+	providers_cancel(c.handle);
+	if (auto it = g->calls.find(id); it != g->calls.end())
+		it->second->dropping = false;
 }
 
 void deny(Call &c, const std::string &text, const char *outcome, const char *why);
@@ -411,7 +418,7 @@ void dispatch(Call &c) {
 				}
 				if (c.state == State::Ended) {
 					/* Late: after the agent was told. Recorded, not sent. */
-					if (!lost && g->audit != nullptr) {
+					if (!lost && !c.dropping && g->audit != nullptr) {
 						json::Object line = line_for(c, "late");
 						line.erase("args");
 						line["ms"] = ms_since(c.received);

@@ -4,13 +4,17 @@
 
 #include "config.h"
 #include "idle.h"
+#include "layer_shell.h"
 #include "waybox/output.h"
+#include "waybox/session_lock.h"
+#include "waybox/xdg_shell.h"
 
 namespace {
 /* One per inhibitor, so each one's going away is seen (a single shared
  * listener only tracked the newest, and idle could stay blocked). */
 struct Inhibitor {
 	wb::Listener destroy;
+	wb::Listener map, unmap;  /* its surface's */
 };
 
 int64_t now_ms() {
@@ -24,22 +28,58 @@ int screen_off_ms(struct wb_server *server) {
 }
 }  // namespace
 
-static void set_inhibited(struct wb_server *server, bool on) {
+/* Whether what's drawn on `surface` can be seen: not that of a window
+ * minimized, rolled up or on another desktop, nor of a monitor that's off,
+ * nor (locked) anything but the lock screen's. One merely covered by others
+ * counts as seen. */
+static bool surface_shown(struct wb_server *server, struct wlr_surface *surface) {
+	if (surface == nullptr || !surface->mapped)
+		return false;
+	surface = popup_owner(surface);
+	if (surface == nullptr || !surface->mapped)
+		return false;
+	if (session_locked(server))
+		return session_lock_owns_surface(server, surface);
+	if (struct wb_toplevel *t = toplevel_from_surface(server, surface))
+		return t->mapped && t->scene_tree != nullptr && t->scene_tree->node.enabled && !t->shaded;
+	if (struct wlr_layer_surface_v1 *l = wlr_layer_surface_v1_try_from_wlr_surface(surface))
+		return l->output != nullptr &&
+				wlr_output_layout_get(server->output_layout, l->output) != nullptr;
+	return true;
+}
+
+/* (`except`: going away, still in the list) */
+static void update_inhibited(struct wb_server *server, struct wlr_idle_inhibitor_v1 *except) {
+	if (server->idle_inhibit_manager == nullptr)
+		return;
+	bool on = false;
+	struct wlr_idle_inhibitor_v1 *inhibitor;
+	wl_list_for_each(inhibitor, &server->idle_inhibit_manager->inhibitors, link)
+		on = on || (inhibitor != except && surface_shown(server, inhibitor->surface));
+	if (on == server->idle_inhibited)
+		return;
+	server->idle_inhibited = on;
 	wlr_idle_notifier_v1_set_inhibited(server->idle_notifier, on);
 	wlr_log(WLR_INFO, "wb-idle inhibited %d", on ? 1 : 0);
+}
+
+void idle_update_inhibited(struct wb_server *server) {
+	update_inhibited(server, nullptr);
 }
 
 static void idle_inhibitor_new(struct wb_server *server, void *data) {
 	auto *inhibitor = static_cast<struct wlr_idle_inhibitor_v1 *>(data);
 	auto *wi = new Inhibitor;
-	wi->destroy.connect(&inhibitor->events.destroy, [server, wi](void *) {
-		/* wlroots unlinks the inhibitor after this callback, so it still
-		 * counts itself. */
-		set_inhibited(server,
-				wl_list_length(&server->idle_inhibit_manager->inhibitors) > 1);
-		delete wi;  /* the Listener disconnects itself */
+	wi->destroy.connect(&inhibitor->events.destroy, [server, wi, inhibitor](void *) {
+		/* wlroots unlinks the inhibitor after this callback. */
+		update_inhibited(server, inhibitor);
+		delete wi;  /* the Listeners disconnect themselves */
 	});
-	set_inhibited(server, true);
+	wi->map.connect(&inhibitor->surface->events.map,
+			[server](void *) { idle_update_inhibited(server); });
+	wi->unmap.connect(&inhibitor->surface->events.unmap,
+			[server](void *) { idle_update_inhibited(server); });
+	idle_update_inhibited(server);
 }
 
 /* <idle screenOff>: the timer fires at the deadline (it isn't re-armed on
@@ -61,7 +101,7 @@ static int idle_timeout(void *data) {
 		return 0;
 	}
 	/* A video player or game asked to keep the screen on. */
-	if (!wl_list_empty(&server->idle_inhibit_manager->inhibitors)) {
+	if (server->idle_inhibited) {
 		arm(server, timeout);
 		return 0;
 	}
@@ -98,7 +138,10 @@ bool create_idle_manager(struct wb_server *server) {
 	server->new_inhibitor.connect(&server->idle_inhibit_manager->events.new_inhibitor,
 			[server](void *data) { idle_inhibitor_new(server, data); });
 	server->destroy_inhibit_manager.connect(&server->idle_inhibit_manager->events.destroy,
-			[server](void *) { server->new_inhibitor.disconnect(); });
+			[server](void *) {
+		server->new_inhibitor.disconnect();
+		server->idle_inhibit_manager = nullptr;
+	});
 	return true;
 }
 

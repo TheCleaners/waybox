@@ -168,7 +168,10 @@ def main():
                 if w.get("app_id") == "tagtest"]
         tagged = [w for w in wins if w.get("tag") == "pip"]
         by_title = [w for w in wins if w.get("title") == "Picture-in-Picture"]
-        if len(tagged) != 1 or not tagged[0].get("omnipresent"):
+        # (built without Lua: nothing ran it)
+        with open(log_path, errors="replace") as f:
+            lua = "wb-scripts loaded" in f.read()
+        if lua and (len(tagged) != 1 or not tagged[0].get("omnipresent")):
             failures.append(f"pip.lua didn't put the window tagged pip on every desktop: {tagged}")
         if len(by_title) != 1 or by_title[0].get("omnipresent"):
             failures.append(f"pip.lua went by an untagged window's title: {by_title}")

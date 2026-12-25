@@ -81,8 +81,10 @@ class Harness:
         self.agent_ui = agent_ui
         # (None: no capture; "sealed" or "unsealed": Hello says capture and the
         # indicator, and Capture answers a 1x1 PNG in a memfd sealed or not;
+        # "held": it never answers, each kept in captures_held;
         # changeable between calls)
         self.capture = capture
+        self.captures_held = []
         # (RedeemActivation: tokens made from the user's own act, each with
         # the pid that made it; one use each; changeable)
         self.user_tokens = {}
@@ -291,6 +293,8 @@ class Harness:
             threading.Thread(target=self._serve_hosted, args=(pid, ours), daemon=True).start()
             fds = Gio.UnixFDList.new_from_array([theirs.detach()])
             inv.return_value_with_unix_fd_list(GLib.Variant("(h)", (0,)), fds)
+        elif method == "Capture" and self.capture == "held":
+            self.captures_held.append(inv)  # (kept: dropped, it would be answered)
         elif method == "Capture" and self.capture:
             import fcntl
             fd = os.memfd_create("harness-capture", os.MFD_ALLOW_SEALING)
@@ -529,6 +533,14 @@ class Harness:
             return f.read()
 
     def stop(self):
+        # As a compositor that ends does: the hub cleans up, and a sanitizer
+        # looks for leaks (a signal ends it on the spot).
+        if self.hub.poll() is None and self.conn is not None:
+            try:
+                self.conn.close_sync(None)
+                self.hub.wait(timeout=20)
+            except (GLib.Error, subprocess.TimeoutExpired):
+                pass
         if self.hub.poll() is None:
             self.hub.terminate()
             try:

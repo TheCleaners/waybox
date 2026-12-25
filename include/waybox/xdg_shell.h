@@ -72,7 +72,6 @@ struct wb_toplevel {
 	wb::DecorMode decorations = wb::DecorMode::Default;
 
 	struct wlr_ext_foreign_toplevel_handle_v1 *foreign_toplevel_handle = nullptr;
-	struct wlr_ext_foreign_toplevel_handle_v1_state foreign_toplevel_state = {};
 
 	/* zwlr-foreign-toplevel-management handle (taskbar control), created while
 	 * mapped. */
@@ -111,6 +110,12 @@ struct wb_toplevel {
 	 * (maximize/fullscreen/shade/minimize) each restore to the right place. */
 	struct wlr_box restore_maximize = {};
 	struct wlr_box restore_fullscreen = {};
+	/* The size it last drew, every configure answered (0: not yet). */
+	int drawn_width = 0;
+	int drawn_height = 0;
+	/* X11: unmapped while maximized, fullscreen or tiled, the place and size
+	 * it had before that (its X window keeps the state's size). */
+	std::optional<struct wlr_box> x11_restore;
 	/* Independent horizontal/vertical maximize state (the xdg protocol only
 	 * signals full maximize, so we track the axes ourselves). */
 	bool max_horz = false;
@@ -260,7 +265,14 @@ void lower_toplevel(struct wb_toplevel *toplevel);
  * (arrange_toplevels) leaves the stacking alone. */
 void set_toplevel_maximized(struct wb_toplevel *toplevel, wb::MaxAxes axes,
 		bool raise = true);
-void set_toplevel_fullscreen(struct wb_toplevel *toplevel, bool fullscreen);
+/* `on`: the monitor asked for (null: the one it's on). */
+void set_toplevel_fullscreen(struct wb_toplevel *toplevel, bool fullscreen,
+		struct wlr_output *on = nullptr);
+/* A maximized or tiled window sized again for its monitor and frame as they
+ * are now (nothing for any other, or while it's fullscreen). */
+void refit_toplevel(struct wb_toplevel *toplevel);
+/* No longer maximized, its size and place as they are (resized by hand). */
+void drop_toplevel_maximized(struct wb_toplevel *toplevel);
 void arrange_toplevels(struct wb_server *server);
 void constrain_toplevel_to_usable_area(struct wb_toplevel *toplevel);
 void begin_interactive(struct wb_toplevel *toplevel,
@@ -291,6 +303,9 @@ struct wb_toplevel *first_toplevel(struct wb_server *server);
  * the node is not (the root of) one of our toplevels. */
 struct wb_toplevel *toplevel_from_node(struct wlr_scene_node *node);
 struct wlr_output *get_active_output(struct wb_toplevel *toplevel);
+/* A monitor's number: from 1, left to right (as rule_output takes them); 0
+ * for one that isn't in the layout. */
+int output_number(struct wb_server *server, struct wlr_output *output);
 
 /* Edge tiling. tile_toplevel() tiles to `zone` on `output` (null: the
  * window's own); TileZone::Top maximizes. untile_toplevel() restores the

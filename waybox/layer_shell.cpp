@@ -53,6 +53,8 @@ static void arrange_surface(struct wb_output *output, struct wlr_box *full_area,
 	}
 }
 
+static void update_keyboard(struct wb_server *server, struct wb_layer_surface *changed);
+
 void arrange_layers(struct wb_output *output) {
 	/* Layer surfaces are arranged in output-local coordinates (full_area and
 	 * usable_area start at 0,0); the output's layer trees sit at the output's
@@ -65,9 +67,20 @@ void arrange_layers(struct wb_output *output) {
 		output->layers.shell_background, output->layers.shell_bottom,
 		output->layers.shell_top, output->layers.shell_overlay,
 	};
-	for (struct wlr_scene_tree *tree : layer_trees)
+	/* Switched off, it's nowhere in the layout: its panels aren't shown (at
+	 * 0,0 they'd be on the monitor there), nor get the keyboard. */
+	const bool shown = wlr_output_layout_get(output->server->output_layout,
+			output->wlr_output) != nullptr;
+	const bool changed_shown = output->layers.shell_top->node.enabled != shown;
+	for (struct wlr_scene_tree *tree : layer_trees) {
+		wlr_scene_node_set_enabled(&tree->node, shown);
 		wlr_scene_node_set_position(&tree->node, output->geometry.x,
 				output->geometry.y);
+	}
+	if (changed_shown)
+		update_keyboard(output->server, nullptr);
+	if (!shown)
+		return;
 
 	struct wlr_box usable_area = {};
 	struct wlr_box full_area;
@@ -128,6 +141,79 @@ static struct wb_layer_surface *wb_layer_surface_create(
 	return surface;
 }
 
+/* Whether a surface takes the keyboard from everything else: "exclusive",
+ * above the windows. */
+static bool takes_keyboard(const struct wlr_layer_surface_v1 *l) {
+	return l->surface->mapped && l->current.layer >= ZWLR_LAYER_SHELL_V1_LAYER_TOP &&
+			l->current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
+}
+
+/* `changed` was mapped or unmapped, or asked for another layer or keyboard
+ * interactivity (or, for none, a monitor was switched on or off): which one
+ * has the keyboard to itself now (the topmost layer's; within a layer the
+ * one that just asked, then the one that had it), and what gets the keyboard
+ * if the one with it may no longer have it.
+ * Locked, it's only noted who has it after (seat_focus_surface refuses). */
+static void update_keyboard(struct wb_server *server, struct wb_layer_surface *changed) {
+	struct wb_seat *seat = server->seat.get();
+	if (seat == nullptr)
+		return;  /* (starting) */
+	struct wlr_layer_surface_v1 *asked = changed != nullptr ? changed->scene->layer_surface : nullptr;
+	struct wlr_layer_surface_v1 *had = seat->focused_layer, *best = nullptr;
+	auto rank = [&](const struct wlr_layer_surface_v1 *l) {
+		return static_cast<int>(l->current.layer) * 4 + (l == asked ? 2 : l == had ? 1 : 0);
+	};
+	struct wb_output *output;
+	wl_list_for_each(output, &server->outputs, link)
+		for (struct wlr_scene_tree *tree : {output->layers.shell_top, output->layers.shell_overlay}) {
+			struct wlr_scene_node *node;
+			if (!tree->node.enabled)
+				continue;  /* its monitor is off */
+			wl_list_for_each(node, &tree->children, link) {
+				auto *desc = static_cast<struct wb_scene_descriptor *>(node->data);
+				if (desc == nullptr || desc->type != wb_scene_descriptor_type::LayerShell)
+					continue;
+				struct wlr_layer_surface_v1 *l =
+						static_cast<struct wb_layer_surface *>(desc->data)->scene->layer_surface;
+				if (takes_keyboard(l) && (best == nullptr || rank(l) >= rank(best)))
+					best = l;
+			}
+		}
+	seat->focused_layer = best;
+	if (best != nullptr) {
+		seat_focus_surface(seat, best->surface);
+		return;
+	}
+	struct wlr_surface *focused = seat->seat->keyboard_state.focused_surface;
+	struct wlr_layer_surface_v1 *l = focused != nullptr
+			? wlr_layer_surface_v1_try_from_wlr_surface(focused) : nullptr;
+	bool may = l != nullptr && focused->mapped && l->current.keyboard_interactive !=
+			ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE && l->output != nullptr &&
+			wlr_output_layout_get(server->output_layout, l->output) != nullptr;
+	if (l != nullptr && !may)
+		focus_current_desktop(server);
+}
+
+struct wlr_surface *popup_owner(struct wlr_surface *surface) {
+	surface = wlr_surface_get_root_surface(surface);
+	while (struct wlr_xdg_popup *popup = wlr_xdg_popup_try_from_wlr_surface(surface)) {
+		if (popup->parent == nullptr)
+			return nullptr;
+		surface = wlr_surface_get_root_surface(popup->parent);
+	}
+	return surface;
+}
+
+void layer_shell_clicked(struct wb_server *server, struct wlr_surface *surface) {
+	surface = popup_owner(surface);  /* (a popup has its layer surface's setting) */
+	if (surface == nullptr)
+		return;
+	struct wlr_layer_surface_v1 *l = wlr_layer_surface_v1_try_from_wlr_surface(surface);
+	if (l != nullptr && l->current.keyboard_interactive !=
+			ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE)
+		seat_focus_surface(server->seat.get(), surface);
+}
+
 static void handle_surface_commit(struct wb_layer_surface *surface, void *data) {
 	if (!surface->output) {
 		return;
@@ -145,7 +231,10 @@ static void handle_surface_commit(struct wb_layer_surface *surface, void *data) 
 		wlr_scene_node_reparent(&surface->scene->tree->node, output_layer);
 	}
 
-	if (committed || layer_surface->surface->mapped != surface->mapped) {
+	/* (its first commit always, also the one after it hid itself: it waits
+	 * for a configure, though nothing in it may differ from before) */
+	if (committed || layer_surface->initial_commit ||
+			layer_surface->surface->mapped != surface->mapped) {
 		surface->mapped = layer_surface->surface->mapped;
 		arrange_layers(surface->output);
 
@@ -158,49 +247,26 @@ static void handle_surface_commit(struct wb_layer_surface *surface, void *data) 
 	 * (background and bottom below windows; top, fullscreen and overlay
 	 * above). Raising one here would lift panels over fullscreen windows. */
 
-	if (layer_surface == surface->server->seat->focused_layer) {
-		seat_focus_surface(surface->server->seat.get(), layer_surface->surface);
-	}
+	if (layer_surface->surface->mapped && (committed &
+			(WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY | WLR_LAYER_SURFACE_V1_STATE_LAYER)))
+		update_keyboard(surface->server, surface);
 }
 
 static void handle_map(struct wb_layer_surface *surface, void *data) {
-
-	struct wlr_layer_surface_v1 *layer_surface =
-				surface->scene->layer_surface;
-
-	/* focus on new surface */
-	if (layer_surface->current.keyboard_interactive &&
-			(layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY ||
-			layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP)) {
-
-		struct wb_seat *seat = surface->server->seat.get();
-		/* but only if the currently focused layer has a lower precedence */
-		if (!seat->focused_layer ||
-				seat->focused_layer->current.layer <= layer_surface->current.layer) {
-			seat_set_focus_layer(seat, layer_surface);
-		}
-		if (surface->output) {
-			arrange_layers(surface->output);
-		}
-	}
+	struct wlr_layer_surface_v1 *layer_surface = surface->scene->layer_surface;
+	update_keyboard(surface->server, surface);
+	/* "On demand", above the windows: the keyboard as it opens, as a new
+	 * window; the user can give it to another. */
+	if (layer_surface->current.layer >= ZWLR_LAYER_SHELL_V1_LAYER_TOP &&
+			layer_surface->current.keyboard_interactive ==
+			ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND)
+		seat_focus_surface(surface->server->seat.get(), layer_surface->surface);
 }
 
 static void handle_unmap(struct wb_layer_surface *surface, void *data) {
-	struct wb_seat *seat = surface->server->seat.get();
-	if (seat->focused_layer == surface->scene->layer_surface) {
-		seat_set_focus_layer(seat, nullptr);
-	}
-
-	/* Give the keyboard back to a window only if this surface had it (a
+	/* The keyboard goes back to a window only if this surface had it (a
 	 * notification closing mustn't take it from an open launcher). */
-	struct wlr_surface *focused = surface->server->seat->seat->keyboard_state.focused_surface;
-	if (focused == surface->scene->layer_surface->surface &&
-			!wl_list_empty(&surface->server->focus_order)) {
-		struct wb_toplevel *toplevel = first_toplevel(surface->server);
-		if (toplevel && toplevel->scene_tree && toplevel->scene_tree->node.enabled) {
-			focus_toplevel(toplevel);
-		}
-	}
+	update_keyboard(surface->server, surface);
 }
 
 static void wb_layer_surface_destroy(struct wb_layer_surface *surface) {

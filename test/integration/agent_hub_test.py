@@ -69,9 +69,9 @@ def main():
         return text().count(s)
 
     def indicator():
-        """The indicator's state, as last logged."""
-        states = [l.split("wb-indicator ", 1)[1].strip() for l in text().splitlines()
-                  if "wb-indicator " in l]
+        """The indicator's state, as last logged. (One word: the hub writes to
+        the same log, and may get in before the line's end.)"""
+        states = re.findall(r"wb-indicator (hidden|unavailable|[a-z]+)", text())
         return states[-1] if states else "hidden"
 
     def wait_for(pred, timeout=10.0):

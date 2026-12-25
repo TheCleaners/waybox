@@ -1,14 +1,17 @@
 /* Preloaded into what the integration tests start (integration/wbtest.py),
- * never installed: a Waybox under test takes no X display below
- * WB_TEST_X_FIRST.
+ * never installed. Two things the programs under test can't be asked for:
  *
- * wlroots takes the first free display from :0 up, and has no setting for
- * it. X displays are machine-wide (/tmp/.X11-unix, the abstract sockets), and
- * a session's DISPLAY stays in its D-Bus and systemd environment after its
- * compositor ends: a test's Waybox on :0 then got the windows of the user's
- * programs. wlroots skips a display whose lock file it can neither create
- * nor read: here, those of the low displays, before anything of theirs is
- * created, read or removed. */
+ * No X display below WB_TEST_X_FIRST. wlroots takes the first free display
+ * from :0 up, and has no setting for it. X displays are machine-wide
+ * (/tmp/.X11-unix, the abstract sockets), and a session's DISPLAY stays in
+ * its D-Bus and systemd environment after its compositor ends: a test's
+ * Waybox on :0 then got the windows of the user's programs. wlroots skips a
+ * display whose lock file it can neither create nor read: here, those of the
+ * low displays, before anything of theirs is created, read or removed.
+ *
+ * A sanitizer's report, from any program at any depth, in a file of its own
+ * in $WB_TEST_REPORTS, where wbtest.py finds it: a program's output and exit
+ * status may be nobody's to look at (the agent hub's are Waybox's). */
 
 /* The headers as they come: fortified, they define open themselves; with
  * 64-bit offsets asked for, open is open64; POSIX's alone have no RTLD_NEXT. */
@@ -19,11 +22,13 @@
 
 #include <cerrno>
 #include <cstdarg>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #define WB_EXPORT extern "C" __attribute__((visibility("default")))
 
@@ -89,4 +94,23 @@ WB_EXPORT int open64(const char *path, int flags, ...) {
  * program when a preloaded one is. It replaces no open, so the order is fine. */
 WB_EXPORT const char *__asan_default_options() {
 	return "verify_asan_link_order=0";
+}
+
+/* (Set at run time: the tests give ASAN_OPTIONS of their own, which would
+ * replace a log_path. The runtime adds ".PID".) */
+__attribute__((constructor)) static void reports_to_files() {
+	const char *folder = getenv("WB_TEST_REPORTS");
+	auto set_path = reinterpret_cast<void (*)(const char *)>(
+			dlsym(RTLD_DEFAULT, "__sanitizer_set_report_path"));
+	if (folder == nullptr || *folder == '\0' || set_path == nullptr)
+		return;  /* (not sanitized) */
+	char path[4096];
+	if (snprintf(path, sizeof path, "%s/report", folder) >= static_cast<int>(sizeof path))
+		return;
+	set_path(path);
+	/* Told apart from the rest, so the test waits for its last words. */
+	if (snprintf(path, sizeof path, "%s/runs.%d", folder, static_cast<int>(getpid())) <
+			static_cast<int>(sizeof path))
+		if (int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600); fd >= 0)
+			close(fd);
 }

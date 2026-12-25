@@ -1,6 +1,7 @@
 /*
  * Virtual pointer for tests that need a held button (wlrctl only clicks).
- * Commands on stdin, one per line: "move DX DY", "press", "release",
+ * Commands on stdin, one per line: "move DX DY", "press", "release"
+ * (the left button; "press right", "release right"),
  * "scroll N" (N wheel notches down; negative: up).
  * Prints "ok" after each, once the compositor has processed it.
  */
@@ -49,9 +50,11 @@ int main(void) {
 			zwlr_virtual_pointer_v1_motion(ptr, t, wl_fixed_from_double(dx),
 					wl_fixed_from_double(dy));
 		} else if (strncmp(line, "press", 5) == 0) {
-			zwlr_virtual_pointer_v1_button(ptr, t, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+			zwlr_virtual_pointer_v1_button(ptr, t, strstr(line, "right") ? BTN_RIGHT : BTN_LEFT,
+					WL_POINTER_BUTTON_STATE_PRESSED);
 		} else if (strncmp(line, "release", 7) == 0) {
-			zwlr_virtual_pointer_v1_button(ptr, t, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+			zwlr_virtual_pointer_v1_button(ptr, t, strstr(line, "right") ? BTN_RIGHT : BTN_LEFT,
+					WL_POINTER_BUTTON_STATE_RELEASED);
 		} else if (strncmp(line, "scroll", 6) == 0) {
 			/* A mouse wheel: its source, and whole notches. */
 			int n = atoi(line + 6);

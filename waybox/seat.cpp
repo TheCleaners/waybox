@@ -657,17 +657,7 @@ wb::WindowFacts window_facts(struct wb_server *server, struct wb_toplevel *t) {
 	f.decorated = t->frame != nullptr;
 	f.omnipresent = t->omnipresent;
 	f.desktop = t->desktop;
-	/* Monitors are numbered from 1, in the order IPC lists them. */
-	struct wlr_output *output = get_active_output(t);
-	int n = 0;
-	struct wb_output *o;
-	wl_list_for_each(o, &server->outputs, link) {
-		++n;
-		if (o->wlr_output == output) {
-			f.monitor = n;
-			break;
-		}
-	}
+	f.monitor = output_number(server, get_active_output(t));
 	return f;
 }
 
@@ -1646,13 +1636,9 @@ void wb_keyboard::on_key(void *data) {
 			if (handled && !repeat.empty())
 				start_repeat(std::move(repeat), modifiers, std::move(name));
 		}
-	} else if (server->menu != nullptr || server->switcher != nullptr) {
-		/* Swallow key releases too while a menu or the switcher OSD is up.
-		 * (The modifier-release that commits the switcher arrives via
-		 * on_modifiers, not here.) */
-		idle_activity(server, seat);
-		return;
 	}
+	/* (Releases pass on while a menu or the switcher is up, too: a key held
+	 * as it opened mustn't stick in the focused program.) */
 
 	if (card_keys || script_card_keys) {
 		if (handled) {
@@ -2058,6 +2044,10 @@ void seat_focus_surface(struct wb_seat *seat, struct wlr_surface *surface) {
 	if (session_locked(seat->server) &&
 			!session_lock_owns_surface(seat->server, surface))
 		return;
+	/* Nor, else, anything but the layer surface that has it to itself. */
+	if (!session_locked(seat->server) && seat->focused_layer != nullptr &&
+			surface != seat->focused_layer->surface)
+		return;
 
 	/* Always send enter, even with no keyboard attached yet (headless, or a
 	 * keyboard hot-plugged later): otherwise the surface never receives
@@ -2068,17 +2058,6 @@ void seat_focus_surface(struct wb_seat *seat, struct wlr_surface *surface) {
 			kb->num_keycodes, &kb->modifiers);
 	} else {
 		wlr_seat_keyboard_notify_enter(seat->seat, surface, nullptr, 0, nullptr);
-	}
-}
-
-void seat_set_focus_layer(struct wb_seat *seat, struct wlr_layer_surface_v1 *layer) {
-	if (!layer) {
-		seat->focused_layer = nullptr;
-		return;
-	}
-	seat_focus_surface(seat, layer->surface);
-	if (layer->current.layer > ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
-		seat->focused_layer = layer;
 	}
 }
 

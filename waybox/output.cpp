@@ -6,6 +6,7 @@
 #include <optional>
 #include <vector>
 
+#include "idle.h"
 #include "waybox/output_state.hpp"
 #include "waybox/stall.hpp"
 #include "waybox/wlroots.hpp"
@@ -560,7 +561,7 @@ void new_output_notify(struct wb_server *server, void *data) {
 	size_t num_layers = sizeof(output->layers) / sizeof(struct wlr_scene_node *);
 	for (size_t i = 0; i < num_layers; i++) {
 		((struct wlr_scene_node **) &output->layers)[i] =
-			&wlr_scene_tree_create(&server->scene->tree)->node;
+			&wlr_scene_tree_create(server->session_tree)->node;
 	}
 
 	/* Stack this output's layer trees around the shared toplevel container so
@@ -578,8 +579,6 @@ void new_output_notify(struct wb_server *server, void *data) {
 			&output->layers.shell_fullscreen->node);
 
 	wl_list_insert(&server->outputs, &output->link);
-	/* The new output's layer trees were created on top of the scene. */
-	session_lock_keep_on_top(server);
 
 	/* Initialise the usable area to the full output; arrange_layers() will
 	 * shrink it once layer-shell clients (panels) reserve exclusive zones. */
@@ -620,9 +619,7 @@ void new_output_notify(struct wb_server *server, void *data) {
 					((struct wlr_scene_node **) &output->layers)[i]);
 		}
 		wl_list_remove(&output->link);
-		struct wb_server *server = output->server;
-		delete output;
-		session_lock_arrange(server);
+		delete output;  /* (the layout's change, next, sees to the rest) */
 	});
 
 	/* Add it to the output layout, where rc.xml puts it or else to the right
@@ -716,12 +713,14 @@ void init_output(struct wb_server *server) {
 		struct wb_output *output;
 		wl_list_for_each(output, &server->outputs, link)
 			arrange_layers(output);
+		session_lock_arrange(server);
 		agent_compositor_outputs_changed(server);
 		/* A monitor gone (unplugged, switched off): its windows are brought
 		 * onto one still there, maximized and fullscreen ones re-fitted. */
 		windows_return_home(server);
 		arrange_toplevels(server);
 		desktops_outputs_changed(server);
+		idle_update_inhibited(server);
 	});
 
 	server->tearing_control = wlr_tearing_control_manager_v1_create(server->wl_display, 1);

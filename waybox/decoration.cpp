@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include "config.h"
+#include "idle.h"
 #include "waybox/frame_view.hpp"
 #include "waybox/render.hpp"
 #include "waybox/style.hpp"
@@ -60,6 +61,7 @@ void update_toplevel_decoration(struct wb_toplevel *toplevel) {
 		return;
 	struct wb_server *server = toplevel->server;
 	bool want = toplevel_wants_ssd(toplevel);
+	const bool had = toplevel->frame != nullptr;
 
 	if (want && !toplevel->frame) {
 		static const wb::Theme kFallbackTheme = wb::default_theme();
@@ -80,6 +82,7 @@ void update_toplevel_decoration(struct wb_toplevel *toplevel) {
 			toplevel->shaded = false;
 			if (toplevel->surface_tree != nullptr)
 				wlr_scene_node_set_enabled(&toplevel->surface_tree->node, true);
+			idle_update_inhibited(server);
 		}
 		toplevel->frame.reset();
 		if (toplevel->surface_tree != nullptr)
@@ -104,6 +107,10 @@ void update_toplevel_decoration(struct wb_toplevel *toplevel) {
 	}
 
 	position_toplevel(toplevel);
+	/* A frame come or gone: a maximized or tiled window makes room for it, or
+	 * takes the room it left. */
+	if (toplevel->mapped && had != (toplevel->frame != nullptr))
+		refit_toplevel(toplevel);
 }
 
 void apply_toplevel_decoration(struct wb_toplevel *toplevel) {
