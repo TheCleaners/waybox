@@ -16,10 +16,12 @@ Skips (exit 77) without foot, wtype or a headless display.
 
 Usage: input_focus_test.py <waybox-binary>
 """
+import json
 import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -47,6 +49,14 @@ def need(tool):
     if shutil.which(tool) is None:
         print(f"SKIP: {tool} not found", file=sys.stderr)
         sys.exit(SKIP)
+
+
+def windows(runtime, display):
+    with socket.socket(socket.AF_UNIX) as c:
+        c.settimeout(5)
+        c.connect(os.path.join(runtime, f"waybox-{display}.sock"))
+        c.sendall(b'{"request": "get_windows"}\n')
+        return json.loads(c.makefile().readline())["windows"]
 
 
 def main():
@@ -106,6 +116,7 @@ def main():
     out = os.path.join(workdir, "typed")
     clients = []
     failures = []
+    rects = []
 
     try:
         # 1. First window maps with no keyboard on the seat; type into it.
@@ -133,6 +144,7 @@ def main():
                                         stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL))
         time.sleep(1.8)
+        rects = [(w["width"], w["height"], w["x"], w["y"]) for w in windows(runtime, display)]
     finally:
         for c in clients:
             c.terminate()
@@ -156,17 +168,17 @@ def main():
     if toggles[:2] != ["maximize-on", "maximize-off"]:
         failures.append(f"shift binding: W-S-M did not toggle maximize ({toggles})")
 
-    rects = [tuple(map(int, m)) for m in
-             re.findall(r"wb-geom mapped (\d+)x(\d+)\+(-?\d+)\+(-?\d+)", contents)]
-    if len(rects) < 2:
-        failures.append(f"placement: expected 2 mapped windows, saw {len(rects)}")
+    sizes = re.findall(r"wb-geom mapped (\d+x\d+)", contents)
+    if sizes != ["500x300", "500x300"]:
+        failures.append(f"placement: rule size not applied: {sizes}")
+    # (as they are now: back from maximized, foot rounds its size to its cells)
+    if len(rects) != 2:
+        failures.append(f"placement: expected 2 windows, saw {len(rects)}")
     else:
-        (w1, h1, x1, y1), (w2, h2, x2, y2) = rects[0], rects[1]
-        if (w1, h1) != (500, 300) or (w2, h2) != (500, 300):
-            failures.append(f"placement: rule size not applied: {rects[:2]}")
+        (w1, h1, x1, y1), (w2, h2, x2, y2) = rects
         overlap = x1 < x2 + w2 and x2 < x1 + w1 and y1 < y2 + h2 and y2 < y1 + h1
         if overlap:
-            failures.append(f"placement: rule-sized windows overlap: {rects[:2]}")
+            failures.append(f"placement: rule-sized windows overlap: {rects}")
 
     if failures:
         for f in failures:

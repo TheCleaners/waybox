@@ -1501,13 +1501,14 @@ if python.found() and not get_option('tests_only')
     dependencies: [dependency('wayland-client')],
     )
 
-  # Windows and layer surfaces by name, and the input each gets.
+  # Windows and layer surfaces by name, and what each is told.
+  xdg_decoration_xml = wl_protocol_dir / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml'
   input_client = executable(
     'input_client',
     [
       'integration' / 'input_client.c',
-      wayland_scanner_client.process(layer_shell_xml, xdg_shell_xml),
-      wayland_scanner_code.process(layer_shell_xml, xdg_shell_xml),
+      wayland_scanner_client.process(layer_shell_xml, xdg_shell_xml, xdg_decoration_xml),
+      wayland_scanner_code.process(layer_shell_xml, xdg_shell_xml, xdg_decoration_xml),
     ],
     dependencies: [dependency('wayland-client')],
     )
@@ -1659,6 +1660,7 @@ if python.found() and not get_option('tests_only')
     ['capture_session', 'capture_session_test.py',
         [capture_session_client, session_client, lock_client], 120],
     ['window_menu', 'window_menu_test.py', [], 90],
+    ['window_geometry', 'window_geometry_test.py', [input_client, vpointer_client], 60],
     ['window_state', 'window_state_test.py', [], 60],
     ['wlr_data_control', 'wlr_data_control_test.py', [wlr_dc_client, lock_client, dnd_client], 60],
     ['workspace', 'workspace_test.py', [workspace_client], 60],

@@ -184,12 +184,11 @@ def run(waybox, what, input_client, vpointer_client, lock_client, workdir):
         return w["x"] + w["width"] // 2, w["y"] + w["height"] // 2
 
     def since(n, *kinds):
-        """What the client got after its line `n`, once it's quiet."""
-        while True:
-            m = len(client.lines)
-            time.sleep(0.15)
-            if len(client.lines) == m:
-                return [l for l in client.lines[n:] if l.split()[0] in kinds]
+        """What the client got after its line `n`. (Waybox has done what was
+        asked: each program asking waits for that. What it sent the client
+        for it comes before the answer to a "sync".)"""
+        client("sync")
+        return [l for l in client.lines[n:] if l.split()[0] in kinds]
 
     def held():
         client("top a 400 300")
@@ -342,7 +341,9 @@ def run(waybox, what, input_client, vpointer_client, lock_client, workdir):
         locker.wait("locked")
         client("layer l 3 1 200 100")
         typed(None, "locked, an exclusive one opened")
-        if "key" not in locker.lines:
+        try:
+            locker.wait("key", timeout=2.0)
+        except RuntimeError:
             failures.append("locked, an exclusive one opened: the lock screen got no key")
         client("kb l 0")
         client("kb l 1")

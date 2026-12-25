@@ -206,6 +206,14 @@ static void process_cursor_move(struct wb_server *server) {
 
 static void process_cursor_resize(struct wb_server *server) {
 	struct wb_toplevel *toplevel = server->grabbed_toplevel;
+	if (toplevel->max_horz || toplevel->max_vert) {
+		/* Maximized: no longer, once the pointer has really moved (as for
+		 * moving it), from the size it has. */
+		if (std::abs(server->cursor->cursor->x - server->move_start_x) <= 8 &&
+				std::abs(server->cursor->cursor->y - server->move_start_y) <= 8)
+			return;
+		drop_toplevel_maximized(toplevel);
+	}
 	double border_x = server->cursor->cursor->x - server->grab_x;
 	double border_y = server->cursor->cursor->y - server->grab_y;
 	int new_left = server->grab_geo_box.x;
@@ -1052,9 +1060,10 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 
 		/* Alt + drag moves (left) or resizes (right) the window under the
 		 * pointer regardless of its decorations, matching Openbox's default
-		 * frame mouse bindings. The button is consumed, not forwarded. */
+		 * frame mouse bindings. The button is consumed, not forwarded. (A
+		 * fullscreen window stays put: the press is its own.) */
 		uint32_t modifiers = keyboard_modifiers(server);
-		if (toplevel != nullptr && (modifiers & WLR_MODIFIER_ALT) &&
+		if (toplevel != nullptr && !toplevel->fullscreen && (modifiers & WLR_MODIFIER_ALT) &&
 				(event->button == wb::MOUSE_BUTTON_LEFT ||
 						event->button == wb::MOUSE_BUTTON_RIGHT)) {
 			focus_toplevel(toplevel);

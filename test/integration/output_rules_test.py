@@ -57,10 +57,6 @@ def main():
         if shutil.which(tool) is None:
             print(f"SKIP: {tool} not found", file=sys.stderr)
             sys.exit(SKIP)
-    helptext = subprocess.run(["wlr-randr", "--help"], capture_output=True, text=True)
-    if "--json" not in helptext.stdout + helptext.stderr:
-        print("SKIP: wlr-randr without --json", file=sys.stderr)
-        sys.exit(SKIP)
 
     workdir = tempfile.mkdtemp(prefix="waybox-outputs-", dir="/tmp")
     cfg = os.path.join(workdir, "config")
@@ -104,6 +100,16 @@ def main():
 
     # (the test's own clients in the C locale: wlr-randr prints JSON)
     cenv = dict(env, WAYLAND_DISPLAY=sock, LC_ALL="C")
+    # (asked with Waybox up: wlr-randr connects before it reads its options)
+    helptext = subprocess.run(["wlr-randr", "--help"], env=cenv, capture_output=True,
+                              text=True, timeout=10)
+    if "--json" not in helptext.stdout + helptext.stderr:
+        log.close()
+        proc.terminate()
+        proc.wait(timeout=10)
+        shutil.rmtree(workdir, ignore_errors=True)
+        print("SKIP: wlr-randr without --json", file=sys.stderr)
+        sys.exit(SKIP)
     failures = []
 
     def expect(cond, what):
