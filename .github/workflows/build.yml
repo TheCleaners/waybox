@@ -32,7 +32,9 @@ jobs:
     build:
         name: build (${{ matrix.compiler }}, ${{ matrix.lua }})
         runs-on: ubuntu-latest
-        container: alpine:edge
+        # (the stable release: edge can't install wlroots at all while one of
+        # its libraries is newer than its build)
+        container: alpine:3.25
         strategy:
             fail-fast: false
             matrix:
@@ -52,7 +54,7 @@ jobs:
         steps:
             - name: packages
               run: |
-                apk add tar zstd ccache clang g++ gcc ${{ matrix.lua }} cairo-dev pango-dev font-dejavu fontconfig libevdev-dev libinput-dev libxkbcommon-dev libxml2-dev meson musl-dev wayland-dev wayland-protocols wlroots wlroots-dev xwayland foot wtype wlrctl python3 grim imagemagick xvfb py3-xlib wlr-randr wayland-utils scdoc texinfo
+                apk add tar zstd ccache clang g++ gcc ${{ matrix.lua }} cairo-dev pango-dev font-dejavu fontconfig libevdev-dev libinput-dev libxkbcommon-dev libxml2-dev meson musl-dev wayland-dev wayland-protocols wlroots0.20-dev xwayland foot wtype wlrctl python3 grim imagemagick xvfb py3-xlib wlr-randr wayland-utils scdoc texinfo
                 fc-cache -f || true
             # actions/checkout@v7 clones the repository
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
