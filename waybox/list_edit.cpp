@@ -154,18 +154,13 @@ std::string rewrite(std::string_view t, size_t open, size_t close,
 	/* A comment beside the opening bracket is the list's. */
 	std::string head;
 	std::string &first = old.empty() ? tail : old[0].before;
-	size_t nl = first.find('\n');
-	if (nl != std::string::npos && nl > 0 && first[nl - 1] == '\r')
-		--nl;
-	if (nl != std::string::npos && has_comment(std::string_view(first).substr(0, nl), cs)) {
-		std::string_view line = std::string_view(first).substr(0, nl);
-		size_t slashes = line.find("/*");
-		/* (not one that goes on below) */
-		if (cs != '/' || slashes == std::string_view::npos ||
-				line.find("*/", slashes + 2) != std::string_view::npos) {
-			head = std::string(line);
-			first.erase(0, nl);
-		}
+	size_t nl = 0;  /* (the line's end; past it if a comment goes on below) */
+	while (nl < first.size() && first[nl] != '\r' && first[nl] != '\n')
+		nl = first[nl] == cs ? comment_end(first, nl, cs) : nl + 1;
+	std::string_view line = std::string_view(first).substr(0, nl);
+	if (nl < first.size() && has_comment(line, cs) && !has_newline(line)) {
+		head = std::string(line);
+		first.erase(0, nl);
 	}
 
 	/* How a new item is laid out: as the last one, or in an empty list on
@@ -182,28 +177,33 @@ std::string rewrite(std::string_view t, size_t open, size_t close,
 	for (const Wanted &w : wanted)
 		if (w.from)
 			old[*w.from].used = true;
+	/* `b` after `a`, on another line if it would be in a's comment. */
+	auto join = [&](const std::string &a, const std::string &b, const std::string &in) {
+		bool apart = in_line_comment(a, cs) && !starts_with_newline(b);
+		return a + (apart ? style.eol + in : "") + b;
+	};
 	std::string pending;  /* the comments of items gone */
 	for (size_t k = 0; k < old.size(); ++k) {
 		Piece &p = old[k];
 		if (p.used) {
-			p.before = pending + p.before;
+			p.before = join(pending, p.before, indent);
 			pending.clear();
 			continue;
 		}
 		bool alone = has_newline(p.before) &&
 				starts_with_newline(k + 1 < old.size() ? old[k + 1].before : tail);
-		pending += comments_of(p.before, cs);
-		if (!alone)
-			pending += comments_of(p.pre, cs) + comments_of(p.post, cs);
+		std::string own[] = {comments_of(p.before, cs), alone ? "" : comments_of(p.pre, cs),
+				alone ? "" : comments_of(p.post, cs)};
+		for (const std::string &c : own)
+			if (!c.empty())
+				pending = join(pending, c, indent);
 	}
 
 	std::string out(1, t[open]);
 	out += head;
 	std::string gap = head;
-	auto add_gap = [&](std::string b, const std::string &in) {
-		if (in_line_comment(gap, cs) && !starts_with_newline(b))
-			b.insert(0, style.eol + in);
-		out += b;
+	auto add_gap = [&](const std::string &b, const std::string &in) {
+		out += join(gap, b, in).substr(gap.size());
 	};
 	for (size_t j = 0; j < wanted.size(); ++j) {
 		const Wanted &w = wanted[j];
@@ -220,7 +220,7 @@ std::string rewrite(std::string_view t, size_t open, size_t close,
 		out += p.text + p.pre + (trailing || j + 1 < wanted.size() ? "," : "") + p.post;
 		gap = p.pre + p.post;
 	}
-	std::string rest = pending + tail;
+	std::string rest = join(pending, tail, line_indent(t, open));
 	if (wanted.empty() && !has_comment(head + rest, cs))
 		return std::string(1, t[open]) + t[close];
 	add_gap(rest, line_indent(t, open));

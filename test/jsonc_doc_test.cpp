@@ -336,6 +336,10 @@ WB_TEST(jsonc_list_comments_stay) {
 	auto e = Document::parse("[1, 2, // two\n 3, 4]");
 	WB_CHECK(e.set({}, list({integer(1), integer(3), integer(4)})));
 	WB_CHECK(e.text() == "[1, // two\n 3, 4]");
+	auto two = Document::parse("[ /* a */ /* b,\n */ 1, // one\n  2 ]");
+	Value null;
+	WB_CHECK(two.set({}, list({null, integer(1)})));
+	WB_CHECK(has(two.text(), "/* a */ /* b,\n */") && has(two.text(), "// one\n"));
 	auto o = Document::parse("[\n  { \"n\": 1 }, // one\n  { \"n\": 2 }\n]");
 	Value three;
 	three.type = Value::Type::Object;

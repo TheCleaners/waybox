@@ -437,6 +437,20 @@ void places(const Value &v, const Path &at, std::vector<Path> &out) {
 
 }  // namespace
 
+/* What's after an item that's gone doesn't end up in its comment. */
+WB_TEST(toml_comment_of_an_item_gone) {
+	auto t = Document::parse("t = { a = 1 # one\n  , b = 2 }\n");
+	WB_CHECK(t.remove({"t", "a"}));
+	WB_CHECK(has(t.text(), "# one\n") && t.get({"t", "b"})->integer == 2);
+	auto l = Document::parse("l = [\n  6 # six\n  , 2 ]\n");
+	Value v = *l.get({"l"});
+	v.items.erase(v.items.begin());
+	WB_CHECK(l.set({"l"}, v) && has(l.text(), "# six\n"));
+	v.items.clear();
+	auto e = Document::parse("l = [ 6 # six\n  , ]\n");
+	WB_CHECK(e.set({"l"}, v) && has(e.text(), "# six\n") && e.get({"l"})->items.empty());
+}
+
 /* Any edit either does just what was asked, losing no comment, or changes
  * nothing and says so. */
 WB_TEST(toml_random_edits) {
@@ -456,9 +470,17 @@ WB_TEST(toml_random_edits) {
 		auto was = d.get(path);
 		bool made, table = was && was->type == Value::Type::Object;
 		bool array = was && was->type == Value::Type::Array;
+		/* A key can always be changed or taken away (not an array's item,
+		 * nor [[header]]s, which are no key's value). */
+		const auto *name = std::get_if<std::string>(&path.back());
+		bool headers = array && name && has(text, "[[" + wb::toml::key_text(*name) + "]]");
+		bool in_array = std::ranges::any_of(path, [](const auto &part) {
+			return std::holds_alternative<size_t>(part);
+		});
 		if (was && m.chance(30)) {
 			made = d.remove(path);
 			good = good && (!made || !d.get(path));
+			good = good && (made || table || in_array || headers);
 		} else {
 			Value v = m.scalar();
 			if (array) {
@@ -476,13 +498,6 @@ WB_TEST(toml_random_edits) {
 			if (made && !table && !array)
 				for (int i = 1; i <= m.comments; ++i)
 					good = good && has(d.text(), "# c" + std::to_string(i) + " ");
-			/* A key can always be changed (not an array's item, nor
-			 * [[header]]s, which are no key's value). */
-			const auto *name = std::get_if<std::string>(&path.back());
-			bool headers = array && name && has(text, "[[" + wb::toml::key_text(*name) + "]]");
-			bool in_array = std::ranges::any_of(path, [](const auto &part) {
-				return std::holds_alternative<size_t>(part);
-			});
 			good = good && (made || !was || table || in_array || headers);
 		}
 		auto again = Document::parse(d.text());
