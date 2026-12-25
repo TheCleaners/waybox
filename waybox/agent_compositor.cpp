@@ -205,8 +205,8 @@ std::string text_of(GVariant *dict, const char *key) {
 }
 
 /* A provider's fields (Confirm, kind provider), as the card lays them out:
- * at most 200 tools, 64 arguments each (the rest left to "lines"). Without
- * its tools, none: the card shows "lines" as before. */
+ * at most 200 tools, 200 arguments each (the rest counted, and in "lines").
+ * Without its tools, none: the card shows "lines" as before. */
 wb::ProviderFacts provider_facts(GVariant *c) {
 	wb::ProviderFacts f;
 	f.sandbox = text_of(c, "sandbox");
@@ -235,13 +235,21 @@ wb::ProviderFacts provider_facts(GVariant *c) {
 	gboolean known = FALSE;
 	g_variant_lookup(c, "arguments_known", "b", &known);
 	f.arguments_known = known;
-	for (size_t i = 0; i < g_variant_n_children(tools.get()) && f.tools.size() < 200; ++i) {
+	for (size_t i = 0; i < g_variant_n_children(tools.get()); ++i) {
 		wb::GVariantPtr t{g_variant_get_child_value(tools.get(), i)};
+		if (f.tools.size() >= 200) {
+			f.more_tools.push_back(text_of(t.get(), "sensitivity"));
+			continue;
+		}
 		wb::ProviderTool tool{text_of(t.get(), "name"), text_of(t.get(), "title"), text_of(t.get(), "sensitivity"),
-				text_of(t.get(), "reach"), text_of(t.get(), "description"), text_of(t.get(), "description_plain"), {},
+				text_of(t.get(), "reach"), text_of(t.get(), "description"), text_of(t.get(), "description_plain"), {}, 0,
 				text_of(t.get(), "unchecked")};
 		wb::GVariantPtr args{g_variant_lookup_value(t.get(), "arguments", G_VARIANT_TYPE("aa{sv}"))};
-		for (size_t j = 0; args && j < g_variant_n_children(args.get()) && tool.args.size() < 64; ++j) {
+		for (size_t j = 0; args && j < g_variant_n_children(args.get()); ++j) {
+			if (tool.args.size() >= 200) {
+				tool.args_more = g_variant_n_children(args.get()) - j;
+				break;
+			}
 			wb::GVariantPtr a{g_variant_get_child_value(args.get(), j)};
 			wb::ProviderArg arg{text_of(a.get(), "name"), text_of(a.get(), "type"),
 					text_of(a.get(), "description"), {}, 0, false};
