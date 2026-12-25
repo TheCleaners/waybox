@@ -15,6 +15,8 @@
 
 #include <csignal>
 #include <cstdlib>
+#include <fcntl.h>
+#include <memory>
 #include <unistd.h>
 
 #include "waybox/xwayland.h"
@@ -24,6 +26,7 @@
 #include "waybox/xdg_shell.h"
 #include "waybox/output.h"
 #include "waybox/proc_info.hpp"
+#include "waybox/unique_fd.hpp"
 #include "config.h"
 #include "decoration.h"
 
@@ -366,12 +369,65 @@ void handle_new_surface(struct wb_server *server, void *data) {
 		new_managed(server, xs);
 }
 
+/* libxcb, writing to the X server, also reads what has come, and keeps the
+ * events in memory. wlroots 0.19 to 0.20.3 looks there only when more comes
+ * from the server, so a window opened at that moment didn't show until some
+ * X11 program did something else. Later wlroots looks after every event (its
+ * 3ced153d). Here: whenever something was written, the server is asked
+ * something cheap, and its answer has wlroots read, what's in memory first.
+ *
+ * Looked at after each round of the event loop, as a checked source is; the
+ * pipe is only there to have one, and nothing is ever written to it. */
+class QueuedEvents {
+public:
+	explicit QueuedEvents(struct wb_server *server) : server_(server) {
+		int fds[2];
+		if (pipe2(fds, O_CLOEXEC) != 0)
+			return;
+		read_.reset(fds[0]);
+		write_.reset(fds[1]);
+		source_ = wl_event_loop_add_fd(server->wl_event_loop, read_.get(), WL_EVENT_READABLE,
+				[](int, uint32_t, void *data) {
+			static_cast<QueuedEvents *>(data)->look();
+			return 0;  /* (nothing more to do this round) */
+		}, this);
+		if (source_ != nullptr)
+			wl_event_source_check(source_);
+	}
+	~QueuedEvents() {
+		if (source_ != nullptr)
+			wl_event_source_remove(source_);
+	}
+	QueuedEvents(const QueuedEvents &) = delete;
+	QueuedEvents &operator=(const QueuedEvents &) = delete;
+
+private:
+	void look() {
+		xcb_connection_t *c = wlr_xwayland_get_xwm_connection(server_->xwayland);
+		if (c == nullptr || (c == connection_ && xcb_total_written(c) == written_))
+			return;
+		xcb_discard_reply(c, xcb_get_input_focus(c).sequence);
+		xcb_flush(c);
+		connection_ = c;
+		written_ = xcb_total_written(c);
+	}
+
+	struct wb_server *server_;
+	wb::UniqueFd read_, write_;
+	struct wl_event_source *source_ = nullptr;
+	xcb_connection_t *connection_ = nullptr;
+	uint64_t written_ = 0;
+};
+std::unique_ptr<QueuedEvents> g_queued_events;
+
 }  // namespace
 
 void xwayland_update_cursor(struct wb_server *server) {
 	if (server->xwayland == nullptr || server->cursor == nullptr ||
 			server->cursor->xcursor_manager == nullptr)
 		return;
+	/* (loaded so far only at the scales the cursor was shown at) */
+	wlr_xcursor_manager_load(server->cursor->xcursor_manager, 1);
 	if (struct wlr_xcursor *xc = wlr_xcursor_manager_get_xcursor(
 			server->cursor->xcursor_manager, "default", 1)) {
 		struct wlr_xcursor_image *img = xc->images[0];
@@ -410,6 +466,7 @@ void init_xwayland(struct wb_server *server) {
 		wlr_log(WLR_INFO, "Xwayland ready on DISPLAY=%s",
 				server->xwayland->display_name);
 	});
+	g_queued_events = std::make_unique<QueuedEvents>(server);
 	setenv("DISPLAY", server->xwayland->display_name, true);
 	wlr_log(WLR_INFO, "Xwayland on DISPLAY=%s (starts on first use)",
 			server->xwayland->display_name);
@@ -490,6 +547,7 @@ bool x11_kill_client(struct wb_toplevel *t) {
 void finish_xwayland(struct wb_server *server) {
 	if (server->xwayland == nullptr)
 		return;
+	g_queued_events.reset();
 	server->new_xwayland_surface.disconnect();
 	server->xwayland_ready.disconnect();
 	wlr_xwayland_destroy(server->xwayland);

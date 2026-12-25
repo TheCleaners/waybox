@@ -1470,6 +1470,15 @@ if python.found() and not get_option('tests_only')
     dependencies: [dependency('wayland-client')],
     )
 
+  # xcb as it is on an unlucky day (x_events_test.py).
+  if xcb.found()
+    x_events_held = shared_module('wb_x_events_held', 'x_events_held.cpp',
+      cpp_args: ['-fno-sanitize=all'],
+      link_args: ['-fno-sanitize=all'],
+      dependencies: [xcb, cpp.find_library('dl', required: false)],
+      )
+  endif
+
   # The integration tests: [name, script in integration/, arguments after the
   # Waybox binary, timeout in seconds]. Each runs with integration_env and
   # skips (exit 77) without its tools. One line per test, kept sorted, so
@@ -1603,6 +1612,9 @@ if python.found() and not get_option('tests_only')
   ]
   # Those above test Waybox (suite "compositor"); those below, wbconf and
   # its pages (suite "wbconf").
+  if xcb.found()
+    integration_tests += [['x_events', 'x_events_test.py', [x_events_held], 90]]
+  endif
   compositor_count = integration_tests.length()
   # wbconf is built only with GTK 4.
   if is_variable('wbconf_exe')
@@ -1714,7 +1726,7 @@ if python.found() and not get_option('tests_only')
   # every Waybox instance reserves an X display (wlroots tries up to :32, a
   # test's from :10), so with many tests in parallel the one that needs Xwayland could
   # find none left.
-  run_alone = ['xwayland', 'edge_tiling']
+  run_alone = ['xwayland', 'edge_tiling', 'x_events']
   i = 0
   foreach t : integration_tests
     test(
