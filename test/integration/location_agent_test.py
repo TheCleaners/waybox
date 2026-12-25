@@ -67,10 +67,9 @@ def main():
     procs = []
 
     def bus():
-        p = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address"],
-                             stdout=subprocess.PIPE, text=True)
+        p, address = wbtest.private_bus(workdir)
         procs.append(p)
-        return p.stdout.readline().strip()
+        return address
 
     system_addr, session_addr = bus(), bus()
     data = os.path.join(workdir, "data")

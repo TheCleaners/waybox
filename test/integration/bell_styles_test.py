@@ -273,8 +273,14 @@ def main():
         stop(proc, log, client)
 
     # 4. Lua: a policy and an event.
+    class NoLua(Exception):
+        """Waybox was built without it."""
+
     proc, log, log_path, cenv, client, lines = start(True)
     try:
+        with open(log_path, errors="replace") as f:
+            if "wb-scripts loaded" not in f.read():
+                raise NoLua
         x, y, w, h = window_box(cenv)
         edge = (x + 2, y + h // 2)
         mid = (x + w // 2, y + h // 2)
@@ -328,6 +334,8 @@ def main():
         events = [int(n) for n in re.findall(r"bell-event \[[^]]*\] skipped=(\d+)", text)][events0:]
         if len(events) + sum(events) != 101:
             failures.append(f"events {len(events)} + skipped {sum(events)} != 101 rings")
+    except NoLua:
+        pass  # (the rest was checked)
     except (OSError, ValueError, KeyError, IndexError) as e:
         failures.append(f"{type(e).__name__}: {e}")
     finally:

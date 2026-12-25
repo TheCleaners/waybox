@@ -6,16 +6,16 @@
 # Never the user's own folders: a session may export these. (The integration
 # tests get a home folder each: integration/wbtest.py.)
 test_home = meson.current_build_dir() / 'home'
-# The integration tests' X servers stay off the low displays, which a session
-# may use (x_display_floor.cpp; preloaded by integration/wbtest.py).
-x_display_floor = shared_module('wb_x_display_floor', 'x_display_floor.cpp',
+# Preloaded into what the integration tests start (integration/wbtest.py): no
+# X display a session may use, and sanitizer reports where the test sees them.
+test_preload = shared_module('wb_test_preload', 'test_preload.cpp',
   # (not sanitized: it's loaded into foot, Xvfb and the rest too)
   cpp_args: ['-DWB_TEST_X_FIRST=10', '-fno-sanitize=all'],
   link_args: ['-fno-sanitize=all'],
-  dependencies: [dependency('dl', required: false)],
+  dependencies: [cpp.find_library('dl', required: false)],
   )
 add_test_setup('ownfolders', is_default: true, env: {
-  'WB_TEST_X_FLOOR': x_display_floor.full_path(),
+  'WB_TEST_PRELOAD': test_preload.full_path(),
   'XDG_STATE_HOME': test_home / 'state',
   'XDG_DATA_HOME': test_home / 'data',
   'XDG_CACHE_HOME': test_home / 'cache',
@@ -1092,6 +1092,9 @@ integration_env = {
   # The hub starts Waybox's own Agent UI window only where a test asks
   # (agent_ui_window_builtin): an installed one never.
   'WAYBOX_AGENT_UI': '',
+  # Nor GIO's gvfs module, where one is installed: it starts services of its
+  # own on a test's bus, and leaks a little in the hub.
+  'GIO_USE_VFS': 'local',
   # Nor the session's D-Bus: a test's Waybox reporting a broken rc.xml (as
   # tests make on purpose) would notify the user's desktop, and anything a
   # test starts could reach that session's services. Tests that need a
@@ -1522,6 +1525,15 @@ if python.found() and not get_option('tests_only')
     dependencies: [dependency('wayland-client')],
     )
 
+  # xcb as it is on an unlucky day (x_events_test.py).
+  if xcb.found()
+    x_events_held = shared_module('wb_x_events_held', 'x_events_held.cpp',
+      cpp_args: ['-fno-sanitize=all'],
+      link_args: ['-fno-sanitize=all'],
+      dependencies: [xcb, cpp.find_library('dl', required: false)],
+      )
+  endif
+
   # The integration tests: [name, script in integration/, arguments after the
   # Waybox binary, timeout in seconds]. Each runs with integration_env and
   # skips (exit 77) without its tools. One line per test, kept sorted, so
@@ -1635,6 +1647,7 @@ if python.found() and not get_option('tests_only')
     ['startup_programs', 'startup_programs_test.py', [], 60],
     ['stuck_button', 'stuck_button_test.py', [touch_client, vpointer_client], 60],
     ['switcher_icons', 'switcher_icons_test.py', [], 60],
+    ['startup_signal', 'startup_signal_test.py', [], 90],
     ['switcher_order', 'switcher_order_test.py', [], 60],
     ['tags', 'tags_test.py', [tag_client], 60],
     ['tearing', 'tearing_test.py', [tearing_client], 60],
@@ -1658,6 +1671,9 @@ if python.found() and not get_option('tests_only')
   ]
   # Those above test Waybox (suite "compositor"); those below, wbconf and
   # its pages (suite "wbconf").
+  if xcb.found()
+    integration_tests += [['x_events', 'x_events_test.py', [x_events_held], 90]]
+  endif
   compositor_count = integration_tests.length()
   # wbconf is built only with GTK 4.
   if is_variable('wbconf_exe')
@@ -1769,7 +1785,7 @@ if python.found() and not get_option('tests_only')
   # every Waybox instance reserves an X display (wlroots tries up to :32, a
   # test's from :10), so with many tests in parallel the one that needs Xwayland could
   # find none left.
-  run_alone = ['xwayland', 'edge_tiling']
+  run_alone = ['xwayland', 'edge_tiling', 'x_events']
   i = 0
   foreach t : integration_tests
     test(

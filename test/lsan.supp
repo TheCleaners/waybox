@@ -1,28 +1,13 @@
 # LeakSanitizer suppressions for the render and integration tests.
 #
-# Pango, GLib/GObject, fontconfig and FreeType keep process-global caches (font
-# maps, the fontconfig font database, etc.) that are never freed before exit and
-# which LeakSanitizer reports as leaks. They are not leaks in waybox code, so we
-# suppress them by the originating library/function while still catching real
-# leaks in our own painting code.
-leak:libpango
-leak:libpangocairo
-leak:libgobject
-leak:libglib
-leak:libgio
-leak:libgmodule
-leak:libharfbuzz
+# fontconfig keeps its font database until the process ends, and pango keeps
+# what it looked up in it. All of it is allocated inside fontconfig, which
+# Waybox never calls itself: nothing here can hide a leak of Waybox's.
+#
+# Never a whole library Waybox does call (cairo, pango, GLib): the stack of a
+# leaked surface, font description or string starts there too, and often
+# shows nothing below it.
 leak:libfontconfig
-leak:libfreetype
-leak:libcairo
-leak:FcConfig
-leak:FcInit
-leak:FcPattern
-leak:FcFontList
-leak:g_malloc
-leak:g_realloc
-leak:g_type
-leak:g_object
 
 # GPU drivers (Mesa's EGL/gallium and Vulkan drivers, its loader and driconf,
 # libdrm) keep per-process screens, option caches and device names that are
@@ -37,4 +22,3 @@ leak:driParseConfigFiles
 leak:driParseOptionInfo
 leak:driCreateNewScreen3
 leak:st_api_create_context
-leak:libdbus

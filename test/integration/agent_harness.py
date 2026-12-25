@@ -533,6 +533,14 @@ class Harness:
             return f.read()
 
     def stop(self):
+        # As a compositor that ends does: the hub cleans up, and a sanitizer
+        # looks for leaks (a signal ends it on the spot).
+        if self.hub.poll() is None and self.conn is not None:
+            try:
+                self.conn.close_sync(None)
+                self.hub.wait(timeout=20)
+            except (GLib.Error, subprocess.TimeoutExpired):
+                pass
         if self.hub.poll() is None:
             self.hub.terminate()
             try:

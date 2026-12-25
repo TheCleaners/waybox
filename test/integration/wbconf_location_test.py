@@ -63,10 +63,8 @@ def main():
     with open(os.path.join(share, "applications", "org.example.Maps.desktop"), "w") as f:
         f.write("[Desktop Entry]\nType=Application\nName=Maps\nExec=true\n")
 
-    bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address"],
-                           stdout=subprocess.PIPE, text=True)
+    bus, address = wbtest.private_bus(workdir)
     procs.append(bus)
-    address = bus.stdout.readline().strip()
     data = os.path.join(workdir, "data")
     os.makedirs(data)
     benv = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address, XDG_DATA_HOME=data)
