@@ -1,12 +1,20 @@
 /*
- * Input test client: windows and layer surfaces by name, and what input each
- * gets. Commands on stdin, each answered "ok":
- *   top NAME W H               a window (app_id NAME)
+ * Input and window-state test client: windows and layer surfaces by name,
+ * and what each is told. Commands on stdin, each answered "ok":
+ *   top NAME W H [ssd]         a window (app_id NAME); ssd: with Waybox's frame
+ *   max|unmax|fs|unfs NAME     asks for that state
+ *   size NAME W H              draws itself at another size
+ *   late NAME | answer NAME    configures left unanswered (it goes on drawing
+ *                              as it was), then the last one answered
+ *   unmap NAME | remap NAME    hides it (a null buffer), shows it again at the
+ *                              size it was made with
+ *   deco NAME csd|ssd          asks for its own frame, or Waybox's
+ *   sync                       just "ok" (what was sent before has come)
  *   layer NAME LAYER KB W H    a layer surface, centered (LAYER: 0 background,
  *                              1 bottom, 2 top, 3 overlay; KB, its keyboard
  *                              interactivity: 0 none, 1 exclusive, 2 on demand)
  *   kb NAME KB | setlayer NAME LAYER | destroy NAME
- * Prints "kenter NAME", "kleave NAME", "key NAME CODE down|up",
+ * Prints "conf NAME WxH[ max][ fs]" (a window's configure), "kenter NAME", "kleave NAME", "key NAME CODE down|up",
  * "btn NAME CODE down|up", "touch NAME" (if the seat has a touchscreen).
  */
 #define _GNU_SOURCE
@@ -19,6 +27,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
@@ -28,6 +37,7 @@ static struct wl_shm *shm;
 static struct wl_seat *seat;
 static struct xdg_wm_base *wm_base;
 static struct zwlr_layer_shell_v1 *layer_shell;
+static struct zxdg_decoration_manager_v1 *decorations;
 
 struct win {
 	char name[32];
@@ -35,7 +45,11 @@ struct win {
 	struct xdg_surface *xs;
 	struct xdg_toplevel *tl;
 	struct zwlr_layer_surface_v1 *ls;
+	struct zxdg_toplevel_decoration_v1 *deco;
+	int own_w, own_h;  /* the size it was made with */
 	int w, h;
+	int hidden, late;
+	uint32_t unanswered;  /* a configure's serial */
 };
 static struct win wins[64];
 static int num_wins;
@@ -59,6 +73,11 @@ static void draw(struct win *w) {
 	int fd = memfd_create("buf", MFD_CLOEXEC);
 	if (fd < 0 || ftruncate(fd, (off_t) size) < 0)
 		exit(1);
+	void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (data == MAP_FAILED)
+		exit(1);
+	memset(data, 0xc0, size);  /* (light gray) */
+	munmap(data, size);
 	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t) size);
 	struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 0, w->w, w->h, (int32_t) stride,
 			WL_SHM_FORMAT_XRGB8888);
@@ -69,11 +88,30 @@ static void draw(struct win *w) {
 }
 
 static void xs_configure(void *d, struct xdg_surface *xs, uint32_t serial) {
+	struct win *w = d;
+	if (w->late) {
+		w->unanswered = serial;
+		return;
+	}
 	xdg_surface_ack_configure(xs, serial);
-	draw(d);
+	if (!w->hidden)
+		draw(w);
 }
 static const struct xdg_surface_listener xs_listener = {.configure = xs_configure};
-static void tl_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *s) {}
+static void tl_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *s) {
+	struct win *n = d;
+	int max = 0, fs = 0;
+	uint32_t *state;
+	wl_array_for_each(state, s) {
+		max |= *state == XDG_TOPLEVEL_STATE_MAXIMIZED;
+		fs |= *state == XDG_TOPLEVEL_STATE_FULLSCREEN;
+	}
+	if (w > 0 && h > 0 && !n->late) {
+		n->w = w;
+		n->h = h;
+	}
+	printf("conf %s %dx%d%s%s\n", n->name, w, h, max ? " max" : "", fs ? " fs" : "");
+}
 static void tl_close(void *d, struct xdg_toplevel *t) {}
 static const struct xdg_toplevel_listener tl_listener = {
 	.configure = tl_configure, .close = tl_close,
@@ -159,6 +197,8 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
 	} else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
 		wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
 		xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
+	} else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
+		decorations = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
 	} else if (strcmp(iface, zwlr_layer_shell_v1_interface.name) == 0) {
 		layer_shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, 4);
 	}
@@ -173,8 +213,8 @@ static struct win *new_win(const char *name, int w, int h) {
 		exit(1);
 	struct win *n = &wins[num_wins++];
 	snprintf(n->name, sizeof n->name, "%s", name);
-	n->w = w;
-	n->h = h;
+	n->own_w = n->w = w;
+	n->own_h = n->h = h;
 	n->surface = wl_compositor_create_surface(compositor);
 	return n;
 }
@@ -182,6 +222,7 @@ static struct win *new_win(const char *name, int w, int h) {
 static void run(const char *line) {
 	char cmd[16] = "", name[32] = "";
 	int a = 0, b = 0, c = 0, e = 0;
+	int ssd = strstr(line, " ssd") != NULL;
 	sscanf(line, "%15s %31s %d %d %d %d", cmd, name, &a, &b, &c, &e);
 	struct win *w = by_name(name);
 	if (strcmp(cmd, "top") == 0) {
@@ -191,6 +232,11 @@ static void run(const char *line) {
 		w->tl = xdg_surface_get_toplevel(w->xs);
 		xdg_toplevel_add_listener(w->tl, &tl_listener, w);
 		xdg_toplevel_set_app_id(w->tl, name);
+		if (ssd) {
+			w->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(decorations, w->tl);
+			zxdg_toplevel_decoration_v1_set_mode(w->deco,
+					ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+		}
 		wl_surface_commit(w->surface);
 	} else if (strcmp(cmd, "layer") == 0) {
 		w = new_win(name, c, e);
@@ -200,6 +246,7 @@ static void run(const char *line) {
 		zwlr_layer_surface_v1_set_size(w->ls, (uint32_t) c, (uint32_t) e);
 		zwlr_layer_surface_v1_set_keyboard_interactivity(w->ls, (uint32_t) b);
 		wl_surface_commit(w->surface);
+	} else if (strcmp(cmd, "sync") == 0) {
 	} else if (w == NULL) {
 		printf("no %s\n", name);
 	} else if (strcmp(cmd, "kb") == 0) {
@@ -208,7 +255,42 @@ static void run(const char *line) {
 	} else if (strcmp(cmd, "setlayer") == 0) {
 		zwlr_layer_surface_v1_set_layer(w->ls, (uint32_t) a);
 		wl_surface_commit(w->surface);
+	} else if (strcmp(cmd, "max") == 0) {
+		xdg_toplevel_set_maximized(w->tl);
+	} else if (strcmp(cmd, "unmax") == 0) {
+		xdg_toplevel_unset_maximized(w->tl);
+	} else if (strcmp(cmd, "fs") == 0) {
+		xdg_toplevel_set_fullscreen(w->tl, NULL);
+	} else if (strcmp(cmd, "unfs") == 0) {
+		xdg_toplevel_unset_fullscreen(w->tl);
+	} else if (strcmp(cmd, "size") == 0) {
+		w->w = a;
+		w->h = b;
+		draw(w);
+	} else if (strcmp(cmd, "late") == 0) {
+		w->late = 1;
+	} else if (strcmp(cmd, "answer") == 0) {
+		w->late = 0;
+		if (w->unanswered != 0)
+			xdg_surface_ack_configure(w->xs, w->unanswered);
+		w->unanswered = 0;
+	} else if (strcmp(cmd, "unmap") == 0) {
+		w->hidden = 1;
+		wl_surface_attach(w->surface, NULL, 0, 0);
+		wl_surface_commit(w->surface);
+	} else if (strcmp(cmd, "remap") == 0) {
+		w->hidden = 0;
+		w->w = w->own_w;
+		w->h = w->own_h;
+		xdg_toplevel_set_app_id(w->tl, name);  /* (hidden, it lost it) */
+		wl_surface_commit(w->surface);  /* (its first again: no buffer yet) */
+	} else if (strcmp(cmd, "deco") == 0 && w->deco != NULL) {
+		zxdg_toplevel_decoration_v1_set_mode(w->deco, ssd ?
+				ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE :
+				ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
 	} else if (strcmp(cmd, "destroy") == 0) {
+		if (w->deco != NULL)
+			zxdg_toplevel_decoration_v1_destroy(w->deco);
 		if (w->tl != NULL)
 			xdg_toplevel_destroy(w->tl);
 		if (w->xs != NULL)

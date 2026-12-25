@@ -1221,16 +1221,9 @@ void arrange_toplevels(struct wb_server *server) {
 			continue;
 		}
 
-		if (toplevel->tiled) {
-			/* Panels or the monitor changed: re-fit the tile. */
-			tile_toplevel(toplevel, toplevel->tile_zone, get_active_output(toplevel));
-			continue;
-		}
-
-		if (toplevel->max_horz || toplevel->max_vert) {
-			/* Re-apply the (possibly partial) maximized geometry against the
-			 * new usable area; this does not re-snapshot the restore rect. */
-			set_toplevel_maximized(toplevel, wb::MaxAxes{toplevel->max_horz, toplevel->max_vert}, /*raise=*/false);
+		if (toplevel->tiled || toplevel->max_horz || toplevel->max_vert) {
+			/* Panels or the monitor changed (what it goes back to stays). */
+			refit_toplevel(toplevel);
 			continue;
 		}
 
@@ -1665,6 +1658,11 @@ static void xdg_toplevel_unmap(struct wb_toplevel *toplevel, void *data) {
 	if (toplevel->xdg_toplevel->base->role != WLR_XDG_SURFACE_ROLE_TOPLEVEL)
 		return;
 	unmap_toplevel(toplevel);
+	/* Its frame goes too (it's beside the client's surface in the scene, not
+	 * in it): made again as it maps. */
+	toplevel->frame.reset();
+	if (toplevel->server->frame_pressed == toplevel)
+		toplevel->server->frame_pressed = nullptr;
 }
 
 void unmap_toplevel(struct wb_toplevel *toplevel) {
@@ -1676,6 +1674,19 @@ void unmap_toplevel(struct wb_toplevel *toplevel) {
 		reset_cursor_mode(toplevel->server);  /* only a drag of this window */
 	destroy_foreign_handle(toplevel);
 	cancel_switcher_for(toplevel);
+	/* Its states end with it (xdg-shell says so): mapped again, it's a new
+	 * window's place and size. (An X11 one's maximized is an X property,
+	 * which stays: x11_map maximizes it again.) */
+	toplevel->max_horz = toplevel->max_vert = false;
+	toplevel->fullscreen = false;
+	toplevel->tiled = false;
+	toplevel->drawn_width = toplevel->drawn_height = 0;
+	toplevel->tile_zone = wb::TileZone::None;
+	if (toplevel->shaded) {
+		toplevel->shaded = false;
+		if (toplevel->surface_tree != nullptr)
+			wlr_scene_node_set_enabled(&toplevel->surface_tree->node, true);
+	}
 
 	/* Focus the next most-recently-used toplevel, if any. */
 	focus_next_after(toplevel->server, toplevel);
@@ -1705,8 +1716,36 @@ static void xdg_toplevel_commit(struct wb_toplevel *toplevel, void *data) {
 					toplevel->session_restore->width, toplevel->session_restore->height);
 		else
 			wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, 0, 0);
+		/* Hidden and now shown again: wlroots keeps the states from before,
+		 * the window doesn't (unmap_toplevel). */
+		wlr_xdg_toplevel_set_maximized(toplevel->xdg_toplevel, false);
+		wlr_xdg_toplevel_set_fullscreen(toplevel->xdg_toplevel, false);
 		if (toplevel->decoration != nullptr)
 			wl_signal_emit_mutable(&toplevel->decoration->events.request_mode, toplevel->decoration);
+	}
+	/* Resized by hand, or by the program: that's its size now (what it goes
+	 * back to after maximized or fullscreen). Only once it has answered every
+	 * size asked for: until then it's still drawn at an older one. And only
+	 * when it drew another size than before: a window that doesn't take the
+	 * size it was given (a rule's, a layout's) keeps its place all the same. */
+	struct wlr_box drawn = view_geometry(toplevel);
+	if (toplevel->mapped && drawn.width > 0 && drawn.height > 0 &&
+			base->configure_idle == nullptr && wl_list_empty(&base->configure_list)) {
+		bool changed = toplevel->drawn_width > 0 &&
+			(drawn.width != toplevel->drawn_width || drawn.height != toplevel->drawn_height);
+		toplevel->drawn_width = drawn.width;
+		toplevel->drawn_height = drawn.height;
+		if (changed && !toplevel->fullscreen && !toplevel->tiled &&
+				!toplevel->max_horz && !toplevel->max_vert &&
+				(drawn.width != toplevel->geometry.width || drawn.height != toplevel->geometry.height)) {
+			toplevel->geometry.width = drawn.width;
+			toplevel->geometry.height = drawn.height;
+			/* What it's told next (activated or not, say) comes with a size:
+			 * this one, not the last it was given. */
+			toplevel->xdg_toplevel->scheduled.width = drawn.width;
+			toplevel->xdg_toplevel->scheduled.height = drawn.height;
+			position_toplevel(toplevel);  /* (its middle moved: maybe onto another monitor) */
+		}
 	}
 	if (toplevel->session_handle != nullptr && toplevel->mapped)
 		xdg_session_toplevel_changed(toplevel);  /* resized, maybe */
@@ -1985,10 +2024,10 @@ void tile_toplevel(struct wb_toplevel *toplevel, wb::TileZone zone,
 		/* The top edge maximizes, on the monitor it was dropped on. */
 		if (toplevel->tiled)
 			untile_toplevel(toplevel, false);
-		struct wlr_box box;
-		wlr_output_layout_get_box(server->output_layout, output, &box);
-		toplevel->geometry.x = box.x + (box.width - toplevel->geometry.width) / 2;
-		toplevel->geometry.y = box.y;
+		/* (what it goes back to: at the top, its titlebar in view) */
+		wb::Rect area = tile_frame_area(server, output);
+		toplevel->geometry.x = area.x + (area.width - toplevel->geometry.width) / 2;
+		toplevel->geometry.y = area.y + toplevel_insets(toplevel).top;
 		set_toplevel_maximized(toplevel, wb::MaxAxes::both());
 		return;
 	}
@@ -2046,9 +2085,36 @@ void set_toplevel_frame(struct wb_toplevel *toplevel, wb::Rect frame) {
 			frame.y);
 }
 
+/* Back to the place it had before it was maximized, fullscreen or tiled:
+ * that may have been on a monitor gone since. `shown_on`: the one it was on
+ * in that state; all of it goes onto that one then. */
+static void keep_restored_on_screen(struct wb_toplevel *toplevel, struct wlr_output *shown_on) {
+	struct wb_server *server = toplevel->server;
+	if (shown_on == nullptr || toplevel->fullscreen || toplevel->tiled ||
+			toplevel->max_horz || toplevel->max_vert ||
+			wlr_output_layout_output_at(server->output_layout,
+					toplevel->geometry.x + toplevel->geometry.width / 2.0,
+					toplevel->geometry.y + toplevel->geometry.height / 2.0) != nullptr)
+		return;
+	struct wlr_box u = output_usable_area(server, shown_on);
+	clamp_frame_into_area(toplevel, wb::Rect{u.x, u.y, u.width, u.height});
+	position_toplevel(toplevel);
+}
+
+void refit_toplevel(struct wb_toplevel *toplevel) {
+	if (toplevel->fullscreen)
+		return;
+	if (toplevel->tiled)
+		tile_toplevel(toplevel, toplevel->tile_zone, get_active_output(toplevel));
+	else if (toplevel->max_horz || toplevel->max_vert)
+		set_toplevel_maximized(toplevel, wb::MaxAxes{toplevel->max_horz, toplevel->max_vert},
+				/*raise=*/false);
+}
+
 void untile_toplevel(struct wb_toplevel *toplevel, bool restore_position) {
 	if (!toplevel->tiled)
 		return;
+	struct wlr_output *shown_on = get_active_output(toplevel);
 	toplevel->tiled = false;
 	toplevel->tile_zone = wb::TileZone::None;
 	if (restore_position) {
@@ -2060,6 +2126,7 @@ void untile_toplevel(struct wb_toplevel *toplevel, bool restore_position) {
 	view_set_size(toplevel, toplevel->geometry.width, toplevel->geometry.height);
 	position_toplevel(toplevel);
 	update_toplevel_decoration(toplevel);
+	keep_restored_on_screen(toplevel, shown_on);
 	log_geometry(toplevel, "untile");
 }
 
@@ -2073,12 +2140,25 @@ void set_toplevel_maximized(struct wb_toplevel *toplevel, wb::MaxAxes axes,
 
 	const bool was_any = toplevel->max_horz || toplevel->max_vert;
 	const bool now_any = horz || vert;
+	struct wlr_output *shown_on = get_active_output(toplevel);
 	/* Snapshot the floating geometry the first time we maximize any axis. */
 	if (!was_any && now_any)
-		toplevel->restore_maximize = toplevel->geometry;
+		toplevel->restore_maximize = toplevel->fullscreen
+				? toplevel->restore_fullscreen : toplevel->geometry;
 
 	toplevel->max_horz = horz;
 	toplevel->max_vert = vert;
+
+	if (toplevel->fullscreen) {
+		/* It stays fullscreen: this is how it is after that. */
+		if (!now_any && was_any)
+			toplevel->restore_fullscreen = toplevel->restore_maximize;
+		view_set_maximized(toplevel, axes);
+		if (toplevel->wlr_foreign_handle != nullptr)
+			wlr_foreign_toplevel_handle_v1_set_maximized(
+					toplevel->wlr_foreign_handle, horz && vert);
+		return;
+	}
 
 	wb::Rect restore{toplevel->restore_maximize.x, toplevel->restore_maximize.y,
 			toplevel->restore_maximize.width, toplevel->restore_maximize.height};
@@ -2096,7 +2176,16 @@ void set_toplevel_maximized(struct wb_toplevel *toplevel, wb::MaxAxes axes,
 				toplevel->wlr_foreign_handle, horz && vert);
 	view_set_size(toplevel, g.width, g.height);
 	position_toplevel(toplevel);
+	keep_restored_on_screen(toplevel, shown_on);
 	log_geometry(toplevel, now_any ? "maximize-on" : "maximize-off");
+	update_toplevel_decoration(toplevel);
+}
+
+void drop_toplevel_maximized(struct wb_toplevel *toplevel) {
+	toplevel->max_horz = toplevel->max_vert = false;
+	view_set_maximized(toplevel, wb::MaxAxes::none());
+	if (toplevel->wlr_foreign_handle != nullptr)
+		wlr_foreign_toplevel_handle_v1_set_maximized(toplevel->wlr_foreign_handle, false);
 	update_toplevel_decoration(toplevel);
 }
 
@@ -2112,6 +2201,7 @@ void set_toplevel_fullscreen(struct wb_toplevel *toplevel, bool fullscreen) {
 	toplevel->fullscreen = fullscreen;
 	/* (the user may be busy now, or no longer: questions held or shown) */
 	ask_update(toplevel->server);
+	struct wlr_output *shown_on = get_active_output(toplevel);
 
 	if (fullscreen) {
 		toplevel->restore_fullscreen = toplevel->geometry;
@@ -2138,6 +2228,11 @@ void set_toplevel_fullscreen(struct wb_toplevel *toplevel, bool fullscreen) {
 	log_geometry(toplevel, fullscreen ? "fullscreen-on" : "fullscreen-off");
 	/* Fullscreen hides the frame; leaving it restores it. */
 	update_toplevel_decoration(toplevel);
+	if (!fullscreen) {
+		/* Maximized (since, maybe) or tiled: as that has it now. */
+		refit_toplevel(toplevel);
+		keep_restored_on_screen(toplevel, shown_on);
+	}
 }
 
 static void xdg_toplevel_request_fullscreen(

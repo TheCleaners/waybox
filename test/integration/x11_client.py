@@ -10,6 +10,11 @@ Reads commands on stdin, one per line:
   ortoggle NAME W H RRGGBB          a window created override-redirect and
                                     made ordinary before mapping (as Wine does)
   fullscreen NAME                   ask the WM for _NET_WM_STATE_FULLSCREEN
+  maximize NAME                     ask the WM for both _NET_WM_STATE_MAXIMIZED_*
+  unmaximize NAME                   ask it to take them off
+  hide NAME | show NAME             unmap it, map it again
+  geometry NAME                     print "geometry NAME WxH[ max][ fs]", as
+                                    the X server has it
   activate NAME                     ask the WM to activate it
                                     (_NET_ACTIVE_WINDOW, as from a pager)
   destroy NAME                      destroy a window
@@ -49,6 +54,8 @@ def main():
     wm_delete = d.intern_atom("WM_DELETE_WINDOW")
     net_wm_state = d.intern_atom("_NET_WM_STATE")
     net_fullscreen = d.intern_atom("_NET_WM_STATE_FULLSCREEN")
+    net_max = [d.intern_atom("_NET_WM_STATE_MAXIMIZED_VERT"),
+               d.intern_atom("_NET_WM_STATE_MAXIMIZED_HORZ")]
     net_active = d.intern_atom("_NET_ACTIVE_WINDOW")
     net_moveresize = d.intern_atom("_NET_WM_MOVERESIZE")
     motif_hints = d.intern_atom("_MOTIF_WM_HINTS")
@@ -118,6 +125,26 @@ def main():
             root.send_event(ev, event_mask=X.SubstructureRedirectMask |
                             X.SubstructureNotifyMask)
             d.flush()
+        elif parts[0] in ("maximize", "unmaximize"):
+            ev = protocol.event.ClientMessage(
+                window=windows[parts[1]], client_type=net_wm_state,
+                data=(32, [int(parts[0] == "maximize"), net_max[0], net_max[1], 1, 0]))
+            root.send_event(ev, event_mask=X.SubstructureRedirectMask |
+                            X.SubstructureNotifyMask)
+            d.flush()
+        elif parts[0] == "hide":
+            windows[parts[1]].unmap()
+            d.flush()
+        elif parts[0] == "show":
+            windows[parts[1]].map()
+            d.flush()
+        elif parts[0] == "geometry":
+            geo = windows[parts[1]].get_geometry()
+            prop = windows[parts[1]].get_full_property(net_wm_state, X.AnyPropertyType)
+            state = prop.value if prop else []
+            out(f"geometry {parts[1]} {geo.width}x{geo.height}"
+                + (" max" if all(m in state for m in net_max) else "")
+                + (" fs" if net_fullscreen in state else ""))
         elif parts[0] == "activate":
             ev = protocol.event.ClientMessage(
                 window=windows[parts[1]], client_type=net_active,

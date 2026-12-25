@@ -167,8 +167,15 @@ void x11_map(struct wb_toplevel *t) {
 	struct wlr_xwayland_surface *xs = t->xsurface;
 	/* Start from where and how big the client asked to be; map_toplevel()
 	 * places it from there (and centres dialogs over their parent). */
-	t->geometry = {xs->x, xs->y, xs->width, xs->height};
-	bool screen_sized = covers_an_output(t->server, xs, t->geometry);
+	const struct wlr_box own = t->x11_restore && xs->width == t->geometry.width &&
+			xs->height == t->geometry.height
+			? *t->x11_restore  /* the size its state gave it: not its own */
+			: wlr_box{xs->x, xs->y, xs->width, xs->height};
+	bool screen_sized = !t->x11_restore && covers_an_output(t->server, xs, own);
+	t->x11_restore.reset();
+	t->geometry = own;
+	if (own.width != xs->width || own.height != xs->height)
+		view_set_size(t, own.width, own.height);
 	t->surface_tree = wlr_scene_subsurface_tree_create(t->scene_tree, xs->surface);
 	if (t->surface_tree != nullptr) {
 		assign_scene_descriptor(&t->surface_tree->node,
@@ -181,6 +188,10 @@ void x11_map(struct wb_toplevel *t) {
 		});
 	}
 	map_toplevel(t);
+	/* Maximized as it was unmapped, or asked for before it mapped: its X
+	 * properties say so. */
+	if (xs->maximized_horz || xs->maximized_vert)
+		set_toplevel_maximized(t, wb::MaxAxes{xs->maximized_horz, xs->maximized_vert});
 	if (screen_sized || xs->fullscreen) {
 		/* Back over the monitor it asked for, then fullscreen there. */
 		t->geometry = {xs->x, xs->y, xs->width, xs->height};
@@ -192,6 +203,13 @@ void x11_map(struct wb_toplevel *t) {
 void x11_unmap(struct wb_toplevel *t) {
 	if (!t->mapped)
 		return;
+	t->x11_restore.reset();
+	if (t->max_horz || t->max_vert)
+		t->x11_restore = t->restore_maximize;
+	else if (t->tiled)
+		t->x11_restore = t->restore_tile;
+	else if (t->fullscreen)
+		t->x11_restore = t->restore_fullscreen;
 	unmap_toplevel(t);
 	/* The capture scene shows the surface, which is going away. */
 	drop_window_capture(t);
