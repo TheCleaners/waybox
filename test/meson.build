@@ -1584,6 +1584,7 @@ if python.found() and not get_option('tests_only')
     ['menu_icon_cache', 'menu_icon_cache_test.py', [], 60],
     ['session_lock', 'session_lock_test.py', [lock_client], 60],
     ['session_lock_virtual_always', 'session_lock_test.py', [lock_client, 'always'], 60],
+    ['session_lock_x11', 'session_lock_x11_test.py', [lock_client], 60],
     ['session_lock_outputs', 'session_lock_outputs_test.py', [lock_client, screencopy_client], 60],
     ['shortcuts_inhibit', 'shortcuts_inhibit_test.py', [kbinhibit_client], 60],
     ['small_protocols', 'small_protocols_test.py', [fixes_client, gestures_client], 60],

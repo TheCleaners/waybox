@@ -442,6 +442,15 @@ static void commit_frame(wb_output *output, struct wlr_scene_output *scene_outpu
 	}
 }
 
+uint32_t output_presented_seq(const struct wlr_output *output,
+		const struct wlr_output_event_present *event) {
+#if WLR_HAS_X11_BACKEND
+	if (wlr_output_is_x11(const_cast<struct wlr_output *>(output)))
+		return event->commit_seq + 1;
+#endif
+	return event->commit_seq;
+}
+
 void wb_output::on_frame(void *data) {
 	/* Called every time the output is ready to display a frame, generally at
 	 * the output's refresh rate (e.g. 60Hz). */

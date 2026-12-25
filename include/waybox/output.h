@@ -59,6 +59,11 @@ struct wb_output {
 	void on_request_state(void *data);
 };
 
+/* The commit a present event is about, as wlr_output's commit_seq was right
+ * after it: nested in X11, wlroots 0.20 gives the number before it. */
+uint32_t output_presented_seq(const struct wlr_output *output,
+		const struct wlr_output_event_present *event);
+
 void init_output(struct wb_server *server);
 /* Switch an output off or on for power saving (it stays in the layout).
  * False if it wasn't (already so, disabled in the settings, or failed). */

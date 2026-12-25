@@ -7,6 +7,7 @@
  * locker. Exits 2 if the compositor refused the lock ("finished").
  * Prints "key" / "button" for keyboard keys and pointer buttons it receives,
  * so the test can check which input reaches the lock screen.
+ * With LOCK_BARE=1 it shows nothing (the outputs stay blank).
  * With LOCK_TEXT_INPUT=1 it also uses text-input-v3, as a locker with an
  * input method would: "ti-enter" when its text input gets focus (then
  * enabled, surrounding text "secret"), "ti-commit TEXT" for text it gets.
@@ -225,7 +226,7 @@ int main(void) {
 	struct ext_session_lock_v1 *lock = ext_session_lock_manager_v1_lock(lock_manager);
 	ext_session_lock_v1_add_listener(lock, &lock_listener, NULL);
 	static struct lock_surface surfaces[MAX_OUTPUTS];
-	for (int i = 0; i < num_outputs; i++) {
+	for (int i = 0; i < num_outputs && getenv("LOCK_BARE") == NULL; i++) {
 		surfaces[i].surface = wl_compositor_create_surface(compositor);
 		surfaces[i].lock_surface = ext_session_lock_v1_get_lock_surface(lock,
 				surfaces[i].surface, outputs[i]);

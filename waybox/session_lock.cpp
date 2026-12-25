@@ -206,7 +206,8 @@ void session_lock_output_present(struct wb_output *output,
 	if (st == nullptr || st->lock == nullptr || st->locked_sent)
 		return;
 	auto it = st->awaiting_frame.find(output->wlr_output);
-	if (it == st->awaiting_frame.end() || !it->second || event->commit_seq < *it->second)
+	if (it == st->awaiting_frame.end() || !it->second || static_cast<int32_t>(
+			output_presented_seq(output->wlr_output, event) - *it->second) < 0)
 		return;
 	/* That frame (or a later one) shown, or not shown at all (the session
 	 * isn't on this seat's displays: nothing of it is visible either). */

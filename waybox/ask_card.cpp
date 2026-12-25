@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "waybox/icon_loader.hpp"
+#include "waybox/output.h"
 #include "waybox/render.hpp"
 #include "waybox/server.h"
 
@@ -124,12 +125,7 @@ void AskCard::on_frame(struct wlr_output *output) {
 /* A frame reached the screen (or was dropped): the pause starts at the
  * first with the card as it is. */
 void AskCard::on_present(const struct wlr_output_event_present *event) {
-	uint32_t seq = event->commit_seq;
-#if WLR_HAS_X11_BACKEND
-	/* (nested in X11, wlroots 0.20 gives the number before the commit's) */
-	if (wlr_output_is_x11(monitor_))
-		++seq;
-#endif
+	uint32_t seq = output_presented_seq(monitor_, event);
 	if (!shown_in_ || static_cast<int32_t>(seq - *shown_in_) < 0)
 		return;
 	shown_in_.reset();
