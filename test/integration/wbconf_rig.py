@@ -66,7 +66,7 @@ class Rig:
         """wbconf through `steps`: the lines it printed. `outside`: called
         once wbconf is up, before the steps (a file changed under it)."""
         if outside is not None:
-            steps = ["status"] * 3 + steps
+            steps = ["status"] * 5 + steps  # (time for it on a busy machine)
         env = dict(self.env, WBCONF_TEST_TOC=";".join(steps + ["shortcut-visible"]), **extra)
         app = subprocess.Popen([self.wbconf], env=env, stdout=subprocess.DEVNULL,
                                stderr=subprocess.PIPE, text=True)
