@@ -13,6 +13,7 @@
 #include <memory>
 
 #include "compositor_link.hpp"
+#include "mcp_agent.hpp"
 #include "say.hpp"
 
 namespace wb::agent {
@@ -223,10 +224,6 @@ json::Object error(const std::string &message, bool not_sent = false) {
 	return e;
 }
 
-std::string from_text(const std::string &from) {
-	return from.empty() ? "an assistant" : "an assistant calling itself “" + from + "”";
-}
-
 guint ui_timeout_ms() {
 	return static_cast<guint>(std::max<long long>(g->t.ui_timeout.count(), 1));
 }
@@ -415,7 +412,7 @@ void send_prompt(unsigned handle) {
 	Prov *p = prov(r.at);
 	GVariantBuilder o;
 	g_variant_builder_init(&o, G_VARIANT_TYPE("a{sv}"));
-	g_variant_builder_add(&o, "{sv}", "from", g_variant_new_string(from_text(r.p.from).c_str()));
+	g_variant_builder_add(&o, "{sv}", "from", g_variant_new_string(ui_from_text(r.p.from).c_str()));
 	if (!r.p.flow.empty())
 		g_variant_builder_add(&o, "{sv}", "flow", g_variant_new_string(r.p.flow.c_str()));
 	g_variant_builder_add(&o, "{sv}", "handle_token", g_variant_new_string(r.token.c_str()));
@@ -469,6 +466,12 @@ void gone(const std::string &id, const char *why) {
 	say("agent UI: {}: {}", id, why);
 	auto p = std::move(it->second);
 	g->provs.erase(it);
+	/* What waited for the compositor to take its process: not sent. */
+	for (auto &f : std::exchange(p->on_shown, {})) {
+		f(false, "its provider went away");
+		if (!g)
+			return;
+	}
 	std::vector<unsigned> held;
 	for (auto &[h, r] : g->reqs)
 		if (r->at == id)
@@ -493,7 +496,9 @@ void gone(const std::string &id, const char *why) {
 	}
 }
 
-/* A plain call (outputs, progress): answered within UiTimeout. */
+/* A plain call (outputs, progress): answered within UiTimeout; or, its
+ * provider dropped meanwhile, with G_IO_ERROR_CANCELLED (what it held of
+ * the provider went with it). */
 void plain_call(Prov *p, const char *method, GVariant *params, const GVariantType *reply,
 		std::function<void(GVariant *, GError *)> then) {
 	auto *f = new std::function<void(GVariant *, GError *)>(std::move(then));
@@ -504,12 +509,16 @@ void plain_call(Prov *p, const char *method, GVariant *params, const GVariantTyp
 				static_cast<std::function<void(GVariant *, GError *)> *>(d));
 		wb::GErrorPtr err;
 		wb::GVariantPtr v{g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, wb::out_ptr(err))};
-		if (g_error_matches(err.get(), G_IO_ERROR, G_IO_ERROR_CANCELLED) || !g)
-			return;  /* (the provider dropped: its callers ended with it) */
+		if (!g)
+			return;  /* (the hub is ending) */
 		if (err)
 			g_dbus_error_strip_remote_error(err.get());
 		(*f)(v.get(), err.get());
 	}, f);
+}
+
+bool dropped(const GError *err) {
+	return g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED);
 }
 
 struct OpenTry {
@@ -531,7 +540,7 @@ void open_next(std::shared_ptr<OpenTry> o) {
 	o->tried.push_back(p->id);
 	GVariantBuilder b;
 	g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
-	g_variant_builder_add(&b, "{sv}", "from", g_variant_new_string(from_text(o->from).c_str()));
+	g_variant_builder_add(&b, "{sv}", "from", g_variant_new_string(ui_from_text(o->from).c_str()));
 	if (!o->flow.empty())
 		g_variant_builder_add(&b, "{sv}", "flow", g_variant_new_string(o->flow.c_str()));
 	std::string pid = p->id;
@@ -546,7 +555,8 @@ void open_next(std::shared_ptr<OpenTry> o) {
 		plain_call(p, "OpenOutput", held.release(), G_VARIANT_TYPE("(s)"), [o, pid](GVariant *v, GError *err) {
 		if (v == nullptr) {
 			say("agent UI: {}: OpenOutput failed ({}): the next provider", pid, err ? err->message : "?");
-			release(prov(pid));
+			if (!dropped(err))
+				release(prov(pid));
 			return open_next(o);
 		}
 		const char *theirs = nullptr;
@@ -618,6 +628,10 @@ void on_connected(GObject *, GAsyncResult *res, gpointer d) {
 }
 
 }  // namespace
+
+std::string ui_from_text(const std::string &from) {
+	return from.empty() ? "an assistant" : "an assistant calling itself “" + display_name(from) + "”";
+}
 
 guint ui_keepalive_ms(const Tunables &t) {
 	return static_cast<guint>(std::clamp<long long>(t.call_timeout.count() / 3, 50, 10000));
@@ -857,10 +871,12 @@ unsigned ui_pick_card(const std::string &prompt, bool save, const std::string &f
 			}
 			GVariantBuilder o;
 			g_variant_builder_init(&o, G_VARIANT_TYPE("a{sv}"));
-			g_variant_builder_add(&o, "{sv}", "from", g_variant_new_string(from_text(from).c_str()));
+			g_variant_builder_add(&o, "{sv}", "from", g_variant_new_string(ui_from_text(from).c_str()));
 			g_variant_builder_add(&o, "{sv}", "save", g_variant_new_boolean(save));
 			plain_call(p, "OpenPickCard", g_variant_new("(sa{sv})", prompt.c_str(), &o), G_VARIANT_TYPE("(ss)"),
 					[h, fail](GVariant *v, GError *err) {
+				if (dropped(err))
+					return;  /* (gone() ended the card) */
 				Prov *p = prov(kBuiltin);
 				auto it = g->cards.find(h);
 				const char *theirs = nullptr, *parent = nullptr;

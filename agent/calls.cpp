@@ -23,6 +23,7 @@
 #include "line_diff.hpp"
 #include "providers.hpp"
 #include "ui_tools.hpp"
+#include "waybox/whole_chars.hpp"
 
 namespace wb::agent {
 
@@ -678,7 +679,7 @@ json::Object question_for(const Call &c) {
 					std::to_string(c.replaced.removed) + " removed; the change below)";
 		std::string line = k + ": " + val;
 		if (line.size() > 160)
-			line = line.substr(0, 157) + "\xe2\x80\xa6";
+			line = std::string(wb::whole_chars(line, 157)) + "\xe2\x80\xa6";
 		summary.push_back(line);
 		arguments += std::string(first ? "\n" : ",\n") + "  " + json::dump(json::Value(k)) + ": " + val;
 		first = false;

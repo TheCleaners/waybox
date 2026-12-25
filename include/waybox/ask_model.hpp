@@ -158,6 +158,10 @@ public:
 	/* What the card leads with: the tool's title, else its name made
 	 * readable ("close_window" → "Close window"). */
 	static std::string heading_for(const AskQuestion &q);
+	/* A confirmation's lines as its full view's text, one to a line: a line
+	 * break inside one (an app's or agent's text in it) is written out, so
+	 * it can't pass for a line of its own. */
+	static std::string lines_text(const std::vector<std::string> &lines);
 	/* The full arguments as lines, escaped, each at most `width` chars
 	 * (longer ones wrapped, never cut silently). */
 	std::vector<std::string> argument_lines(size_t width) const;

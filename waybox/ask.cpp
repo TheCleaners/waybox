@@ -258,6 +258,17 @@ void ask_drop_hubs(struct wb_server *server, const char *why) {
 	ask_update(server);
 }
 
+void ask_drop_local(struct wb_server *server, std::string_view kind, const char *why) {
+	Asks &s = asks();
+	auto is = [kind](const wb::AskQuestion &q) { return q.local && q.kind == kind; };
+	if (asking() && is(s.card->question())) {
+		wlr_log(WLR_INFO, "wb-ask closed %u (%s)", s.card->id(), why);
+		s.card.reset();
+	}
+	std::erase_if(s.waiting, [&is](const wb::AskModel &m) { return is(m.question()); });
+	ask_update(server);
+}
+
 void ask_finish(struct wb_server *) {
 	Asks &s = asks();
 	s.card.reset();

@@ -22,6 +22,7 @@
 #include "agent_hub_xml.h"
 #include "waybox/agent_clients.hpp"
 #include "waybox/numbers.hpp"
+#include "waybox/whole_chars.hpp"
 #include "agents.hpp"
 #include "ask_hub.hpp"
 #include "audit.hpp"
@@ -132,7 +133,7 @@ bool confirm_provider(const std::string &id) {
 std::string integration_shown(const std::string &app_id) {
 	for (const wb::AgentClient &c : wb::load_agent_clients())
 		if (c.app_id == app_id && c.name != app_id)
-			return c.name.substr(0, 64) + " (" + app_id + ")";
+			return std::string(wb::whole_chars(c.name, 64)) + " (" + app_id + ")";
 	return app_id;
 }
 
@@ -312,7 +313,7 @@ void propose_now(GDBusMethodInvocation *inv, GVariant *params_change, bool count
 		};
 		if (!bindings_known_profile(profile))
 			return invalid("a binding's profile: safe, trusted or full");
-		label = label.substr(0, 64);
+		label = std::string(wb::whole_chars(label, 64));
 		if (bindings_label_taken(label))
 			return invalid("a binding labeled \"" + label + "\" exists: labels name bindings, one each");
 		if (!integration.empty() && !bindings_valid_integration(integration))

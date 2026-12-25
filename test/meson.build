@@ -121,6 +121,9 @@ numbers_test = executable(
   )
 test('numbers', numbers_test, suite: 'unit')
 
+test('whole_chars', executable('whole_chars_test', ['whole_chars_test.cpp', 'wb_test_main.cpp'],
+    include_directories: [inc_dir]), suite: 'unit')
+
 test('unique_fd', executable('unique_fd_test', ['unique_fd_test.cpp', 'wb_test_main.cpp'],
     include_directories: [inc_dir]), suite: 'unit')
 
@@ -1571,7 +1574,7 @@ if python.found() and not get_option('tests_only')
     ['agent_script_tools', 'agent_script_tools_test.py', [], 90],
     ['agent_ui_window', 'agent_ui_window_test.py', [activate_client, vpointer_client], 60],
     ['agent_ask', 'agent_ask_test.py', [lock_client, dialog_client, vpointer_client], 150],
-    ['agent_ask_hub', 'agent_ask_hub_test.py', [agent_hub_exe, agent_shim_exe, dialog_client], 120],
+    ['agent_ask_hub', 'agent_ask_hub_test.py', [agent_hub_exe, agent_shim_exe, dialog_client], 180],
     ['agent_hub', 'agent_hub_test.py', [agent_hub_exe, lock_client], 90],
     ['agent_shim', 'agent_shim_test.py', [agent_hub_exe, agent_shim_exe], 90],
     ['agent_backpressure', 'agent_backpressure_test.py', [agent_hub_exe, agent_shim_exe], 120],

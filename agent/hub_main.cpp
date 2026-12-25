@@ -155,6 +155,7 @@ void on_changed(GDBusConnection *, const char *, const char *, const char *, con
 					wb::agent::settings_stopped();
 					wb::agent::ask_hub_stopped();
 					wb::agent::hub_state_stopped();
+					wb::agent::portal_stopped();
 				}
 			}
 			else

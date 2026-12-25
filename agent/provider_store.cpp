@@ -45,8 +45,14 @@ std::string manifest_digest(const std::string &text) {
 
 namespace {
 
-/* The language of a translated line ("Name[de]=…": "de"), or "". */
+/* The language of a translated line ("Name[de]=…": "de"), or "". A line the
+ * manifest's reader takes as a group's header (" [Tool x=y]": blanks around
+ * it) is no translation, whatever it looks like. */
 std::string_view line_language(std::string_view line) {
+	constexpr std::string_view kBlank = " \t\r";
+	if (size_t from = line.find_first_not_of(kBlank); from != std::string_view::npos && line[from] == '[' &&
+			line[line.find_last_not_of(kBlank)] == ']')
+		return {};
 	size_t eq = line.find('=');
 	if (eq == std::string_view::npos || line.starts_with('#') || line.starts_with('['))
 		return {};

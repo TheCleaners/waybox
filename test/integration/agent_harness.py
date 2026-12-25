@@ -86,10 +86,13 @@ class Harness:
         # (RedeemActivation: tokens made from the user's own act, each with
         # the pid that made it; one use each; changeable)
         self.user_tokens = {}
-        # (UiRequest: (conn, pid, open) as called, in order; ui_refuse: refused)
+        # (UiRequest: (conn, pid, open) as called, in order; ui_refuse: refused;
+        # ui_silent: never answered)
         self.ui_requests = []
         self.ui_titles = {}      # (UiRequest: a conn's "title", when one was given)
         self.ui_refuse = False
+        self.ui_silent = False
+        self.ui_held = []
         self.locked = False
         self.away = False
         self.stopped = False
@@ -248,6 +251,9 @@ class Harness:
             self.ui_requests.append((conn, info.get("pid"), info.get("open")))
             if "title" in info:
                 self.ui_titles[conn] = info["title"]
+            if self.ui_silent:
+                self.ui_held.append(inv)  # (kept: dropped, it would be answered)
+                return
             if self.ui_refuse:
                 inv.return_dbus_error("org.freedesktop.DBus.Error.Failed", "refused")
             else:
