@@ -68,6 +68,9 @@ struct Runner {
 	std::map<std::string, std::string> options;  /* its command's, by id */
 	std::string home, script_name;
 	std::vector<json::Value> out;  /* this call's messages */
+	/* What wb.read last gave of each file (null: missing), until it's
+	 * written: sent along, so wbconf can tell it changed since. */
+	std::map<std::string, json::Value> last_read;
 	long long deadline = 0;
 	int api_ref = LUA_NOREF;       /* the prelude's internals */
 } R;
@@ -243,8 +246,10 @@ int wb_read(lua_State *L) {
 					"close and open wbconf", path.c_str());
 		at = it->second;
 	}
+	const std::string asked = wb::page::expand_home(path, R.home);
 	std::ifstream f(at, std::ios::binary);
 	if (!f) {
+		R.last_read[asked] = json::Value();
 		lua_pushnil(L);
 		lua_pushstring(L, "can't be read (missing?)");
 		return 2;
@@ -254,6 +259,7 @@ int wb_read(lua_State *L) {
 	text.resize(static_cast<size_t>(f.gcount()));
 	if (text.size() > kMaxRead)
 		return luaL_error(L, "wb.read: %s is over 1 MB", path.c_str());
+	R.last_read[asked] = text;
 	lua_pushlstring(L, text.data(), text.size());
 	return 1;
 }
@@ -265,8 +271,13 @@ int wb_write(lua_State *L) {
 	const char *text = luaL_checklstring(L, 2, &len);
 	if (!wb::page::path_allowed(path, R.files, R.home))
 		return luaL_error(L, "wb.write: %s isn't in the integration's Files=", path.c_str());
-	emit(json::Object{{"write", json::Object{{"path", wb::page::expand_home(path, R.home)},
-			{"text", std::string(text, len)}}}});
+	std::string at = wb::page::expand_home(path, R.home);
+	json::Object write{{"path", at}, {"text", std::string(text, len)}};
+	if (auto it = R.last_read.find(at); it != R.last_read.end()) {
+		write["read"] = std::move(it->second);
+		R.last_read.erase(it);
+	}
+	emit(json::Object{{"write", std::move(write)}});
 	return 0;
 }
 
@@ -837,7 +848,13 @@ local function document_class(api, what)
     return v
   end
   function Doc:set(path, value)
-    if value == nil then api.remove(self.doc, path) return end
+    if value == nil then
+      if not api.remove(self.doc, path) and api.get(self.doc, path) ~= nil then
+        error("can't remove " .. (type(path) == "table" and table.concat(path, ".") or
+            tostring(path)), 2)
+      end
+      return
+    end
     if not api.set(self.doc, path, value) then
       error("can't set " .. (type(path) == "table" and table.concat(path, ".") or
           tostring(path)) .. ": " .. what, 2)

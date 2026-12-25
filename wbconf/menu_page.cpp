@@ -51,6 +51,7 @@ struct Step {
 struct MenuState {
 	std::string path;        /* the file written (the user's menu.xml) */
 	std::string loaded;      /* the text it was loaded from */
+	std::optional<std::string> on_disk;  /* the user's file then (none: Waybox's own shown) */
 	std::string problem;     /* why it couldn't be read, if so */
 	std::string id = "root-menu";
 	std::vector<Step> steps;
@@ -124,7 +125,8 @@ const wb::MenuEntry *entry_at(const wb::MenuEntry &menu, const Path &p) {
 std::string does_text(const wb::MenuEntry &e, const wb::MenuDocument &doc) {
 	switch (e.kind) {
 	case K::Item:
-		return e.actions.empty() ? std::string(_("Does nothing")) : wb::describe_actions(e.actions);
+		return e.actions.empty() ? std::string(_("Does nothing"))
+				: wb::describe_actions(e.actions, "menu.xml");
 	case K::Separator:
 		return e.label.empty() ? std::string(_("A divider")) : std::string(_("A title"));
 	case K::Submenu: {
@@ -600,6 +602,17 @@ GtkWidget *build_editor(Ui *ui, const wb::MenuEntry &e, const Path &p) {
 	}
 	switch (e.kind) {
 	case K::Item: {
+		if (!e.actions.empty() && e.actions[0].advanced) {
+			/* Only menu.xml has all of it: said, not offered to edit. */
+			GtkWidget *does = gtk_label_new(wb::describe_actions(e.actions, "menu.xml").c_str());
+			gtk_label_set_xalign(GTK_LABEL(does), 0);
+			gtk_label_set_wrap(GTK_LABEL(does), TRUE);
+			gtk_widget_add_css_class(does, "dim-label");
+			gtk_widget_set_tooltip_text(does,
+					_("Uses If, ForEach or the like: edited in menu.xml"));
+			gtk_box_append(GTK_BOX(box), field(labels, _("Action"), does));
+			break;
+		}
 		wb::BoundAction a = e.actions.empty() ? wb::BoundAction{"Execute", {}, false} : e.actions[0];
 		GtkWidget *ae = action_editor_new(labels, a, [ui](const wb::BoundAction &now) {
 			edit_open(ui, [&now](wb::MenuEntry &x) {
@@ -614,7 +627,7 @@ GtkWidget *build_editor(Ui *ui, const wb::MenuEntry &e, const Path &p) {
 		if (e.actions.size() > 1) {
 			std::vector<wb::BoundAction> rest(e.actions.begin() + 1, e.actions.end());
 			GtkWidget *also = gtk_label_new((std::string(_("Then also: ")) +
-					wb::describe_actions(rest)).c_str());
+					wb::describe_actions(rest, "menu.xml")).c_str());
 			gtk_label_set_xalign(GTK_LABEL(also), 0);
 			gtk_widget_add_css_class(also, "dim-label");
 			gtk_box_append(GTK_BOX(box), also);
@@ -1126,13 +1139,24 @@ void populate_menu(Ui *ui) {
 		return;
 	st->path = user_menu_path();
 	std::string from = !st->path.empty() && fs::exists(st->path) ? st->path : default_menu_path();
-	st->loaded = read_text(from);
+	st->on_disk = file_text(st->path);
+	st->loaded = from == st->path ? st->on_disk.value_or("") : read_text(from);
 	st->steps.clear();
 	st->open.reset();
 	std::string err;
 	st->doc = wb::MenuDocument::from_string(st->loaded, &err);
 	st->problem = st->doc ? "" : from + ": " + err + ". " + _("Fix it, then reopen wbconf.");
 	render(ui);
+}
+
+std::optional<OutsideChange> menu_changed_outside(Ui *ui) {
+	MenuState *st = ui->menu.get();
+	if (st == nullptr || st->steps.empty() || !st->doc)
+		return std::nullopt;
+	std::optional<std::string> now = file_text(st->path);
+	if (now == st->on_disk)
+		return std::nullopt;
+	return OutsideChange{st->path, std::move(now)};
 }
 
 bool apply_menu(Ui *ui, std::string *error) {
@@ -1147,6 +1171,7 @@ bool apply_menu(Ui *ui, std::string *error) {
 	if (!write_file_atomic(st->path, text, error))
 		return false;
 	st->loaded = text;
+	st->on_disk = text;
 	st->steps.clear();
 	render(ui);
 	return true;

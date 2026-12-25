@@ -202,6 +202,13 @@ struct AppRuleEntry {
 	bool position_kept = false;
 };
 
+/* Where each of `was` (a file's rules, as read) is in `now` (its rules
+ * since): the place it had if nothing changed, else the one rule with its
+ * content. nullopt: gone or changed, or which it is can't be told (it's
+ * there more, or fewer, times than it was). */
+std::vector<std::optional<size_t>> find_app_rules(const std::vector<AppRule> &was,
+		const std::vector<AppRule> &now);
+
 class RcDocument {
 public:
 	RcDocument(RcDocument &&) noexcept;

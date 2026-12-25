@@ -14,7 +14,8 @@
  * runner -> wbconf, any number of these, then {"done": true}:
  *   {"page": PAGE}                         (answering open)
  *   {"update": {KEY: {"value"|"visible"|"enabled"|"problem": ...}}}
- *   {"write": {"path": PATH, "text": TEXT}}  (to do on save)
+ *   {"write": {"path": PATH, "text": TEXT}}  (to do on save; with "read": TEXT, what
+ *       it last read there, null if nothing, for wbconf to see it changed since)
  *   {"run": [ARGV...]}
  *   {"reload": true}                       (as the integration's Reload= says)
  *   {"error": {"line": N, "message": TEXT}}

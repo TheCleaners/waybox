@@ -760,7 +760,23 @@ GtkWidget *build_lua_page_for(Ui *ui, const wb::Integration *in, std::shared_ptr
 struct UnsavedChange;
 void lua_page_changes(Ui *ui, const std::string &id, const std::string &where,
 		GtkWidget *target, std::vector<UnsavedChange> &out);
-bool save_lua_pages(Ui *ui, std::string *error);
+/* A file an editor read, changed since by something else: what it says now
+ * (nullopt: it's gone). Written over only once the user says so. */
+struct OutsideChange {
+	std::string path;
+	std::optional<std::string> now;
+	bool operator==(const OutsideChange &) const = default;
+};
+/* The pages with changes asked to save, their answers kept for
+ * save_lua_pages (nothing written yet): the files they'd write that
+ * changed since they read them. */
+std::vector<OutsideChange> prepare_lua_pages(Ui *ui);
+/* What prepare_lua_pages had answered, written; `accepted`: the changed
+ * files to write over. A page that failed (an error, stopped, no answer)
+ * writes nothing and keeps its changes; false with the first one's why. */
+bool save_lua_pages(Ui *ui, const std::vector<OutsideChange> &accepted, std::string *error);
+/* The pages prepared that would write one of `files`, read again. */
+void reread_lua_pages(Ui *ui, const std::vector<OutsideChange> &files);
 /* Tests: set a control ("KEY", value) or click ("click", KEY); dump it. */
 void lua_page_test(Ui *ui, const std::string &id, const std::string &what,
 		const std::string &value);
@@ -878,6 +894,8 @@ void populate_shortcuts(Ui *ui, const wb::RcDocument *doc);
 GtkWidget *build_menu_block(Ui *ui);
 void populate_menu(Ui *ui);
 bool apply_menu(Ui *ui, std::string *error);
+/* Its file, if there are changes to write and it changed since it was read. */
+std::optional<OutsideChange> menu_changed_outside(Ui *ui);
 void menu_dump(Ui *ui);
 void menu_test_step(Ui *ui, const std::string &step);
 /* The scripts Waybox runs (init.lua, rc.xml's <scripts>): each its file's
@@ -886,13 +904,15 @@ std::vector<std::pair<std::string, std::string>> script_sources(const wb::RcDocu
 /* Window rules (rules_page.cpp). */
 GtkWidget *build_rules_block(Ui *ui);
 void populate_rules(Ui *ui, const wb::RcDocument *doc);
-/* The rules changed (and their order), into rc.xml at Save & Apply. */
-void apply_rules(Ui *ui, wb::RcDocument &doc);
+/* The rules changed (and their order), into rc.xml at Save & Apply. False
+ * with why: rc.xml changed since, and one can't be told in it any more. */
+bool apply_rules(Ui *ui, wb::RcDocument &doc, std::string *error);
 /* Test hooks: the rules to stderr; a step ("rule-set:2=desktop=all"). */
 void rule_dump(Ui *ui);
 void rule_test_step(Ui *ui, const std::string &step);
-/* The bindings changed, into rc.xml (at Save & Apply). */
-void apply_shortcuts(Ui *ui, wb::RcDocument &doc);
+/* The bindings changed, into rc.xml (at Save & Apply). False with why, as
+ * apply_rules. */
+bool apply_shortcuts(Ui *ui, wb::RcDocument &doc, std::string *error);
 /* Search: the "keybindings"/"mousebindings" list's rows matching `q`
  * shown (all when `whole`, the setting itself matching); whether
  * anything is. */
@@ -928,6 +948,8 @@ void load_startup_sources(Ui *ui);
 /* Written whole or not at all, where a link leads; kept in the history
  * first during a save. */
 bool write_file_atomic(const std::string &path, const std::string &text, std::string *error);
+/* A file's text; nullopt: there's none, or it can't be read. */
+std::optional<std::string> file_text(const std::string &path);
 std::vector<wb::SettingDef> startup_source_settings(Ui *ui);
 GtkWidget *build_script_block(Ui *ui);
 GtkWidget *build_xdg_block(Ui *ui);

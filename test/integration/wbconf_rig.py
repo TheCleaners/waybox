@@ -62,8 +62,11 @@ class Rig:
             time.sleep(0.1)
         return False
 
-    def run(self, steps, **extra):
-        """wbconf through `steps`: the lines it printed."""
+    def run(self, steps, outside=None, **extra):
+        """wbconf through `steps`: the lines it printed. `outside`: called
+        once wbconf is up, before the steps (a file changed under it)."""
+        if outside is not None:
+            steps = ["status"] * 3 + steps
         env = dict(self.env, WBCONF_TEST_TOC=";".join(steps + ["shortcut-visible"]), **extra)
         app = subprocess.Popen([self.wbconf], env=env, stdout=subprocess.DEVNULL,
                                stderr=subprocess.PIPE, text=True)
@@ -72,7 +75,11 @@ class Rig:
         done = threading.Event()
 
         def read():
+            pending = outside
             for line in app.stderr:
+                if pending is not None and line.startswith("status-dump:"):
+                    pending()
+                    pending = None
                 if line.startswith("shortcut-visible:"):
                     break  # the last step
                 lines.append(line.rstrip("\n"))

@@ -156,9 +156,9 @@ std::string lower_first(std::string s) {
 
 }  // namespace
 
-std::string describe_action(const BoundAction &a) {
+std::string describe_action(const BoundAction &a, const char *file) {
 	if (a.advanced)
-		return a.name + " (edit in rc.xml)";
+		return a.name + " (edit in " + file + ")";
 	const ActionInfo *info = action_info(a.name);
 	if (info == nullptr)
 		return a.name;
@@ -211,10 +211,10 @@ std::string describe_action(const BoundAction &a) {
 	return info->label;
 }
 
-std::string describe_actions(const std::vector<BoundAction> &actions) {
+std::string describe_actions(const std::vector<BoundAction> &actions, const char *file) {
 	std::string out;
 	for (size_t i = 0; i < actions.size(); ++i) {
-		std::string d = describe_action(actions[i]);
+		std::string d = describe_action(actions[i], file);
 		out += i == 0 ? d : ", then " + lower_first(d);
 	}
 	return out;
