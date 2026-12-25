@@ -6,7 +6,16 @@
 # Never the user's own folders: a session may export these. (The integration
 # tests get a home folder each: integration/wbtest.py.)
 test_home = meson.current_build_dir() / 'home'
+# The integration tests' X servers stay off the low displays, which a session
+# may use (x_display_floor.cpp; preloaded by integration/wbtest.py).
+x_display_floor = shared_module('wb_x_display_floor', 'x_display_floor.cpp',
+  # (not sanitized: it's loaded into foot, Xvfb and the rest too)
+  cpp_args: ['-DWB_TEST_X_FIRST=10', '-fno-sanitize=all'],
+  link_args: ['-fno-sanitize=all'],
+  dependencies: [dependency('dl', required: false)],
+  )
 add_test_setup('ownfolders', is_default: true, env: {
+  'WB_TEST_X_FLOOR': x_display_floor.full_path(),
   'XDG_STATE_HOME': test_home / 'state',
   'XDG_DATA_HOME': test_home / 'data',
   'XDG_CACHE_HOME': test_home / 'cache',
@@ -1593,6 +1602,7 @@ if python.found() and not get_option('tests_only')
     ['switcher_keys', 'switcher_keys_test.py', [activate_client], 60],
     ['stuck_window', 'stuck_window_test.py', [activate_client], 90],
     ['geometry_actions', 'geometry_actions_test.py', [activate_client], 60],
+    ['x_display', 'x_display_test.py', [], 60],
     ['xwayland', 'xwayland_test.py', [vpointer_client], 90],
   ]
   # Those above test Waybox (suite "compositor"); those below, wbconf and
@@ -1705,8 +1715,8 @@ if python.found() and not get_option('tests_only')
         [waybox_msg, wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 60]]
   endif
   # Run alone (Xwayland, and edge_tiling, which starts an X11 window):
-  # every Waybox instance reserves an X display (wlroots tries
-  # 33), so with many tests in parallel the one that needs Xwayland could
+  # every Waybox instance reserves an X display (wlroots tries up to :32, a
+  # test's from :10), so with many tests in parallel the one that needs Xwayland could
   # find none left.
   run_alone = ['xwayland', 'edge_tiling']
   i = 0
