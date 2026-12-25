@@ -8,8 +8,9 @@
 #include <cmath>
 
 #include <algorithm>
-
+#include <cstdint>
 #include <string>
+#include <vector>
 
 #include <pango/pangocairo.h>
 
@@ -85,42 +86,124 @@ double lightness(Color c) {
 }
 
 std::vector<std::string> wrap_text(std::string_view text, const FontSpec &font, int max_width) {
-	std::vector<std::string> lines;
-	auto fits = [&](std::string_view t) { return max_width <= 0 || measure_text(t, font).width <= max_width; };
-	std::string line;
-	size_t at = 0;
-	while (at < text.size()) {
-		size_t space = text.find(' ', at);
-		std::string_view word = text.substr(at, space == std::string_view::npos ? std::string_view::npos : space - at);
-		at = space == std::string_view::npos ? text.size() : space + 1;
-		std::string tried = line.empty() ? std::string(word) : line + " " + std::string(word);
-		if (fits(tried)) {
-			line = std::move(tried);
-			continue;
-		}
-		if (!line.empty())
-			lines.push_back(std::move(line));
-		line.clear();
-		/* A word wider than the line: broken where it must, between
-		 * characters (UTF-8's, never inside one). */
-		std::string piece;
-		for (size_t i = 0; i < word.size();) {
-			size_t n = 1;
-			while (i + n < word.size() && (static_cast<unsigned char>(word[i + n]) & 0xC0) == 0x80)
-				++n;
-			std::string next = piece + std::string(word.substr(i, n));
-			if (!piece.empty() && !fits(next)) {
-				lines.push_back(std::move(piece));
-				next = std::string(word.substr(i, n));
+	/* Pango shapes the text once and says how wide each of its clusters is;
+	 * the rows are broken by that. Its own wrapping would break a command's
+	 * "--option" after the dashes, and its time grows with the square of a
+	 * paragraph's length (60 KB without a space: a second). So it gets a
+	 * piece at a time; the next starts at the last piece's unfinished row.
+	 * A piece that's all one row is tried longer, up to kLongest. */
+	constexpr size_t kPiece = 512, kLongest = 8192;
+	std::vector<std::string> rows;
+	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+	cairo_t *cr = cairo_create(surface);
+	PangoLayout *layout = make_layout(cr, "", font);
+	pango_layout_set_single_paragraph_mode(layout, TRUE);
+	std::vector<int> widths;  /* (by the byte each cluster starts at; -1 inside one) */
+	auto shape = [&](std::string_view piece) {
+		pango_layout_set_text(layout, piece.data(), static_cast<int>(piece.size()));
+		widths.assign(piece.size(), -1);
+		PangoLayoutIter *it = pango_layout_get_iter(layout);
+		do {
+			size_t i = static_cast<size_t>(pango_layout_iter_get_index(it));
+			if (pango_layout_iter_get_run_readonly(it) == nullptr || i >= widths.size())
+				continue;  /* (the line's end) */
+			PangoRectangle r;
+			pango_layout_iter_get_cluster_extents(it, nullptr, &r);
+			widths[i] = std::max(widths[i], 0) + r.width;
+		} while (pango_layout_iter_next_cluster(it));
+		pango_layout_iter_free(it);
+	};
+	const int64_t most = max_width > 0 ? int64_t{max_width} * PANGO_SCALE : INT64_MAX;
+	/* A row to `next` added; how far it went. On its own it may be a little
+	 * wider than its clusters were together (kerned, or joined, across the
+	 * break): then it ends earlier. */
+	PangoLayout *alone = make_layout(cr, "", font);
+	pango_layout_set_single_paragraph_mode(alone, TRUE);
+	auto add = [&](std::string_view piece, size_t from, size_t next) {
+		for (;;) {
+			std::string_view row = piece.substr(from, next - from);
+			if (max_width > 0)  /* (spaces at its end may reach past the width) */
+				row = row.substr(0, row.find_last_not_of(' ') + 1);
+			if (max_width <= 0 || row.empty()) {
+				rows.emplace_back(row);
+				return next;
 			}
-			piece = std::move(next);
-			i += n;
+			int w = 0;
+			pango_layout_set_text(alone, row.data(), static_cast<int>(row.size()));
+			pango_layout_get_pixel_size(alone, &w, nullptr);
+			size_t space = row.rfind(' ');
+			size_t before = from + row.size();
+			do
+				--before;
+			while (before > from && widths[before] < 0);
+			if (w <= max_width || before <= from) {
+				rows.emplace_back(row);
+				return next;
+			}
+			next = space != std::string_view::npos && row.find_first_not_of(' ') < space
+					? from + space + 1 : before;
 		}
-		line = std::move(piece);
+	};
+
+	for (size_t at = 0; at <= text.size();) {
+		size_t end = std::min(text.find('\n', at), text.size());
+		size_t size = max_width > 0 ? kPiece : end - at;
+		while (at < end) {
+			size_t n = std::min(size, end - at);
+			while (at + n < end && n > 1 && (static_cast<unsigned char>(text[at + n]) & 0xC0) == 0x80)
+				--n;  /* (between characters) */
+			std::string_view piece = text.substr(at, n);
+			shape(piece);
+			size_t row = 0, space = 0;  /* where the row starts; after its last space (0: none) */
+			bool word = false;  /* (it has more than spaces) */
+			int64_t width = 0;
+			for (size_t i = 0; i < n; ++i) {
+				if (widths[i] < 0)
+					continue;
+				if (piece[i] == ' ') {
+					width += widths[i];
+					if (word)
+						space = i + 1;
+					continue;
+				}
+				if (width + widths[i] > most && i > row) {
+					/* At its last space, else (a word wider than the row)
+					 * here; what's after the break is counted again. */
+					size_t next = space > row ? space : i;
+					row = add(piece, row, next);
+					width = 0;
+					for (size_t k = row; k < i; ++k)
+						width += std::max(widths[k], 0);
+				}
+				word = true;
+				width += widths[i];
+				if (width > most && i > row) {  /* (the rest of its word doesn't fit either) */
+					row = add(piece, row, i);
+					width = 0;
+					for (size_t k = row; k <= i; ++k)
+						width += std::max(widths[k], 0);
+				}
+			}
+			if (at + n == end) {
+				while ((row = add(piece, row, n)) < n)
+					;
+				at = end;
+			} else if (row == 0 && size < kLongest) {
+				size *= 2;
+			} else {
+				at += row == 0 ? add(piece, 0, n) : row;
+				size = kPiece;
+			}
+		}
+		if (end == 0 || text[end - 1] == '\n')
+			rows.emplace_back();  /* (an empty line) */
+		at = end + 1;
 	}
-	if (!line.empty() || lines.empty())
-		lines.push_back(std::move(line));
-	return lines;
+	g_object_unref(alone);
+	g_object_unref(layout);
+	cairo_destroy(cr);
+	cairo_surface_destroy(surface);
+	return rows;
 }
 
 void paint_rect(cairo_t *cr, double x, double y, double w, double h,

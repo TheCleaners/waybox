@@ -57,7 +57,9 @@ Color color_of(const Paint &p);
 double lightness(Color c);
 
 /* Text as lines that each fit `max_width` (logical px): broken at spaces,
- * a word wider than that broken where it must; at least one line. */
+ * a word wider than that between its characters (what's drawn as one,
+ * never inside); each '\n' starts another; at least one line. Only spaces
+ * at a line's end are left out. */
 std::vector<std::string> wrap_text(std::string_view text, const FontSpec &font, int max_width);
 
 /* Draw one line of text with its top-left at (x, y). */

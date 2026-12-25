@@ -1,5 +1,12 @@
 #include "wb_test.hpp"
 
+#include <time.h>
+
+#include <algorithm>
+#include <iterator>
+#include <string>
+#include <vector>
+
 #include <glib.h>
 
 #include "waybox/render.hpp"
@@ -112,6 +119,76 @@ WB_TEST(wrap_text_fits_and_keeps_every_character) {
 	WB_CHECK(accents.size() > 1);
 	for (const std::string &l : accents)
 		WB_CHECK(!l.empty() && g_utf8_validate(l.data(), static_cast<gssize>(l.size()), nullptr));
+}
+
+namespace {
+
+std::string repeated(const std::string &s, int n) {
+	std::string out;
+	while (n-- > 0)
+		out += s;
+	return out;
+}
+
+double thread_cpu_ms() {
+	struct timespec t;
+	clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+	return static_cast<double>(t.tv_sec) * 1e3 + static_cast<double>(t.tv_nsec) / 1e6;
+}
+
+}  // namespace
+
+WB_TEST(wrap_text_long_text_whole_and_quick) {
+	wb::FontSpec f;
+	f.family = "monospace";
+	const int width = 560;
+	/* Long enough to be wrapped in pieces: every character there, in order,
+	 * each row fitting, and full where nothing but the width broke it. */
+	const std::string texts[] = {
+			repeated("QUJDRA", 2000),  /* one word */
+			repeated("\u0645\u0631\u062d\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645 ", 300),  /* right to left */
+			repeated("e\u0301a\u0308\u0323", 1500),  /* combining characters */
+			repeated("\u6f22\u5b57\u304b\u306a", 800),
+			repeated("rm -rf ./build && ", 400)};
+	for (const std::string &text : texts) {
+		auto rows = wb::wrap_text(text, f, width);
+		std::string joined, spaceless;
+		for (const std::string &r : rows) {
+			WB_CHECK(wb::measure_text(r, f).width <= width);
+			joined += r;
+			/* (never a mark apart from its letter: U+0300 to U+036F) */
+			WB_CHECK(r.empty() || (static_cast<unsigned char>(r[0]) != 0xCC && static_cast<unsigned char>(r[0]) != 0xCD));
+		}
+		std::erase(joined, ' ');
+		std::ranges::copy_if(text, std::back_inserter(spaceless), [](char c) { return c != ' '; });
+		WB_CHECK(joined == spaceless);
+	}
+	auto word = wb::wrap_text(texts[0], f, width);
+	for (size_t i = 0; i + 1 < word.size(); ++i)
+		WB_CHECK(word[i].size() == word[0].size());
+	/* A command's words whole: never broken after "--" or a "/". */
+	const std::string options = repeated("--from=markdown+smart ./src/pages/a-b.md ", 100);
+	for (const std::string &r : wb::wrap_text(options, f, width))
+		WB_CHECK(r.starts_with("--from=markdown+smart") || r.starts_with("./src/pages/a-b.md"));
+	/* A word too wide for a row starts one of its own, and what follows it
+	 * shares its last. */
+	auto mixed = wb::wrap_text("echo " + repeated("QUJD", 40) + " | sh", f, width);
+	WB_CHECK(mixed.size() > 2 && mixed[0] == "echo" && mixed.back().ends_with("QUJD | sh"));
+	/* Nothing but spaces, more than fit, and between two words. */
+	WB_CHECK(wb::wrap_text(repeated(" ", 700), f, width) == std::vector<std::string>{""});
+	WB_CHECK((wb::wrap_text("a" + repeated(" ", 700) + "b", f, width) == std::vector<std::string>{"a", "b"}));
+	/* Its indentation and its line ends are the text's. */
+	WB_CHECK((wb::wrap_text("  a\n\nb", f, width) == std::vector<std::string>{"  a", "", "b"}));
+	/* What a question may show at most, in one word: in a time that grows
+	 * with its length, not with its square (a sixteenth of it, sixteen
+	 * times: about 1; the square's would be 16). */
+	double t = thread_cpu_ms();
+	for (int i = 0; i < 16; ++i)
+		wb::wrap_text(repeated("QUJD", 1000), f, width);
+	double parts = thread_cpu_ms() - t;
+	t = thread_cpu_ms();
+	wb::wrap_text(repeated("QUJD", 16000), f, width);
+	WB_CHECK(thread_cpu_ms() - t < parts * 4);
 }
 
 WB_TEST(paint_text_puts_ink_on_the_surface) {
