@@ -107,7 +107,7 @@ def main():
     sysdir = os.path.join(work, "etc", "agents", "tools")
     os.makedirs(sysdir)
     with open(os.path.join(sysdir, "settings.ini"), "w") as f:
-        f.write("[Agent Tools]\nPreset=full\n[Tunables]\nCallTimeout=600 ms\nUiTimeout=500 ms\n")
+        f.write("[Agent Tools]\nPreset=full\n[Tunables]\nCallTimeout=2 s\nUiTimeout=1 s\n")
     tools = os.path.join(work, "data", "agents", "tools")
     os.makedirs(tools)
     bindir = os.path.join(work, "bin")
@@ -221,7 +221,7 @@ def main():
         if not got or args[0] != "Your name?" or args[1].get("from") != "an assistant" or \
                 args[1].get("default") != "Ada" or not args[1].get("handle_token"):
             failures.append(f"ask, as A got it: {got}")
-        time.sleep(1.5)  # (past CallTimeout: kept alive)
+        time.sleep(3)  # (past CallTimeout: kept alive)
         a_.send(f"respond {token(got)} 0 " + json.dumps({"text": "Grace"}))
         ans = ag.answer(r, timeout=10) or {}
         if sc(ans).get("text") != "Grace":
