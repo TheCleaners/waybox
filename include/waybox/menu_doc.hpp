@@ -54,6 +54,9 @@ public:
 	static std::optional<MenuDocument> load_file(const std::string &path,
 			std::string *error = nullptr);
 	std::string to_string() const;
+	/* The text to put in the file's place; nullopt, with why, when it can't
+	 * be written (the file's encoding). */
+	std::optional<std::string> text_to_save(std::string *error = nullptr) const;
 	bool save_file(const std::string &path, std::string *error = nullptr) const;
 
 	/* The menus defined at the top of the file, by id, in order. */

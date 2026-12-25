@@ -1162,19 +1162,36 @@ std::optional<OutsideChange> menu_changed_outside(Ui *ui) {
 	return OutsideChange{st->path, std::move(now)};
 }
 
+/* What a save writes. */
+std::optional<std::string> menu_text(MenuState *st, std::string *error) {
+	/* Waybox's own menu put back and not changed since: its very file. */
+	if (st->steps.back().op == Step::Op::Replace)
+		return st->steps.back().text;
+	std::string why;
+	std::optional<std::string> text = st->doc->text_to_save(&why);
+	if (!text)
+		*error = "could not save " + st->path + ": " + why;
+	return text;
+}
+
+bool menu_writable(Ui *ui, std::string *error) {
+	MenuState *st = ui->menu.get();
+	return st == nullptr || st->steps.empty() || !st->doc || menu_text(st, error);
+}
+
 bool apply_menu(Ui *ui, std::string *error) {
 	MenuState *st = ui->menu.get();
 	if (st == nullptr || st->steps.empty() || !st->doc)
 		return true;
+	std::optional<std::string> text = menu_text(st, error);
+	if (!text)
+		return false;
 	std::error_code ec;
 	fs::create_directories(fs::path(st->path).parent_path(), ec);
-	/* Waybox's own menu put back and not changed since: its very file. */
-	std::string text = st->steps.back().op == Step::Op::Replace ? st->steps.back().text
-			: st->doc->to_string();
-	if (!write_file_atomic(st->path, text, error))
+	if (!write_file_atomic(st->path, *text, error))
 		return false;
-	st->loaded = text;
-	st->on_disk = text;
+	st->loaded = *text;
+	st->on_disk = *text;
 	st->steps.clear();
 	render(ui);
 	return true;

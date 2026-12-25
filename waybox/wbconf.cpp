@@ -925,11 +925,14 @@ bool RcDocument::save_file(const std::string &path, std::string *error) const {
 	if (!existed && target != fs::path(path) && !fs::is_directory(target.parent_path(), ec))
 		return fail("could not save " + path + ": it's a link to " + target.string() +
 				", whose folder isn't there");
+	std::string why;
+	std::optional<std::string> text = xml_edit::text_to_save(doc_.get(), {prolog_, crlf_}, &why);
+	if (!text)
+		return fail("could not save " + path + ": " + why);
 
 	if (keeper.before) {
-		std::string why;
 		bool kept = keeper.before(path, &why);
-		bool written = kept && wb::write_file_atomic(target.string(), to_string(), &why);
+		bool written = kept && wb::write_file_atomic(target.string(), *text, &why);
 		if (keeper.after)
 			keeper.after();
 		return written || fail((kept ? "could not save " : "could not keep the old file: ") + why);
@@ -944,8 +947,7 @@ bool RcDocument::save_file(const std::string &path, std::string *error) const {
 
 	/* A new file of its own beside it (mkstemp: a link or FIFO planted at
 	 * a fixed name isn't followed), its mode kept, synced, renamed over. */
-	std::string why;
-	if (!wb::write_file_atomic(target.string(), to_string(), &why))
+	if (!wb::write_file_atomic(target.string(), *text, &why))
 		return fail("could not save " + why);
 	return true;
 }

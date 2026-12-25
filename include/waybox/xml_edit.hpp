@@ -49,8 +49,11 @@ struct TextStyle {
 };
 TextStyle text_style(std::string_view text);
 /* The document as text, in that style: in the encoding it declares, or
- * UTF-8. */
+ * UTF-8. "" when libxml2 can't write it. */
 std::string to_text(xmlDoc *doc, const TextStyle &style);
+/* The same, to put in the file's place: nullopt, with why, unless it can be
+ * read again (an encoding libxml2 reads but doesn't write). */
+std::optional<std::string> text_to_save(xmlDoc *doc, const TextStyle &style, std::string *why);
 
 }  // namespace wb::xml_edit
 

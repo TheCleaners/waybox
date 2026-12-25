@@ -1382,3 +1382,34 @@ WB_TEST(save_through_a_dangling_link) {
 	WB_CHECK(doc->save_file(rc.string(), &err) && fs::is_symlink(rc));
 	fs::remove_all(dir);
 }
+
+/* An encoding libxml2 reads but can't write (glibc's; elsewhere it may not
+ * read it either): refused, the file and what's beside it as they were. */
+WB_TEST(save_never_writes_an_empty_file) {
+	namespace fs = std::filesystem;
+	char tmpl[] = "/tmp/wbconf-test-XXXXXX";
+	WB_CHECK(mkdtemp(tmpl) != nullptr);
+	fs::path dir = tmpl, rc = dir / "rc.xml";
+	for (const char *encoding : {"LATIN-GREEK", "UTF-7"}) {
+		const std::string text = std::string("<?xml version=\"1.0\" encoding=\"") + encoding +
+				"\"?>\n<openbox_config><theme><name>A</name></theme></openbox_config>\n";
+		std::ofstream(rc) << text;
+		auto doc = RcDocument::load_file(rc.string());
+		if (!doc) {
+			printf("  (%s isn't read here)\n", encoding);
+			continue;
+		}
+		int kept = 0;
+		RcDocument::set_keeper({.before = [&kept](const std::string &, std::string *) {
+			return ++kept > 0;
+		}, .after = {}});
+		std::string err;
+		WB_CHECK(!doc->save_file(rc.string(), &err) && kept == 0);
+		WB_CHECK(err.find(std::string("can't be written in its encoding (") + encoding) !=
+				std::string::npos);
+		RcDocument::set_keeper({});
+		WB_CHECK(!doc->save_file(rc.string(), &err));
+		WB_CHECK(slurp(rc) == text && !fs::exists(rc.string() + ".bak"));
+	}
+	fs::remove_all(dir);
+}

@@ -13,7 +13,9 @@
    there either, else written there. The link stays.
 5. Every control shown has a name for a screen reader; Tab leaves every
    text field.
-6. A long status takes a second line; a short one moves nothing.
+6. A file in an encoding that can be read but not written: nothing is
+   saved, nor kept in the history, whichever of rc.xml and menu.xml it is.
+7. A long status takes a second line; a short one moves nothing.
 
 Skips (exit 77) without a headless display.
 
@@ -149,7 +151,30 @@ def check(rig, rc, fresh, status):
     lines = rig.run(["set:inputmethod=custom", "unnamed"], GTK_A11Y="test")
     rig.check(said(lines, "unnamed-dump:") == [""], f"names: {lines}")
 
-    # 6. The status line's height.
+    # 6. An encoding read but not written.
+    def history():
+        return sorted(f for _, _, fs in os.walk(rig.history) for f in fs)
+
+    menu = rig.path("config", "waybox", "menu.xml")
+    menu_text = ('<?xml version="1.0"%s?>\n<openbox_menu><menu id="root-menu" label="M">'
+                 '<item label="A"><action name="Exit"/></item></menu></openbox_menu>\n')
+    odd = ' encoding="UTF-7"'
+    for name in ("rc.xml", "menu.xml"):
+        fresh()
+        rig.write(menu, menu_text % (odd if name == "menu.xml" else ""))
+        if name == "rc.xml":
+            rig.write(rc, (RC % "").replace(' encoding="UTF-8"', odd))
+        before, kept = (read(rc), read(menu)), history()
+        lines = rig.run(["set:margins.top=3", "menu-set:1=label=B", "save", "status"])
+        said_so = status(lines) or ""
+        rig.check(said_so.startswith("Not saved: could not save ") and
+                  said_so.endswith(name + ": its text can't be written in its encoding "
+                                   "(UTF-7)"), f"{name}: {said_so}")
+        rig.check((read(rc), read(menu)) == before, f"{name}: written")
+        rig.check(history() == kept, f"{name}: kept in the history")
+    os.unlink(menu)
+
+    # 7. The status line's height.
     lines = rig.run(["status-size", "say:Saved and applied.", "status-size",
                      "say:" + "A long message, said in full. " * 8, "status-size", "say:",
                      "status-size"])

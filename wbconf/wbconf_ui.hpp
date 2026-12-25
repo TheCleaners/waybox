@@ -913,6 +913,8 @@ void populate_shortcuts(Ui *ui, const wb::RcDocument *doc);
 GtkWidget *build_menu_block(Ui *ui);
 void populate_menu(Ui *ui);
 bool apply_menu(Ui *ui, std::string *error);
+/* False, with why, if apply_menu couldn't: asked before anything is written. */
+bool menu_writable(Ui *ui, std::string *error);
 /* Its file, if there are changes to write and it changed since it was read. */
 std::optional<OutsideChange> menu_changed_outside(Ui *ui);
 void menu_dump(Ui *ui);

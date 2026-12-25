@@ -196,7 +196,8 @@ void save(Ui *ui, const std::vector<OutsideChange> &accepted) {
 	doc->apply(now, base);
 	apply_bindings(ui, *doc);
 	std::string err;
-	if (!apply_shortcuts(ui, *doc, &err) || !apply_rules(ui, *doc, &err)) {
+	if (!apply_shortcuts(ui, *doc, &err) || !apply_rules(ui, *doc, &err) ||
+			!menu_writable(ui, &err)) {
 		set_lasting_status(ui, std::string(_("Not saved: ")) + err);
 		return;
 	}

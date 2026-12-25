@@ -267,3 +267,24 @@ WB_TEST(menu_text_keeps_its_style) {
 			"<openbox_menu><menu id=\"root-menu\" label=\"Gr\xFCn\"/></openbox_menu>\n");
 	WB_CHECK(latin && latin->to_string().find("Gr\xFCn") != std::string::npos);
 }
+
+/* An encoding libxml2 reads but can't write (glibc's): not saved. */
+WB_TEST(menu_never_written_empty) {
+	char tmpl[] = "/tmp/menu-doc-test-XXXXXX";
+	WB_CHECK(mkdtemp(tmpl) != nullptr);
+	std::string path = std::string(tmpl) + "/menu.xml";
+	const std::string text = "<?xml version=\"1.0\" encoding=\"LATIN-GREEK\"?>\n"
+			"<openbox_menu><menu id=\"root-menu\" label=\"M\"/></openbox_menu>\n";
+	std::ofstream(path) << text;
+	if (auto d = MenuDocument::load_file(path)) {
+		std::string err;
+		WB_CHECK(!d->save_file(path, &err));
+		WB_CHECK(err == "its text can't be written in its encoding (LATIN-GREEK)");
+		std::stringstream now;
+		now << std::ifstream(path).rdbuf();
+		WB_CHECK_EQ(now.str(), text);
+	} else {
+		printf("  (LATIN-GREEK isn't read here)\n");
+	}
+	std::filesystem::remove_all(tmpl);
+}

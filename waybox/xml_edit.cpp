@@ -5,6 +5,8 @@
 #include <optional>
 #include <utility>
 
+#include <libxml/parser.h>
+
 namespace wb::xml_edit {
 
 namespace {
@@ -251,6 +253,25 @@ std::string to_text(xmlDoc *doc, const TextStyle &style) {
 		out = style.prolog + out.substr(std::min(end, out.size()));
 	}
 	return out;
+}
+
+std::optional<std::string> text_to_save(xmlDoc *doc, const TextStyle &style, std::string *why) {
+	std::string out = to_text(doc, style);
+	if (!out.empty()) {
+		xmlDoc *again = xmlReadMemory(out.data(), static_cast<int>(out.size()), nullptr, nullptr,
+				XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
+		if (again != nullptr) {
+			xmlFreeDoc(again);
+			return out;
+		}
+	}
+	if (why != nullptr) {
+		*why = "its text can't be written";
+		if (doc->encoding != nullptr)
+			*why += std::string(" in its encoding (") +
+					reinterpret_cast<const char *>(doc->encoding) + ")";
+	}
+	return std::nullopt;
 }
 
 }  // namespace wb::xml_edit

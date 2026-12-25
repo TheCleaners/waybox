@@ -226,10 +226,15 @@ std::string MenuDocument::to_string() const {
 	return xe::to_text(impl_->doc, impl_->style);
 }
 
+std::optional<std::string> MenuDocument::text_to_save(std::string *error) const {
+	return xe::text_to_save(impl_->doc, impl_->style, error);
+}
+
 bool MenuDocument::save_file(const std::string &path, std::string *error) const {
 	/* Whole or not at all: a new file of its own beside it (mkstemp: a
 	 * link or FIFO planted at a fixed name isn't followed), renamed over. */
-	return wb::write_file_atomic(path, to_string(), error);
+	std::optional<std::string> text = text_to_save(error);
+	return text && wb::write_file_atomic(path, *text, error);
 }
 
 std::vector<std::string> MenuDocument::menu_ids() const {
