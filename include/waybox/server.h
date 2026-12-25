@@ -312,6 +312,9 @@ void wb_spawn(const char *cmd);
 /* An action's command: wb_spawn, and when the user started the action
  * (server->user_action), a notice if it fails (command_feedback.hpp). */
 void wb_run_command(struct wb_server *server, const std::string &command);
+/* Something the user should know, as a notification (or on the screen,
+ * without a daemon for those). */
+void wb_tell_user(struct wb_server *server, const std::string &title, const std::string &body);
 /* The notification daemon's client; there's none without the GLib thread. */
 wb::Notifier *wb_notifier(struct wb_server *server);
 /* Tests only (WAYBOX_TEST_GPU_RESET=1): as if the GPU was reset. */

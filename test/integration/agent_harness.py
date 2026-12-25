@@ -86,10 +86,13 @@ class Harness:
         # (RedeemActivation: tokens made from the user's own act, each with
         # the pid that made it; one use each; changeable)
         self.user_tokens = {}
-        # (UiRequest: (conn, pid, open) as called, in order; ui_refuse: refused)
+        # (UiRequest: (conn, pid, open) as called, in order; ui_refuse: refused;
+        # ui_silent: never answered)
         self.ui_requests = []
         self.ui_titles = {}      # (UiRequest: a conn's "title", when one was given)
         self.ui_refuse = False
+        self.ui_silent = False
+        self.ui_held = []
         self.locked = False
         self.away = False
         self.stopped = False
@@ -248,6 +251,9 @@ class Harness:
             self.ui_requests.append((conn, info.get("pid"), info.get("open")))
             if "title" in info:
                 self.ui_titles[conn] = info["title"]
+            if self.ui_silent:
+                self.ui_held.append(inv)  # (kept: dropped, it would be answered)
+                return
             if self.ui_refuse:
                 inv.return_dbus_error("org.freedesktop.DBus.Error.Failed", "refused")
             else:
@@ -502,13 +508,13 @@ class Harness:
             pass
 
     # -- an agent, on the hub's socket ---------------------------------
-    def agent(self, token=None):
+    def agent(self, token=None, lower=None):
         path = os.path.join(self.run_dir, "agents", "tools", "agent")
         for _ in range(200):
             if os.path.exists(path):
                 break
             time.sleep(0.02)
-        return Agent(path, token)
+        return Agent(path, token, lower)
 
     def audit(self):
         path = os.path.join(self.state_dir, "agents", "tools", "audit.log")
@@ -551,13 +557,15 @@ def _png_1x1():
 class Agent:
     """A stateless agent speaking straight to the hub's socket."""
 
-    def __init__(self, path, token=None):
+    def __init__(self, path, token=None, lower=None):
         self.s = socket.socket(socket.AF_UNIX)
         self.s.connect(path)
         self.f = self.s.makefile("rb")
         hs = {"agent-tools": 1, "label": "harness-agent"}
         if token is not None:
             hs["token"] = token
+        if lower is not None:
+            hs["lower"] = lower
         self.s.sendall((json.dumps(hs) + "\n").encode())
         self.handshake = json.loads(self.f.readline())
         self.messages = []

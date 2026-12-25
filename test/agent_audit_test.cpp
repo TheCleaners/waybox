@@ -283,3 +283,60 @@ WB_TEST(audit_refuses_a_link) {
 	Audit a(d.path, Tunables{});
 	WB_CHECK(!a.ok());
 }
+
+namespace {
+
+std::string raw(const std::string &file) {
+	std::ifstream f(file);
+	return {std::istreambuf_iterator<char>(f), {}};
+}
+
+}  // namespace
+
+WB_TEST(audit_goes_on_after_half_a_line) {
+	Dir d;
+	std::string path;
+	{
+		Audit a(d.path, Tunables{});
+		a.write(json::Object{{"event", "intent"}, {"call", "c-1"}}, true);
+		path = a.path();
+	}
+	/* (a crash inside a line) */
+	std::ofstream(path, std::ios::app) << R"({"event":"call","ca)";
+	{
+		Audit a(d.path, Tunables{});
+		a.write(json::Object{{"event", "intent"}, {"call", "c-2"}}, true);
+		a.write(json::Object{{"event", "hub"}});
+	}
+	auto got = lines(path);
+	WB_CHECK(got.size() == 3 && got[1].str("call") == "c-2" && got[2].str("event") == "hub");
+	WB_CHECK(raw(path).find("\n\n") == std::string::npos);
+	Audit after(d.path, Tunables{});
+	WB_CHECK(after.recover() == 2);
+	/* A whole file is only added to. */
+	WB_CHECK(raw(path).find("\n\n") == std::string::npos);
+}
+
+WB_TEST(audit_takes_back_half_a_line) {
+	Dir d;
+	Audit a(d.path, Tunables{});
+	a.write(json::Object{{"event", "first"}});
+	const std::string before = raw(a.path());
+	/* A write that stops partway (a full disk; here, the most a file may
+	 * hold): nothing of it stays, and the next line is whole. */
+	struct sigaction ignore {}, old {};
+	ignore.sa_handler = SIG_IGN;
+	sigaction(SIGXFSZ, &ignore, &old);
+	struct rlimit was {};
+	getrlimit(RLIMIT_FSIZE, &was);
+	struct rlimit low = was;
+	low.rlim_cur = before.size() + 10;
+	setrlimit(RLIMIT_FSIZE, &low);
+	const bool wrote = a.write(json::Object{{"event", "second"}});
+	setrlimit(RLIMIT_FSIZE, &was);
+	sigaction(SIGXFSZ, &old, nullptr);
+	WB_CHECK(!wrote && !a.error().empty() && raw(a.path()) == before);
+	WB_CHECK(a.write(json::Object{{"event", "third"}}));
+	auto got = lines(a.path());
+	WB_CHECK(got.size() == 2 && got[1].str("event") == "third");
+}

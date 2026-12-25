@@ -22,6 +22,7 @@
 #include "agent_hub_xml.h"
 #include "waybox/agent_clients.hpp"
 #include "waybox/numbers.hpp"
+#include "waybox/whole_chars.hpp"
 #include "agents.hpp"
 #include "ask_hub.hpp"
 #include "audit.hpp"
@@ -132,7 +133,7 @@ bool confirm_provider(const std::string &id) {
 std::string integration_shown(const std::string &app_id) {
 	for (const wb::AgentClient &c : wb::load_agent_clients())
 		if (c.app_id == app_id && c.name != app_id)
-			return c.name.substr(0, 64) + " (" + app_id + ")";
+			return std::string(wb::whole_chars(c.name, 64)) + " (" + app_id + ")";
 	return app_id;
 }
 
@@ -312,7 +313,7 @@ void propose_now(GDBusMethodInvocation *inv, GVariant *params_change, bool count
 		};
 		if (!bindings_known_profile(profile))
 			return invalid("a binding's profile: safe, trusted or full");
-		label = label.substr(0, 64);
+		label = std::string(wb::whole_chars(label, 64));
 		if (bindings_label_taken(label))
 			return invalid("a binding labeled \"" + label + "\" exists: labels name bindings, one each");
 		if (!integration.empty() && !bindings_valid_integration(integration))
@@ -346,6 +347,11 @@ void propose_now(GDBusMethodInvocation *inv, GVariant *params_change, bool count
 		}
 		shown = true;
 	} else if (kind == "level") {
+		if (std::string why = settings_ignored(); !why.empty()) {
+			g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.AccessDenied",
+					("the user's settings are ignored here, so there's nothing to raise: " + why).c_str());
+			return;
+		}
 		shown = settings_propose();
 	} else if (kind == "resume") {
 		compositor_confirm(json::Object{{"kind", "resume"}}, [](uint32_t) {});
@@ -625,6 +631,10 @@ std::string hub_state_message(const std::string &outcome, const std::string &why
 			return "It couldn't be recorded before it ran.";
 		if (why == "away")
 			return "The user was away.";
+		if (why == "busy")
+			return "Its provider was busy with other calls for too long.";
+		if (why == "approval")
+			return "Its provider's approval changed.";
 		return "A rule refused it.";
 	}
 	return "It ended.";

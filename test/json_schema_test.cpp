@@ -129,3 +129,33 @@ WB_TEST(schema_unchecked_named) {
 		"items":{"$ref":"https://example.com/s.json"}})"));
 	WB_CHECK((u == std::vector<std::string>{"$ref", "format", "unevaluatedProperties"}));
 }
+
+WB_TEST(schema_bounded_work) {
+	/* Refers to itself, several ways at once: no end to it; refused with
+	 * the limit named, under "not" too. */
+	auto limit = [](const std::string &w) { return w.find("more than 200000 steps") != std::string::npos ||
+			w.find("nested too deep") != std::string::npos; };
+	WB_CHECK(limit(why(R"({"anyOf":[{"$ref":"#"},{"$ref":"#"},{"$ref":"#"},{"$ref":"#"}]})", "{}")));
+	WB_CHECK(limit(why(R"({"not":{"$ref":"#"}})", "{}")));
+	WB_CHECK(limit(why(R"({"not":{"allOf":[{"$ref":"#"}]}})", "{}")));
+	/* It ends in each of its branches, but there are too many. */
+	std::string s = R"({"$defs":{"d0":{"type":"object"})";
+	for (int i = 1; i <= 12; ++i) {
+		std::string r = "{\"$ref\":\"#/$defs/d" + std::to_string(i - 1) + "\"}";
+		s += ",\"d" + std::to_string(i) + "\":{\"allOf\":[" + r + "," + r + "," + r + "," + r + "]}";
+	}
+	s += R"(},"$ref":"#/$defs/d12"})";
+	WB_CHECK(why(s.c_str(), "{}").find("more than 200000 steps") != std::string::npos);
+	/* A reference nowhere isn't a value that doesn't fit: "not" says no more. */
+	WB_CHECK(!fits(R"({"not":{"$ref":"#/$defs/None"}})", "1"));
+	WB_CHECK(!fits(R"({"anyOf":[{"$ref":"#/$defs/None"},{"type":"integer"}]})", "1"));
+	/* A tree, by a schema that refers to itself: fine; and a large call. */
+	const char *tree = R"({"type":"object","properties":{"kids":{"type":"array","items":{"$ref":"#"}}}})";
+	WB_CHECK(fits(tree, R"({"kids":[{"kids":[{"kids":[]},{}]},{}]})"));
+	std::string many = "[";
+	for (int i = 0; i < 20000; ++i)
+		many += (i ? "," : "") + std::string(R"({"id":)") + std::to_string(i) + R"(,"on":true})";
+	many += "]";
+	WB_CHECK(fits(R"({"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},
+		"on":{"type":"boolean"}},"required":["id"]}})", many.c_str()));
+}

@@ -29,6 +29,8 @@ wb_src = [
   output_rules_src,
   startup_src,
   json_src,
+  ini_doc_src,
+  agent_settings_files_src,
   xml_strict_src,
   render_src,
   font_spec_src,

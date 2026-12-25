@@ -71,6 +71,9 @@ private:
 	Tunables t_;
 	wb::UniqueFd fd_;
 	size_t size_ = 0;
+	/* The file ends inside a line (a crash, a full disk): the next line
+	 * starts on one of its own. */
+	bool torn_ = false;
 	void open_file();
 	void rotate();
 };

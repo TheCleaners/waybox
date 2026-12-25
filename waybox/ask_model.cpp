@@ -41,12 +41,17 @@ std::string ProviderFacts::highest() const {
 			"input", "exec"};
 	size_t at = 0;
 	bool any = false;
-	for (const ProviderTool &t : tools)
+	auto count = [&](const std::string &s) {
 		for (size_t i = 0; i < std::size(kOrder); ++i)
-			if (t.sensitivity == kOrder[i]) {
+			if (s == kOrder[i]) {
 				at = std::max(at, i);
 				any = true;
 			}
+	};
+	for (const ProviderTool &t : tools)
+		count(t.sensitivity);
+	for (const std::string &s : more_tools)
+		count(s);
 	return any ? std::string(kOrder[at]) : std::string();
 }
 
@@ -141,7 +146,7 @@ AskModel::Answer AskModel::choose(Button b) {
 AskModel::Answer AskModel::key(const std::string &name, double now_ms) {
 	/* A provider's card: Up and Down move along its tools, Space unfolds
 	 * one; never an answer, so not held back by the pause. */
-	if (size_t n = q_.provider_card.tools.size(); q_.provider_card.given && n > 0) {
+	if (size_t n = q_.provider_card.tools.size(); provider_rows() && n > 0) {
 		if (name == "Down") {
 			tool_sel_ = std::min(tool_sel_ + 1, n - 1);
 			return {};
@@ -168,6 +173,10 @@ AskModel::Answer AskModel::key(const std::string &name, double now_ms) {
 		++scroll_;
 	} else if (name == "Up" && expanded_ && scroll_ > 0) {
 		--scroll_;
+	} else if ((name == "Next" || name == "Page_Down") && expanded_) {
+		scroll_ += kPage;
+	} else if ((name == "Prior" || name == "Page_Up") && expanded_) {
+		scroll_ -= std::min(scroll_, kPage);
 	} else if (name == "Return" || name == "KP_Enter" || name == "space") {
 		return choose(buttons_[focus_]);
 	}
@@ -270,6 +279,21 @@ std::string AskModel::escaped(const std::string &s, size_t max) {
 	return wb::agent::display_name(s, max);
 }
 
+std::string AskModel::lines_text(const std::vector<std::string> &lines) {
+	std::string out;
+	for (size_t i = 0; i < lines.size(); ++i) {
+		if (i > 0)
+			out += '\n';
+		for (char c : lines[i]) {
+			if (c == '\n')
+				out += "\\x0a";
+			else
+				out += c;
+		}
+	}
+	return out;
+}
+
 std::vector<std::string> AskModel::argument_lines(size_t width) const {
 	std::vector<std::string> out;
 	size_t start = 0;
@@ -279,16 +303,16 @@ std::vector<std::string> AskModel::argument_lines(size_t width) const {
 		std::string line = escaped(a.substr(start, nl == std::string::npos ? std::string::npos : nl - start),
 				static_cast<size_t>(-1));
 		/* Wrapped by characters (UTF-8 aware), never cut. */
-		while (!line.empty()) {
-			size_t at = 0, chars = 0;
+		for (size_t from = 0; from < line.size();) {
+			size_t at = from, chars = 0;
 			while (at < line.size() && chars < width) {
 				uint32_t cp;
 				size_t l = char_len(line, at, cp);
 				at += l == 0 ? 1 : l;
 				++chars;
 			}
-			out.push_back(line.substr(0, at));
-			line.erase(0, at);
+			out.push_back(line.substr(from, at - from));
+			from = at;
 		}
 		if (nl == std::string::npos)
 			break;

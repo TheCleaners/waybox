@@ -141,14 +141,17 @@ claim first.
 - **Shims reconnect by themselves** and pick up where the agent was: a
   shim keeps the agent's `initialize` (older revisions) or its open
   `subscriptions/listen` requests (2026-07-28) and sends them again to the
-  new hub, then tells the agent its tools changed. Calls that were running end
+  new hub, then tells the agent its tools changed. An `initialize` the old
+  hub hadn't answered is answered by the new one. Calls that were running end
   as **outcome unknown** (see "Calls"): the shim answers each with "the
   desktop's hub restarted while this ran; it may or may not have taken
   effect: check before doing it again". Never "call again": a command, a
   close or a post may already have happened.
 - **The audit is append-only:** lines are only ever added to the current
   file, never rewritten; rotation renames the file and starts a new one.
-  One line is one write, so lines never interleave. Durability is a
+  One line is one write, so lines never interleave; one that can't be
+  written whole (a full disk) is taken back, and after a crash inside a
+  line the next starts on a line of its own. Durability is a
   tunable (`AuditSync`): by default the lines that matter as evidence
   (capture, input, exec, confirmations, grants, the stop key) are synced to
   disk as they're written (`fdatasync`); the rest may be lost in a crash or
@@ -318,14 +321,24 @@ Description=Play or pause the current media player
   manifest's description), never a live one: a live schema that differs
   is ignored and logged, and a provider whose later list differs has its
   approval withdrawn: stopped, pending, its next confirmation saying its
-  tools changed. Arguments are checked against the tool's input schema
+  tools changed. A list that can't be shown as one thing is refused whole,
+  its approval withdrawn alike, the reason in the log and on its next
+  card: a tool named twice (which of the two would the yes be for?), more
+  than 1000 tools, or more than 2 MiB or 1000 pages in all.
+- **Nothing the model reads is left out of the card.** Its rows show each
+  tool's name, sensitivity, description and arguments, cut where they're
+  long; "Show all" shows every line, down to each tool's definition
+  exactly as assistants get it (what it returns, and the texts of its
+  schemas no row has, included), and the rows say so where they cut.
+- **Arguments are checked against the tool's input schema**
   before a call is dispatched (every provider's, the compositor's and the
   hub's own too), and a call that doesn't fit is refused (JSON-RPC's
   invalid params), never sent.
   - **What's checked:** JSON Schema's validation keywords (2020-12),
     `pattern` and local `$ref` (`#/$defs/…`) among them. A pattern match
-    too costly, or a reference that leads nowhere, is refused, not let
-    through.
+    too costly, a reference that leads nowhere, or a check that comes to
+    more than 200,000 steps (a schema that refers to itself over and over)
+    is refused, not let through, whatever the rest of the schema says.
   - **What isn't:** `format` (a hint in JSON Schema itself), remote
     references, and keywords newer than these. They're left to the
     program, and the tool's review says which, so a pinned schema doesn't
@@ -552,8 +565,14 @@ sends one line, and the hub answers one:
   gives nothing to present. No token, or a wrong one: "safe" (a wrong one
   is logged).
 - **`lower`** narrows levels, per sensitivity or per tool, for this
-  connection only; anything that would raise is ignored and logged. The
-  shim sends what its command line asks (`--lower exec=off`, repeated).
+  connection only: a sensitivity's name or a tool's as agents see it
+  (`waybar__media_next`), each `off`, `ask` or `allow`. It's a cap on
+  whatever level the connection would have, everywhere it counts (what's
+  listed, searched and called; a grant gives back nothing that's off), so
+  one above it changes nothing. A name or a value the hub doesn't know
+  refuses the connection, saying which: passed over, it would leave the
+  agent more than it was started with. The shim sends what its command
+  line asks (`--lower exec=off`, repeated).
 - **`label`** is the user's own name for this agent, shown beside its
   self-declared one (`--label`).
 - **What agents say of themselves** (a label, a claimed name) is shown
@@ -1090,6 +1109,12 @@ question.
 session" means while *that* agent stays connected; another agent started
 later with the same profile gets nothing.
 
+**And to the tool as it was approved.** When a provider's approval changes
+or goes (its manifest or its tools' definitions changed, it was refused or
+removed), its grants end, and so do the "keep denying" answers for its
+tools; its calls not sent yet are refused. Approved again, it's asked about
+again.
+
 **The scopes offered depend on the sensitivity:**
 - **`exec`:** "once" only, unless the settings allow more. Allowing
   `run_command` "for this session" means allowing *every* command.
@@ -1132,7 +1157,10 @@ audit and the state agree on.
 - **Deadlines:** `CallTimeout` ends a call nothing is heard of; each
   progress notification restarts it, but never past `CallDeadline`, an
   absolute limit from dispatch that progress doesn't extend. At most
-  `MaxInFlight` calls run at once per agent and per provider; more wait. A
+  `MaxInFlight` calls run at once per agent and per provider; more wait,
+  each only for its own agent and provider (one that's stuck holds up
+  nobody else's calls), and for `CallDeadline` at most: then it's refused,
+  never sent. The screen locking refuses those waiting, as new ones. A
   call counts until the provider is done with it (it answers, or goes
   away), even after its outcome was reported unknown: a provider that
   ignores cancellation is sent no more than that, whatever the deadlines.
@@ -1467,9 +1495,12 @@ who said so (the user's rule, or the app's own hint). The answers:
 
 The two "don't ask again" answers are kept in the settings
 (`AskPrivate=` in `[Agent Tools]`: app ids, or `any`) and shown there to
-undo; they only skip this confirmation when the user asks about a window,
-and make no app capturable otherwise (its `<private>` still holds for
-everything else).
+undo; the rest of the file stays as it is, and one that can't be read isn't
+replaced: the user is told the answer wasn't kept. Where the system's
+settings have the user's ignored (`UserSettings=ignore`), the two aren't
+offered, and the card says that the system manages them. Both only skip this
+confirmation when the user asks about a window, and make no app capturable
+otherwise (its `<private>` still holds for everything else).
 
 Decided when a capture or a listing happens, from the window's app id and
 title then (a title changes; rules match on it). Waybox's rules carry it as
@@ -1929,6 +1960,16 @@ person at the screen isn't the one setting it:
   so there's nothing to raise and no confirmation for a passerby to
   answer. Only the system's settings can set it; the hub logs that the
   user's file is ignored, and settings tools show the settings as managed.
+  - The first system file that sets the key decides, as for any other.
+    One before it that is there but can't be read counts as setting it:
+    what an administrator wrote is never dropped for not being readable.
+  - What the user confirmed earlier (`confirmed.ini`) doesn't count
+    either; it stays on disk, and counts again if the key goes.
+  - Proposing a raise (`Propose`, kind `level`) is refused, saying why.
+    "Don't ask again" about private windows, an answer kept in the user's
+    file, isn't offered: `AskPrivate=` is the system's to set.
+  - The system's files aren't watched: the key counts from the next login
+    at the latest.
 - **The indicator** as the guard sets it.
 - **The stop key** stays (see "Not switchable"): the system's settings
   can bind it to keys the public can't reach, or a kiosk can have no
@@ -2222,12 +2263,13 @@ until the portal frontend does.
   (the question is the app's own, not a program's to mute).
 - **One socket per session at a time:** another `ConnectAgent` while one is
   open is refused; once it closes, the app may ask again.
-- **`Request.Close`** withdraws a Start: no `Response`, and the session
-  can't be started again.
+- **`Request.Close`** withdraws a Start: its card closes, with no
+  `Response`, and the session can't be started again. Closing the session,
+  or leaving the bus, closes the card too.
 - **`Response`:** 0 started (`profile`, and `restore_token` when
   remembered), 1 the user said no, 2 anything else (the question closed
-  with the screen locked, another app's restore token, a question up
-  already for the app, too many).
+  with the screen locked or by the stop key, another app's restore token, a
+  question up already for the app, too many).
 - **Snap:** the label's profile must be enforced (a devmode snap's is
   only complained about, so it could take another's); the app id is
   `snap.INSTANCE`, xdg-desktop-portal's form.
@@ -2615,7 +2657,7 @@ interoperability, not taste.
 | Tunable | Suggested | Trades |
 |---|---|---|
 | `InputPause` | 500 ms | input ignored after a question or confirmation appears: shorter answers faster, but a click or keypress meant for something else can land on it |
-| `CallDeadline` | 10 min | an absolute limit from dispatch, which progress doesn't extend: longer suits slow tools, but a stuck or stalling provider holds a call that long |
+| `CallDeadline` | 10 min | an absolute limit from dispatch, which progress doesn't extend (and the most a call waits for a slot before it): longer suits slow tools, but a stuck or stalling provider holds a call that long |
 | `MaxInFlight` | 8 per agent, 8 per provider | calls running at once; more wait: higher suits busy agents, but lets one flood a provider |
 | `MaxShownArgs` | 64 KiB | what a question shows (arguments, or a replaced file's change) longer than this can't be shown, so such calls are refused rather than asked |
 | `CallTimeout` | 30 s, reset by each progress notification | how long a provider may take before the call fails: longer suits slow tools, but an agent waits that long on a stuck one |
@@ -2713,7 +2755,8 @@ log; "state" means the hub's D-Bus state (`PropertiesChanged`).
 2. It ends all capture and input (closes the EIS connections it handed
    out), ends the commands it ran for agents (`run_command`: each in its
    own process group, which it signals, `SIGTERM` then `SIGKILL` after a
-   moment), closes its questions and confirmations, and shows that the
+   moment), closes its questions and confirmations (a private window's
+   too), and shows that the
    assistants are stopped.
 3. It sends `Stopped` (if the hub is there).
 4. The hub cancels running calls: to the providers, MCP's cancellation; to

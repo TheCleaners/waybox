@@ -19,6 +19,7 @@
  *
  * An unknown sensitivity is off, whatever is set. Pure; unit-tested.
  */
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -27,6 +28,7 @@
 #include <vector>
 
 #include "catalog.hpp"
+#include "waybox/json.hpp"
 
 namespace wb::agent {
 
@@ -89,6 +91,25 @@ private:
 	Level level_with(const Layer &user, const OfferedTool &t, const std::string &profile = {}) const;
 	bool raises(const Flat &from, const Flat &to) const;
 	void reconcile();
+};
+
+/* A connection's own caps (its handshake's "lower"): by sensitivity, or by
+ * a tool's name as agents see it. They only lower. */
+class LevelCaps {
+public:
+	/* `level`, no higher than the caps allow. */
+	Level cap(const OfferedTool &t, Level level) const;
+	/* Off by a cap: nothing gives it back (a window grant neither). */
+	bool off(const OfferedTool &t) const { return cap(t, Level::Allow) == Level::Off; }
+	bool empty() const { return sensitivity_.empty() && tool_.empty(); }
+	/* From {"exec": "off", "waybar__media_next": "ask"}; nothing, and `why`,
+	 * at a key that's neither a sensitivity nor a tool `known`, or a value
+	 * that isn't a level: a cap that can't be applied isn't passed over. */
+	static std::optional<LevelCaps> read(const json::Object &lower,
+			const std::function<bool(const std::string &name)> &known, std::string *why);
+
+private:
+	std::unordered_map<std::string, Level> sensitivity_, tool_;
 };
 
 std::optional<Level> parse_level(std::string_view s);
