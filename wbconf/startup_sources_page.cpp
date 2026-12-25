@@ -122,6 +122,7 @@ GtkWidget *source_row_widget(Ui *ui, Ui::SourceRow *r, const std::string &title,
 	GtkWidget *t = gtk_label_new(title.c_str());
 	gtk_label_set_xalign(GTK_LABEL(t), 0);
 	gtk_box_append(GTK_BOX(text), t);
+	name_controls(sw, t);
 	if (!detail.empty()) {
 		GtkWidget *d = gtk_label_new(detail.c_str());
 		gtk_label_set_xalign(GTK_LABEL(d), 0);

@@ -5,7 +5,8 @@
  * A TOML file to edit without disturbing it (Lua pages' wb.toml), as
  * Alacritty's and wpaperd's: what isn't changed comes back byte for byte,
  * comments included; a changed value is replaced where it is (a float
- * stays a float); a new key goes after the last one of its table, in its
+ * stays a float), an array's item by item, so the comments in it stay; the
+ * line ends are the file's; a new key goes after the last one of its table, in its
  * indentation, a new table at the end of the file under its own [header];
  * a removed key takes its line with it.
  *
@@ -16,6 +17,7 @@
  * (a date or time as its text). Pure; unit-tested.
  */
 #include "waybox/jsonc_doc.hpp"
+#include "waybox/list_edit.hpp"
 
 #include <optional>
 #include <string>
@@ -36,10 +38,12 @@ public:
 
 	std::optional<Value> get(const Path &path) const;
 	/* Tables on the way that aren't there are made. False (nothing
-	 * changed) through something that isn't a table, for a value TOML
-	 * can't hold (null), or a new element of an array of tables. */
+	 * changed) through something that isn't a table, over a whole [table],
+	 * for a value TOML can't hold (null), for a new element of an array of
+	 * tables, or if the edited text wouldn't say just that. */
 	bool set(const Path &path, const Value &value);
-	/* A key (not a whole table); false if it wasn't there. */
+	/* A key (not a whole table). False (nothing changed) if it wasn't
+	 * there, or couldn't be taken out. */
 	bool remove(const Path &path);
 	const std::string &text() const { return text_; }
 
@@ -70,6 +74,12 @@ private:
 	Value tree_;
 
 	void reparse();
+	bool checked(const Path &path, const Value *value);
+	bool write(const Path &path, const Value &value, bool by_item);
+	bool take_out(const Path &path);
+	std::vector<const Entry *> members_of(const Entry &table) const;
+	std::string rewritten(const Entry &e, const std::vector<lists::Span> &spans,
+			const std::vector<lists::Wanted> &wanted) const;
 };
 
 /* As a new value is written: strings quoted, arrays and tables inline. */

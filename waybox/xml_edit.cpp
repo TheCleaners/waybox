@@ -5,6 +5,8 @@
 #include <optional>
 #include <utility>
 
+#include <libxml/parser.h>
+
 namespace wb::xml_edit {
 
 namespace {
@@ -212,6 +214,64 @@ void write_actions(xmlNode *parent, const std::vector<BoundAction> &actions) {
 	for (size_t k = 0; k < nodes.size(); ++k)
 		if (!used[k])
 			remove(nodes[k]);
+}
+
+TextStyle text_style(std::string_view text) {
+	TextStyle style;
+	size_t nl = text.find('\n');
+	style.crlf = nl != std::string_view::npos && nl > 0 && text[nl - 1] == '\r';
+	size_t end = text.starts_with("<?xml") ? text.find("?>") : std::string_view::npos;
+	if (end != std::string_view::npos)
+		style.prolog = text.substr(0, std::min(text.find_first_not_of(" \t\r\n", end + 2),
+				text.size()));
+	return style;
+}
+
+std::string to_text(xmlDoc *doc, const TextStyle &style) {
+	xmlChar *buf = nullptr;
+	int size = 0;
+	const char *encoding = doc->encoding != nullptr
+			? reinterpret_cast<const char *>(doc->encoding) : "UTF-8";
+	xmlDocDumpFormatMemoryEnc(doc, &buf, &size, encoding, 0);
+	if (buf == nullptr)
+		return {};
+	std::string out(reinterpret_cast<const char *>(buf), static_cast<size_t>(size));
+	xmlFree(buf);
+	/* (A line end within a value is written &#13;: these are all lines'.) */
+	if (style.crlf) {
+		std::string lines;
+		for (char c : out) {
+			if (c == '\n')
+				lines += '\r';
+			lines += c;
+		}
+		out = std::move(lines);
+	}
+	size_t end = out.starts_with("<?xml") ? out.find("?>") : std::string::npos;
+	if (!style.prolog.empty() && end != std::string::npos) {
+		end = out.find_first_not_of("\r\n", end + 2);
+		out = style.prolog + out.substr(std::min(end, out.size()));
+	}
+	return out;
+}
+
+std::optional<std::string> text_to_save(xmlDoc *doc, const TextStyle &style, std::string *why) {
+	std::string out = to_text(doc, style);
+	if (!out.empty()) {
+		xmlDoc *again = xmlReadMemory(out.data(), static_cast<int>(out.size()), nullptr, nullptr,
+				XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
+		if (again != nullptr) {
+			xmlFreeDoc(again);
+			return out;
+		}
+	}
+	if (why != nullptr) {
+		*why = "its text can't be written";
+		if (doc->encoding != nullptr)
+			*why += std::string(" in its encoding (") +
+					reinterpret_cast<const char *>(doc->encoding) + ")";
+	}
+	return std::nullopt;
 }
 
 }  // namespace wb::xml_edit

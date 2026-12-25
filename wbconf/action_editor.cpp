@@ -40,6 +40,10 @@ GtkWidget *field(GtkSizeGroup *labels, const char *label, GtkWidget *w) {
 	gtk_widget_set_hexpand(w, TRUE);
 	gtk_widget_set_halign(w, GTK_ALIGN_START);
 	gtk_box_append(GTK_BOX(row), w);
+	/* (a check button has its own label) */
+	if (*label != '\0')
+		gtk_accessible_update_relation(GTK_ACCESSIBLE(w), GTK_ACCESSIBLE_RELATION_LABELLED_BY, l,
+				nullptr, -1);
 	return row;
 }
 

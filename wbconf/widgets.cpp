@@ -59,7 +59,83 @@ GtkWidget *grid_label(GtkWidget *grid, int row, const char *text) {
 GtkWidget *grid_control(GtkWidget *grid, int row, GtkWidget *w) {
 	gtk_widget_set_halign(w, GTK_ALIGN_START);
 	gtk_grid_attach(GTK_GRID(grid), w, 1, row, 1, 1);
+	if (GtkWidget *label = gtk_grid_get_child_at(GTK_GRID(grid), 0, row))
+		name_controls(w, label);
 	return w;
+}
+
+namespace {
+
+const char *kNamed = "wb-named";
+
+bool is_control(GtkWidget *w) {
+	return GTK_IS_SWITCH(w) || GTK_IS_DROP_DOWN(w) || GTK_IS_SPIN_BUTTON(w) || GTK_IS_ENTRY(w) ||
+			GTK_IS_TEXT_VIEW(w) || GTK_IS_SEARCH_ENTRY(w) || GTK_IS_COLOR_DIALOG_BUTTON(w);
+}
+
+/* `each` for the controls in `w`; not in what a button opens. */
+void controls_in(GtkWidget *w, const std::function<void(GtkWidget *)> &each) {
+	if (is_control(w)) {
+		each(w);
+		return;
+	}
+	if (GTK_IS_POPOVER(w))
+		return;
+	for (GtkWidget *c = gtk_widget_get_first_child(w); c != nullptr;
+			c = gtk_widget_get_next_sibling(c))
+		controls_in(c, each);
+}
+
+}  // namespace
+
+void name_controls(GtkWidget *w, GtkWidget *label, GtkWidget *of) {
+	controls_in(w, [=](GtkWidget *c) {
+		if (g_object_get_data(G_OBJECT(c), kNamed) != nullptr)
+			return;
+		g_object_set_data(G_OBJECT(c), kNamed, GINT_TO_POINTER(1));
+		if (of != nullptr)
+			gtk_accessible_update_relation(GTK_ACCESSIBLE(c), GTK_ACCESSIBLE_RELATION_LABELLED_BY,
+					of, label, nullptr, -1);
+		else
+			gtk_accessible_update_relation(GTK_ACCESSIBLE(c), GTK_ACCESSIBLE_RELATION_LABELLED_BY,
+					label, nullptr, -1);
+	});
+}
+
+void name_control(GtkWidget *w, const char *name) {
+	g_object_set_data(G_OBJECT(w), kNamed, GINT_TO_POINTER(1));
+	gtk_accessible_update_property(GTK_ACCESSIBLE(w), GTK_ACCESSIBLE_PROPERTY_LABEL, name, -1);
+}
+
+std::string unnamed_controls(GtkWidget *top) {
+	std::string out;
+	controls_in(top, [&out](GtkWidget *c) {
+		for (GtkWidget *w = c; w != nullptr; w = gtk_widget_get_parent(w))
+			if (!gtk_widget_get_visible(w))
+				return;
+		if (GTK_IS_TEXT_VIEW(c) && gtk_text_view_get_editable(GTK_TEXT_VIEW(c)) &&
+				gtk_text_view_get_accepts_tab(GTK_TEXT_VIEW(c)))
+			out += "|a text field that keeps Tab";
+		if (gtk_test_accessible_has_relation(GTK_ACCESSIBLE(c),
+					GTK_ACCESSIBLE_RELATION_LABELLED_BY) ||
+				gtk_test_accessible_has_property(GTK_ACCESSIBLE(c),
+					GTK_ACCESSIBLE_PROPERTY_LABEL))
+			return;
+		/* (which: its hint, and the text before it) */
+		const char *hint = GTK_IS_ENTRY(c) ? gtk_entry_get_placeholder_text(GTK_ENTRY(c))
+				: GTK_IS_SEARCH_ENTRY(c)
+				? gtk_search_entry_get_placeholder_text(GTK_SEARCH_ENTRY(c))
+				: gtk_widget_get_tooltip_text(c);
+		std::string before;
+		for (GtkWidget *w = c; w != nullptr && before.empty(); w = gtk_widget_get_parent(w))
+			for (GtkWidget *o = gtk_widget_get_prev_sibling(w); o != nullptr && before.empty();
+					o = gtk_widget_get_prev_sibling(o))
+				if (GTK_IS_LABEL(o))
+					before = gtk_label_get_text(GTK_LABEL(o));
+		out += std::string("|") + G_OBJECT_TYPE_NAME(c) + " (" + (hint ? hint : "") + ") after \"" +
+				before + "\"";
+	});
+	return out;
 }
 
 GtkSpinButton *add_spin(GtkWidget *grid, int row, const char *label,
@@ -73,8 +149,7 @@ GtkSpinButton *add_spin(GtkWidget *grid, int row, const char *label,
 GtkSwitch *add_switch(GtkWidget *grid, int row, const char *label) {
 	grid_label(grid, row, label);
 	GtkWidget *sw = gtk_switch_new();
-	gtk_widget_set_halign(sw, GTK_ALIGN_START);
-	gtk_grid_attach(GTK_GRID(grid), sw, 1, row, 1, 1);
+	grid_control(grid, row, sw);
 	return GTK_SWITCH(sw);
 }
 

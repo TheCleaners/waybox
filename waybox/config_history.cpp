@@ -184,20 +184,6 @@ Store file_store() {
 	return {read_file, write_file};
 }
 
-std::string resolve_links(const std::string &path) {
-	fs::path at = path;
-	for (int hops = 0; hops < 40; ++hops) {
-		std::error_code ec;
-		if (!fs::is_symlink(fs::symlink_status(at, ec)))
-			return at.string();
-		fs::path to = fs::read_symlink(at, ec);
-		if (ec)
-			return path;
-		at = to.is_absolute() ? to : at.parent_path() / to;
-	}
-	return path;
-}
-
 std::string to_text(const Save &save) {
 	json::Array words, items;
 	for (const ChangeItem &w : save.words)

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: waybox\n"
 "Report-Msgid-Bugs-To: https://github.com/TheCleaners/waybox/issues\n"
-"POT-Creation-Date: 2026-12-24 22:45+0000\n"
+"POT-Creation-Date: 2026-12-25 08:49+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -87,19 +87,25 @@ msgstr ""
 msgid "Configuration error:"
 msgstr ""
 
-msgid "Waybox: rc.xml has an error"
-msgstr ""
-
 msgid "Unable to determine the configuration file path."
 msgstr ""
 
 msgid "No settings in"
 msgstr ""
 
+msgid "Waybox: rc.xml has an error"
+msgstr ""
+
 msgid "Using the default configuration until it is fixed."
 msgstr ""
 
 msgid "Using built-in defaults until it is fixed."
+msgstr ""
+
+msgid "Waybox: menu.xml has an error"
+msgstr ""
+
+msgid "Using the default menu until it is fixed."
 msgstr ""
 
 msgid "Keeping the current settings."
@@ -779,6 +785,9 @@ msgstr ""
 msgid "Name"
 msgstr ""
 
+msgid "Profile"
+msgstr ""
+
 msgid "windows muted"
 msgstr ""
 
@@ -964,9 +973,6 @@ msgstr ""
 msgid ""
 "safe: reads and asks before acting; trusted: acts, asks for the riskiest; "
 "full: acts without asking"
-msgstr ""
-
-msgid "Profile"
 msgstr ""
 
 msgid ""
@@ -1214,6 +1220,9 @@ msgstr ""
 msgid "none"
 msgstr ""
 
+msgid "it can't be changed"
+msgstr ""
+
 #. TRANSLATORS: strftime formats, for when settings were saved.
 msgid "Today, %H:%M"
 msgstr ""
@@ -1403,6 +1412,12 @@ msgstr ""
 msgid "version %s"
 msgstr ""
 
+msgid "has the same name as a program above: Waybox starts only that one"
+msgstr ""
+
+msgid "has the same name as another program: give it one of its own to save it"
+msgstr ""
+
 msgid "also started by your autostart script: it would run twice"
 msgstr ""
 
@@ -1547,6 +1562,11 @@ msgstr ""
 msgid "The command Waybox runs"
 msgstr ""
 
+msgid ""
+"Its options can't be set here: which part of this command is the program's "
+"isn't certain. Change them in the command."
+msgstr ""
+
 msgid "Panel"
 msgstr ""
 
@@ -1625,6 +1645,9 @@ msgid "None"
 msgstr ""
 
 msgid "Custom"
+msgstr ""
+
+msgid "Input method"
 msgstr ""
 
 msgid "Command, e.g. fcitx5 --replace"
@@ -1811,6 +1834,9 @@ msgstr ""
 msgid "Can't start the page."
 msgstr ""
 
+msgid "its settings page stopped. Reload from rc.xml to start it again."
+msgstr ""
+
 #, c-format
 msgid ""
 "%s's settings page isn't allowed yet, so its settings were left as they were."
@@ -1822,6 +1848,10 @@ msgstr ""
 
 #, c-format
 msgid "%s: %s leads elsewhere now (a link changed); close and open wbconf"
+msgstr ""
+
+#, c-format
+msgid "%s changed since it was read: save again to choose what to keep"
 msgstr ""
 
 msgid "Can't remember the approval: "
@@ -1912,10 +1942,40 @@ msgid_plural "%d changes not saved yet"
 msgstr[0] ""
 msgstr[1] ""
 
-msgid "Could not determine the rc.xml path."
+#, c-format
+msgid "Reloaded %s. Nothing was saved."
 msgstr ""
 
 msgid "Not saved: "
+msgstr ""
+
+#, c-format
+msgid "%s changed since it was read."
+msgstr ""
+
+#, c-format
+msgid "%s changed since it was read"
+msgstr ""
+
+msgid "Files changed since they were read"
+msgstr ""
+
+msgid ""
+"Reload shows what's there now and drops your changes to it. Save Anyway "
+"writes yours over it; the other version is kept in the history."
+msgstr ""
+
+msgid "Reload"
+msgstr ""
+
+msgid "Save Anyway"
+msgstr ""
+
+msgid "Could not determine the rc.xml path."
+msgstr ""
+
+#, c-format
+msgid "Not saved: two programs are called “%s”; give one another name."
 msgstr ""
 
 msgid "but not the autostart changes: "
@@ -1980,6 +2040,9 @@ msgid "Waybox Settings"
 msgstr ""
 
 msgid "Search settings (@modified, @problems, @id:...)"
+msgstr ""
+
+msgid "Search settings"
 msgstr ""
 
 msgid "Reload from rc.xml"
@@ -2070,6 +2133,9 @@ msgid "An icon's name, or a file"
 msgstr ""
 
 msgid "Icon"
+msgstr ""
+
+msgid "Uses If, ForEach or the like: edited in menu.xml"
 msgstr ""
 
 msgid "Then also: "
@@ -2788,13 +2854,22 @@ msgstr ""
 msgid "Add a Rule"
 msgstr ""
 
+#, c-format
+msgid ""
+"rc.xml changed, and which of its rules for \"%s\" is meant can't be told. "
+"Reload from rc.xml to see what's there now."
+msgstr ""
+
+#, c-format
+msgid ""
+"the rule for \"%s\" isn't in rc.xml as it was read. Reload from rc.xml to "
+"see what's there now."
+msgstr ""
+
 msgid "Order"
 msgstr ""
 
 msgid "this system doesn't have it"
-msgstr ""
-
-msgid "it can't be changed"
 msgstr ""
 
 msgid "couldn't remove "
@@ -3047,6 +3122,12 @@ msgstr ""
 msgid "Add a Mouse Binding"
 msgstr ""
 
+#, c-format
+msgid ""
+"the binding on %s isn't in rc.xml as it was read. Reload from rc.xml to see "
+"what's there now."
+msgstr ""
+
 msgid "repeats while held"
 msgstr ""
 
@@ -3156,9 +3237,6 @@ msgid "default"
 msgstr ""
 
 msgid "(empty)"
-msgstr ""
-
-msgid "Input method"
 msgstr ""
 
 msgid "changed"

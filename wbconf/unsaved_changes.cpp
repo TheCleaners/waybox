@@ -204,6 +204,10 @@ std::vector<UnsavedChange> unsaved_changes(Ui *ui) {
 						b == now_started.end() ? nullptr : b->second,
 						where + " \xE2\x80\xBA " + n, r.row, out);
 			}
+			/* One of a name another has: not in <startup>'s, by name. */
+			for (const auto &[row, name] : programs_of_one_name(ui))
+				add(out, where + " \xE2\x80\xBA " + name, r.row, "",
+						gtk_editable_get_text(GTK_EDITABLE(row->command)));
 		}
 	}
 	/* Whatever had no row shown (an editor not in the page): still listed,

@@ -20,6 +20,10 @@ namespace wb {
 bool write_file_atomic(const std::string &path, const std::string &text, std::string *error,
 		std::optional<mode_t> mode = std::nullopt);
 
+/* Where `path` leads, links followed one by one: to the file, or to where
+ * a dangling link says one would be. A loop: `path` itself. */
+std::string resolve_links(const std::string &path);
+
 /* A regular file's contents, at most `max_bytes` (a longer one isn't
  * read at all); nullopt for anything else (missing, a FIFO or device,
  * which is opened without blocking and refused). For files a client's

@@ -254,3 +254,37 @@ WB_TEST(menu_keeps_actions_it_does_not_understand) {
 	WB_CHECK(d->to_string().find("Unmaximize") == std::string::npos);
 	WB_CHECK(d->menu("root-menu")->children[0] == one);
 }
+
+/* Lines, declaration and characters as the file has them. */
+WB_TEST(menu_text_keeps_its_style) {
+	const std::string text = "<?xml version=\"1.0\"?>\r\n\r\n<openbox_menu>\r\n"
+			"<menu id=\"root-menu\" label=\"M\">\r\n"
+			"  <item label=\"Gr\xC3\xBCn\"><action name=\"Exit\"/></item>\r\n</menu>\r\n</openbox_menu>\r\n";
+	auto d = MenuDocument::from_string(text);
+	WB_CHECK(d.has_value());
+	WB_CHECK_EQ(d->to_string(), text);
+	auto latin = MenuDocument::from_string("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n"
+			"<openbox_menu><menu id=\"root-menu\" label=\"Gr\xFCn\"/></openbox_menu>\n");
+	WB_CHECK(latin && latin->to_string().find("Gr\xFCn") != std::string::npos);
+}
+
+/* An encoding libxml2 reads but can't write (glibc's): not saved. */
+WB_TEST(menu_never_written_empty) {
+	char tmpl[] = "/tmp/menu-doc-test-XXXXXX";
+	WB_CHECK(mkdtemp(tmpl) != nullptr);
+	std::string path = std::string(tmpl) + "/menu.xml";
+	const std::string text = "<?xml version=\"1.0\" encoding=\"LATIN-GREEK\"?>\n"
+			"<openbox_menu><menu id=\"root-menu\" label=\"M\"/></openbox_menu>\n";
+	std::ofstream(path) << text;
+	if (auto d = MenuDocument::load_file(path)) {
+		std::string err;
+		WB_CHECK(!d->save_file(path, &err));
+		WB_CHECK(err == "its text can't be written in its encoding (LATIN-GREEK)");
+		std::stringstream now;
+		now << std::ifstream(path).rdbuf();
+		WB_CHECK_EQ(now.str(), text);
+	} else {
+		printf("  (LATIN-GREEK isn't read here)\n");
+	}
+	std::filesystem::remove_all(tmpl);
+}

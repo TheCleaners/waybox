@@ -486,6 +486,7 @@ GtkWidget *geo_picker_new(std::function<std::optional<Point>()> get,
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	p->search = gtk_search_entry_new();
 	gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(p->search), _("Find a city"));
+	name_control(p->search, _("Find a city"));
 	gtk_editable_set_width_chars(GTK_EDITABLE(p->search), 24);
 	gtk_box_append(GTK_BOX(bar), p->search);
 	/* The crosshair: where this is, asked of the system (only on a click). */

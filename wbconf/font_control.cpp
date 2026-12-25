@@ -364,6 +364,7 @@ void on_signal(GtkWidget *, gpointer data) {
 GtkDropDown *style_drop(const char *tip) {
 	GtkWidget *d = gtk_drop_down_new(nullptr, nullptr);
 	gtk_widget_set_tooltip_text(d, tip);
+	name_control(d, tip);
 	return GTK_DROP_DOWN(d);
 }
 
@@ -425,6 +426,7 @@ std::unique_ptr<FontControl> make_font_control(const std::string &format,
 	c->family_search = gtk_search_entry_new();
 	gtk_widget_set_hexpand(c->family_search, TRUE);
 	gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(c->family_search), _("Search fonts"));
+	name_control(c->family_search, _("Search fonts"));
 	gtk_box_append(GTK_BOX(bar), c->family_search);
 	c->mono_toggle = gtk_toggle_button_new();
 	gtk_button_set_icon_name(GTK_BUTTON(c->mono_toggle), "utilities-terminal-symbolic");
@@ -577,6 +579,7 @@ std::unique_ptr<FontControl> make_font_control(const std::string &format,
 	c->width = style_drop(_("Width"));
 	c->italic = GTK_SWITCH(gtk_switch_new());
 	gtk_widget_set_valign(GTK_WIDGET(c->italic), GTK_ALIGN_CENTER);
+	name_control(GTK_WIDGET(c->italic), _("Italic"));
 	GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	const std::pair<const char *, GtkWidget *> parts[] = {{_("Weight"), GTK_WIDGET(c->weight)},
 			{_("Width"), GTK_WIDGET(c->width)}, {_("Italic"), GTK_WIDGET(c->italic)}};

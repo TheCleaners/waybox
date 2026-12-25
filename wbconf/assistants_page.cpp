@@ -1097,6 +1097,7 @@ void fill_dbus(Page *p) {
 					state);
 			return FALSE;
 		}), p);
+		name_control(sw, i.name.c_str());
 		gtk_box_append(GTK_BOX(row), sw);
 		gtk_list_box_append(GTK_LIST_BOX(p->dbus_box), row);
 	}
@@ -1147,7 +1148,9 @@ void fill_connected(Page *p) {
 		gtk_editable_set_text(GTK_EDITABLE(name_entry),
 				a.contains("label") && !a.at("label").empty() ? a.at("label").c_str() : "");
 		gtk_entry_set_placeholder_text(GTK_ENTRY(name_entry), _("Name"));
+		name_control(name_entry, _("Name"));
 		GtkWidget *prof = gtk_drop_down_new_from_strings(kProfileStrings);
+		name_control(prof, _("Profile"));
 		GtkWidget *go = gtk_button_new_with_label(_("Bind…"));
 		gtk_widget_add_css_class(go, "suggested-action");
 		g_object_set_data_full(G_OBJECT(go), "wb-id", g_strdup(a.contains("id") ? a.at("id").c_str() : ""), g_free);
@@ -1546,6 +1549,7 @@ GtkWidget *build_assistants_block(Ui *ui) {
 		if (!page->updating)
 			set_enabled(page, gtk_switch_get_active(page->enabled));
 	}), p);
+	name_controls(GTK_WIDGET(p->enabled), title);
 	gtk_box_append(GTK_BOX(top), GTK_WIDGET(p->enabled));
 	p->stop = gtk_button_new_with_label(_("Stop All"));
 	gtk_widget_add_css_class(p->stop, "destructive-action");
@@ -1599,8 +1603,7 @@ GtkWidget *build_assistants_block(Ui *ui) {
 		GtkDropDown *drop = GTK_DROP_DOWN(gtk_drop_down_new(nullptr, nullptr));
 		gtk_widget_set_halign(GTK_WIDGET(drop), GTK_ALIGN_START);
 		gtk_widget_set_size_request(GTK_WIDGET(drop), 268, -1);  /* (as Add assistant's) */
-		gtk_accessible_update_property(GTK_ACCESSIBLE(drop), GTK_ACCESSIBLE_PROPERTY_LABEL,
-				ui_kind_label(kind), -1);
+		name_controls(GTK_WIDGET(drop), l);
 		g_object_set_data_full(G_OBJECT(drop), "wb-kind", g_strdup(kind.c_str()), g_free);
 		g_signal_connect(drop, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer d) {
 			auto *page = static_cast<Page *>(d);
@@ -1655,18 +1658,21 @@ GtkWidget *build_assistants_block(Ui *ui) {
 	g_signal_connect(p->client, "notify::selected", G_CALLBACK(+[](GObject *, GParamSpec *, gpointer d) {
 		update_shell_off(static_cast<Page *>(d));
 	}), p);
-	gtk_grid_attach(GTK_GRID(grid), row_label(_("Assistant")), 0, 0, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), GTK_WIDGET(p->client), 1, 0, 1, 1);
+	auto labelled = [grid](const char *label, GtkWidget *w, int row) {
+		GtkWidget *l = row_label(label);
+		gtk_grid_attach(GTK_GRID(grid), l, 0, row, 1, 1);
+		gtk_grid_attach(GTK_GRID(grid), w, 1, row, 1, 1);
+		name_controls(w, l);
+	};
+	labelled(_("Assistant"), GTK_WIDGET(p->client), 0);
 	p->name = GTK_ENTRY(gtk_entry_new());
 	gtk_entry_set_placeholder_text(p->name, _("laptop, local model…"));
-	gtk_grid_attach(GTK_GRID(grid), row_label(_("Name")), 0, 1, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), GTK_WIDGET(p->name), 1, 1, 1, 1);
+	labelled(_("Name"), GTK_WIDGET(p->name), 1);
 	p->profile = GTK_DROP_DOWN(gtk_drop_down_new_from_strings(kProfileStrings));
 	gtk_widget_set_tooltip_text(GTK_WIDGET(p->profile),
 			_("safe: reads and asks before acting; trusted: acts, asks for the riskiest; "
 			"full: acts without asking"));
-	gtk_grid_attach(GTK_GRID(grid), row_label(_("Profile")), 0, 2, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), GTK_WIDGET(p->profile), 1, 2, 1, 1);
+	labelled(_("Profile"), GTK_WIDGET(p->profile), 2);
 	p->shell_off = GTK_CHECK_BUTTON(gtk_check_button_new_with_label(
 			_("Turn off its own command tool (it then acts only through the desktop's tools)")));
 	gtk_grid_attach(GTK_GRID(grid), GTK_WIDGET(p->shell_off), 1, 3, 1, 1);

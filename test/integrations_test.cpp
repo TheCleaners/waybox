@@ -140,6 +140,50 @@ WB_TEST(options_keep_the_rest_of_the_command_as_written) {
 			"swaybg -i 'My Pictures/b.png'");
 }
 
+/* A value that needs quoting keeps what the shell expands outside them. */
+WB_TEST(option_paths_under_home_still_expand) {
+	auto in = *wb::parse_integration("swaybg",
+			"[Integration]\nName=swaybg\nExec=swaybg\n[Option image]\nFlag=-i\n");
+	for (auto [value, word] : {std::pair{"~/Pictures/My Wall.jpg", "~/'Pictures/My Wall.jpg'"},
+			std::pair{"$HOME/My Wall.jpg", "$HOME/'My Wall.jpg'"},
+			std::pair{"~/it's.png", "~/'it'\\''s.png'"}, std::pair{"~x y", "'~x y'"},
+			std::pair{"/a b/~/c", "'/a b/~/c'"}, std::pair{"~a b/c", "'~a b/c'"},
+			std::pair{"~/a.png", "~/a.png"}}) {
+		std::string command = wb::write_options(in, "swaybg", {{"image", value}});
+		WB_CHECK(command == std::string("swaybg -i ") + word);
+		WB_CHECK(wb::read_options(in, command)["image"] == value);
+	}
+}
+
+/* An option goes to the program itself, or, where that isn't sure, nowhere. */
+WB_TEST(options_only_where_the_program_is) {
+	auto in = *wb::parse_integration("swaybg",
+			"[Integration]\nName=swaybg\nExec=swaybg\n[Option image]\nFlag=-i\n"
+			"[Option mode]\nFlag=-m\n");
+	auto fit = [&in](const char *command) {
+		return wb::write_options(in, command, {{"image", "/x"}, {"mode", "fit"}});
+	};
+	WB_CHECK(fit("swaybg -i /x 2>&1 | logger -m x") == "swaybg -i /x -m fit 2>&1 | logger -m x");
+	WB_CHECK(fit("swaybg -i /x>log") == "swaybg -i /x -m fit>log");
+	WB_CHECK(fit("swaybg -i /x &> log &") == "swaybg -i /x -m fit &> log &");
+	WB_CHECK(fit("pkill swaybg; swaybg -i /x") == "pkill swaybg; swaybg -i /x -m fit");
+	WB_CHECK(fit("sleep 1 && /usr/bin/swaybg -i /y || true") ==
+			"sleep 1 && /usr/bin/swaybg -i /x -m fit || true");
+	WB_CHECK(fit("LANG=C swaybg # mine") == "LANG=C swaybg -i /x -m fit # mine");
+	WB_CHECK(fit("uwsm app -- swaybg -i /x") == "uwsm app -- swaybg -i /x -m fit");
+	WB_CHECK(fit("my-wrapper --x") == "my-wrapper --x -i /x -m fit");
+	WB_CHECK(fit("swaybg -i /x -- a") == "swaybg -i /x -m fit -- a");
+	WB_CHECK(wb::write_options(in, "swaybg -i /x -m fit | cat", {}) == "swaybg | cat");
+	WB_CHECK(wb::read_options(in, "swaybg | logger -i 3").empty());
+	for (const char *command : {"sh -c 'swaybg -i /x'", "(swaybg -i /x)", "swaybg -i \"$(pick)\"",
+			"swaybg -i `pick`", "swaybg | swaybg", "a | b", "swaybg -i 'x", "swaybg <<E\nE"}) {
+		WB_CHECK(!wb::options_settable(in, command));
+		WB_CHECK(fit(command) == command);
+		WB_CHECK(wb::read_options(in, command).empty());
+	}
+	WB_CHECK(wb::options_settable(in, "") && wb::options_settable(in, "swaybg"));
+}
+
 WB_TEST(program_status_says_where_a_program_comes_from) {
 	/* Off in wbconf, started by the autostart script: say so, no warning. */
 	wb::ProgramStatus st = wb::program_status(true, true, true, false);

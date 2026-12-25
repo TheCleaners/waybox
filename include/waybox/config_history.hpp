@@ -17,6 +17,8 @@
  * No GTK here (test/config_history_test.cpp); what isn't a file (GSettings
  * keys) goes through the Store the caller gives.
  */
+#include "waybox/atomic_file.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -78,9 +80,7 @@ struct Store {
 };
 Store file_store();
 
-/* Where `path` leads, links followed one by one: to the file, or to where
- * a dangling link says one would be. A loop: `path` itself. */
-std::string resolve_links(const std::string &path);
+using wb::resolve_links;
 
 /* The saves kept: at most `max_saves` and `max_bytes` in all, the oldest
  * going first; the newest always stays. */

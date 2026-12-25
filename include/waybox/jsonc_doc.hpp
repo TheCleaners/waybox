@@ -7,7 +7,9 @@
  * it. What isn't changed comes back byte for byte, comments included; a
  * changed value is replaced where it is; a new key goes after the last one
  * of its object, in that object's indentation and style (one member a
- * line, or all on one); a removed member takes its line with it.
+ * line, or all on one); a removed member takes its line with it. An array
+ * is changed item by item, so the comments in it stay; the line ends are
+ * the file's.
  *
  * Values are reached by a path of object keys and (0-based) array indices.
  * Pure; unit-tested.
@@ -86,7 +88,7 @@ private:
 
 	void reparse();
 	bool checked(const Path &path, const Value *value);
-	bool write(const Path &path, const Value &value);
+	bool write(const Path &path, const Value &value, bool by_item);
 	bool take_out(const Path &path);
 	const Node *find(const Path &path) const;
 	void edit(size_t at, size_t len, const std::string &with);
@@ -96,6 +98,10 @@ private:
 /* The same value, whatever the order of an object's keys (30 and 30.0 are
  * the same number). */
 bool same(const Value &a, const Value &b);
+
+/* `root` with the value at `path` set, or taken away (nullptr): what an
+ * edit is to give. nullopt: there's no such place. */
+std::optional<Value> with_change(Value root, const Path &path, const Value *value);
 
 /* Serialized as a new value would be, at `indent` (the line's), with
  * `unit` per level: scalars and arrays of scalars on one line, objects

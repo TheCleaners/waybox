@@ -575,16 +575,19 @@ GtkWidget *build_editor(Page *p) {
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 4);
 	gtk_widget_set_margin_top(grid, 4);
-	gtk_grid_attach(GTK_GRID(grid), field_label(_("Arguments")), 0, 0, 1, 1);
+	GtkWidget *args_label = field_label(_("Arguments"));
+	gtk_grid_attach(GTK_GRID(grid), args_label, 0, 0, 1, 1);
 	p->args = gtk_entry_new();
 	gtk_widget_set_hexpand(p->args, TRUE);
 	gtk_widget_add_css_class(p->args, "monospace");
 	gtk_entry_set_placeholder_text(GTK_ENTRY(p->args), "--ozone-platform=wayland");
 	g_signal_connect_swapped(p->args, "changed", G_CALLBACK(on_edit), p);
 	gtk_grid_attach(GTK_GRID(grid), p->args, 1, 0, 1, 1);
+	name_controls(p->args, args_label);
 	gtk_grid_attach(GTK_GRID(grid), caption(_("Placed right after the program (a Flatpak "
 			"app's: after its id). Quote as in a terminal: --title='Two words'.")), 1, 1, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), field_label(_("Environment")), 0, 2, 1, 1);
+	GtkWidget *env_label = field_label(_("Environment"));
+	gtk_grid_attach(GTK_GRID(grid), env_label, 0, 2, 1, 1);
 	GtkWidget *frame = gtk_frame_new(nullptr);
 	p->env = gtk_text_view_new();
 	gtk_widget_add_css_class(p->env, "monospace");
@@ -594,6 +597,7 @@ GtkWidget *build_editor(Page *p) {
 	gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(p->env), FALSE);
 	gtk_widget_set_size_request(p->env, -1, 64);
 	gtk_frame_set_child(GTK_FRAME(frame), p->env);
+	name_controls(p->env, env_label);
 	g_signal_connect_swapped(gtk_text_view_get_buffer(GTK_TEXT_VIEW(p->env)), "changed",
 			G_CALLBACK(on_edit), p);
 	gtk_grid_attach(GTK_GRID(grid), frame, 1, 2, 1, 1);
@@ -698,6 +702,7 @@ GtkWidget *build_launch_options_block(Ui *ui) {
 	p->search = gtk_search_entry_new();
 	gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(p->search),
 			_("Find an application"));
+	name_control(p->search, _("Find an application"));
 	gtk_widget_set_hexpand(p->search, TRUE);
 	g_signal_connect_swapped(p->search, "search-changed", G_CALLBACK(refilter), p);
 	gtk_box_append(GTK_BOX(top), p->search);

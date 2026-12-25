@@ -32,7 +32,7 @@ DESKTOP = "[Desktop Entry]\nType=Application\nName={name}\nExec={name}\n"
 def pids_named(name):
     out = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "comm="], capture_output=True,
                          text=True).stdout
-    return {int(p) for p, c in (l.split(None, 1) for l in out.splitlines() if l.strip())
+    return {int(p) for p, _, c in (l.strip().partition(" ") for l in out.splitlines() if l.strip())
             if c.strip() == name}
 
 

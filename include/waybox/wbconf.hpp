@@ -305,6 +305,10 @@ private:
 	};
 	explicit RcDocument(_xmlDoc *doc) : doc_(doc) {}
 	std::unique_ptr<_xmlDoc, DocFree> doc_;
+	/* How its text was: its <?xml ...?> line and line ends. */
+	std::string prolog_;
+	bool crlf_ = false;
+	void keep_style(const std::string &text);
 };
 
 /*

@@ -2,7 +2,12 @@
 
 #include "waybox/ini_doc.hpp"
 
+#include <cstdio>
+#include <map>
+#include <random>
 #include <string>
+#include <utility>
+#include <vector>
 
 using wb::ini::Document;
 
@@ -147,4 +152,98 @@ WB_TEST(ini_value_one_line) {
 	WB_CHECK(d.text().find("\ninvisible=1") == std::string::npos);
 	auto again = Document::parse(d.text());
 	WB_CHECK(again.text() == d.text());
+}
+
+/* A comment after a value isn't lost when it changes, nor made part of the
+ * new one for a program that has no such comments. */
+WB_TEST(ini_comment_after_a_value) {
+	auto d = Document::parse("[main]\n  color = #303030 # dark\nfont=Mono\n");
+	WB_CHECK(d.get("main", "color") == "#303030 # dark");
+	d.set("main", "color", "#ffffff");
+	WB_CHECK(d.text() == "[main]\n  # dark\n  color = #ffffff\nfont=Mono\n");
+	d.set("main", "color", "#000000");
+	WB_CHECK(d.text() == "[main]\n  # dark\n  color = #000000\nfont=Mono\n");
+	/* The new value has one too: it's the value's. The same: untouched. */
+	auto e = Document::parse("run=a # b\n");
+	e.set("", "run", "a # b");
+	WB_CHECK(e.text() == "run=a # b\n");
+	e.set("", "run", "c # b");
+	WB_CHECK(e.text() == "run=c # b\n");
+}
+
+WB_TEST(ini_headers) {
+	auto d = Document::parse("[main] # mine\na=1\n[other]\t; x\nb=2\n");
+	WB_CHECK((d.sections() == std::vector<std::string>{"main", "other"}));
+	d.set("main", "a", "2");
+	d.set("main", "c", "3");
+	WB_CHECK(d.text() == "[main] # mine\na=2\nc=3\n[other]\t; x\nb=2\n");
+	/* A byte order mark is no part of the first line. */
+	auto b = Document::parse("\xEF\xBB\xBF[main]\na=1\n");
+	WB_CHECK(b.get("main", "a") == "1");
+	b.set("main", "a", "2");
+	WB_CHECK(b.text() == "\xEF\xBB\xBF[main]\na=2\n");
+}
+
+WB_TEST(ini_line_ends) {
+	auto d = Document::parse("[main]\r\na=1\r\nb=2");
+	d.set("main", "a", "3");
+	d.set("main", "c", "4");
+	d.set("new", "k", "5");
+	WB_CHECK(d.text() == "[main]\r\na=3\r\nb=2\r\nc=4\r\n\r\n[new]\r\nk=5\r\n");
+}
+
+namespace {
+
+/* What each section and key reads as. */
+std::map<std::pair<std::string, std::string>, std::string> all_of(const Document &d) {
+	std::map<std::pair<std::string, std::string>, std::string> out;
+	for (const std::string &s : d.sections())
+		for (const auto &[k, v] : d.entries(s))
+			out[{s, k}] = v;
+	return out;
+}
+
+}  // namespace
+
+/* Any edit says just what was asked, read afresh, and no comment is lost. */
+WB_TEST(ini_random_edits) {
+	std::mt19937 rng(20261224);
+	auto pick = [&rng](size_t n) { return rng() % n; };
+	for (int round = 0; round < 3000; ++round) {
+		const std::string eol = pick(4) == 0 ? "\r\n" : "\n";
+		std::string text = pick(8) == 0 ? "\xEF\xBB\xBF" : "";
+		int comments = 0;
+		auto comment = [&] { return "# c" + std::to_string(++comments) + " [x] = "; };
+		for (size_t n = pick(12); n > 0; --n) {
+			switch (pick(6)) {
+			case 0: text += "[s" + std::to_string(pick(3)) + "]" + (pick(3) == 0 ? " " + comment() : ""); break;
+			case 1: text += pick(2) == 0 ? comment() : ""; break;
+			default:
+				text += "k" + std::to_string(pick(4)) + (pick(2) == 0 ? " = " : "=") +
+						(pick(2) == 0 ? "#fff" : "v") + (pick(4) == 0 ? " " + comment() : "");
+			}
+			text += n > 1 || pick(4) != 0 ? eol : "";
+		}
+		auto d = Document::parse(text);
+		WB_CHECK(d.text() == text);
+		auto want = all_of(d);
+		std::string section = pick(3) == 0 ? "" : "s" + std::to_string(pick(4));
+		std::string key = "k" + std::to_string(pick(5));
+		std::string value = pick(2) == 0 ? "#123456" : "new value";
+		d.set(section, key, value);
+		want[{section, key}] = value;
+		std::string now = d.text();
+		bool good = all_of(d) == want && all_of(Document::parse(now)) == want;
+		for (int i = 1; i <= comments; ++i)
+			good = good && now.find("# c" + std::to_string(i) + " ") != std::string::npos;
+		for (size_t at = now.find('\n'); eol == "\r\n" && text.find('\n') != std::string::npos &&
+				at != std::string::npos; at = now.find('\n', at + 1))
+			good = good && at > 0 && now[at - 1] == '\r';
+		WB_CHECK(good);
+		if (!good) {
+			fprintf(stderr, "round %d: [%s] %s\n%s\n--- became\n%s\n", round, section.c_str(),
+					key.c_str(), text.c_str(), now.c_str());
+			break;
+		}
+	}
 }

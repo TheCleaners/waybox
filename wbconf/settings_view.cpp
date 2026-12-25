@@ -675,6 +675,7 @@ GtkWidget *control_for(Ui *ui, Ui::SettingRow *r) {
 		GtkWidget *frame = gtk_frame_new(nullptr);
 		GtkWidget *tv = gtk_text_view_new();
 		gtk_widget_set_size_request(tv, 320, 90);
+		gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(tv), FALSE);
 		gtk_text_view_set_left_margin(GTK_TEXT_VIEW(tv), 6);
 		gtk_text_view_set_top_margin(GTK_TEXT_VIEW(tv), 4);
 		gtk_frame_set_child(GTK_FRAME(frame), tv);
@@ -747,8 +748,12 @@ void add_to_group(Ui *ui, const wb::SettingDef &d, const std::string &category,
 	r->row = leader->row;
 	r->bar = leader->bar;
 	GtkWidget *item = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-	gtk_box_append(GTK_BOX(item), wrapped_label(d.title, true));
-	gtk_box_append(GTK_BOX(item), control_for(ui, r.get()));
+	GtkWidget *title = wrapped_label(d.title, true);
+	gtk_box_append(GTK_BOX(item), title);
+	GtkWidget *control = control_for(ui, r.get());
+	name_controls(control, title, static_cast<GtkWidget *>(
+			g_object_get_data(G_OBJECT(line), "wb-title")));
+	gtk_box_append(GTK_BOX(item), control);
 	gtk_box_append(GTK_BOX(item), default_note(r.get()));
 	gtk_box_append(GTK_BOX(line), item);
 	ui->rows.push_back(std::move(r));
@@ -788,7 +793,10 @@ GtkWidget *add_row(Ui *ui, const wb::SettingDef &d, const std::string &category,
 		GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 18);
 		gtk_widget_set_margin_top(line, 2);
 		GtkWidget *item = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-		gtk_box_append(GTK_BOX(item), wrapped_label(d.title, true));
+		GtkWidget *own = wrapped_label(d.title, true);
+		gtk_box_append(GTK_BOX(item), own);
+		name_controls(control, own, title);
+		g_object_set_data(G_OBJECT(line), "wb-title", title);
 		gtk_box_append(GTK_BOX(item), control);
 		gtk_box_append(GTK_BOX(item), default_note(r.get()));
 		gtk_box_append(GTK_BOX(line), item);
@@ -844,6 +852,7 @@ GtkWidget *add_row(Ui *ui, const wb::SettingDef &d, const std::string &category,
 		gtk_widget_set_visible(r->problem_note, FALSE);
 		gtk_box_append(GTK_BOX(body), r->problem_note);
 		gtk_widget_set_margin_top(control, 2);
+		name_controls(control, title);
 		gtk_box_append(GTK_BOX(body), control);
 	}
 
@@ -1616,6 +1625,28 @@ gboolean toc_step(gpointer data) {
 			show_compare(ui, step.substr(8));
 			fprintf(stderr, "compare:%s\n", compare_test_note().c_str());
 		}
+	} else if (step == "unnamed") {
+		fprintf(stderr, "unnamed-dump:%s\n", unnamed_controls(GTK_WIDGET(ui->window)).c_str());
+	} else if (step.starts_with("other-program:")) {
+		other_programs_test(ui, step.substr(14));
+	} else if (step.starts_with("program-options:")) {
+		/* "program-options:ID" -> "ID|on or off|noted or nothing|OPTION=VALUE|..." */
+		for (auto &p : ui->programs)
+			if (p->in != nullptr && p->in->id == step.substr(16) && p->options_box != nullptr) {
+				std::string out;
+				for (auto &[id, f] : p->options)
+					out += "|" + id + "=" + option_field_value(*f);
+				fprintf(stderr, "program-options:%s|%s|%s%s\n", p->in->id.c_str(),
+						gtk_widget_get_sensitive(p->options_box) ? "on" : "off",
+						gtk_widget_get_visible(p->options_note) ? "noted" : "", out.c_str());
+			}
+	} else if (step == "status-size") {
+		/* "status-size:LINES,WINDOW_HEIGHT,ROW_HEIGHT" */
+		fprintf(stderr, "status-size:%d,%d,%d\n", pango_layout_get_line_count(
+				gtk_label_get_layout(ui->status)), gtk_widget_get_height(GTK_WIDGET(ui->window)),
+				gtk_widget_get_height(gtk_widget_get_parent(GTK_WIDGET(ui->status))));
+	} else if (step.starts_with("say:")) {
+		set_status(ui, step.substr(4));
 	} else if (step == "save") {
 		on_save(nullptr, ui);
 	} else if (step.starts_with("set:")) {
