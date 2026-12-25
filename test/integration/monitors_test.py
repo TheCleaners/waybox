@@ -10,6 +10,9 @@ Shared desktops:
 3. Fullscreen on the monitor a program names, asked before its window opens
    and after, and while it's fullscreen on the other; back where it was.
 4. <monitor>1</monitor> is the leftmost, in a condition as in MoveResizeTo.
+5. An idle inhibitor counts while its window can be seen: not unmapped,
+   minimized, rolled up, on another desktop, behind the lock screen, or on
+   a monitor that's off.
 
 Desktops per monitor:
 6. A window on its monitor's other desktop, focused: shown, that monitor's
@@ -171,6 +174,47 @@ def shared(rig, input_client, vpointer_client, lock_client):
         subprocess.run(["wtype", "-M", "logo", "-k", "i", "-m", "logo"], env=rig.env, timeout=10,
                        check=True)
         expect(place("a")[2:], want, f"on monitor {monitor}: moved within the one the condition holds for")
+
+    # 5.
+    def inhibited(want, what):
+        client("sync")
+        client("sync")
+        found = re.findall(r"wb-idle inhibited (\d)", rig.log())
+        expect(bool(found) and found[-1] == "1", want, f"idle inhibited, {what}")
+
+    client("top v 300 200 ssd")
+    client("inhibit v")
+    inhibited(True, "its window shown")
+    for what, away, back in (
+            ("minimized", lambda: rig.act("Iconify", "v"), lambda: rig.act("Focus", "v")),
+            ("rolled up", lambda: rig.act("Shade", "v"), lambda: rig.act("Unshade", "v")),
+            ("rolled up again", lambda: rig.act("Shade", "v"), lambda: rig.act("ToggleDecorations", "v")),
+            ("on another desktop", lambda: rig.act("GoToDesktop", to="2"),
+             lambda: rig.act("GoToDesktop", to="1")),
+            ("unmapped", lambda: client("unmap v"), lambda: client("remap v"))):
+        away()
+        inhibited(False, f"its window {what}")
+        back()
+        inhibited(True, f"its window {what}, then shown again")
+    locker = wbrig.Client([lock_client], rig.env)
+    locker.wait("locked")
+    inhibited(False, "locked")
+    locker.send("unlock")
+    locker.p.wait(timeout=5)
+    inhibited(True, "unlocked")
+    client("destroy v")
+    inhibited(False, "its window gone")
+    client(f"layer panel 2 0 100 20 {R}")
+    client("inhibit panel")
+    inhibited(True, "a panel's")
+    randr("--output", R, "--off")
+    inhibited(False, "a panel's, its monitor off")
+    randr("--output", R, "--on", "--pos", f"{right['x']},0")
+    inhibited(True, "a panel's, its monitor on again")
+    client("unmap panel")
+    inhibited(False, "a panel's, unmapped")
+    client("remap panel")
+    inhibited(True, "a panel's, mapped again")
 
 
 def per_monitor(rig, input_client, vpointer_client, _lock_client):

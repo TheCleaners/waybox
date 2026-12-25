@@ -810,6 +810,7 @@ static void update_desktop_visibility(struct wb_toplevel *toplevel) {
 	if (toplevel->scene_tree != nullptr)
 		wlr_scene_node_set_enabled(&toplevel->scene_tree->node,
 				toplevel_on_current_desktop(toplevel) && !toplevel->minimized);
+	idle_update_inhibited(toplevel->server);
 }
 
 void toplevel_update_visibility(struct wb_toplevel *toplevel) {
@@ -2461,6 +2462,7 @@ void set_toplevel_shaded(struct wb_toplevel *toplevel, bool shaded) {
 	 * down shows it exactly as it was. */
 	if (toplevel->surface_tree != nullptr)
 		wlr_scene_node_set_enabled(&toplevel->surface_tree->node, !shaded);
+	idle_update_inhibited(toplevel->server);
 	update_toplevel_decoration(toplevel);
 	log_geometry(toplevel, shaded ? "shade-on" : "shade-off");
 }

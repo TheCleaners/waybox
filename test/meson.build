@@ -1241,12 +1241,14 @@ if python.found() and not get_option('tests_only')
 
   # Makes and drops idle inhibitors, for the idle test.
   idle_inhibit_xml = wl_protocol_dir / 'unstable/idle-inhibit/idle-inhibit-unstable-v1.xml'
+  inhibit_layer_xml = meson.project_source_root() / 'protocol' / 'wlr-layer-shell-unstable-v1.xml'
   inhibit_client = executable(
     'inhibit_client',
     [
       'integration' / 'inhibit_client.c',
-      wayland_scanner_client.process(idle_inhibit_xml),
-      wayland_scanner_code.process(idle_inhibit_xml),
+      wayland_scanner_client.process(idle_inhibit_xml, inhibit_layer_xml),
+      wayland_scanner_code.process(idle_inhibit_xml, inhibit_layer_xml),
+      wayland_scanner_code.process(wl_protocol_dir / 'stable/xdg-shell/xdg-shell.xml'),
     ],
     dependencies: [dependency('wayland-client')],
     )

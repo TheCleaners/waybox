@@ -276,6 +276,7 @@ struct wb_server {
 	struct wb_startup_state *startup = nullptr;
 	/* <idle screenOff>: */
 	struct wl_event_source *idle_timer = nullptr;
+	bool idle_inhibited = false;
 	int64_t idle_last_activity_ms = 0;  /* <startup> programs */
 	/* A key or a pointer button last pressed (wb::ask_now_ms's clock): the
 	 * user typing or clicking, as the agent tools' focus guard sees it. */
