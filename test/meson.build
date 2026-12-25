@@ -701,6 +701,14 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 60)
+  # What's under way as it's stopped, runs out of time, is cancelled or the
+  # hub ends: a notice, a prompt, a file chooser, a capture, a provider's call.
+  test('integration_agent_held', find_program('python3'),
+    args: [files('integration' / 'agent_held_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml',
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.waybox.AgentUI1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 90)
   test('integration_agent_replace', find_program('python3'),
     args: [files('integration' / 'agent_replace_test.py'), agent_hub_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],

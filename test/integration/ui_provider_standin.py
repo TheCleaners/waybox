@@ -29,6 +29,7 @@ parent_window "wayland:standin-ID". Its commands come from the file
 UI_STANDIN_COMMANDS names, if any (read as lines are added):
   cardclosed ID                    the user closed that card (PickCardClosed)
   cardfail                         the next card fails (a D-Bus error)
+  mode wait                        prompts aren't answered (or another mode)
 """
 import json
 import os
@@ -135,7 +136,7 @@ def main():
                 state["held"].append(inv)  # (never answered)
                 return
             inv.return_value(GLib.Variant("(o)", (PREFIX + token,)))
-            if builtin:
+            if builtin and mode != "wait":
                 GLib.idle_add(lambda: respond(token, 0, {"text": GLib.Variant("s", "builtin")}) and False)
         elif method == "OpenOutput":
             state["outputs"] += 1
@@ -210,6 +211,8 @@ def main():
                                      GLib.Variant("(s)", (parts[1],)))
                 elif parts == ["cardfail"]:
                     state["cardfail"] = True
+                elif parts[:1] == ["mode"] and len(parts) == 2:
+                    state["mode"] = parts[1]
             seen[0] = len(lines)
             return True
         poll()  # (what was there before it started: before any call)
