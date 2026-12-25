@@ -21,6 +21,7 @@
 #include <sstream>
 #include <unistd.h>
 
+#include "waybox/glib_ptr.hpp"
 #include "waybox/geo.hpp"
 #include "wbconf_ui.hpp"
 
@@ -330,7 +331,9 @@ void refresh_caption(Picker *p) {
 	}
 	std::string text = wb::geo::format_degrees(at->lat) + ", " + wb::geo::format_degrees(at->lon);
 	if (const wb::geo::City *c = wb::geo::nearest_city(geo_data().cities, *at))
-		text += std::string(" · ") + _("near") + " " + c->name + ", " + c->country;
+		/* TRANSLATORS: "51.5° N, 0.1° W · near London, United Kingdom" */
+		text = wb::printf_string(_("%s · near %s, %s"), text.c_str(), c->name.c_str(),
+				c->country.c_str());
 	gtk_label_set_text(GTK_LABEL(p->caption), text.c_str());
 }
 

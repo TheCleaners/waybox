@@ -13,9 +13,13 @@ WB_TEST(key_caps_read_as_printed) {
 	WB_CHECK(wb::key_caps("W-period") == (V{"Super", "."}));
 	WB_CHECK(wb::key_caps("minus") == (V{"-"}));
 	WB_CHECK(wb::key_caps("W-F1") == (V{"Super", "F1"}));
-	/* Not a modifier Waybox knows: ignored, as Waybox does ("Mod4-x" is x). */
-	WB_CHECK(wb::key_caps("X-y") == (V{"Y"}));
-	WB_CHECK(wb::key_caps("Mod4-x") == (V{"X"}));
+	/* Not a modifier Waybox knows: as written (Waybox doesn't bind it). */
+	WB_CHECK(wb::key_caps("X-y") == (V{"X", "Y"}));
+	/* Openbox's other names for them, in any case. */
+	WB_CHECK(wb::key_caps("Mod4-x") == (V{"Super", "X"}));
+	WB_CHECK(wb::key_caps("super-control-m") == (V{"Super", "Ctrl", "M"}));
+	/* (the last word is the key, whatever it's called) */
+	WB_CHECK(wb::key_caps("W-c") == (V{"Super", "C"}));
 	/* Waybox's longer spellings. */
 	WB_CHECK(wb::key_caps("Ctrl-Alt-Delete") == (V{"Ctrl", "Alt", "Delete"}));
 	WB_CHECK(wb::key_caps("Logo-d") == (V{"Super", "D"}));

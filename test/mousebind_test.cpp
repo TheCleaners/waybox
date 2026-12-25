@@ -9,14 +9,14 @@ WB_TEST(context_names_parse) {
 	WB_CHECK(mouse_context_from_name("Client") == MouseContext::Client);
 	WB_CHECK(mouse_context_from_name("Titlebar") == MouseContext::Titlebar);
 	WB_CHECK(!mouse_context_from_name("Nonsense").has_value());
-	WB_CHECK(!mouse_context_from_name("root").has_value());  /* case sensitive */
+	WB_CHECK(mouse_context_from_name("root") == MouseContext::Root);  /* (any case, as Openbox) */
 }
 
 WB_TEST(event_names_parse) {
 	WB_CHECK(mouse_event_from_name("Press") == MouseEvent::Press);
 	WB_CHECK(mouse_event_from_name("Click") == MouseEvent::Click);
 	WB_CHECK(mouse_event_from_name("DoubleClick") == MouseEvent::DoubleClick);
-	WB_CHECK(!mouse_event_from_name("press").has_value());
+	WB_CHECK(mouse_event_from_name("press") == MouseEvent::Press);
 }
 
 WB_TEST(button_without_modifiers) {
@@ -177,4 +177,21 @@ WB_TEST(wheel_notches_add_up) {
 	acc = 0;
 	WB_CHECK_EQ(wb::wheel_notches(&acc, 0, true, -10.0), -1);
 	WB_CHECK_EQ(wb::wheel_notches(&acc, 0, false, 10.0), 0);
+}
+
+WB_TEST(button_names_as_openbox) {
+	auto button = [](const char *spec) {
+		auto b = parse_mouse_button(spec);
+		return b ? b->button : 0u;
+	};
+	auto mods = [](const char *spec) {
+		auto b = parse_mouse_button(spec);
+		return b ? b->modifiers : ~0u;
+	};
+	WB_CHECK(button("left") == MOUSE_BUTTON_LEFT && button("Button2") == MOUSE_BUTTON_MIDDLE);
+	WB_CHECK(button("Button3") == MOUSE_BUTTON_RIGHT && button("button5") == MOUSE_BUTTON_DOWN);
+	WB_CHECK(button("Button8") == 0x113 && button("Button6") == 0 && button("Button") == 0);
+	WB_CHECK(mods("a-Left") == mods("A-Left") && mods("Mod1-Left") == mods("Alt-Left"));
+	WB_CHECK(mods("Super-Control-Left") == mods("W-C-Left") && mods("W-C-Left") == ((1u << 6) | (1u << 2)));
+	WB_CHECK(!parse_mouse_button("Foo-Left"));
 }

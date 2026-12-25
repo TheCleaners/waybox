@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "waybox/glib_ptr.hpp"
 #include "waybox/location_agent.hpp"
 
 namespace wbconf {
@@ -114,7 +115,7 @@ std::string describe(const std::vector<std::string> &v) {
 	else
 		what = std::string(_("Allowed")) + ", " + loc::nearness(*level);
 	std::string w = v.size() > 1 ? when(v[1]) : "";
-	return w.empty() ? what : what + " · " + _("answered") + " " + w;
+	return w.empty() ? what : wb::printf_string(_("%s · answered %s"), what.c_str(), w.c_str());
 }
 
 void forget(Page *p, const std::string &app) {

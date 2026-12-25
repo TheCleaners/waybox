@@ -492,7 +492,11 @@ Value handle(Client *c, const Value &req) {
 		std::string id = req.str("id");
 		if (id.empty())
 			id = "root-menu";
-		auto file = std::make_unique<wb::MenuFile>(wb::parse_menu_xml(req.str("menu")));
+		auto file = std::make_unique<wb::MenuFile>();
+		std::string problem;
+		*file = wb::parse_menu_xml(req.str("menu"), &problem);
+		if (!problem.empty())
+			return error(problem);
 		if (file->find(id) == nullptr)
 			return error("no menu " + id);
 		/* The open one first: it may be showing the last preview. */

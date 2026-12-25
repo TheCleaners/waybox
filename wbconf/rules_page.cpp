@@ -17,6 +17,7 @@
 #include <map>
 #include <string_view>
 
+#include "waybox/glib_ptr.hpp"
 #include "waybox/applications.hpp"
 #include "waybox/binding_clash.hpp"
 #include "waybox/contains.hpp"
@@ -731,14 +732,14 @@ GtkWidget *build_editor(RuleEdit *e) {
 		add_mon((name + (desc.empty() ? "" : " \u2014 " + desc)).c_str(), name);
 	if (named.empty())
 		for (int i = 1; i <= 4; ++i)
-			add_mon((std::string(_("Monitor ")) + std::to_string(i)).c_str(), std::to_string(i));
+			add_mon(wb::printf_string(_("Monitor %d"), i).c_str(), std::to_string(i));
 	/* What the rule has, if not among those (a number; one not connected). */
 	if (e->now && !e->now->monitor.empty() && std::ranges::find(e->monitor_values, e->now->monitor) == e->monitor_values.end()) {
 		const std::string &m = e->now->monitor;
 		std::string label = m == "primary" ? std::string(_("The first (primary)"))
 				: m.find_first_not_of("0123456789") == std::string::npos
-				? std::string(_("Monitor ")) + m + " " + _("(counted left to right)")
-				: m + " " + _("(not connected now)");
+				? wb::printf_string(_("Monitor %s (counted left to right)"), m.c_str())
+				: wb::printf_string(_("%s (not connected now)"), m.c_str());
 		add_mon(label.c_str(), m);
 	}
 	e->monitor = gtk_drop_down_new(G_LIST_MODEL(mons), nullptr);

@@ -1,13 +1,12 @@
 /*
  * Pure parsing/matching for mouse bindings. Depends only on the C++ standard
  * library so it can be linked into the standalone unit test.
- *
- * The modifier bit values below mirror WLR_MODIFIER_* (which in turn follow the
- * standard xkb modifier order). config.cpp static_asserts that they still
- * agree with wlroots, so this translation unit can stay wlroots-free.
  */
 #include "waybox/mousebind.hpp"
 
+#include "waybox/modifier_names.hpp"
+
+#include <algorithm>
 #include <array>
 #include <string>
 
@@ -15,47 +14,25 @@ namespace wb {
 
 namespace {
 
-constexpr uint32_t kShift = 1u << 0;
-constexpr uint32_t kCaps = 1u << 1;
-constexpr uint32_t kCtrl = 1u << 2;
-constexpr uint32_t kAlt = 1u << 3;
-constexpr uint32_t kMod2 = 1u << 4;
-constexpr uint32_t kMod3 = 1u << 5;
-constexpr uint32_t kLogo = 1u << 6;
-constexpr uint32_t kMod5 = 1u << 7;
+constexpr uint32_t kCaps = static_cast<uint32_t>(Modifier::Caps);
+constexpr uint32_t kMod2 = static_cast<uint32_t>(Modifier::Mod2);
 
-std::optional<uint32_t> modifier_from_token(std::string_view token) {
-	if (token == "A" || token == "Alt")
-		return kAlt;
-	if (token == "C" || token == "Ctrl")
-		return kCtrl;
-	if (token == "S" || token == "Shift")
-		return kShift;
-	if (token == "W" || token == "Logo")
-		return kLogo;
-	if (token == "Caps")
-		return kCaps;
-	if (token == "Mod2")
-		return kMod2;
-	if (token == "Mod3")
-		return kMod3;
-	if (token == "Mod5")
-		return kMod5;
-	return std::nullopt;
-}
-
+/* Openbox's names, in any case; its numbered buttons are X11's (4 and 5 the
+ * wheel, 8 and 9 the side buttons; 6 and 7, scrolling sideways, aren't
+ * bindable here). */
 std::optional<uint32_t> button_from_token(std::string_view token) {
-	if (token == "Left")
-		return MOUSE_BUTTON_LEFT;
-	if (token == "Right")
-		return MOUSE_BUTTON_RIGHT;
-	if (token == "Middle")
-		return MOUSE_BUTTON_MIDDLE;
-	if (token == "Up")
-		return MOUSE_BUTTON_UP;
-	if (token == "Down")
-		return MOUSE_BUTTON_DOWN;
-	return std::nullopt;
+	static constexpr std::pair<std::string_view, uint32_t> kButtons[] = {
+		{"left", MOUSE_BUTTON_LEFT}, {"right", MOUSE_BUTTON_RIGHT},
+		{"middle", MOUSE_BUTTON_MIDDLE}, {"up", MOUSE_BUTTON_UP}, {"down", MOUSE_BUTTON_DOWN},
+		{"button1", MOUSE_BUTTON_LEFT}, {"button2", MOUSE_BUTTON_MIDDLE},
+		{"button3", MOUSE_BUTTON_RIGHT}, {"button4", MOUSE_BUTTON_UP},
+		{"button5", MOUSE_BUTTON_DOWN}, {"button8", 0x113 /* BTN_SIDE */},
+		{"button9", 0x114 /* BTN_EXTRA */},
+	};
+	std::string low(token);
+	std::ranges::transform(low, low.begin(), enum_names_detail::lower);
+	auto it = std::ranges::find(kButtons, low, &std::pair<std::string_view, uint32_t>::first);
+	return it != std::end(kButtons) ? std::optional(it->second) : std::nullopt;
 }
 
 }  // namespace
@@ -79,10 +56,10 @@ std::optional<MouseButtonSpec> parse_mouse_button(std::string_view spec) {
 			break;
 		}
 		/* A non-final token must be a modifier. */
-		std::optional<uint32_t> mod = modifier_from_token(token);
+		std::optional<Modifier> mod = modifier_from_name(token);
 		if (!mod)
 			return std::nullopt;
-		modifiers |= *mod;
+		modifiers |= static_cast<uint32_t>(*mod);
 		start = dash + 1;
 	}
 

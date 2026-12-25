@@ -452,17 +452,17 @@ struct LuaPage {
 			JsonObject *o = waybox_request(req);
 			bool ok = o != nullptr && json_object_get_boolean_member_with_default(o, "ok", FALSE);
 			if (!ok)
-				ui->save_notes.push_back(in->name + _(" reads its settings when it starts: "
-						"restart it to see them (Waybox couldn't: it didn't start it, or its "
-						"scripting socket is off)."));
+				ui->save_notes.push_back(wb::printf_string(_("%s reads its settings when it "
+						"starts: restart it to see them (Waybox couldn't: it didn't start it, "
+						"or its scripting socket is off)."), in->name.c_str()));
 			if (o != nullptr)
 				json_object_unref(o);
 			reloaded = ok ? "restart" : "restart:failed";
 		},
 		[&](const reload::Unset &) {
 			/* Nothing said: it takes them when it starts. */
-			ui->save_notes.push_back(in->name + _(" reads its settings when it starts: "
-					"restart it to see them."));
+			ui->save_notes.push_back(wb::printf_string(_("%s reads its settings when it starts: "
+					"restart it to see them."), in->name.c_str()));
 			reloaded = "unset";
 		},
 		[&](const reload::None &) { reloaded = "none"; },
@@ -706,8 +706,8 @@ struct LuaPage {
 		 * program itself starts as its row says, allowed or not). */
 		if (approval != nullptr) {
 			if (in_use && in_use())
-				ui->save_notes.push_back(in->name + _("'s settings page isn't allowed yet, so "
-						"its settings were left as they were."));
+				ui->save_notes.push_back(wb::printf_string(_("%s's settings page isn't allowed "
+						"yet, so its settings were left as they were."), in->name.c_str()));
 			return true;
 		}
 		bool changed_any = false;
@@ -726,7 +726,8 @@ struct LuaPage {
 				continue;
 			std::string path = w->str("path");
 			if (!page::path_allowed(path, allowed, g_get_home_dir())) {
-				*err = in->name + ": " + path + _(" isn't in the integration's Files=");
+				*err = wb::printf_string(_("%s: %s isn't in the integration's Files="),
+						in->name.c_str(), path.c_str());
 				g_warning("%s's page: writing %s isn't allowed (Files=): refused",
 						in->name.c_str(), path.c_str());
 				return false;
@@ -735,8 +736,8 @@ struct LuaPage {
 			 * (a link kept a link: a dotfile managed by symlinks stays so). */
 			if (auto rt = resolved.find(path); rt != resolved.end()) {
 				if (page::resolve_path(path) != rt->second) {
-					*err = in->name + ": " + path + _(" leads elsewhere now (a link changed); "
-							"close and open wbconf");
+					*err = wb::printf_string(_("%s: %s leads elsewhere now (a link changed); "
+							"close and open wbconf"), in->name.c_str(), path.c_str());
 					return false;
 				}
 				path = rt->second;
@@ -996,7 +997,7 @@ GtkWidget *build_lua_page_for(Ui *ui, const wb::Integration *in_ptr,
 	gtk_box_append(GTK_BOX(p->box), GTK_WIDGET(p->error));
 	/* The page under "NAME Settings", folded unless the menu's "Keep Program
 	 * Settings Open" is on; shown once it runs. */
-	std::string title = in_ptr->name + " " + _("Settings");
+	std::string title = wb::printf_string(_("%s Settings"), in_ptr->name.c_str());
 	p->expander = gtk_expander_new(title.c_str());
 	gtk_widget_add_css_class(p->expander, "wb-page-expander");
 	p->content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);

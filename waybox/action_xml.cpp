@@ -13,6 +13,8 @@ namespace wb {
 
 namespace {
 
+XmlWarning g_warning = nullptr;
+
 const char *attr(xmlNode *node, const char *name) {
 	for (xmlAttr *a = node->properties; a; a = a->next) {
 		if (strcmp(reinterpret_cast<const char *>(a->name), name) == 0 &&
@@ -131,6 +133,18 @@ constexpr int kMaxNesting = 16;
 
 }  // namespace
 
+void set_xml_warning(XmlWarning handler) {
+	g_warning = handler;
+}
+
+void warn_xml(xmlNode *node, const std::string &what) {
+	if (g_warning == nullptr)
+		return;
+	const xmlDoc *doc = node->doc;
+	std::string where = doc != nullptr && doc->URL != nullptr ? reinterpret_cast<const char *>(doc->URL) : "";
+	g_warning(where + (where.empty() ? "line " : ", line ") + std::to_string(xmlGetLineNo(node)) + ": " + what);
+}
+
 std::optional<Action> parse_action_xml(xmlNode *action_node) {
 	return parse_action_depth(action_node, 0);
 }
@@ -140,8 +154,11 @@ namespace {
 std::optional<Action> parse_action_depth(xmlNode *action_node, int depth) {
 	const char *name = attr(action_node, "name");
 	const ActionSpec *spec = action_spec_from_name(name);
-	if (spec == nullptr)
+	if (spec == nullptr) {
+		warn_xml(action_node, name[0] != '\0' ? "no action \"" + std::string(name) + "\": ignored"
+				: "an action without a name: ignored");
 		return std::nullopt;
+	}
 
 	std::string command;
 	std::optional<Action> action;

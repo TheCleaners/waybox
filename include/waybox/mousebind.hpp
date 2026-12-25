@@ -67,6 +67,7 @@ struct MouseBinding {
 /* Parse an rc.xml context name ("Root", "Client", ...). nullopt if unknown. */
 template <>
 struct EnumNames<MouseContext> {
+	static constexpr bool ignore_case = true;  /* (as Openbox) */
 	static constexpr std::pair<MouseContext, std::string_view> table[] = {
 		{MouseContext::Root, "Root"},
 		{MouseContext::Client, "Client"},
@@ -85,6 +86,7 @@ inline std::optional<MouseContext> mouse_context_from_name(std::string_view name
 /* Parse an rc.xml mousebind action attribute ("Press", "Click", ...). */
 template <>
 struct EnumNames<MouseEvent> {
+	static constexpr bool ignore_case = true;
 	static constexpr std::pair<MouseEvent, std::string_view> table[] = {
 		{MouseEvent::Press, "Press"},
 		{MouseEvent::Release, "Release"},

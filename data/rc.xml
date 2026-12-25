@@ -8,8 +8,8 @@
     <left>0</left>
     <right>0</right>
   </margins>
-  <!-- Theme for compositor-drawn chrome (the root menu, and titlebars once
-       server-side decorations land). <name> resolves an Openbox theme under
+  <!-- Theme for compositor-drawn chrome (menus, titlebars
+       and on-screen displays). <name> resolves an Openbox theme under
        <datadir>/themes/<name>/openbox-3/themerc (e.g. Clearlooks). Omit (as
        below) to use the built-in default; uncomment and set a name to theme it.
        Per-place fonts live here too (Openbox <font place="..."> convention):
@@ -216,12 +216,12 @@
     </keybind>
     <keybind key="Print">
       <action name="Execute">
-        <execute>grim "$(xdg-user-dir PICTURES)/$(date +'%Y-%m-%d-%H%M%S_grim_fs.png')"</execute>
+        <execute>dir=$(xdg-user-dir PICTURES); grim "${dir:-$HOME}/$(date +'%Y-%m-%d-%H%M%S_grim_fs.png')"</execute>
       </action>
     </keybind>
     <keybind key="A-Sys_Req">
       <action name="Execute">
-        <execute>grim -g "$(slurp -d)" "$(xdg-user-dir PICTURES)/$(date +'%Y-%m-%d-%H%M%S_grim_sel.png')"</execute>
+        <execute>dir=$(xdg-user-dir PICTURES); grim -g "$(slurp -d)" "${dir:-$HOME}/$(date +'%Y-%m-%d-%H%M%S_grim_sel.png')"</execute>
       </action>
     </keybind>
     <keybind key="A-r">
