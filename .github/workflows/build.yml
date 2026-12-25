@@ -103,9 +103,10 @@ jobs:
     # The whole build and every test, the compositor's integration tests
     # too, under AddressSanitizer + UndefinedBehaviorSanitizer (and
     # LeakSanitizer): Debian sid has wlroots 0.20 and the sanitizer
-    # runtimes. The tests' programs as the Alpine job has them, and the
-    # GObject bindings and D-Bus the agent tests need; no GTK (wbconf's
-    # tests skip).
+    # runtimes. With everything optional: GTK and JSON-GLib (wbconf and its
+    # tests, the Agent UI window, the location agent), librsvg, gettext. The
+    # tests' programs as the Alpine job has them, and the GObject bindings,
+    # D-Bus and bubblewrap the agent tests need.
     sanitized-compositor:
         runs-on: ubuntu-latest
         container: debian:sid
@@ -119,7 +120,9 @@ jobs:
                   libxml2-dev libevdev-dev libinput-dev libcairo2-dev libpango1.0-dev \
                   libluajit-5.1-dev xwayland foot wtype wlrctl python3 python3-xlib grim \
                   imagemagick xvfb wlr-randr wayland-utils scdoc texinfo fonts-dejavu-core \
-                  fontconfig python3-gi gir1.2-glib-2.0 dbus-daemon locales wl-clipboard
+                  fontconfig python3-gi gir1.2-glib-2.0 dbus-daemon locales wl-clipboard \
+                  libgtk-4-dev libjson-glib-dev librsvg2-dev gettext bubblewrap \
+                  xdg-desktop-portal adwaita-icon-theme
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
             - name: ccache
               uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -140,7 +143,52 @@ jobs:
                   CC="ccache gcc" CXX="ccache g++" meson setup build-asan -Dsanitize=enabled --buildtype=debug
                   ninja -C build-asan
                   ccache -s
-                  meson test -C build-asan --print-errorlogs'
+                  meson test -C build-asan --print-errorlogs
+                  # Installed as a package would: the parts are there, and
+                  # nothing names the folder it was staged in.
+                  DESTDIR="$PWD/stage" meson install -C build-asan --no-rebuild --quiet
+                  for f in bin/waybox bin/waybox-msg bin/wbconf libexec/waybox \
+                      share/man/man1/waybox.1 share/wayland-sessions/waybox.desktop; do
+                    test -s "stage/usr/local/$f" || { echo "not installed: $f"; exit 1; }
+                  done
+                  ! grep -rlF "$PWD/stage" stage'
+
+    # Everything optional turned off: what's left still builds, and its
+    # tests pass.
+    minimal:
+        runs-on: ubuntu-latest
+        container: debian:sid
+        steps:
+            - name: packages
+              run: |
+                apt-get update
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                  ca-certificates git tar zstd ccache meson ninja-build g++ pkg-config \
+                  libwlroots-0.20-dev libwayland-dev wayland-protocols libxkbcommon-dev \
+                  libxml2-dev libevdev-dev libinput-dev libcairo2-dev libpango1.0-dev \
+                  xwayland foot wtype wlrctl python3 python3-xlib grim imagemagick \
+                  xvfb wlr-randr fonts-dejavu-core fontconfig locales
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+            - name: ccache
+              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+              with:
+                  path: .ccache
+                  key: ccache-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  restore-keys: ccache-${{ github.job }}-
+            - name: build-and-test
+              run: |
+                useradd -m builder
+                mkdir -p .ccache
+                chown -R builder "$GITHUB_WORKSPACE"
+                runuser -u builder -- sh -ec '
+                  export CCACHE_DIR="$PWD/.ccache"
+                  ccache -z
+                  CC="ccache gcc" CXX="ccache g++" meson setup build-min -Dsanitize=disabled \
+                    -Dlua=disabled -Dsvg=disabled -Dwbconf=disabled -Dman-pages=disabled \
+                    -Dinfo=disabled -Dpython=disabled
+                  ninja -C build-min
+                  ccache -s
+                  meson test -C build-min --print-errorlogs'
 
     # The same unit tests under ThreadSanitizer: the worker pool and the
     # main thread's mailbox (threads.hpp), and anything else run on threads.
