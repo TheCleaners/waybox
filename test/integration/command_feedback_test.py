@@ -16,7 +16,7 @@ A headless Waybox on a private bus with a stand-in notification daemon.
    group and session led by another process.
 6. None of Waybox's children is left a zombie.
 7. Without a daemon: Waybox's own on-screen display says it.
-Skips (exit 77) without wtype, dbus-daemon, PyGObject or a headless display.
+Skips (exit 77) without wtype, dbus-daemon or PyGObject.
 
 Usage: command_feedback_test.py <waybox> <waybox-msg>
 """
@@ -166,12 +166,7 @@ def main():
         with open(path(log_name), "w") as log:
             proc = wbtest.reap_on_exit(subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                                                         stderr=subprocess.STDOUT))
-        socks = lambda: [n for n in os.listdir(path("run"))
-                         if n.startswith("wayland-") and not n.endswith(".lock")]
-        wait_for(lambda: proc.poll() is not None or socks())
-        if proc.poll() is not None or not socks():
-            skip("headless backend did not bring up a display")
-        cenv = dict(env, WAYLAND_DISPLAY=socks()[0])
+        cenv = dict(env, WAYLAND_DISPLAY=wbtest.wait_display(proc, path("run"), log))
         time.sleep(0.5)
         try:
             steps(proc, cenv, lambda: open(path(log_name), errors="replace").read())
@@ -308,7 +303,6 @@ def main():
     if failures:
         for f in failures:
             print(f"FAIL: {f}", file=sys.stderr)
-        print(f"(kept: {workdir})", file=sys.stderr)
         return 1
     shutil.rmtree(workdir, ignore_errors=True)
     print("integration command_feedback: OK")

@@ -7,7 +7,7 @@ virtual-pointer protocol (wlrctl) and checks the marker appears. Exercises the
 whole pointer path: virtual pointer -> context resolution (Root) -> mouse
 binding match -> run_action -> wb_spawn.
 
-Skips (exit 77) when foot/wlrctl or a headless display are unavailable.
+Skips (exit 77) when foot/wlrctl are unavailable.
 
 Usage: mouse_binding_test.py <waybox-binary>
 """
@@ -71,27 +71,7 @@ def main():
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
 
-    display = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        for name in os.listdir(runtime):
-            if name.startswith("wayland-") and not name.endswith(".lock"):
-                display = name
-                break
-        if display:
-            break
-    if display is None:
-        log.close()
-        sys.stderr.write(open(log_path).read())
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.send_signal(signal.SIGTERM)
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        sys.exit(SKIP)
+    display = wbtest.wait_display(proc, runtime, log)
 
     cenv = dict(env, WAYLAND_DISPLAY=display)
     rc = 0

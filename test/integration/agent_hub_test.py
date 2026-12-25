@@ -15,8 +15,6 @@ A headless Waybox with the real hub (WAYBOX_AGENT_HUB names the built one):
 6. turned off and reconfigured: the hub ends;
 7. SIGTERM, turned on again first: Waybox exits cleanly, the hub with it.
 
-Skips (exit 77) without a headless display.
-
 Usage: agent_hub_test.py <waybox> <hub> <lock_client>
 """
 import json
@@ -31,8 +29,6 @@ import sys
 import tempfile
 import time
 import wbtest
-
-SKIP = 77
 
 
 def main():
@@ -107,16 +103,7 @@ def main():
             f.write(f"[Agent Tools]\nEnabled={'true' if on else 'false'}\n")
 
     try:
-        sock = None
-        for _ in range(100):
-            time.sleep(0.05)
-            s = [n for n in os.listdir(run) if n.startswith("wayland-") and not n.endswith(".lock")]
-            if s:
-                sock = s[0]
-                break
-        if sock is None:
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            return SKIP
+        sock = wbtest.wait_display(proc, run, log)
         ipc_path = os.path.join(run, f"waybox-{sock}.sock")
         wait_for(lambda: os.path.exists(ipc_path))
 

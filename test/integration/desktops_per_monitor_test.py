@@ -13,8 +13,7 @@ monitor's windows come onto the other (by desktop number); back on, they
 go back where they were on it. <monitor> on GoToDesktop ("all", a name)
 and ToggleShowDesktop (a name); get_desktops lists each monitor's.
 
-Skips (exit 77) without foot, wtype, wlrctl, wlr-randr or a headless
-display.
+Skips (exit 77) without foot, wtype, wlrctl or wlr-randr.
 
 Panels (ext-workspace): a group per monitor, its workspaces "NAME/N",
 each with its own active one; activating one switches that monitor only.
@@ -87,26 +86,7 @@ def main():
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
 
-    display = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        for name in os.listdir(runtime):
-            if name.startswith("wayland-") and not name.endswith(".lock"):
-                display = name
-                break
-        if display:
-            break
-    if display is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.send_signal(signal.SIGTERM)
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        sys.exit(SKIP)
+    display = wbtest.wait_display(proc, runtime, log)
 
     cenv = dict(env, WAYLAND_DISPLAY=display)
     failures = []

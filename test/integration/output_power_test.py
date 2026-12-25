@@ -8,8 +8,7 @@
 3. As in a session: swayidle runs power_client off after 1 s of idle and
    power_client on when the pointer moves.
 
-Skips (exit 77) without foot, wlrctl, wlr-randr or grim, or a headless
-display. Step 3 is skipped without swayidle.
+Skips (exit 77) without foot, wlrctl, wlr-randr or grim. Step 3 is skipped without swayidle.
 
 Usage: output_power_test.py <waybox> <power_client>
 """
@@ -49,21 +48,7 @@ def main():
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
     children = []

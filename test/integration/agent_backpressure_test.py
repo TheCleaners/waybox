@@ -19,8 +19,6 @@ A headless Waybox with agent tools on runs the real hub:
 4. a label with a newline in it: escaped in the hub's log, so it can't
    forge a line.
 
-Skips (exit 77) without a headless display.
-
 Usage: agent_backpressure_test.py <waybox> <hub> <shim>
 """
 import json
@@ -36,7 +34,6 @@ import threading
 import time
 import wbtest
 
-SKIP = 77
 MAX_AGENTS = 4
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
@@ -118,9 +115,6 @@ def main():
 
     try:
         if not wait_for(lambda: os.path.exists(agent_sock)):
-            if "started the hub" not in text():
-                print("SKIP: no hub started (headless display?)", file=sys.stderr)
-                return SKIP
             failures.append("the hub's agent socket never appeared")
             return 1
         found = re.findall(r"started the hub \((\d+)\)", text())

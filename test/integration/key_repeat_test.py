@@ -7,7 +7,7 @@ go. F6 says nothing and F7 repeat="no": held as long, each runs once (as
 Openbox; a stuck key doesn't run a binding over and over). F5 held while
 another key is pressed: the repeat stops there, not at the release.
 
-Skips (exit 77) when wtype or a headless display are unavailable.
+Skips (exit 77) when wtype is unavailable.
 
 Usage: key_repeat_test.py <waybox-binary>
 """
@@ -77,26 +77,7 @@ def main():
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
 
-    display = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        for name in os.listdir(runtime):
-            if name.startswith("wayland-") and not name.endswith(".lock"):
-                display = name
-                break
-        if display:
-            break
-    if display is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.send_signal(signal.SIGTERM)
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        sys.exit(SKIP)
+    display = wbtest.wait_display(proc, runtime, log)
 
     cenv = dict(env, WAYLAND_DISPLAY=display)
     failures = []

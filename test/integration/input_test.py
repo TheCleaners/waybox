@@ -20,7 +20,7 @@ layers: a layer surface's keyboard interactivity, as wlr-layer-shell has it.
 4. The lock screen, Exit's question and a script's card keep the keyboard
    from an exclusive one opened meanwhile, which has it after.
 
-Skips (77) without wtype or a headless display.
+Skips (77) without wtype.
 
 Usage: input_test.py <waybox> held|layers <input_client> <vpointer_client> <lock_client>
 """
@@ -131,18 +131,7 @@ def run(waybox, what, input_client, vpointer_client, lock_client, workdir):
             time.sleep(0.02)
         return False
 
-    def socket_name():
-        return next((n for n in os.listdir(runtime)
-                     if n.startswith("wayland-") and not n.endswith(".lock")
-                     and os.path.exists(os.path.join(runtime, f"waybox-{n}.sock"))), None)
-
-    if not wait_for(socket_name):
-        proc.kill()
-        proc.wait()
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        return SKIP
-    sock = socket_name()
+    sock = wbtest.wait_display(proc, runtime, log, ipc=True)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     lua = wait_for(lambda: "wb-scripts loaded" in text(), 2.0)
 

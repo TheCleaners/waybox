@@ -15,7 +15,7 @@ layer; it prints the buttons it gets.
 5. With swaybg (an empty input region), the empty desktop is still Root.
 Bindings run Execute actions that leave marker files, or open the menu
 (seen in the log).
-Skips (77) without wlrctl, wtype or a headless display.
+Skips (77) without wlrctl or wtype.
 
 Usage: desktop_context_test.py <waybox> <desktop_client> <vpointer_client>
 """
@@ -108,19 +108,7 @@ def session(waybox, workdir, tag, contexts, steps):
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     problems = []
 

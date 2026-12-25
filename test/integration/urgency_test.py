@@ -10,7 +10,6 @@ Two desktops; a window "far" on desktop 1, then desktop 2 shown.
 3. On the shown desktop, another window "near" asks while far has focus:
    urgent, not focused (a program can't take the keyboard on its own).
 4. near on every desktop, desktop 2 shown: desktop 2 is the urgent one.
-Skips (exit 77) without a headless display.
 
 Usage: urgency_test.py <waybox> <activate_client> <workspace_client>
 """
@@ -27,7 +26,6 @@ import threading
 import time
 import wbtest
 
-SKIP = 77
 
 RC = """<?xml version="1.0" encoding="UTF-8"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
@@ -58,21 +56,7 @@ def main():
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
     children = []

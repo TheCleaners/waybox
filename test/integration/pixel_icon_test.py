@@ -7,7 +7,7 @@ buffer as its icon: the titlebar's left end (<titleLayout>NLIMC) shows
 magenta. A second one sets a cyan buffer: its titlebar shows cyan (each
 its own icon, not the first's).
 
-Skips (exit 77) without grim, a headless display, or the protocol.
+Skips (exit 77) without grim or the protocol.
 
 Usage: pixel_icon_test.py <waybox> <icon_buffer_client>
 """
@@ -82,21 +82,7 @@ def main():
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks and os.path.exists(os.path.join(runtime, f"waybox-{socks[0]}.sock")):
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        proc.kill()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log, ipc=True)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
     kids = []

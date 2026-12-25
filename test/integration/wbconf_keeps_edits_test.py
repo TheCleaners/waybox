@@ -18,14 +18,12 @@ saved when it isn't, and what's in the files is never lost:
 6. GTK's pointer size alone changed: only that written.
 7. An entry with If in the menu: its label changed, the rest as it was.
 
-Skips (exit 77) without a headless display.
-
 Usage: wbconf_keeps_edits_test.py <waybox> <wbconf> <schema-dir> [wbconf-lua]
 """
 import os
 import sys
 import wbtest  # noqa: F401 (its environment)
-from wbconf_rig import Rig, SKIP, finish, read, said
+from wbconf_rig import Rig, finish, read, said
 
 RULES = """  <applications>
 %s    <application class="foot"><desktop>2</desktop></application>
@@ -89,10 +87,7 @@ def main():
             at = rig.path("sys", "waybox", "integrations", name)
             rig.write(at + ".integration", PAGE % (name.title(), name, name))
             rig.write(at + ".lua", script)
-    if not rig.start():
-        rig.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        return SKIP
+    rig.start()
 
     def status(lines, at=-1):
         return (said(lines, "status-dump:") or [""])[at]

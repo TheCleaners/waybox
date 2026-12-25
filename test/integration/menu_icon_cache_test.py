@@ -10,8 +10,6 @@ none on the main thread (get_stalls' "menu-icon": 0). A Reconfigure clears
 the cache (the theme may have changed) and preloads them again (2 more,
 not 0), and an opening after it loads none either.
 
-Skips (exit 77) without a headless display.
-
 Usage: menu_icon_cache_test.py <waybox>
 """
 import json
@@ -25,8 +23,6 @@ import tempfile
 import time
 import zlib
 import wbtest
-
-SKIP = 77
 
 
 def png(path, rgb):
@@ -70,16 +66,7 @@ def main():
     wbtest.reap_on_exit(proc)
     failures = []
     try:
-        sock = None
-        for _ in range(100):
-            time.sleep(0.05)
-            s = [n for n in os.listdir(run) if n.startswith("wayland-") and not n.endswith(".lock")]
-            if s:
-                sock = s[0]
-                break
-        if sock is None:
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            return SKIP
+        sock = wbtest.wait_display(proc, run, log)
         ipc_path = os.path.join(run, f"waybox-{sock}.sock")
         for _ in range(100):
             if os.path.exists(ipc_path):

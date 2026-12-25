@@ -18,7 +18,6 @@
 8. A save that fails (the state directory unwritable) isn't forgotten: it's
    tried again, and lands once the directory can be written.
 9. A file of a newer format isn't read, and isn't written over.
-Skips (77) without a headless display.
 
 Usage: session_restore_test.py <waybox> <session_client>
 """
@@ -36,7 +35,6 @@ import time
 
 import wbtest
 
-SKIP = 77
 
 RC = """<?xml version="1.0" encoding="UTF-8"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
@@ -138,17 +136,8 @@ class Waybox:
         self.proc = subprocess.Popen([waybox, "--debug"], env=self.env, stdout=self.log,
                                      stderr=subprocess.STDOUT)
         wbtest.reap_on_exit(self.proc)
-        self.sock = None
-        for _ in range(50):
-            time.sleep(0.1)
-            if self.proc.poll() is not None:
-                break
-            socks = [n for n in os.listdir(self.runtime)
-                     if n.startswith("wayland-") and not n.endswith(".lock")]
-            if socks:
-                self.sock = socks[0]
-                break
-        self.cenv = dict(self.env, WAYLAND_DISPLAY=self.sock or "")
+        self.sock = wbtest.wait_display(self.proc, self.runtime, self.log)
+        self.cenv = dict(self.env, WAYLAND_DISPLAY=self.sock)
 
     def windows(self):
         return {w["app_id"]: w for w in
@@ -205,9 +194,6 @@ def main():
             return None
 
     wb = Waybox(waybox, workdir, "one")
-    if wb.sock is None:
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        sys.exit(SKIP)
     clients = []
     sid = None
     expected = None

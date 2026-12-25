@@ -15,8 +15,7 @@ system's (two folders here), the first that sets a key deciding it.
 5. The key set while the page is open: the next change writes nothing, and
    the page is shown managed.
 
-Skips (exit 77) without dbus-daemon, the Python GObject bindings, or a
-headless display.
+Skips (exit 77) without dbus-daemon or the Python GObject bindings.
 
 Usage: wbconf_managed_test.py <waybox> <wbconf> <schema-dir>
 """
@@ -26,9 +25,11 @@ import shutil
 import subprocess
 import sys
 import wbtest
-from wbconf_rig import Rig, SKIP, finish, read, said
+from wbconf_rig import Rig, finish, read, said
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+SKIP = 77
 
 
 def fields(line):
@@ -52,10 +53,7 @@ def main():
     rig = Rig(*sys.argv[1:4], "managed")
     rig.write(rig.path("config", "waybox", "rc.xml"),
               '<openbox_config xmlns="http://openbox.org/3.4/rc"/>\n')
-    if not rig.start():
-        rig.close()
-        print("SKIP: no headless display")
-        return SKIP
+    rig.start()
     try:
         check(rig)
     except Exception as e:  # noqa: BLE001 (still cleaned up, and said)

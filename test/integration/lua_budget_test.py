@@ -16,7 +16,7 @@ init.lua's cases run one after the other, each in a timer of its own:
 5. A program that closed its output before it ended, whose callback starts
    three more: every callback runs (no use after free, under ASan).
 
-Skips (77) when Waybox was built without Lua, or without a headless display.
+Skips (77) when Waybox was built without Lua.
 
 Usage: lua_budget_test.py <waybox> <touch_client>
 """
@@ -204,18 +204,13 @@ def run(waybox, client, workdir):
             time.sleep(0.05)
         return False
 
-    def socket_name():
-        return next((n for n in os.listdir(runtime)
-                     if n.startswith("wayland-") and not n.endswith(".lock")
-                     and os.path.exists(os.path.join(runtime, f"waybox-{n}.sock"))), None)
-
-    if not wait_for(lambda: "wb-script: loops " in text() and socket_name(), 10):
+    sock = wbtest.wait_display(proc, runtime, log, ipc=True)
+    if not wait_for(lambda: "wb-script: loops " in text(), 10):
         proc.kill()
         proc.wait()
         log.close()
-        print("SKIP: no Lua (or no headless display)", file=sys.stderr)
+        print("SKIP: no Lua", file=sys.stderr)
         return SKIP
-    sock = socket_name()
     count, new = re.search(r"wb-script: loops (\d+) (\w+)", text()).groups()
 
     def windows():

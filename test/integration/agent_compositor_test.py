@@ -17,7 +17,7 @@ interface's socket:
    one, where StopKey= is): Waybox starts and exits as ever, never waiting
    for someone to write to it.
 
-Skips (exit 77) without the Python GObject bindings or a headless display.
+Skips (exit 77) without the Python GObject bindings.
 
 Usage: agent_compositor_test.py <waybox> <lock_client>
 """
@@ -126,16 +126,7 @@ def main():
         return pred(lines())
 
     try:
-        sock = None
-        for _ in range(100):
-            time.sleep(0.05)
-            s = [n for n in os.listdir(run) if n.startswith("wayland-") and not n.endswith(".lock")]
-            if s:
-                sock = s[0]
-                break
-        if sock is None:
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            return SKIP
+        sock = wbtest.wait_display(proc, run, log)
         # 1-3
         if not wait_for(lambda l: any(x.startswith("capture-error") for x in l)):
             failures.append(f"the hub's first calls: {lines()}")

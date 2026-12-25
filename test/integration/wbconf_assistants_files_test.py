@@ -13,8 +13,7 @@ list of the assistants it set up.
 4. No file, nor its folder: made.
 
 wbconf has a config folder of its own here: Waybox reads none of these.
-Skips (exit 77) without dbus-daemon, the Python GObject bindings, or a
-headless display.
+Skips (exit 77) without dbus-daemon or the Python GObject bindings.
 
 Usage: wbconf_assistants_files_test.py <waybox> <wbconf> <schema-dir>
 """
@@ -24,7 +23,7 @@ import shutil
 import subprocess
 import sys
 import wbtest
-from wbconf_rig import Rig, SKIP, finish, mode, read, said
+from wbconf_rig import Rig, finish, mode, read, said
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IFACE = "org.example.One"
@@ -32,6 +31,8 @@ SETTINGS = "# mine\n[Agent Tools]\nEnabled=false\nMaxListedTools=9\n"
 DBUS = "# mine\n[Interface org.example.Two]\nEnabled=true\nAsk=never\n"
 CLIENT = '{\n  // mine\n  "mcpServers": {\n    "files": {"command": "fs-mcp"}\n  }\n}\n'
 ADDED = "[Added]\nb-old=org.example.Gone\n"
+
+SKIP = 77
 
 
 def fields(line):
@@ -56,10 +57,7 @@ def main():
     for d in ("config", "mine"):
         rig.write(rig.path(d, "waybox", "rc.xml"),
                   '<openbox_config xmlns="http://openbox.org/3.4/rc"/>\n')
-    if not rig.start():
-        rig.close()
-        print("SKIP: no headless display")
-        return SKIP
+    rig.start()
     try:
         check(rig)
     except Exception as e:  # noqa: BLE001 (still cleaned up, and said)

@@ -8,7 +8,7 @@ Waybox from <waybox><inputMethod> as wbconf's "IBus (Wayland)" choice does.
 
 Isolated from the user's session: a private D-Bus, a temporary HOME and
 in-memory settings. Skips (exit 77) without ibus-daemon, ibus-wayland,
-dbus-daemon or wtype (CI), or a headless display.
+dbus-daemon or wtype (CI).
 
 Usage: ibus_real_test.py <waybox> <text_input_client>
 """
@@ -61,7 +61,7 @@ def main():
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, HOME=home,
                DBUS_SESSION_BUS_ADDRESS=address, GSETTINGS_BACKEND="memory",
-               WB_RC_XML="", WB_MENU_XML="", ASAN_OPTIONS="detect_leaks=0")
+               WB_RC_XML="", WB_MENU_XML="")
     for v in ("WAYLAND_DISPLAY", "DISPLAY", "XMODIFIERS", "GTK_IM_MODULE", "QT_IM_MODULE"):
         env.pop(v, None)
     lp = os.path.join(workdir, "waybox.log")
@@ -76,17 +76,7 @@ def main():
         return open(lp).read()
 
     try:
-        sock = None
-        for _ in range(50):
-            time.sleep(0.1)
-            socks = [n for n in os.listdir(runtime)
-                     if n.startswith("wayland-") and not n.endswith(".lock")]
-            if socks:
-                sock = socks[0]
-                break
-        if sock is None:
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            sys.exit(SKIP)
+        sock = wbtest.wait_display(proc, runtime, log)
         for _ in range(60):
             if "Input method connected" in text():
                 break

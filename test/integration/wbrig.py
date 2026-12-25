@@ -2,12 +2,11 @@
 where its windows are.
 
 run(test, rc, **options) starts one with rc.xml's contents `rc`, calls
-test(rig), stops it, and returns the test's exit status: 0, 1 (rig.failures,
-a crash or a sanitizer's report), or 77 without a headless display.
+test(rig), stops it, and returns the test's exit status: 0, or 1 (rig.failures,
+a crash or a sanitizer's report).
 """
 import json
 import os
-import re
 import shutil
 import signal
 import socket
@@ -17,8 +16,6 @@ import tempfile
 import threading
 import time
 import wbtest
-
-SKIP = 77
 
 
 class Client:
@@ -70,14 +67,8 @@ class Rig:
         with open(self.log_path, "w") as log:
             self.proc = wbtest.reap_on_exit(subprocess.Popen(
                 [waybox, "--debug"], env=self.env, stdout=log, stderr=subprocess.STDOUT))
-        self.up = self.wait_for(self._socket)
-        if self.up:
-            self.env["WAYLAND_DISPLAY"] = self._socket()
-
-    def _socket(self):
-        return next((n for n in os.listdir(self.runtime)
-                     if re.fullmatch(r"wayland-\d+", n)
-                     and os.path.exists(os.path.join(self.runtime, f"waybox-{n}.sock"))), None)
+        self.env["WAYLAND_DISPLAY"] = wbtest.wait_display(self.proc, self.runtime, self.log_path,
+                                                          ipc=True)
 
     def log(self):
         with open(self.log_path, errors="replace") as f:
@@ -147,11 +138,6 @@ def run(test, waybox, rc, **options):
     workdir = tempfile.mkdtemp(prefix="waybox-rig-", dir="/tmp")
     try:
         rig = Rig(waybox, rc, workdir, **options)
-        if not rig.up:
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            rig.proc.kill()
-            rig.proc.wait()
-            return SKIP
         try:
             test(rig)
         except (OSError, ValueError, KeyError, IndexError, RuntimeError,

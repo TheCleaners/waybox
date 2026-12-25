@@ -11,7 +11,7 @@ Super+Q runs Exit; Super+Shift+Q runs Exit with <prompt>no</prompt>.
 6. Again, waybox-msg action Exit prompt=no (a logout script's): exits,
    unasked.
 
-Skips (exit 77) without wtype, or a headless display.
+Skips (exit 77) without wtype.
 
 Usage: exit_prompt_test.py <waybox> <waybox-msg>
 """
@@ -52,17 +52,7 @@ def start(waybox, workdir, tag):
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            return proc, log, log_path, dict(env, WAYLAND_DISPLAY=socks[0])
-    log.close()
-    proc.kill()
-    return None, None, log_path, None
+    return proc, log, log_path, dict(env, WAYLAND_DISPLAY=wbtest.wait_display(proc, runtime, log))
 
 
 def main():
@@ -77,9 +67,6 @@ def main():
     failures = []
 
     proc, log, log_path, cenv = start(waybox, workdir, "ask")
-    if proc is None:
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        sys.exit(SKIP)
 
     def text():
         log.flush()

@@ -45,7 +45,6 @@ import tempfile
 import time
 import wbtest
 
-SKIP = 77
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
 
@@ -111,16 +110,7 @@ def main():
         return "result" in r and not r["result"].get("isError")
 
     try:
-        sock = None
-        for _ in range(100):
-            time.sleep(0.05)
-            s = [n for n in os.listdir(run) if n.startswith("wayland-") and not n.endswith(".lock")]
-            if s:
-                sock = s[0]
-                break
-        if sock is None:
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            return SKIP
+        sock = wbtest.wait_display(proc, run, log)
         if not wait_for(lambda: "org.waybox.Waybox: 19 tools" in text()):
             failures.append("the hub didn't take the compositor's 19 tools")
         clients = {}

@@ -25,7 +25,7 @@ through XTEST), a binding "laptop" at "safe" (capture off), two windows.
 6. the hub dying with one of Waybox's own cards up (a private window's,
    the resume card): it's shown again when next asked for.
 
-Skips (exit 77) without Xvfb, python3-xlib, or a headless display.
+Skips (exit 77) without Xvfb or python3-xlib.
 
 Usage: agent_ask_hub_test.py <waybox> <hub> <shim> <dialog_client>
 """
@@ -184,16 +184,7 @@ def main():
         key("Return")
 
     try:
-        sock = None
-        for _ in range(100):
-            time.sleep(0.05)
-            s = [n for n in os.listdir(run) if n.startswith("wayland-") and not n.endswith(".lock")]
-            if s:
-                sock = s[0]
-                break
-        if sock is None:
-            print("SKIP: no display", file=sys.stderr)
-            return SKIP
+        sock = wbtest.wait_display(proc, run, log)
         wenv = dict(env, WAYLAND_DISPLAY=sock)
         if not wait_for(lambda: "wb-ask-offers 1" in text(), 15):
             failures.append("the hub didn't offer the ask")

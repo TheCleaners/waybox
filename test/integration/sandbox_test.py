@@ -12,7 +12,7 @@ sandboxed client; connected normally, it is not.
 2. An ordinary client sees all of them.
 3. Neither sees xwayland_shell_v1, which is only for Xwayland.
 
-Skips (exit 77) without wayland-info or a headless display.
+Skips (exit 77) without wayland-info.
 
 Usage: sandbox_test.py <waybox-binary> <sandbox_client-binary>
 """
@@ -73,22 +73,7 @@ def main():
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        sys.stderr.write(open(log_path).read())
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
 
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []

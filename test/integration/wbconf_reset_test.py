@@ -15,8 +15,6 @@ options). Then:
   and the history's Undo brings every file back;
 - all at its default: said, nothing to reset.
 
-Skips (exit 77) without a headless display.
-
 Usage: wbconf_reset_test.py <waybox> <wbconf> <schema-dir>
 """
 import os
@@ -81,9 +79,7 @@ def run_test(rig):
         rig.write(path, text)
     for app in ("browser", "player"):
         rig.write(rig.path("sys", "applications", app + ".desktop"), APP.format(app))
-    if not rig.start():
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        return wbconf_rig.SKIP
+    rig.start()
     rig.run(["launch:pick=browser.desktop", "launch:env=A=1", "save"])
 
     def snapshot():

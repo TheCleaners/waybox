@@ -7,7 +7,6 @@ and the Focus action through it.
    gets focus and its desktop is shown.
 3. subscribe(): a new window's event arrives.
 4. Errors: a window that doesn't exist raises RequestFailed.
-Skips (77) without a headless display.
 
 Usage: python_ipc_test.py <waybox> <touch_client> <python-source-dir>
 """
@@ -21,8 +20,6 @@ import threading
 import time
 
 import wbtest
-
-SKIP = 77
 
 
 def main():
@@ -53,19 +50,7 @@ def main():
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox_bin, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     # The module finds the socket as a program in the session would.
     os.environ.pop("WAYBOX_SOCK", None)
     os.environ["XDG_RUNTIME_DIR"] = runtime

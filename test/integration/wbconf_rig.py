@@ -6,11 +6,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
-import threading
-import time
 import wbtest
-
-SKIP = 77
 
 
 class Rig:
@@ -31,8 +27,7 @@ class Rig:
             XDG_CONFIG_DIRS=os.path.join(self.workdir, "sysxdg"),
             XDG_RUNTIME_DIR=runtime, DBUS_SESSION_BUS_ADDRESS="disabled:",
             WLR_BACKENDS="headless", WLR_RENDERER="pixman", WLR_HEADLESS_OUTPUTS=str(outputs),
-            WB_RC_XML="", WB_MENU_XML="", ASAN_OPTIONS="detect_leaks=0",
-            WBCONF_DEFAULT_RC=os.path.join(data, "rc.xml"),
+            WB_RC_XML="", WB_MENU_XML="", WBCONF_DEFAULT_RC=os.path.join(data, "rc.xml"),
             WBCONF_DEFAULT_MENU=os.path.join(data, "menu.xml"),
             WBCONF_DEFAULT_AUTOSTART=os.path.join(data, "autostart"),
             WBCONF_SCHEMA_DIR=schema, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
@@ -47,55 +42,17 @@ class Rig:
         self.waybox = waybox
 
     def start(self):
-        """Waybox up (after the config files are written); False: no display."""
+        """Waybox up (after the config files are written)."""
         self.log = open(os.path.join(self.workdir, "waybox.log"), "w")
-        self.proc = subprocess.Popen([self.waybox], env=self.env, stdout=self.log,
-                                     stderr=subprocess.STDOUT)
-        wbtest.reap_on_exit(self.proc)
-        end = time.monotonic() + 20
-        while time.monotonic() < end and self.proc.poll() is None:
-            socks = [n for n in os.listdir(self.runtime)
-                     if n.startswith("wayland-") and not n.endswith(".lock")]
-            if socks:
-                self.env.update(WAYLAND_DISPLAY=socks[0], WAYBOX_PID=str(self.proc.pid))
-                return True
-            time.sleep(0.1)
-        return False
+        self.proc = wbtest.reap_on_exit(subprocess.Popen(
+            [self.waybox], env=self.env, stdout=self.log, stderr=subprocess.STDOUT))
+        self.env.update(WAYLAND_DISPLAY=wbtest.wait_display(self.proc, self.runtime, self.log),
+                        WAYBOX_PID=str(self.proc.pid))
 
     def run(self, steps, outside=None, **extra):
         """wbconf through `steps`: the lines it printed. `outside`: called
         once wbconf is up, before the steps (a file changed under it)."""
-        if outside is not None:
-            steps = ["status"] * 5 + steps  # (time for it on a busy machine)
-        env = dict(self.env, WBCONF_TEST_TOC=";".join(steps + ["shortcut-visible"]), **extra)
-        app = subprocess.Popen([self.wbconf], env=env, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.PIPE, text=True)
-        wbtest.reap_on_exit(app)
-        lines = []
-        done = threading.Event()
-
-        def read():
-            pending = outside
-            for line in app.stderr:
-                if pending is not None and line.startswith("status-dump:"):
-                    pending()
-                    pending = None
-                if line.startswith("shortcut-visible:"):
-                    break  # the last step
-                lines.append(line.rstrip("\n"))
-            done.set()
-            for _ in app.stderr:
-                pass
-        reader = threading.Thread(target=read, daemon=True)
-        reader.start()
-        ended = not done.wait(0.8 * len(steps) + 40)
-        code = app.poll()
-        app.kill()
-        app.wait()
-        reader.join(5)
-        if ended or code is not None:
-            self.fail(f"wbconf didn't get through {steps} ({code}): {lines[-12:]}")
-        return lines
+        return wbtest.wbconf_steps(self.wbconf, dict(self.env, **extra), steps, outside)
 
     def fail(self, text):
         self.failures.append(text)

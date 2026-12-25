@@ -20,8 +20,6 @@ a window open (app id wb-agent-test), and the shim as the agent ("safe"):
 5. the hub restarted: its tools are back for a new agent;
 6. with no manifest installed: the hub offers none.
 
-Skips (exit 77) without a headless display.
-
 Usage: agent_tools_test.py <waybox> <hub> <shim> <activate_client> <lock_client> <source root>
 """
 import json
@@ -35,7 +33,6 @@ import tempfile
 import time
 import wbtest
 
-SKIP = 77
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
 UI_TOOLS = {"ui__" + n for n in ("ask", "choose", "form", "notify", "output_append", "output_close",
@@ -124,16 +121,7 @@ def main():
         return agent([("tools/call", {"name": name, "arguments": args or {}})]).get(0, {})
 
     try:
-        sock = None
-        for _ in range(100):
-            time.sleep(0.05)
-            s = [n for n in os.listdir(run) if n.startswith("wayland-") and not n.endswith(".lock")]
-            if s:
-                sock = s[0]
-                break
-        if sock is None:
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            return SKIP
+        sock = wbtest.wait_display(proc, run, log)
         if not wait_for(lambda: "org.waybox.Waybox: 19 tools" in text()):
             failures.append("the hub didn't take the compositor's 19 tools")
         win = subprocess.Popen([activate_client, "wb-agent-test"], env=dict(env, WAYLAND_DISPLAY=sock),
