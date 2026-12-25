@@ -8,7 +8,9 @@
  * error, or none within a moment (timed_out), means the older era
  * (initialize). Then tools/list (every page), kept current: the older
  * era's list_changed notification, or a listen stream for it. Calls go out
- * with call() and come back to their callback. Pure; unit-tested.
+ * with call() and come back to their callback. A list past the limits below,
+ * or naming a tool twice (which of the two would be meant?), is refused
+ * whole. Pure; unit-tested.
  */
 #include <cstddef>
 #include <functional>
@@ -17,11 +19,19 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "waybox/json.hpp"
 
 namespace wb::agent {
+
+/* What a tools/list may come to, over all its pages: far past what programs
+ * list (the largest seen are some hundreds of tools, a few hundred
+ * kilobytes), and what a person could be shown. */
+inline constexpr size_t kMaxListTools = 1000;
+inline constexpr size_t kMaxListBytes = 2 * 1024 * 1024;
+inline constexpr size_t kMaxListPages = 1000;
 
 class McpClient {
 public:
@@ -62,6 +72,9 @@ public:
 	bool take_tools_changed();
 	/* Why it failed, if it did. */
 	const std::string &error() const { return error_; }
+	/* It failed because its tool list can't be taken: too much of it, or a
+	 * tool twice. */
+	bool bad_list() const { return bad_list_; }
 	/* The id of the last call() (for cancel()). */
 	const std::string &last_call() const { return last_call_; }
 
@@ -71,7 +84,9 @@ private:
 	State state_ = State::Discovering;
 	Era era_ = Era::Unknown;
 	json::Array tools_, listing_;
-	bool listing_now_ = false, relist_ = false, tools_changed_ = false;
+	bool listing_now_ = false, relist_ = false, tools_changed_ = false, bad_list_ = false;
+	size_t list_bytes_ = 0, list_pages_ = 0;
+	std::unordered_set<std::string> listed_names_;
 	std::string error_, last_call_;
 	unsigned next_ = 1;
 	std::unordered_map<std::string, Done> calls_;  /* by request id */
@@ -83,6 +98,8 @@ private:
 	std::vector<std::string> list(const std::string &cursor = {});
 	std::vector<std::string> on_response(const std::string &id, const json::Value &msg,
 			size_t size);
+	/* A page of the list taken; false (failed, why in error_) if it can't be. */
+	bool take_page(const json::Value &result, size_t size);
 };
 
 }  // namespace wb::agent

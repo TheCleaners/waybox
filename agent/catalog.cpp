@@ -229,9 +229,20 @@ bool reserved_short_name(const std::string &shrt, bool compositor) {
 
 namespace {
 
+/* The hints a manifest implies, from the sensitivity and reach. */
+struct Implied {
+	bool known, reads, destroys, outside;
+};
+Implied implied(const ManifestTool &t) {
+	const std::string &s = t.sensitivity;
+	return {kSensitivities.contains(s), s == "read" || s == "content" || s == "capture",
+			s == "destroy" || s == "exec" || s == "input",
+			t.reach == "outside" || s == "exec" || s == "input"};
+}
+
 /* A tool's annotations that contradict its manifest: its MCP hints say
  * otherwise than the sensitivity and reach imply. */
-bool contradicts(const json::Value &def, bool known, bool reads, bool destroys, bool outside) {
+bool contradicts(const json::Value &def, const Implied &i) {
 	const json::Value *a = def.get("annotations");
 	if (a == nullptr)
 		return false;
@@ -242,7 +253,8 @@ bool contradicts(const json::Value &def, bool known, bool reads, bool destroys, 
 	const bool *ro = hint("readOnlyHint");
 	const bool *ds = hint("destructiveHint");
 	const bool *ow = hint("openWorldHint");
-	return (ro && known && *ro != reads) || (ds && known && *ds != destroys) || (ow && *ow && !outside);
+	return (ro && i.known && *ro != i.reads) || (ds && i.known && *ds != i.destroys) ||
+			(ow && *ow && !i.outside);
 }
 
 const json::Value *named_in(const json::Array &defs, const std::string &tool) {
@@ -253,6 +265,27 @@ const json::Value *named_in(const json::Array &defs, const std::string &tool) {
 }
 
 }  // namespace
+
+json::Object given_definition(const std::string &name, const ManifestTool &t, const json::Value &def) {
+	/* (all three hints: MCP's defaults would otherwise apply) */
+	Implied i = implied(t);
+	const json::Value *in = def.get("inputSchema"), *out = def.get("outputSchema");
+	json::Object o{
+		{"name", name},
+		{"description", t.description},
+		{"inputSchema", in != nullptr ? *in : json::Value(json::Object{{"type", "object"}})},
+		{"annotations", json::Object{{"readOnlyHint", i.known ? i.reads : false},
+				{"destructiveHint", i.known ? i.destroys : true},
+				{"openWorldHint", i.outside}}},
+	};
+	if (out != nullptr)
+		o["outputSchema"] = *out;
+	/* (agents get the untranslated title, as the description: it doesn't
+	 * change with the locale) */
+	if (std::string title = t.title_for({}); !title.empty())
+		o["title"] = title;
+	return o;
+}
 
 std::vector<OfferedTool> merge_tools(const Manifest &m, const json::Array &live,
 		const json::Array *approved, std::vector<std::string> &notes, bool compositor) {
@@ -281,15 +314,8 @@ std::vector<OfferedTool> merge_tools(const Manifest &m, const json::Array &live,
 			continue;
 		}
 		const ManifestTool &mt = it->second;
-		bool known = kSensitivities.contains(mt.sensitivity);
-		bool reads = mt.sensitivity == "read" || mt.sensitivity == "content" ||
-				mt.sensitivity == "capture";
-		bool destroys = mt.sensitivity == "destroy" || mt.sensitivity == "exec" ||
-				mt.sensitivity == "input";
-		bool outside = mt.reach == "outside" || mt.sensitivity == "exec" || mt.sensitivity == "input";
 		/* Its own hints may not contradict the manifest. */
-		if (contradicts(def, known, reads, destroys, outside) ||
-				contradicts(*pinned, known, reads, destroys, outside)) {
+		if (contradicts(def, implied(mt)) || contradicts(*pinned, implied(mt))) {
 			notes.push_back(tool + ": its hints contradict its manifest: refused");
 			continue;
 		}
@@ -316,23 +342,7 @@ std::vector<OfferedTool> merge_tools(const Manifest &m, const json::Array &live,
 		t.name = name;
 		t.manifest = mt;
 		t.compositor = compositor;
-		/* The manifest's description, the approved schemas, the hints the
-		 * manifest implies (all three: MCP's defaults would otherwise apply). */
-		t.definition = json::Object{
-			{"name", name},
-			{"description", mt.description},
-			{"inputSchema", pinned->get("inputSchema") != nullptr ? *pinned->get("inputSchema")
-					: json::Value(json::Object{{"type", "object"}})},
-			{"annotations", json::Object{{"readOnlyHint", known ? reads : false},
-					{"destructiveHint", known ? destroys : true},
-					{"openWorldHint", outside}}},
-		};
-		if (const json::Value *o = pinned->get("outputSchema"))
-			t.definition["outputSchema"] = *o;
-		/* (agents get the untranslated title, as the description: it
-		 * doesn't change with the locale) */
-		if (std::string title = mt.title_for({}); !title.empty())
-			t.definition["title"] = title;
+		t.definition = given_definition(name, mt, *pinned);
 		out.push_back(std::move(t));
 	}
 	return out;

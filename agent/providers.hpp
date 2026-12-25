@@ -58,6 +58,12 @@ struct ProviderReview {
 	json::Object details;  /* the same, as fields (providers_details) */
 };
 std::optional<ProviderReview> providers_review(const std::string &id);
+/* Told of a provider whose approval no longer holds (withdrawn, refused,
+ * its manifest changed or gone): what was granted for its tools goes. */
+void providers_on_approval_lost(std::function<void(const std::string &id)> f);
+/* Whether a tool of that name (as agents see it) is one of a provider
+ * here, offered now or not. */
+bool providers_know_tool(const std::string &name);
 /* The user's answer, for the manifest they were shown (its digest): a
  * manifest changed meanwhile isn't approved. */
 bool providers_approve(const std::string &id, const std::string &digest,

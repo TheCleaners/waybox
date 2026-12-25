@@ -23,6 +23,7 @@
 #include <unordered_set>
 
 #include "json_schema.hpp"
+#include "mcp_agent.hpp"
 #include "waybox/unique_fd.hpp"
 #include "peer.hpp"
 #include "provider_store.hpp"
@@ -94,6 +95,7 @@ struct Known {
 	std::deque<std::chrono::steady_clock::time_point> restarts;
 	guint restart = 0;
 	bool tools_changed = false;  /* (its approval withdrawn for it: the card says so) */
+	std::string bad_list;        /* (why its tool list can't be taken, till it lists a good one) */
 	bool opening = false;        /* (a hosted one: OpenProvider under way) */
 	/* Its pinned languages (the user's now, for one not yet approved), and
 	 * those it has translations in that the user reads now but that
@@ -141,6 +143,7 @@ struct State {
 	std::vector<std::string> languages;  /* the user's, most preferred first (no "C") */
 	/* Providers the compositor hosts (ListProviders): Id and manifest. */
 	std::vector<std::pair<std::string, std::string>> hosted;
+	bool hosted_listed = false;  /* (told of them: until then, any may be there) */
 	std::function<void(const std::string &, std::function<void(int fd, std::string why)>)> open_hosted;
 };
 State g;
@@ -226,6 +229,13 @@ void send_lines(Provider *p, std::vector<std::string> lines) {
 bool definitions_pinned(Provider *p);
 void offer(Provider *p);
 std::function<void(const std::string &, bool)> g_on_review;
+std::function<void(const std::string &)> g_on_approval_lost;
+void withdraw(Provider *p);
+
+void approval_lost(const std::string &id) {
+	if (g_on_approval_lost)
+		g_on_approval_lost(id);
+}
 
 /* The client's state may have moved on: a new tool list is merged with
  * the manifest and offered. */
@@ -235,11 +245,25 @@ void settle(Provider *p) {
 		p->discover_wait = 0;
 	}
 	if (p->client->state() == McpClient::State::Failed) {
-		say("{}: {}", p->id, p->client->error());
+		say("{}: {}", p->id, display_name(p->client->error(), 400));
+		bool was_offered = !p->offered.empty();
+		p->offered.clear();  /* (no call of them would be sent) */
+		if (p->client->bad_list() && !p->compositor) {
+			if (auto k = g.known.find(p->id); k != g.known.end())
+				k->second.bad_list = p->client->error();
+			/* (a list that can't be the one approved: withdrawn as for any
+			 * other that differs) */
+			if (!g.approvals.definitions(p->id).empty())
+				withdraw(p);
+		}
+		if (was_offered || p->client->bad_list())
+			changed();
 		return;
 	}
 	if (!p->client->take_tools_changed())
 		return;
+	if (auto k = g.known.find(p->id); k != g.known.end())
+		k->second.bad_list.clear();
 	if (!p->compositor && !definitions_pinned(p))
 		return;  /* (changed since approved: stopped, pending again) */
 	offer(p);
@@ -308,6 +332,15 @@ bool definitions_pinned(Provider *p) {
 		return true;
 	}
 	say("{}: its tools' definitions changed since the user approved it: pending again", p->id);
+	withdraw(p);
+	return false;
+}
+
+/* Its approval withdrawn, for the tools it lists now: nothing of it offered
+ * from here on, what was granted for them gone; stopped (once this
+ * returns: its client is in use), pending until approved again. */
+void withdraw(Provider *p) {
+	p->offered.clear();
 	g.approvals.forget(p->id);
 	persist();
 	if (auto k = g.known.find(p->id); k != g.known.end()) {
@@ -320,7 +353,7 @@ bool definitions_pinned(Provider *p) {
 		changed();
 		return G_SOURCE_REMOVE;
 	}, new std::string(id), [](gpointer d) { delete static_cast<std::string *>(d); });
-	return false;
+	approval_lost(id);
 }
 
 /* The provider's connection is over: its calls end, its tools go; an
@@ -782,6 +815,7 @@ bool providers_listen(const std::string &path) {
 
 void providers_set_hosted(std::vector<std::pair<std::string, std::string>> hosted) {
 	g.hosted = std::move(hosted);
+	g.hosted_listed = true;
 	providers_rescan();
 }
 
@@ -812,6 +846,7 @@ void providers_rescan() {
 		if (auto old = g.known.find(id); old != g.known.end() && old->second.file.digest == k.file.digest) {
 			k.restarts = old->second.restarts;
 			k.tools_changed = old->second.tools_changed && k.state == Approvals::State::Pending;
+			k.bad_list = old->second.bad_list;
 		}
 		next[id] = std::move(k);
 	};
@@ -881,13 +916,18 @@ void providers_rescan() {
 			k.restarts = old->second.restarts;
 			k.opening = old->second.opening;
 			k.tools_changed = old->second.tools_changed && k.state == Approvals::State::Pending;
+			k.bad_list = old->second.bad_list;
 		}
 		next[hid] = std::move(k);
 	}
 	/* Gone, changed (pending again) or refused: stopped. */
+	std::vector<std::string> lost;
 	for (auto &[id, k] : g.known) {
 		auto n = next.find(id);
 		bool same = n != next.end() && n->second.file.digest == k.file.digest;
+		if (k.state == Approvals::State::Approved &&
+				(!same || n->second.state != Approvals::State::Approved))
+			lost.push_back(id);
 		/* (a registering one runs on its own: pending, it stays connected,
 		 * nothing offered, for its approval to show its tools) */
 		bool keep = same && n->second.state == Approvals::State::Pending &&
@@ -903,7 +943,31 @@ void providers_rescan() {
 				(k.file.manifest.mode == "activated" || k.file.manifest.mode == "hosted"))
 			start_activated(id);
 	}
+	for (const std::string &id : lost)
+		approval_lost(id);
 	changed();
+}
+
+bool providers_know_tool(const std::string &name) {
+	auto has = [&name](const Manifest &m) {
+		return std::ranges::any_of(m.tools, [&](const auto &t) {
+			return offered_name(short_name(m.id), t.first) == name;
+		});
+	};
+	auto offered = [&name](const std::vector<OfferedTool> &tools) {
+		return std::ranges::any_of(tools, [&](const OfferedTool &t) { return t.name == name; });
+	};
+	if (offered(desktop_tools()) || offered(ui_tools()) ||
+			std::ranges::any_of(g.running, [&](const auto &r) { return has(r.second->manifest); }) ||
+			std::ranges::any_of(g.known, [&](const auto &k) { return has(k.second.file.manifest); }))
+		return true;
+	/* (the compositor not heard yet of the ones it hosts, as the hub
+	 * starts: a name that could be one's is taken for one) */
+	return g.open_hosted && !g.hosted_listed && name.find("__") != std::string::npos;
+}
+
+void providers_on_approval_lost(std::function<void(const std::string &id)> f) {
+	g_on_approval_lost = std::move(f);
 }
 
 namespace {
@@ -922,7 +986,7 @@ json::Object tool_details(const std::string &name, const ManifestTool &t, const 
 		o["description_plain"] = t.description;  /* (what assistants read) */
 	if (schema != nullptr) {
 		size_t more = 0;
-		o["arguments"] = argument_fields(*schema, 40, &more);
+		o["arguments"] = argument_fields(*schema, 200, &more);
 		if (more > 0)
 			o["arguments_more"] = static_cast<double>(more);
 		/* (what of its schema the hub doesn't hold calls to: said, so the
@@ -1089,6 +1153,20 @@ std::optional<ProviderReview> providers_review(const std::string &id) {
 					r.lines.push_back(std::move(l));
 			}
 	}
+	/* Then each whole, exactly as assistants get it: the rows above leave
+	 * out some of its texts (its schemas' own, what it returns). */
+	if (listed && !languages_review)
+		for (const json::Value &def : p->client->tools()) {
+			auto t = m.tools.find(def.str("name"));
+			if (t == m.tools.end())
+				continue;  /* (never offered) */
+			std::string name = offered_name(short_name(m.id), t->first);
+			if (name.empty())
+				continue;
+			r.lines.push_back("All that assistants get of " + t->first + ":");
+			for (std::string &l : json_lines(given_definition(name, t->second, def)))
+				r.lines.push_back("  " + std::move(l));
+		}
 	r.details = providers_details(id, &shown).value_or(json::Object{});
 	if (known.tools_changed)
 		r.details["tools_changed"] = true;  /* (its approval withdrawn for it: the card says so) */
@@ -1103,6 +1181,11 @@ std::optional<ProviderReview> providers_review(const std::string &id) {
 		r.lines.insert(r.lines.begin(), known.state == Approvals::State::Approved
 				? "Its tools, as assistants will read them: approve to offer them."
 				: "Approve to run it and offer its tools, as assistants will read them.");
+	} else if (!known.bad_list.empty() && p) {
+		r.lines.insert(r.lines.begin(), "Its tools can't be offered, approved or not: " + known.bad_list + ".");
+	} else if (!known.bad_list.empty()) {
+		r.lines.insert(r.lines.begin(), "It was stopped: " + known.bad_list +
+				". Approve to run it again; its tools are shown next, before any is offered.");
 	} else {
 		r.lines.insert(r.lines.begin(), "Approve to run it; its tools' arguments are shown next, "
 				"before any is offered.");
@@ -1256,6 +1339,7 @@ bool providers_refuse(const std::string &id, std::string *unsaved) {
 	g_unlink(token_path(id).c_str());
 	k->second.state = Approvals::State::Refused;
 	stop_one(id, "refused by the user");
+	approval_lost(id);
 	say("{}: refused", id);
 	changed();
 	return true;

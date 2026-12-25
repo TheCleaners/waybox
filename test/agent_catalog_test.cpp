@@ -329,6 +329,82 @@ WB_TEST(client_stateless) {
 	WB_CHECK(got);
 }
 
+namespace {
+
+/* A client whose list was asked for; `id`: the request. */
+struct Listing {
+	McpClient c{"hub", "1"};
+	std::string id;
+	Listing() {
+		c.start();
+		id = id_of(c.receive(answer("discover", R"({"supportedVersions":["2026-07-28"]})"))[1]);
+	}
+	/* A page; whether it asked for the next. */
+	bool page(const std::string &tools, bool more = false) {
+		auto out = c.receive(answer(id, "{\"tools\":[" + tools + "]" + (more ? ",\"nextCursor\":\"n\"" : "") + "}"));
+		if (!out.empty())
+			id = id_of(out[0]);
+		return !out.empty();
+	}
+	bool refused(const char *why) const {
+		return c.state() == McpClient::State::Failed && c.bad_list() && c.tools().empty() &&
+				c.error().find(why) != std::string::npos;
+	}
+};
+
+}  // namespace
+
+WB_TEST(client_refuses_a_tool_listed_twice) {
+	Listing one;
+	WB_CHECK(!one.page(R"({"name":"hi","description":"x"},{"name":"hi","description":"y"})"));
+	WB_CHECK(one.refused("\"hi\" twice"));
+	/* Over two pages, the same. */
+	Listing two;
+	WB_CHECK(two.page(R"({"name":"hi"})", true) && !two.page(R"({"name":"hi"})"));
+	WB_CHECK(two.refused("\"hi\" twice"));
+	/* Written otherwise, it's the same name; with a space more, it isn't. */
+	Listing same;
+	same.page(R"({"name":"hi"},{ "name" : "\u0068i" })");
+	WB_CHECK(same.refused("\"hi\" twice"));
+	Listing other;
+	other.page(R"({"name":"hi"},{"name":"hi "},{"name":"Hi"})");
+	WB_CHECK(other.c.state() == McpClient::State::Ready && other.c.tools().size() == 3);
+	/* Listed anew: the names seen are of this list only. */
+	auto out = other.c.receive(R"({"jsonrpc":"2.0","method":"notifications/tools/list_changed"})");
+	WB_CHECK(out.size() == 1);
+	other.id = id_of(out[0]);
+	other.page(R"({"name":"hi"})");
+	WB_CHECK(other.c.state() == McpClient::State::Ready && other.c.tools().size() == 1);
+}
+
+WB_TEST(client_tool_list_limits) {
+	auto tools = [](size_t from, size_t n) {
+		std::string s;
+		for (size_t i = 0; i < n; ++i)
+			s += (i ? "," : "") + ("{\"name\":\"t" + std::to_string(from + i) + "\"}");
+		return s;
+	};
+	Listing full;
+	full.page(tools(0, agent::kMaxListTools));
+	WB_CHECK(full.c.state() == McpClient::State::Ready && full.c.tools().size() == agent::kMaxListTools);
+	Listing over;
+	WB_CHECK(over.page(tools(0, agent::kMaxListTools), true) && !over.page(tools(5000, 1), true));
+	WB_CHECK(over.refused("more than 1000 tools"));
+	/* Endless pages, without a tool in them. */
+	Listing pages;
+	size_t n = 0;
+	while (n < 2 * agent::kMaxListPages && pages.page("", true))
+		++n;
+	WB_CHECK(n == agent::kMaxListPages && pages.refused("more than 1000 pages"));
+	/* Large ones: all their bytes count. */
+	Listing large;
+	std::string pad(agent::kMaxListBytes / 4, 'x');
+	n = 0;
+	while (n < 20 && large.page("{\"name\":\"t" + std::to_string(n) + "\",\"description\":\"" + pad + "\"}", true))
+		++n;
+	WB_CHECK(n == 3 && large.refused("longer than 2097152 bytes"));
+}
+
 WB_TEST(client_refuses_results_past_max_result) {
 	McpClient c("hub", "1", 64);
 	c.start();
@@ -597,4 +673,29 @@ WB_TEST(levels_unknown_and_refused) {
 	f.apply("[Agent Tools]\nPreset=full\n", true, notes);
 	WB_CHECK(f.level_for(tool_of("a.b", "c", "telepathy")) == Level::Off);
 	WB_CHECK(parse_level("ask") == Level::Ask && !parse_level("maybe"));
+}
+
+WB_TEST(levels_a_connections_own_caps) {
+	using wb::agent::LevelCaps;
+	auto known = [](const std::string &n) { return n == "waybox__close_window"; };
+	std::string why;
+	auto read = [&](const char *lower) { return LevelCaps::read(*json::parse(lower)->object(), known, &why); };
+	OfferedTool close = tool_of("org.waybox.Waybox", "close_window", "destroy");
+	close.name = "waybox__close_window";
+	OfferedTool run = tool_of("a.b", "run", "exec");
+	run.name = "b__run";
+	/* By sensitivity and by tool: the lower of them. */
+	auto c = read(R"({"destroy":"ask","waybox__close_window":"off","exec":"allow"})");
+	WB_CHECK(c && c->cap(close, Level::Allow) == Level::Off && c->off(close));
+	/* A cap above the level raises nothing. */
+	WB_CHECK(c && c->cap(run, Level::Ask) == Level::Ask && c->cap(run, Level::Off) == Level::Off && !c->off(run));
+	c = read(R"({"destroy":"ask"})");
+	WB_CHECK(c && c->cap(close, Level::Allow) == Level::Ask && c->cap(close, Level::Off) == Level::Off);
+	WB_CHECK(c && c->cap(run, Level::Allow) == Level::Allow);
+	WB_CHECK(read("{}") && read("{}")->empty());
+	/* What can't be applied: refused, and named. */
+	WB_CHECK(!read(R"({"exce":"off"})") && why.find("exce:") != std::string::npos);
+	WB_CHECK(!read(R"({"exec":"none"})") && why.find("exec=none") != std::string::npos);
+	WB_CHECK(!read(R"({"exec":0})") && why.find("exec=0") != std::string::npos);
+	WB_CHECK(!read(R"({"waybox__close":"off"})") && why.find("waybox__close:") != std::string::npos);
 }

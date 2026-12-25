@@ -107,6 +107,19 @@ WB_TEST(provider_argument_lines) {
 	WB_CHECK(few.size() == 3 && few.back() == "  \u2026 2 more");
 }
 
+WB_TEST(provider_definition_lines_leave_nothing_out) {
+	auto v = *wb::json::parse(R"({"name":"a","deep":{"list":[1,"two",{"three":"d\u202eeep\nline"}],"e":{},"f":[]},
+		"long":[")" + std::string(200, 'x') + R"("]})");
+	auto lines = wb::agent::json_lines(v);
+	std::string all;
+	for (const std::string &l : lines)
+		all += l + "\n";
+	auto back = wb::json::parse(all);
+	WB_CHECK(back && *back == v);
+	WB_CHECK(std::ranges::find(lines, "  \"name\": \"a\",") != lines.end() ||
+			std::ranges::find(lines, "  \"name\": \"a\"") != lines.end());
+}
+
 WB_TEST(provider_approval_digest_translations) {
 	using wb::agent::approval_digest;
 	std::string base = "[Provider]\nId=org.x.Y\nName=Y\nName[de]=Ypsilon\nName[fr]=Igrec\n"
