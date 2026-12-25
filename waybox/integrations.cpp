@@ -4,7 +4,6 @@
 #include "waybox/numbers.hpp"
 #include "waybox/integrations.hpp"
 
-#include <unordered_set>
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -12,8 +11,11 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
+#include <unordered_set>
+#include <utility>
 #include "waybox/find_ptr.hpp"
 
 #include "waybox/startup.hpp"
@@ -562,21 +564,6 @@ std::string join_command(const std::vector<std::string> &words) {
 	return out;
 }
 
-std::map<std::string, std::string> read_options(const Integration &in,
-		std::string_view command) {
-	std::map<std::string, std::string> values;
-	std::vector<std::string> words = split_command(command);
-	for (const IntegrationOption &o : in.options) {
-		bool sw = o.type == OptionType::Switch;
-		for (size_t i = 0; i + (sw ? 0 : 1) < words.size(); ++i)
-			if (words[i] == o.flag) {
-				values[o.id] = sw ? "on" : words[i + 1];
-				break;
-			}
-	}
-	return values;
-}
-
 namespace {
 
 /* A shell word of a command and where it is in the text. */
@@ -585,49 +572,203 @@ struct Word {
 	size_t start, end;  /* [start, end) in the command */
 };
 
-std::vector<Word> words_with_spans(std::string_view command) {
-	std::vector<Word> out;
+/* One command of a command line: its words, those of its redirections
+ * apart. */
+struct SimpleCommand {
+	std::vector<Word> words;
+	size_t before_redirect = std::string::npos;  /* words before the first one */
+};
+
+/* The commands of a line, as a shell splits it at ; & | and line breaks.
+ * nullopt where that takes more than this knows: parentheses, substituted
+ * commands, a here-document, a quote that doesn't end. */
+std::optional<std::vector<SimpleCommand>> split_line(std::string_view t) {
+	std::vector<SimpleCommand> out(1);
+	bool target = false;  /* the next word is a redirection's */
 	size_t i = 0;
-	while (i < command.size()) {
-		while (i < command.size() && (command[i] == ' ' || command[i] == '\t' || command[i] == '\n'))
+	while (i < t.size()) {
+		char c = t[i];
+		if (c == ' ' || c == '\t') {
 			++i;
-		if (i >= command.size())
-			break;
+			continue;
+		}
+		if (c == '(' || c == ')')
+			return std::nullopt;
+		if (c == '#') {  /* a comment, to the line's end */
+			i = std::min(t.find('\n', i), t.size());
+			continue;
+		}
+		if (c == '<' || c == '>' || (c == '&' && i + 1 < t.size() && t[i + 1] == '>')) {
+			size_t e = i;
+			while (e < t.size() && wb::contains("<>&|", t[e]))
+				++e;
+			if (t.substr(i, e - i).starts_with("<<"))
+				return std::nullopt;
+			SimpleCommand &now = out.back();
+			now.before_redirect = std::min(now.before_redirect, now.words.size());
+			target = true;
+			i = e;
+			continue;
+		}
+		if (c == ';' || c == '&' || c == '|' || c == '\n') {
+			++i;
+			target = false;
+			if (!out.back().words.empty())
+				out.emplace_back();
+			continue;
+		}
 		size_t start = i;
 		char quote = 0;
-		while (i < command.size()) {
-			char c = command[i];
-			if (quote) {
+		for (; i < t.size(); ++i) {
+			c = t[i];
+			if (quote != '\'' && (c == '`' || (c == '$' && i + 1 < t.size() && t[i + 1] == '(')))
+				return std::nullopt;
+			if (quote != '\'' && c == '\\') {
+				if (i + 1 >= t.size() || t[i + 1] == '\n')
+					return std::nullopt;
+				++i;
+			} else if (quote != 0) {
 				if (c == quote)
 					quote = 0;
-				else if (c == '\\' && quote == '"' && i + 1 < command.size())
-					++i;
 			} else if (c == '\'' || c == '"') {
 				quote = c;
-			} else if (c == '\\' && i + 1 < command.size()) {
-				++i;
-			} else if (c == ' ' || c == '\t' || c == '\n') {
+			} else if (wb::contains(" \t\n;&|<>()", c)) {
 				break;
 			}
-			++i;
 		}
-		std::string_view raw = command.substr(start, i - start);
+		if (quote != 0)
+			return std::nullopt;
+		std::string_view raw = t.substr(start, i - start);
+		if (std::exchange(target, false))
+			continue;
+		/* "2>&1": the redirection's number, not a word. */
+		if (i < t.size() && (t[i] == '<' || t[i] == '>') &&
+				raw.find_first_not_of("0123456789") == std::string_view::npos)
+			continue;
 		auto parsed = split_command(raw);
-		out.push_back({parsed.empty() ? std::string() : parsed[0], start, i});
+		out.back().words.push_back({parsed.empty() ? std::string() : parsed[0], start, i});
+	}
+	if (out.back().words.empty())
+		out.pop_back();
+	return out;
+}
+
+std::string_view base_name(std::string_view path) {
+	return path.substr(path.rfind('/') + 1);  /* (npos + 1: all of it) */
+}
+
+/* The program's own words in a command, and where a new option goes. */
+struct ProgramWords {
+	std::vector<Word> args;
+	size_t end = 0;
+};
+
+std::optional<ProgramWords> program_words(const Integration &in, std::string_view command) {
+	auto line = split_line(command);
+	if (!line || line->empty())
+		return std::nullopt;
+	const std::string program(base_name(in.binary));
+	auto runs = [&program](const Word &w) {
+		return !program.empty() && base_name(w.text) == program;
+	};
+	/* NAME=value before a command. */
+	auto first_word = [](const SimpleCommand &c) {
+		size_t i = 0;
+		while (i + 1 < c.words.size() && !wb::contains(c.words[i].text.substr(0,
+				c.words[i].text.find('=')), '/') && wb::contains(c.words[i].text, '='))
+			++i;
+		return i;
+	};
+	/* The command that is the program, or else has it as a word (behind a
+	 * wrapper): only if there's just one. */
+	const SimpleCommand *found = nullptr;
+	size_t at = 0;
+	int count = 0;
+	for (const SimpleCommand &c : *line)
+		if (!c.words.empty() && runs(c.words[first_word(c)])) {
+			found = &c;
+			at = first_word(c);
+			++count;
+		}
+	if (count == 0)
+		for (const SimpleCommand &c : *line)
+			if (auto it = std::ranges::find_if(c.words, runs); it != c.words.end()) {
+				found = &c;
+				at = static_cast<size_t>(it - c.words.begin());
+				++count;
+			}
+	if (count > 1)
+		return std::nullopt;
+	if (count == 0) {
+		/* Another program in its place (a script of the user's): if that's
+		 * all there is, and none of its words is a command line with it. */
+		if (line->size() != 1)
+			return std::nullopt;
+		found = &line->front();
+		at = first_word(*found);
+		for (const Word &w : found->words)
+			if (!program.empty() && w.text.find_first_of(" \t\n;&|") != std::string::npos &&
+					wb::contains(w.text, program))
+				return std::nullopt;
+	}
+	ProgramWords out;
+	size_t before = std::max(at + 1, std::min(found->before_redirect, found->words.size()));
+	out.end = found->words[at].end;
+	for (size_t i = at + 1; i < found->words.size() && found->words[i].text != "--"; ++i) {
+		out.args.push_back(found->words[i]);
+		if (i < before)
+			out.end = found->words[i].end;
 	}
 	return out;
 }
 
+/* Taken out, with the space before it. */
+void erase_word(std::string &command, const Word &w) {
+	size_t from = w.start;
+	while (from > 0 && (command[from - 1] == ' ' || command[from - 1] == '\t'))
+		--from;
+	command.erase(from, w.end - from);
+}
+
 /* An option's value as a shell word: bare when it's plain (so ~ and $VAR
- * still expand, as typed), else single-quoted. */
+ * still expand, as typed), else single-quoted, but for a "~/" or "$HOME/"
+ * it starts with. */
 std::string value_word(const std::string &v) {
-	bool plain = !v.empty() && v.find_first_not_of(
+	constexpr std::string_view kPlain =
 			"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-			"-_./:=,+@%~${}") == std::string::npos;
-	return plain ? v : join_command({v});
+			"-_./:=,+@%~${}";
+	if (!v.empty() && v.find_first_not_of(kPlain) == std::string::npos)
+		return v;
+	size_t slash = v.find('/');
+	if ((v.starts_with('~') || v.starts_with('$')) && slash != std::string::npos &&
+			slash + 1 < v.size() && v.find_first_not_of(kPlain) > slash)
+		return v.substr(0, slash + 1) + join_command({v.substr(slash + 1)});
+	return join_command({v});
 }
 
 }  // namespace
+
+bool options_settable(const Integration &in, std::string_view command) {
+	return program_words(in, command.empty() ? std::string_view(in.exec) : command).has_value();
+}
+
+std::map<std::string, std::string> read_options(const Integration &in,
+		std::string_view command) {
+	std::map<std::string, std::string> values;
+	auto program = program_words(in, command);
+	if (!program)
+		return values;
+	const std::vector<Word> &words = program->args;
+	for (const IntegrationOption &o : in.options) {
+		bool sw = o.type == OptionType::Switch;
+		for (size_t i = 0; i + (sw ? 0 : 1) < words.size(); ++i)
+			if (words[i].text == o.flag) {
+				values[o.id] = sw ? "on" : words[i + 1].text;
+				break;
+			}
+	}
+	return values;
+}
 
 std::string write_options(const Integration &in, std::string_view command,
 		const std::map<std::string, std::string> &values) {
@@ -637,42 +778,24 @@ std::string write_options(const Integration &in, std::string_view command,
 	for (const IntegrationOption &o : in.options) {
 		auto it = values.find(o.id);
 		std::string value = it != values.end() ? it->second : "";
-		std::vector<Word> words = words_with_spans(out);
-		size_t at = words.size();
-		if (o.type == OptionType::Switch) {
-			for (size_t i = 0; i < words.size(); ++i)
-				if (words[i].text == o.flag) {
-					at = i;
-					break;
-				}
-			if (at < words.size() && value.empty()) {
-				size_t from = words[at].start;
-				while (from > 0 && (out[from - 1] == ' ' || out[from - 1] == '\t'))
-					--from;
-				out.erase(from, words[at].end - from);
-			} else if (at == words.size() && !value.empty()) {
-				out += " " + o.flag;
-			}
-			continue;
-		}
-		for (size_t i = 0; i + 1 < words.size(); ++i)
-			if (words[i].text == o.flag) {
-				at = i;
-				break;
-			}
-		if (at < words.size()) {
-			if (value.empty()) {
-				/* The flag and its value go, with the space before them. */
-				size_t from = words[at].start;
-				while (from > 0 && (out[from - 1] == ' ' || out[from - 1] == '\t'))
-					--from;
-				out.erase(from, words[at + 1].end - from);
-			} else if (words[at + 1].text != value) {
-				out.replace(words[at + 1].start, words[at + 1].end - words[at + 1].start,
-						value_word(value));
-			}
-		} else if (!value.empty()) {
-			out += " " + o.flag + " " + value_word(value);
+		auto program = program_words(in, out);
+		if (!program)
+			return out;
+		const std::vector<Word> &words = program->args;
+		bool sw = o.type == OptionType::Switch;
+		size_t at = 0;
+		while (at < words.size() && words[at].text != o.flag)
+			++at;
+		bool there = at + (sw ? 0 : 1) < words.size();
+		if (there && value.empty()) {
+			if (!sw)
+				erase_word(out, words[at + 1]);
+			erase_word(out, words[at]);
+		} else if (there && !sw && words[at + 1].text != value) {
+			out.replace(words[at + 1].start, words[at + 1].end - words[at + 1].start,
+					value_word(value));
+		} else if (!there && !value.empty()) {
+			out.insert(program->end, " " + o.flag + (sw ? "" : " " + value_word(value)));
 		}
 	}
 	return out;

@@ -238,13 +238,20 @@ std::string join_command(const std::vector<std::string> &words);
 
 /* The options' values found in `command` (by flag), and a command with
  * `values` set: a changed value replaces the old one, an empty one drops
- * the flag, a new one is appended; everything else is kept as it was.
- * A switch's value is "on" when its flag is there; any value but "" adds
- * it (alone). */
+ * the flag, a new one goes after the program's other words; everything
+ * else is kept as it was. A switch's value is "on" when its flag is there;
+ * any value but "" adds it (alone). Where the command isn't surely the
+ * program's (see options_settable) none are found and it isn't changed. */
 std::map<std::string, std::string> read_options(const Integration &in,
 		std::string_view command);
 std::string write_options(const Integration &in, std::string_view command,
 		const std::map<std::string, std::string> &values);
+
+/* Whether it's sure which words of `command` are the program's: it's one
+ * command, or the one of several (a pipeline, "sleep 1; ...") that runs the
+ * integration's program; not within parentheses or another shell's text
+ * (sh -c '...'). */
+bool options_settable(const Integration &in, std::string_view command);
 
 /* Which integration a startup program is: by its name (= the id) or by its
  * command's program (= Binary). nullptr if none. */
