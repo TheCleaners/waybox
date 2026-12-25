@@ -17,6 +17,7 @@
  */
 #include "waybox/unique_fd.hpp"
 #include "script.h"
+#include "waybox/agent_tools_provider.hpp"
 
 #include "waybox/wlroots.hpp"
 #include "config.h"
@@ -48,7 +49,6 @@
 
 #include "../agent/json_schema.hpp"
 #include "waybox/agent_compositor.hpp"
-#include "waybox/agent_tools_provider.hpp"
 #include "waybox/atomic_file.hpp"
 #include "waybox/json.hpp"
 
