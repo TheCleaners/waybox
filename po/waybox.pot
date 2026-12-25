@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: waybox\n"
 "Report-Msgid-Bugs-To: https://github.com/TheCleaners/waybox/issues\n"
-"POT-Creation-Date: 2026-12-25 08:49+0000\n"
+"POT-Creation-Date: 2026-12-25 10:31+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -894,6 +894,9 @@ msgstr ""
 msgid "None installed."
 msgstr ""
 
+msgid "On"
+msgstr ""
+
 msgid "Waybox's agent hub isn't running."
 msgstr ""
 
@@ -904,6 +907,11 @@ msgid "Agent tools on: assistants start at the safe profile."
 msgstr ""
 
 msgid "Agent tools off."
+msgstr ""
+
+msgid ""
+"The system manages agent tools here: the settings shown gray can't be "
+"changed."
 msgstr ""
 
 msgid "Agent tools"
@@ -2336,9 +2344,6 @@ msgid "Mirrored left to right"
 msgstr ""
 
 msgid "Adaptive sync:"
-msgstr ""
-
-msgid "On"
 msgstr ""
 
 msgid "Variable refresh rate (on now)"

@@ -32,6 +32,7 @@
 #include "waybox/numbers.hpp"
 #include "waybox/agent_clients.hpp"
 #include "waybox/assistant_setup.hpp"
+#include "waybox/agent_settings_files.hpp"
 #include "waybox/atomic_file.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "waybox/ini_doc.hpp"
@@ -132,6 +133,9 @@ struct Page {
 	/* Agent UI, per kind ([Agent UI]): its dropdown, and what each of its
 	 * entries writes ("": automatic, "off", a provider's Id). */
 	GtkWidget *ui_grid = nullptr;
+	/* Shown when the user's settings.ini doesn't count: that, and why. */
+	GtkWidget *managed = nullptr, *managed_why = nullptr;
+	GtkWidget *enabled_word = nullptr;  /* then: "On" or "Off" (a gray switch hardly shows it) */
 	std::unordered_map<std::string, GtkDropDown *> ui_drops;
 	std::unordered_map<std::string, std::vector<std::string>> ui_values;
 	GtkWidget *providers_box = nullptr;  /* a list box, framed */
@@ -189,19 +193,18 @@ void save_added(Page *p) {
 	wb::write_file_atomic(state_file(), doc.text(), nullptr);
 }
 
-/* Agent tools on: the first settings file that says, the user's first (as
- * Waybox reads it). */
+/* Agent tools on: Enabled= from the first settings file that sets it, as
+ * Waybox reads it (a file that can't be read: off). */
 bool tools_enabled() {
-	std::vector<std::string> dirs{g_get_user_config_dir()};
-	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
-		dirs.emplace_back(*d);
-	for (const std::string &dir : dirs) {
-		wb::GCharPtr text;
-		if (!g_file_get_contents((dir + "/agents/tools/settings.ini").c_str(), wb::out_ptr(text),
-				nullptr, nullptr))
-			continue;
-		auto doc = wb::ini::Document::parse(text.get());
-		return wb::parse<bool>(doc.get("Agent Tools", "Enabled").value_or("")).value_or(false);
+	for (const std::string &path : wb::agent_settings_files().by_preference()) {
+		wb::GKeyFilePtr kf(g_key_file_new());
+		wb::GErrorPtr err;
+		if (!g_key_file_load_from_file(kf.get(), path.c_str(), G_KEY_FILE_NONE, wb::out_ptr(err))) {
+			if (!g_error_matches(err.get(), G_FILE_ERROR, G_FILE_ERROR_NOENT))
+				return false;
+		} else if (g_key_file_has_key(kf.get(), "Agent Tools", "Enabled", nullptr)) {
+			return g_key_file_get_boolean(kf.get(), "Agent Tools", "Enabled", nullptr);
+		}
 	}
 	return false;
 }
@@ -213,6 +216,8 @@ void set_status(Page *p, const std::string &text, bool warning = false) {
 	else
 		gtk_widget_remove_css_class(p->status, "warning");
 }
+
+void refresh(Page *p);
 
 const wb::AgentClient *client_of(Page *p, const std::string &app_id) {
 	return wb::find_ptr(p->clients, app_id, &wb::AgentClient::app_id);
@@ -317,8 +322,6 @@ void unconfigure(const wb::AgentClient &c) {
 				wb::write_file_atomic(path, *edited, nullptr);
 	}
 }
-
-void refresh(Page *p);
 
 /* An xdg-activation token for the act being handled now (the click or
  * key that asked): the compositor tells the hub whether it came from the
@@ -1259,25 +1262,35 @@ const char *ui_kind_label(const std::string &kind) {
 
 constexpr const char *kUiBuiltin = "org.waybox.AgentUI";
 
-/* What [Agent UI] says for a kind now, as the hub reads it (the system's,
- * then the user's): "", "off" or the provider tried first. */
+/* What [Agent UI] says for a kind now, as the hub reads it (the least
+ * preferred file first, each over the last): "", "off" or the provider
+ * tried first. */
 std::string ui_value(const std::string &kind) {
 	wb::agent::UiChoice c;
 	std::vector<std::string> notes;
-	std::vector<std::string> system;
-	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
-		system.emplace_back(*d);
-	for (auto it = system.rbegin(); it != system.rend(); ++it)
-		c.apply(wb::read_regular_file(*it + "/agents/tools/settings.ini", 1 << 20).value_or(""), notes);
-	c.apply(wb::read_regular_file(config_dir() + "/settings.ini", 1 << 20).value_or(""), notes);
+	for (const std::string &path : wb::agent_settings_files().by_preference() | std::views::reverse)
+		c.apply(wb::read_regular_file(path, 1 << 20).value_or(""), notes);
 	auto it = c.kinds.find(kind);
 	if (it == c.kinds.end())
 		return "";
 	return it->second.off ? "off" : it->second.first.empty() ? "" : it->second.first.front();
 }
 
+/* The settings.ini this page writes, the user's. "" when the system's say
+ * it doesn't count: then the page is shown so, and nothing is written. */
+std::string settings_to_write(Page *p) {
+	std::string path = wb::agent_settings_files().user;
+	if (path.empty())
+		refresh(p);
+	else
+		g_mkdir_with_parents(config_dir().c_str(), 0700);
+	return path;
+}
+
 void set_ui_choice(Page *p, const std::string &kind, const std::string &value) {
-	std::string dir = config_dir(), path = dir + "/settings.ini";
+	std::string path = settings_to_write(p);
+	if (path.empty())
+		return;
 	auto doc = wb::ini::Document::parse(wb::read_regular_file(path, 1 << 20).value_or(""));
 	if (value.empty()) {
 		/* (automatic: the user's line gone; "" only over a distribution's choice) */
@@ -1285,7 +1298,6 @@ void set_ui_choice(Page *p, const std::string &kind, const std::string &value) {
 	} else {
 		doc.set("Agent UI", kind, value);
 	}
-	g_mkdir_with_parents(dir.c_str(), 0700);
 	std::string why;
 	if (!wb::write_file_atomic(path, doc.text(), &why)) {
 		set_status(p, why, true);
@@ -1458,9 +1470,19 @@ void fill_lists(Page *p) {
 
 void refresh(Page *p) {
 	bool running = p->hub && wb::GCharPtr(g_dbus_proxy_get_name_owner(p->hub.get())) != nullptr;
+	/* The system's settings alone: what's written to the user's is shown,
+	 * not changed. */
+	const std::string managed = wb::agent_settings_files().ignored;
+	gtk_label_set_text(GTK_LABEL(p->managed_why), managed.c_str());
+	gtk_widget_set_visible(p->managed, !managed.empty());
+	gtk_widget_set_sensitive(GTK_WIDGET(p->enabled), managed.empty());
+	gtk_widget_set_sensitive(p->ui_grid, managed.empty());
 	p->updating = true;
 	gtk_switch_set_active(p->enabled, tools_enabled());
 	p->updating = false;
+	gtk_label_set_text(GTK_LABEL(p->enabled_word),
+			gtk_switch_get_active(p->enabled) ? _("On") : _("Off"));
+	gtk_widget_set_visible(p->enabled_word, !managed.empty());
 	gtk_label_set_text(GTK_LABEL(p->hub_note), running ? ""
 			: gtk_switch_get_active(p->enabled) ? _("Waybox's agent hub isn't running.")
 			: _("Off: no assistant can reach the desktop."));
@@ -1488,11 +1510,12 @@ void refresh(Page *p) {
 }
 
 void set_enabled(Page *p, bool on) {
-	std::string dir = config_dir(), path = dir + "/settings.ini";
+	std::string path = settings_to_write(p);
+	if (path.empty())
+		return;
 	std::string text = wb::read_regular_file(path, 1 << 20).value_or("");
 	auto doc = wb::ini::Document::parse(text);
 	doc.set("Agent Tools", "Enabled", on ? "true" : "false");
-	g_mkdir_with_parents(dir.c_str(), 0700);
 	std::string why;
 	if (!wb::write_file_atomic(path, doc.text(), &why)) {
 		set_status(p, why, true);
@@ -1537,10 +1560,24 @@ GtkWidget *build_assistants_block(Ui *ui) {
 		delete page;
 	});
 
+	p->managed = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+	GtkWidget *managed = row_label(_("The system manages agent tools here: the settings shown "
+			"gray can't be changed."));
+	p->managed_why = row_label("", true);
+	for (GtkWidget *l : {managed, p->managed_why}) {
+		gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+		gtk_label_set_wrap_mode(GTK_LABEL(l), PANGO_WRAP_WORD_CHAR);
+		gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_NONE);
+		gtk_box_append(GTK_BOX(p->managed), l);
+	}
+	gtk_box_append(GTK_BOX(p->box), p->managed);
+
 	GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
 	GtkWidget *title = row_label(_("Agent tools"));
 	gtk_widget_set_hexpand(title, TRUE);
 	gtk_box_append(GTK_BOX(top), title);
+	p->enabled_word = row_label("", true);
+	gtk_box_append(GTK_BOX(top), p->enabled_word);
 	p->enabled = GTK_SWITCH(gtk_switch_new());
 	gtk_widget_set_tooltip_text(GTK_WIDGET(p->enabled),
 			_("Lets assistants (MCP clients) see and act on the desktop, as you allow"));
@@ -1887,12 +1924,23 @@ std::string assistants_test(const std::string &step) {
 			entries += (entries.empty() ? "" : ",") + name(v);
 		ui += (ui.empty() ? "" : ";") + kind + ":" + (sel < values.size() ? name(values[sel]) : "?") + "/" + entries;
 	}
+	std::string live;  /* what can be used now: tools,ui,stop,add,dbus,revoke */
+	GtkWidget *binding = p->bindings.empty() ? nullptr : gtk_widget_get_first_child(p->bound);
+	for (const auto &[what, w] : std::initializer_list<std::pair<const char *, GtkWidget *>>{
+			{"tools", GTK_WIDGET(p->enabled)}, {"ui", GTK_WIDGET(p->ui_drops["ask"])},
+			{"stop", p->stop}, {"add", p->add}, {"dbus", p->dbus_scan},
+			{"revoke", binding ? gtk_widget_get_last_child(binding) : nullptr}})
+		if (w != nullptr && gtk_widget_is_sensitive(w))
+			live += (live.empty() ? "" : ",") + std::string(what);
 	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}|rows={}|shared={}|providers={}"
 			"|provider_tools={}|mutes={}|interfaces={}|bind_form={}|fills={}|ui={}|window_mutes={}|muted_agents={}"
-			"|searched={}",
+			"|searched={}|managed={}|live={}",
 			gtk_switch_get_active(p->enabled) ? "on" : "off", clients, list(p->agents),
 			bound, gtk_label_get_text(GTK_LABEL(p->status)), rows, shared, providers, tools,
-			mutes, ifaces, bind_form, p->connected_fills, ui, window_mutes, muted_agents, searched);
+			mutes, ifaces, bind_form, p->connected_fills, ui, window_mutes, muted_agents, searched,
+			gtk_widget_get_visible(p->managed) ? std::string(gtk_label_get_text(GTK_LABEL(p->managed_why))) +
+					": " + (gtk_widget_get_visible(p->enabled_word)
+					? gtk_label_get_text(GTK_LABEL(p->enabled_word)) : "") : "", live);
 }
 
 }  // namespace wbconf
