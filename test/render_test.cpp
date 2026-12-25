@@ -163,6 +163,10 @@ WB_TEST(wrap_text_long_text_whole_and_quick) {
 		std::ranges::copy_if(text, std::back_inserter(spaceless), [](char c) { return c != ' '; });
 		WB_CHECK(joined == spaceless);
 	}
+	/* (at widths a letter with its mark only partly fits) */
+	for (int w = 100; w < 120; ++w)
+		for (const std::string &r : wb::wrap_text(repeated("e\u0301a\u0308\u0323", 50), f, w))
+			WB_CHECK(static_cast<unsigned char>(r[0]) != 0xCC && static_cast<unsigned char>(r[0]) != 0xCD);
 	auto word = wb::wrap_text(texts[0], f, width);
 	for (size_t i = 0; i + 1 < word.size(); ++i)
 		WB_CHECK(word[i].size() == word[0].size());
