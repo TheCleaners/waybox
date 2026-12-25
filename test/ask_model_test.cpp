@@ -307,7 +307,8 @@ WB_TEST(ask_model_provider_shows_everything) {
 	q.provider_card.more_tools = {"exec"};
 	WB_CHECK(q.provider_card.highest() == "exec");
 	q.arguments = "one\ntwo";
-	wb::AskModel m(q, 0, 0);
+	wb::AskModel m(q, 0);
+	m.seen(0);
 	WB_CHECK(m.provider_rows());
 	m.press(0, 10);  /* (Show all) */
 	WB_CHECK(!m.provider_rows() && m.expanded());
@@ -328,7 +329,7 @@ WB_TEST(ask_model_a_line_break_forges_no_line) {
 	q.kind = "binding";
 	q.summary = {"Label: x\nProfile: safe", "Profile: full"};
 	q.arguments = wb::AskModel::lines_text(q.summary);
-	auto lines = wb::AskModel(q, 0, 0).argument_lines(80);
+	auto lines = wb::AskModel(q, 0).argument_lines(80);
 	WB_CHECK(lines.size() == 2 && lines[0] == "Label: x\\x0aProfile: safe" && lines[1] == "Profile: full");
 	WB_CHECK(wb::AskModel::lines_text({}).empty());
 }
