@@ -16,8 +16,7 @@ output green and unlocks on "unlock" from stdin. Checks that:
      with the default "unlocked" it never reaches the locker; with "always"
      it does (e.g. for on-screen keyboards).
 
-Skips (exit 77) without foot, wtype, wlrctl, grim, magick or a headless
-display.
+Skips (exit 77) without foot, wtype, wlrctl, grim or magick.
 
 Usage: session_lock_test.py <waybox-binary> <lock-client-binary> [unlocked|always]
 """
@@ -92,22 +91,7 @@ def main():
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    display = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            display = socks[0]
-            break
-    if display is None:
-        log.close()
-        sys.stderr.write(open(log_path).read())
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    display = wbtest.wait_display(proc, runtime, log)
 
     cenv = dict(env, WAYLAND_DISPLAY=display)
     out = os.path.join(workdir, "typed")
@@ -170,11 +154,10 @@ def main():
     def typed():
         return open(out).read().split() if os.path.exists(out) else []
 
-    foot = subprocess.Popen(
-        ["foot", "sh", "-c", f'while read x; do echo "$x" >> {out}; done'],
-        env=cenv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    foot = wbtest.open_window(
+        ["foot", "sh", "-c", f'while read x; do echo "$x" >> {out}; done'], cenv, log_path)
+
     def steps():
-        time.sleep(1.8)
         type_line("before")
         if typed() != ["before"]:
             failures.append(f"setup: typing did not reach foot before locking ({typed()})")

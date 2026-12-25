@@ -6,7 +6,7 @@ output, titlebar included), then starts a panel (layer_client.c) that
 reserves 30px at the top. Waybox must move the existing window down by the
 reserved height so its server-side titlebar is not underneath the panel.
 
-Skips (exit 77) without foot or a headless display.
+Skips (exit 77) without foot.
 
 Usage: panel_reflow_test.py <waybox-binary> <layer-client-binary>
 """
@@ -58,34 +58,22 @@ def main():
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        sys.stderr.write(open(log_path).read())
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
 
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
     foot = panel = None
     try:
-        foot = subprocess.Popen(["foot"], env=cenv, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
-        time.sleep(1.8)
+        foot = wbtest.open_window(["foot"], cenv, log_path)
         panel = subprocess.Popen([layer_client], env=cenv,
                                  stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL)
-        time.sleep(1.2)
+
+        def reflowed():
+            with open(log_path) as f:
+                return "wb-geom reflow" in f.read()
+        wbtest.wait_for(reflowed)
+        time.sleep(0.3)  # (nothing more)
     finally:
         for p in (panel, foot):
             if p is not None and p.poll() is None:

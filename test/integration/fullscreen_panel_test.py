@@ -14,7 +14,7 @@ panel's layer above the fullscreen layer.
 4. The fullscreen window focused again covers everything again.
 5. When the fullscreen window closes, the panel is visible again.
 
-Skips (exit 77) without foot, grim or magick, or a headless display.
+Skips (exit 77) without foot, grim or magick.
 
 Usage: fullscreen_panel_test.py <waybox-binary> <layer_client-binary>
 """
@@ -62,22 +62,7 @@ def main():
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        sys.stderr.write(open(log_path).read())
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
 
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
@@ -106,26 +91,24 @@ def main():
         return tuple(map(int, m[-1])) if m else None
 
     def foot(*args):
-        p = subprocess.Popen(["foot", "-c", foot_ini, *args], env=cenv,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p = wbtest.open_window(["foot", "-c", foot_ini, *args], cenv, log_path)
         children.append(p)
         return p
 
     try:
+        empty = top_pixel()
         bar = subprocess.Popen([layer_client], env=cenv, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
         children.append(bar)
-        time.sleep(1.0)
+        wbtest.wait_for(lambda: top_pixel() != empty)
 
         # 1. An ordinary window, maximized: the panel stays visible above it.
         win = foot("-m")
-        time.sleep(1.5)
         expect(top_pixel() != BLUE, "a maximized window covers the panel")
 
         # 2. A fullscreen window covers the panel, while the panel redraws.
         full = foot("-F", "--app-id=full")
-        time.sleep(1.5)
-        expect(top_pixel() == BLUE, f"the panel shows over a fullscreen window "
+        expect(wbtest.wait_for(lambda: top_pixel() == BLUE), f"the panel shows over a fullscreen window "
                f"({top_pixel()})")
         time.sleep(1.0)  # dozens more panel commits
         expect(top_pixel() == BLUE, "the panel came back over the fullscreen window")
@@ -134,23 +117,22 @@ def main():
         # the panel shows again.
         other = foot("--app-id=other", "-o", "colors-dark.background=ff0000",
                      "-W", "40x10")
-        time.sleep(1.5)
         log.flush()
         g = mapped("other")
         if g is None:
             failures.append("no geometry for the other window")
         else:
             w, h, x, y = g
+            wbtest.wait_for(lambda: pixel(x + w // 2, y + h // 2) == "srgb(255,0,0)", 10)
             got = pixel(x + w // 2, y + h // 2)
             expect(got == "srgb(255,0,0)",
                    f"a window opened over a fullscreen one is hidden under it ({got})")
-        expect(top_pixel() != BLUE, "the panel stays hidden while another window is active")
+        expect(wbtest.wait_for(lambda: top_pixel() != BLUE), "the panel stays hidden while another window is active")
 
         # 4. The fullscreen window focused again: over everything again.
         subprocess.run(["wlrctl", "toplevel", "focus", "app_id:full"], env=cenv,
                        capture_output=True)
-        time.sleep(1.0)
-        expect(top_pixel() == BLUE, f"the fullscreen window focused again doesn't cover "
+        expect(wbtest.wait_for(lambda: top_pixel() == BLUE), f"the fullscreen window focused again doesn't cover "
                f"the panel ({top_pixel()})")
         if g is not None:
             got = pixel(x + w // 2, y + h // 2)
@@ -161,8 +143,7 @@ def main():
         # 5. Close it: the panel is visible again.
         full.terminate()
         full.wait(timeout=5)
-        time.sleep(1.0)
-        expect(top_pixel() != BLUE, "the panel is still hidden after fullscreen ended")
+        expect(wbtest.wait_for(lambda: top_pixel() != BLUE), "the panel is still hidden after fullscreen ended")
         win.terminate()
         expect(proc.poll() is None, "waybox exited")
     except subprocess.TimeoutExpired as e:

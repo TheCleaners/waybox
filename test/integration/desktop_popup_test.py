@@ -10,7 +10,7 @@ Three desktops, the first two named; Super+1/2/3 switch:
    up replaces it, and it hides once.
 3. With popupTime 0 (after Reconfigure), nothing is shown.
 
-Skips (exit 77) without wtype, grim or magick, or a headless display.
+Skips (exit 77) without wtype, grim or magick.
 
 Usage: desktop_popup_test.py <waybox-binary>
 """
@@ -56,7 +56,7 @@ def main():
     os.makedirs(os.path.join(cfg, "waybox"))
     rc = os.path.join(cfg, "waybox", "rc.xml")
     with open(rc, "w") as f:
-        f.write(RC.format(ms=700))
+        f.write(RC.format(ms=1500))
     runtime = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
@@ -70,22 +70,7 @@ def main():
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        sys.stderr.write(open(log_path).read())
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
 
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
@@ -98,9 +83,16 @@ def main():
         log.flush()
         return open(log_path).read()
 
-    def key(n):
-        subprocess.run(["wtype", "-M", "logo", "-k", str(n), "-m", "logo"], env=cenv,
-                       capture_output=True)
+    def key(*numbers):
+        """Super+ each of them, one right after the other."""
+        subprocess.run(["wtype", "-M", "logo", *(a for n in numbers for a in ("-k", str(n))),
+                        "-m", "logo"], env=cenv, capture_output=True)
+
+    def hidden(count):
+        """Hidden `count` times in all by now, and not once more."""
+        wbtest.wait_for(lambda: logtext().count("wb-desktop-popup hidden") >= count)
+        time.sleep(1.0)
+        return logtext().count("wb-desktop-popup hidden") == count
 
     def centre():
         """The mean colour of a strip across the middle of the screen."""
@@ -116,36 +108,32 @@ def main():
 
         # 1. A named desktop.
         key(2)
-        time.sleep(0.25)
-        expect("wb-desktop-popup Code" in logtext(), "no popup naming desktop 2")
+        expect(wbtest.wait_for(lambda: "wb-desktop-popup Code" in logtext()),
+               "no popup naming desktop 2")
         expect("wb-desktop-popup Code on 1 pager 2/3" in logtext(),
                "the popup has no square per desktop, the second highlighted")
-        expect(centre() != before, "the popup isn't drawn in the middle")
-        time.sleep(1.0)
-        expect(logtext().count("wb-desktop-popup hidden") == 1, "the popup didn't hide")
+        expect(wbtest.wait_for(lambda: centre() != before, 1.2),
+               "the popup isn't drawn in the middle")
+        expect(hidden(1), "the popup didn't hide")
         expect(centre() == before, "something is left on screen after the popup")
 
         # 2. Unnamed, then quickly another: replaced, hidden once.
-        key(3)
-        time.sleep(0.15)
-        key(1)
-        time.sleep(0.2)
+        key(3, 1)
+        wbtest.wait_for(lambda: "wb-desktop-popup Mail" in logtext())
         text = logtext()
         expect("wb-desktop-popup Desktop 3" in text, "no popup for the unnamed desktop")
         expect("wb-desktop-popup Mail" in text, "the second switch didn't update the popup")
-        time.sleep(1.0)
-        expect(logtext().count("wb-desktop-popup hidden") == 2,
+        expect(hidden(2),
                f"expected one more hide, got {logtext().count('wb-desktop-popup hidden') - 1}")
 
         # 3. Off.
         with open(rc, "w") as f:
             f.write(RC.format(ms=0))
         proc.send_signal(signal.SIGUSR1)
-        time.sleep(0.5)
+        wbtest.wait_for(lambda: "Reconfigured" in logtext())
         shown = logtext().count("wb-desktop-popup ")
         key(2)
-        time.sleep(0.4)
-        expect("wb-desktop 2" in logtext().split("Reconfigured")[-1],
+        expect(wbtest.wait_for(lambda: "wb-desktop 2" in logtext().split("Reconfigured")[-1]),
                "Super+2 didn't switch after Reconfigure")
         expect(logtext().count("wb-desktop-popup ") == shown,
                "a popup was shown with popupTime 0")

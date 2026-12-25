@@ -15,7 +15,7 @@ With "openbox": Openbox's other position forms on the default 1280x720
 headless output, <x>center</x> and <y>-20</y> (its bottom edge 20 above
 the area's), on <monitor>1</monitor>: 390, 300.
 
-Skips (exit 77) when foot or a headless display are unavailable.
+Skips (exit 77) when foot is unavailable.
 
 Usage: app_rule_test.py <waybox-binary> [regex|openbox]
 """
@@ -91,34 +91,12 @@ def main():
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
 
-    display = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        for name in os.listdir(runtime):
-            if name.startswith("wayland-") and not name.endswith(".lock"):
-                display = name
-                break
-        if display:
-            break
-    if display is None:
-        log.close()
-        sys.stderr.write(open(log_path).read())
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.send_signal(signal.SIGTERM)
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        sys.exit(SKIP)
+    display = wbtest.wait_display(proc, runtime, log)
 
     cenv = dict(env, WAYLAND_DISPLAY=display)
     rc = 0
     try:
-        foot = subprocess.Popen(["foot"], env=cenv, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
-        time.sleep(2.5)
+        foot = wbtest.open_window(["foot"], cenv, log_path)
         foot.terminate()
         time.sleep(1.0)
     finally:

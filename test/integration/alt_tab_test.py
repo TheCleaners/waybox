@@ -68,41 +68,18 @@ def main():
     wbtest.reap_on_exit(proc)
 
     # Wait for the compositor socket to appear.
-    display = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        for name in os.listdir(runtime):
-            if name.startswith("wayland-") and not name.endswith(".lock"):
-                display = name
-                break
-        if display:
-            break
+    display = wbtest.wait_display(proc, runtime, log)
 
-    if display is None:
-        log.close()
-        sys.stderr.write(open(log_path).read())
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.send_signal(signal.SIGTERM)
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        sys.exit(SKIP)
 
     cenv = dict(env, WAYLAND_DISPLAY=display)
 
     def client(cmd):
-        return subprocess.Popen(cmd, env=cenv, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
+        return wbtest.open_window(cmd, cenv, log_path)
 
     rc = 0
     try:
         a = client(["foot"])
-        time.sleep(1.5)
         b = client(["foot"])
-        time.sleep(2.0)
 
         # Drive Alt+Tab through the virtual keyboard a few times.
         for _ in range(3):

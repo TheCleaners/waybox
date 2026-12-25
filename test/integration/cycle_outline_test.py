@@ -11,7 +11,7 @@ while Alt is still held:
 2. Tab again: it moves to w2.
 3. Alt released: the switcher picks, and the outline is gone.
 
-Skips (exit 77) without foot, wtype or grim, or a headless display.
+Skips (exit 77) without foot, wtype or grim.
 
 Usage: cycle_outline_test.py <waybox>
 """
@@ -75,21 +75,7 @@ def main():
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        proc.kill()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
     children = []
@@ -103,10 +89,7 @@ def main():
 
     try:
         for app in ("w1", "w2"):
-            children.append(subprocess.Popen(["foot", "-a", app], env=cenv,
-                                             stdout=subprocess.DEVNULL,
-                                             stderr=subprocess.DEVNULL))
-            time.sleep(1.2)
+            children.append(wbtest.open_window(["foot", "-a", app], cenv, log_path))
         # Alt held through two Tabs, a pause after each; then let go.
         hold = subprocess.Popen(["wtype", "-M", "alt", "-k", "Tab", "-s", "1500",
                                  "-k", "Tab", "-s", "1500", "-m", "alt"],

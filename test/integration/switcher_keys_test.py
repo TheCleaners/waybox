@@ -14,7 +14,7 @@ Tab: f1 selected. While Alt stays held:
    2.5 s, its row says it isn't responding; x then ends its program
    (and x again, as Kill's second time, forces it).
 
-Skips (exit 77) without foot or wtype, or a headless display.
+Skips (exit 77) without foot or wtype.
 
 Usage: switcher_keys_test.py <waybox> <activate_client>
 """
@@ -66,21 +66,7 @@ def main():
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        proc.kill()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
     kids = []
@@ -102,10 +88,8 @@ def main():
         return int(p[-1]) if p else None
 
     try:
-        f1 = subprocess.Popen(["foot", "-a", "f1", "sleep", "300"], env=cenv,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        f1 = wbtest.open_window(["foot", "-a", "f1", "sleep", "300"], cenv, log_path)
         kids.append(f1)
-        time.sleep(1.0)
         stub = subprocess.Popen([stub_bin, "stub"], env=cenv, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, text=True)
         kids.append(stub)

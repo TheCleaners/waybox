@@ -8,7 +8,7 @@ held after a Tab:
 1. The switcher, in the middle of the screen, shows the icons (red).
 2. With <switcher icons="no"> it shows none.
 
-Skips (exit 77) without foot, wtype, grim or magick, or a headless display.
+Skips (exit 77) without foot, wtype, grim or magick.
 
 Usage: switcher_icons_test.py <waybox-binary>
 """
@@ -77,30 +77,13 @@ def main():
         proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                                 stderr=subprocess.STDOUT)
         wbtest.reap_on_exit(proc)
-        sock = None
-        for _ in range(50):
-            time.sleep(0.1)
-            if proc.poll() is not None:
-                break
-            socks = [n for n in os.listdir(runtime)
-                     if n.startswith("wayland-") and not n.endswith(".lock")]
-            if socks:
-                sock = socks[0]
-                break
-        if sock is None:
-            log.close()
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            proc.kill()
-            sys.exit(SKIP)
+        sock = wbtest.wait_display(proc, runtime, log)
         cenv = dict(env, WAYLAND_DISPLAY=sock)
         feet = []
         red = -1
         try:
             for app in ("wbone", "wbtwo"):
-                feet.append(subprocess.Popen(["foot", "-c", foot_ini, "-a", app], env=cenv,
-                                             stdout=subprocess.DEVNULL,
-                                             stderr=subprocess.DEVNULL))
-                time.sleep(1.2)
+                feet.append(wbtest.open_window(["foot", "-c", foot_ini, "-a", app], cenv, log_path))
             # Hold Alt after a Tab, so the switcher stays up for the shot.
             hold = subprocess.Popen(["wtype", "-M", "alt", "-k", "Tab", "-s", "1500",
                                      "-m", "alt"], env=cenv, stdout=subprocess.DEVNULL,

@@ -12,7 +12,7 @@ them, w3 selected. While Alt stays held:
 5. With that one window left, Alt+Tab still opens the switcher.
 6. With <switcher close="no">, Delete closes nothing.
 
-Skips (exit 77) without foot, wtype or wlrctl, or a headless display.
+Skips (exit 77) without foot, wtype or wlrctl.
 
 Usage: switcher_close_test.py <waybox>
 """
@@ -63,21 +63,7 @@ def main():
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        proc.kill()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
     feet = {}
@@ -115,9 +101,7 @@ def main():
         for app in ("w1", "w2", "w3", "w4"):
             # (A child that ends at once when foot closes: a login shell can
             # keep foot's window up for seconds.)
-            feet[app] = subprocess.Popen(["foot", "-a", app, "sleep", "300"], env=cenv,
-                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(1.0)
+            feet[app] = wbtest.open_window(["foot", "-a", app, "sleep", "300"], cenv, log_path)
         # Alt held throughout: Tab, Delete, Shift+Delete, then a long pause
         # for the clicks; then let go.
         hold = subprocess.Popen(
