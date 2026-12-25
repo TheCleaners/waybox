@@ -53,10 +53,6 @@ def main():
     xvfb_log = open(xvfb_log_path, "w")
     xvfb, x_display = wbtest.start_xvfb(["-screen", "0", "2200x900x24", "-nolisten", "tcp",
                                          "-noreset"], stdout=xvfb_log, stderr=subprocess.STDOUT)
-    if x_display is None:
-        xvfb.kill()
-        print("SKIP: Xvfb did not start", file=sys.stderr)
-        sys.exit(SKIP)
 
     # wlroots' X11 backend only looks these atoms up if they already exist;
     # on a fresh Xvfb nothing has created them, so it would ignore the
@@ -71,7 +67,7 @@ def main():
         except Exception:  # Xlib raises several kinds here
             time.sleep(0.1)
     if d is None:
-        xvfb.kill()
+        wbtest.stop_xvfb(xvfb)
         print("SKIP: could not connect to Xvfb", file=sys.stderr)
         sys.exit(SKIP)
     for atom in ("WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_NAME",
