@@ -17,6 +17,7 @@
 #include "waybox/decor_mode.hpp"
 #include "waybox/edge_tiling.hpp"
 #include "waybox/frame.hpp"
+#include "waybox/icon_loader.hpp"
 #include "waybox/listener.hpp"
 #include "waybox/server.h"
 
@@ -63,6 +64,8 @@ struct wb_toplevel {
 	wb::CairoSurface icon;
 	wb::CairoSurface client_icon;
 	std::string client_icon_name;
+	wb::IconRequest icon_wanted;  /* what `icon` is, or is to be, the answer to */
+	uint64_t icon_waiting = 0;    /* its turn, while not answered yet (0: it is) */
 	/* xdg-toplevel-tag: a stable, untranslated name the program gives this
 	 * window ("preferences", "player"), and its description. */
 	std::string tag, tag_description;

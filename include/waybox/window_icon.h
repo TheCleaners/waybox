@@ -14,8 +14,11 @@ void init_window_icons(struct wb_server *server);
 void init_toplevel_tags(struct wb_server *server);
 
 /* Pick the window's icon again (app ID changed, frame created, ...) and
- * give it to its frame. */
+ * give it to its frame: at once if it's known, else once it's found (the
+ * files are looked through in the background). */
 void toplevel_update_icon(struct wb_toplevel *toplevel);
+/* An answer came (server->window_icons): the windows waiting take theirs. */
+void window_icon_found(struct wb_server *server);
 
 /* Free the window's icons (before it is freed). */
 void toplevel_free_icon(struct wb_toplevel *toplevel);

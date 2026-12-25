@@ -71,6 +71,8 @@ public:
 	std::string take_label() { return std::move(pending_label_); }
 
 	bool empty() const { return levels_.empty(); }
+	/* An icon came (server->icon_cache): rows drawn without one may get it. */
+	void icon_loaded();
 
 private:
 	struct Level {
@@ -81,6 +83,7 @@ private:
 		int parent_item = -1;  /* the submenu item in the parent that opened it */
 		int hovered = -1;
 		int icon_col = 0;  /* this menu's icon column width (0 if no icons) */
+		bool icons_missing = false;  /* drawn without some, still loading */
 		/* Pipe menu id whose output this level is waiting for (it shows the
 		 * "Loading…" placeholder until then), or empty. */
 		std::string pending_id;
@@ -124,7 +127,6 @@ private:
 	void refresh_pending(const std::string &id);
 	static int on_pipe_readable(int fd, uint32_t mask, void *data);
 	static int on_pipe_timeout(void *data);
-	cairo_surface_t *icon_surface(const std::string &name);
 
 	struct wb_server *server_;
 	const MenuFile &menus_;
@@ -135,7 +137,8 @@ private:
 	int text_height_ = 0;  /* measured label cell height (logical px) */
 	int icon_size_ = 0;    /* icon edge length (logical px) */
 	std::string icon_theme_;
-	std::unordered_map<std::string, CairoSurface> icon_cache_;  /* (a missing one: empty) */
+	struct wl_event_source *icon_timer_ = nullptr;  /* draws icons that came */
+	bool icon_redraw_armed_ = false;
 	std::vector<Level> levels_;
 	std::vector<Action> pending_;  /* actions of a chosen entry, for the caller */
 	std::string pending_label_;

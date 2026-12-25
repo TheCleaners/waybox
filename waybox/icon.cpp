@@ -256,18 +256,9 @@ std::vector<std::string> icon_theme_dirs_for_size(const IconThemeIndex &index,
 	return out;
 }
 
-std::vector<std::string> icon_search_paths(std::string_view name,
-		std::string_view theme, int size,
-		const std::vector<std::string> &base_dirs,
-		const IconThemeIndexLookup &index_of) {
-	std::vector<std::string> paths;
-	if (name.empty())
-		return paths;
-	if (is_absolute(name)) {
-		paths.emplace_back(name);
-		return paths;
-	}
-
+std::vector<std::string> icon_search_folders(std::string_view theme, int size,
+		const std::vector<std::string> &base_dirs, const IconThemeIndexLookup &index_of) {
+	std::vector<std::string> folders;
 	/* Theme chain: the theme, its parents depth first (each once), hicolor. */
 	std::vector<std::string> chain;
 	std::function<void(const std::string &)> add = [&](const std::string &t) {
@@ -284,28 +275,42 @@ std::vector<std::string> icon_search_paths(std::string_view name,
 	add(std::string(theme));
 	chain.push_back("hicolor");
 
-	const std::string nm(name);
 	for (const std::string &th : chain) {
 		const IconThemeIndex *idx = index_of ? index_of(th) : nullptr;
 		std::vector<std::string> dirs = idx != nullptr
 				? icon_theme_dirs_for_size(*idx, size)
 				: generic_dirs_for_size(size);
-		for (const std::string &dir : dirs) {
-			for (const std::string &base : base_dirs) {
-				if (is_pixmaps(base))
-					continue;
-				for (const char *ext : kExts)
-					paths.push_back(base + "/" + th + "/" + dir + "/" + nm + "." + ext);
-			}
-		}
+		for (const std::string &dir : dirs)
+			for (const std::string &base : base_dirs)
+				if (!is_pixmaps(base))
+					folders.push_back(base + "/" + th + "/" + dir);
 	}
 	/* The pixmaps base is flat (no theme/size structure). */
-	for (const std::string &base : base_dirs) {
+	for (const std::string &base : base_dirs)
 		if (is_pixmaps(base))
-			for (const char *ext : kExts)
-				paths.push_back(base + "/" + nm + "." + ext);
-	}
+			folders.push_back(base);
+	return folders;
+}
+
+std::vector<std::string> icon_paths_in(std::string_view name,
+		const std::vector<std::string> &folders) {
+	if (name.empty())
+		return {};
+	if (is_absolute(name))
+		return {std::string(name)};
+	std::vector<std::string> paths;
+	paths.reserve(folders.size() * std::size(kExts));
+	for (const std::string &folder : folders)
+		for (const char *ext : kExts)
+			paths.push_back(folder + "/" + std::string(name) + "." + ext);
 	return paths;
+}
+
+std::vector<std::string> icon_search_paths(std::string_view name,
+		std::string_view theme, int size,
+		const std::vector<std::string> &base_dirs,
+		const IconThemeIndexLookup &index_of) {
+	return icon_paths_in(name, icon_search_folders(theme, size, base_dirs, index_of));
 }
 
 std::string desktop_entry_icon(std::string_view contents) {

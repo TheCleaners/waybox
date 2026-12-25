@@ -236,6 +236,8 @@ struct wb_server {
 	std::shared_ptr<wb::MainQueue> main_queue;
 	/* Icons kept across menu openings (cleared on reconfigure). */
 	std::unique_ptr<wb::IconCache> icon_cache;
+	/* Windows' icons, looked for in the background (likewise). */
+	std::unique_ptr<wb::IconRequests> window_icons;
 	std::unique_ptr<wb::Workers> workers;
 	/* Where async work runs (async.hpp): the compositor's thread (with
 	 * timers on its event loop), the worker pool, the shared GLib thread. */

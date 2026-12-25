@@ -5,10 +5,9 @@ at every opening.
 A root menu with three items, two icons (absolute paths to PNGs this test
 writes), one of them used twice. Once Waybox is idle after starting, fonts
 are warmed ("font-warmup": 1) and the menu's two icons preloaded on worker
-threads ("wb-menu icons preloaded 2"); opening the menu twice then loads
-none on the main thread (get_stalls' "menu-icon": 0). A Reconfigure clears
-the cache (the theme may have changed) and preloads them again (2 more,
-not 0), and an opening after it loads none either.
+threads ("wb-menu icons preloaded 2"). A Reconfigure clears the cache (the
+theme may have changed) and preloads them again (2 more, not 0).
+(icons_background_test.py: none is loaded on the main thread.)
 
 Skips (exit 77) without a headless display.
 
@@ -122,8 +121,6 @@ def main():
             if not r.get("ok"):
                 failures.append(f"ShowMenu: {r}")
             time.sleep(0.2)
-        if count("menu-icon") != 0:
-            failures.append(f"two openings loaded {count('menu-icon')} icons themselves, not 0")
         ipc({"request": "reconfigure"})
         for _ in range(50):
             if len(preloaded()) >= 2:
@@ -131,10 +128,6 @@ def main():
             time.sleep(0.1)
         if preloaded() != ["2", "2"]:
             failures.append(f"after Reconfigure: {preloaded()} (want ['2', '2']: cleared, loaded again)")
-        ipc({"request": "action", "action": "ShowMenu", "command": "root-menu"})
-        time.sleep(0.2)
-        if count("menu-icon") != 0:
-            failures.append(f"after Reconfigure, an opening loaded {count('menu-icon')} icons itself")
     finally:
         proc.terminate()
         try:

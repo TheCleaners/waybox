@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
+#include <vector>
 
 #include <drm_fourcc.h>
 
@@ -19,42 +21,74 @@ static int icon_size(struct wb_toplevel *t) {
 	return std::max(button, 8) * 2;
 }
 
-void toplevel_update_icon(struct wb_toplevel *t) {
-	wb::StallScope timing("window-icon");
-	wb::CairoSurface icon;
-	if (t->client_icon) {
-		icon = t->client_icon;  /* (another reference) */
-	} else {
-		int size = icon_size(t);
-		std::string theme = wb::icon_theme();
-		std::string app_id = view_app_id(t);
-		/* The client's icon name; its desktop file's Icon= (the app id as
-		 * the file's ID, then StartupWMClass); an icon named as the app id,
-		 * then lowercased. Nothing from part of the id. Desktop files are
-		 * only read when needed. */
-		auto themed = [&](const std::string &name) {
-			if (!icon && !name.empty())
-				icon = wb::load_themed_icon(name, theme, size);
-		};
-		/* Names from the client are theme icon names, never paths (a
-		 * program mustn't make waybox open files of its choosing); only
-		 * an installed desktop file's Icon= may be a path. */
-		auto from_client = [&](const std::string &name) {
-			if (!wb::contains(name, '/'))
-				themed(name);
-		};
-		from_client(t->client_icon_name);
-		if (!icon)
-			themed(wb::desktop_file_icon(app_id));
-		from_client(app_id);
-		std::string lower = app_id;
-		std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return std::tolower(c); });
-		if (lower != app_id)
-			from_client(lower);
-	}
+/* The names to look for, best first: the client's icon name; its desktop
+ * file's Icon= (the app id as the file's ID, then StartupWMClass); an icon
+ * named as the app id, then lowercased. Nothing from part of the id. */
+static wb::IconRequest icon_request(struct wb_toplevel *t) {
+	wb::IconRequest r{{}, wb::icon_theme(), icon_size(t)};
+	auto add = [&r](const std::string &name) {
+		if (!name.empty() && std::ranges::find(r.names, name) == r.names.end())
+			r.names.push_back(name);
+	};
+	/* Names from the client are theme icon names, never paths (a
+	 * program mustn't make waybox open files of its choosing); only
+	 * an installed desktop file's Icon= may be a path. */
+	auto from_client = [&add](const std::string &name) {
+		if (!wb::contains(name, '/'))
+			add(name);
+	};
+	std::string app_id = view_app_id(t);
+	from_client(t->client_icon_name);
+	add(wb::desktop_file_icon(app_id));
+	from_client(app_id);
+	std::ranges::transform(app_id, app_id.begin(), [](unsigned char c) { return std::tolower(c); });
+	from_client(app_id);
+	return r;
+}
+
+static void show_icon(struct wb_toplevel *t, wb::CairoSurface icon) {
 	if (t->frame)
 		t->frame->set_icon(icon.get());  /* (borrowed: t->icon keeps it) */
 	t->icon = std::move(icon);
+}
+
+void toplevel_update_icon(struct wb_toplevel *t) {
+	wb::StallScope timing("window-icon");
+	t->icon_waiting = 0;
+	if (t->client_icon) {
+		t->icon_wanted = {};
+		show_icon(t, t->client_icon);  /* (another reference) */
+		return;
+	}
+	wb::IconRequest r = icon_request(t);
+	/* Found in the background: meanwhile the placeholder, or what the same
+	 * names gave before (a reconfigure, another size). */
+	bool same = r.names == t->icon_wanted.names;
+	t->icon_wanted = std::move(r);
+	std::optional<wb::CairoSurface> known = wb::CairoSurface();
+	if (!t->icon_wanted.names.empty() && t->server->window_icons)
+		known = t->server->window_icons->get(t->icon_wanted);
+	static uint64_t asked = 0;
+	t->icon_waiting = known ? 0 : ++asked;
+	show_icon(t, known ? std::move(*known) : same ? t->icon : wb::CairoSurface());
+}
+
+void window_icon_found(struct wb_server *server) {
+	std::vector<struct wb_toplevel *> waiting;
+	struct wb_toplevel *t;
+	wl_list_for_each(t, &server->toplevels, link)
+		if (t->icon_waiting != 0)
+			waiting.push_back(t);
+	/* The longest waiting first: a program that keeps naming others for its
+	 * windows goes to the back each time. */
+	std::ranges::sort(waiting, {}, &wb_toplevel::icon_waiting);
+	for (struct wb_toplevel *w : waiting) {
+		/* (an answer not there yet: looked for now, if it wasn't) */
+		if (std::optional<wb::CairoSurface> known = server->window_icons->get(w->icon_wanted)) {
+			w->icon_waiting = 0;
+			show_icon(w, std::move(*known));
+		}
+	}
 }
 
 void toplevel_free_icon(struct wb_toplevel *t) {
@@ -62,6 +96,7 @@ void toplevel_free_icon(struct wb_toplevel *t) {
 		t->frame->set_icon(nullptr);
 	t->icon.reset();
 	t->client_icon.reset();
+	t->icon_waiting = 0;
 }
 
 /* A copy of an ARGB8888/XRGB8888 buffer as a Cairo surface, or nullptr. */

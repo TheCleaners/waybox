@@ -86,6 +86,13 @@ std::vector<std::string> icon_search_paths(std::string_view name,
 		const std::vector<std::string> &base_dirs,
 		const IconThemeIndexLookup &index_of);
 
+/* Its two halves: the folders, best first (the same for every name), and a
+ * name's candidates in them (an absolute path: itself alone). */
+std::vector<std::string> icon_search_folders(std::string_view theme, int size,
+		const std::vector<std::string> &base_dirs, const IconThemeIndexLookup &index_of);
+std::vector<std::string> icon_paths_in(std::string_view name,
+		const std::vector<std::string> &folders);
+
 /* Convenience: resolve against the real environment is done by the caller; this
  * stays pure. */
 

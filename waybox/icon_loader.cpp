@@ -4,10 +4,10 @@
 #include "waybox/icon_loader.hpp"
 
 #include <mutex>
-#include "waybox/stall.hpp"
 #include "waybox/atomic_file.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <optional>
 #include <ranges>
@@ -90,30 +90,82 @@ void set_icon_theme(std::string theme) {
 	configured_icon_theme() = std::move(theme);
 }
 
-/* A theme's parsed index.theme, read from the first base dir that has one
- * (null if none). Cached for the process: themes rarely change while running. */
-static const IconThemeIndex *theme_index(const std::vector<std::string> &bases,
-		std::string_view theme) {
-	/* Shared by the main thread and the workers preloading icons. (Entries
-	 * are never removed, so a pointer handed out stays valid.) */
-	static std::mutex mutex;
-	static std::map<std::string, std::unique_ptr<IconThemeIndex>, std::less<>> cache;
-	std::lock_guard lock(mutex);
-	if (auto it = cache.find(theme); it != cache.end())
-		return it->second.get();
-	std::unique_ptr<IconThemeIndex> index;
-	for (const std::string &base : bases) {
-		std::ifstream in(base + "/" + std::string(theme) + "/index.theme");
-		if (!in)
-			continue;
-		std::string contents((std::istreambuf_iterator<char>(in)),
-				std::istreambuf_iterator<char>());
-		index = std::make_unique<IconThemeIndex>(parse_icon_theme_index(contents));
-		break;
+namespace {
+
+/*
+ * What's known of the themes' folders: each theme's parsed index.theme, and
+ * which of the folders a lookup would go through exist (a theme lists many
+ * that don't, in each place themes live: most of a lookup's file checks).
+ * Shared by the main thread and the workers loading icons.
+ */
+class IconFolders {
+public:
+	std::shared_ptr<const std::vector<std::string>> of(const std::string &theme, int size,
+			const std::vector<std::string> &bases) {
+		std::string key = theme + '\n' + std::to_string(size);
+		for (const std::string &base : bases)
+			key += '\n' + base;
+		std::lock_guard lock(mutex_);
+		auto &[known, looked] = folders_[key];
+		auto now = std::chrono::steady_clock::now();
+		if (known == nullptr || now - looked > kLookAgain) {
+			looked = now;
+			auto folders = icon_search_folders(theme, size, bases,
+					[&](std::string_view t) { return index(bases, t); });
+			std::erase_if(folders, [](const std::string &f) {
+				struct stat st;
+				return stat(f.c_str(), &st) != 0 || !S_ISDIR(st.st_mode);
+			});
+			known = std::make_shared<const std::vector<std::string>>(std::move(folders));
+		}
+		return known;
 	}
-	const IconThemeIndex *result = index.get();
-	cache.emplace(std::string(theme), std::move(index));
-	return result;
+
+private:
+	/* Read from the first base dir that has one (null if none). */
+	const IconThemeIndex *index(const std::vector<std::string> &bases, std::string_view theme) {
+		if (auto it = indexes_.find(theme); it != indexes_.end())
+			return it->second.get();
+		std::unique_ptr<IconThemeIndex> index;
+		for (const std::string &base : bases) {
+			std::ifstream in(base + "/" + std::string(theme) + "/index.theme");
+			if (!in)
+				continue;
+			std::string contents((std::istreambuf_iterator<char>(in)),
+					std::istreambuf_iterator<char>());
+			index = std::make_unique<IconThemeIndex>(parse_icon_theme_index(contents));
+			break;
+		}
+		return indexes_.emplace(std::string(theme), std::move(index)).first->second.get();
+	}
+
+	std::mutex mutex_;
+	std::map<std::string, std::unique_ptr<IconThemeIndex>, std::less<>> indexes_;
+	struct Known {
+		std::shared_ptr<const std::vector<std::string>> folders;
+		std::chrono::steady_clock::time_point looked;
+	};
+	/* (an app installed meanwhile may have brought a folder) */
+	static constexpr std::chrono::seconds kLookAgain{5};
+	std::unordered_map<std::string, Known> folders_;
+};
+
+/* The present one: a load under way keeps the one it started with. */
+std::mutex folders_mutex;
+std::shared_ptr<IconFolders> &current_folders() {
+	static auto folders = std::make_shared<IconFolders>();
+	return folders;
+}
+std::shared_ptr<IconFolders> icon_folders() {
+	std::lock_guard lock(folders_mutex);
+	return current_folders();
+}
+
+}  // namespace
+
+void icon_folders_forget() {
+	std::lock_guard lock(folders_mutex);
+	current_folders() = std::make_shared<IconFolders>();
 }
 
 std::vector<std::string> icon_search_dirs() {
@@ -132,8 +184,9 @@ CairoSurface load_themed_icon(const std::string &name, const std::string &theme,
 		int size, const std::vector<std::string> &bases) {
 	if (name.empty() || size <= 0)
 		return {};
-	auto index_of = [&bases](std::string_view t) { return theme_index(bases, t); };
-	for (const std::string &path : icon_search_paths(name, theme, size, bases, index_of)) {
+	auto folders = name.front() == '/' ? std::make_shared<const std::vector<std::string>>()
+			: icon_folders()->of(theme, size, bases);
+	for (const std::string &path : icon_paths_in(name, *folders)) {
 		/* Most candidates don't exist: check cheaply before loading. Only
 		 * regular files of sane size: reading a FIFO would block the
 		 * compositor, a huge file would eat memory. */
@@ -252,19 +305,18 @@ std::string IconCache::key(const std::string &name, const std::string &theme, in
 	return theme + '\n' + std::to_string(size) + '\n' + name;
 }
 
-CairoSurface IconCache::get(const std::string &name, const std::string &theme, int size) {
-	std::string key = IconCache::key(name, theme, size);
-	auto it = icons_.find(key);
-	if (it == icons_.end()) {
-		wb::StallScope timing("menu-icon");
-		it = icons_.emplace(key, load_themed_icon(name, theme, size)).first;
-	}
+std::optional<CairoSurface> IconCache::find(const std::string &name, const std::string &theme,
+		int size) const {
+	auto it = icons_.find(key(name, theme, size));
+	if (it == icons_.end())
+		return std::nullopt;
 	return it->second;  /* (a copy: a reference of the caller's own) */
 }
 
 void IconCache::clear() {
 	scope_ = std::make_unique<TaskScope>();  /* loads under way: dropped */
 	icons_.clear();
+	loading_.clear();
 }
 
 Task<void> IconCache::load_one(std::string name, std::string theme, int size,
@@ -277,7 +329,11 @@ Task<void> IconCache::load_one(std::string name, std::string theme, int size,
 	CairoSurface loaded = load_themed_icon(name, theme, size, *dirs);
 	co_await on(main);
 	/* Back on the main thread, the cache alive (or this task was dropped). */
-	icons_.try_emplace(key(name, theme, size), std::move(loaded));
+	std::string key = IconCache::key(name, theme, size);
+	loading_.erase(key);
+	icons_.try_emplace(std::move(key), std::move(loaded));
+	if (on_loaded)
+		on_loaded();
 	if (--*left == 0 && done)
 		done(total);
 }
@@ -286,8 +342,8 @@ void IconCache::preload(const std::vector<std::string> &names, const std::string
 		int size, Scheduler &pool, Scheduler &main, std::function<void(size_t)> done) {
 	std::vector<std::string> todo;
 	for (const std::string &n : names)
-		if (!n.empty() && !icons_.contains(key(n, theme, size)) &&
-				std::ranges::find(todo, n) == todo.end())
+		if (std::string k = key(n, theme, size); !n.empty() && !icons_.contains(k) &&
+				loading_.insert(std::move(k)).second)
 			todo.push_back(n);
 	if (todo.empty()) {
 		if (done)
@@ -299,6 +355,49 @@ void IconCache::preload(const std::vector<std::string> &names, const std::string
 	auto left = std::make_shared<size_t>(todo.size());
 	for (const std::string &n : todo)
 		scope_->spawn(load_one(n, theme, size, dirs, pool, main, left, todo.size(), done));
+}
+
+std::string IconRequests::key(const IconRequest &r) {
+	/* (NUL: in no name, so no two requests are the same key) */
+	std::string key = r.theme + '\0' + std::to_string(r.size);
+	for (const std::string &name : r.names)
+		(key += '\0') += name;
+	return key;
+}
+
+std::optional<CairoSurface> IconRequests::get(const IconRequest &r) {
+	std::string key = IconRequests::key(r);
+	if (auto it = kept_.find(key); it != kept_.end())
+		return it->second;
+	if (loading_.size() < kAtOnce && loading_.insert(std::move(key)).second)
+		scope_->spawn(look(r, icon_search_dirs(), pool_, main_));
+	return std::nullopt;
+}
+
+void IconRequests::clear() {
+	scope_ = std::make_unique<TaskScope>();  /* lookups under way: dropped */
+	kept_.clear();
+	loading_.clear();
+}
+
+Task<void> IconRequests::look(IconRequest r, std::vector<std::string> dirs, Scheduler &pool,
+		Scheduler &main) {
+	co_await on(pool);
+	/* On a worker: only this task's own data (*this may go meanwhile). */
+	CairoSurface icon;
+	for (const std::string &name : r.names)
+		if (!icon)
+			icon = load_themed_icon(name, r.theme, r.size, dirs);
+	co_await on(main);
+	/* Back on the main thread, *this alive (or the task was dropped). */
+	std::string key = IconRequests::key(r);
+	loading_.erase(key);
+	if (kept_.size() >= kKept)
+		std::erase_if(kept_, [](const auto &k) {
+			return !k.second || cairo_surface_get_reference_count(k.second.get()) == 1;
+		});
+	kept_.insert_or_assign(std::move(key), std::move(icon));
+	found_();
 }
 
 }  // namespace wb

@@ -92,6 +92,15 @@ MenuWidget::MenuWidget(struct wb_server *server, const MenuFile &menus,
 			self->open_submenu(depth, item);
 		return 0;
 	}, this);
+	icon_timer_ = wl_event_loop_add_timer(server_->wl_event_loop, [](void *data) {
+		auto *self = static_cast<MenuWidget *>(data);
+		self->icon_redraw_armed_ = false;
+		StallScope timing("menu-draw");
+		for (Level &level : self->levels_)
+			if (level.icons_missing)
+				self->render_level(level);
+		return 0;
+	}, this);
 	wlr_scene_node_raise_to_top(&tree_->node);
 
 	MenuItem loading;
@@ -103,6 +112,8 @@ MenuWidget::MenuWidget(struct wb_server *server, const MenuFile &menus,
 MenuWidget::~MenuWidget() {
 	if (hover_timer_ != nullptr)
 		wl_event_source_remove(hover_timer_);
+	if (icon_timer_ != nullptr)
+		wl_event_source_remove(icon_timer_);
 	/* Stop running pipe-menu commands: nothing will read their output. */
 	while (!pipe_jobs_.empty())
 		stop_pipe(pipe_jobs_.begin()->second.get(), true);
@@ -112,33 +123,36 @@ MenuWidget::~MenuWidget() {
 }
 
 /* The icon column width for `menu`: icon size + a small gap when any item has
- * an icon that actually loads, else zero (so menus whose icons can't be
- * resolved are not left with an empty, over-wide left margin). */
+ * an icon, else zero (so menus whose icons can't be resolved are not left
+ * with an empty, over-wide left margin). Icons not loaded yet are asked for
+ * and count: the menu isn't laid out again when they come. */
 int MenuWidget::menu_icon_column(const Menu *menu) {
 	if (menu == nullptr || icon_size_ <= 0 || !behavior_.show_icons)
 		return 0;
+	bool any = false;
+	std::vector<std::string> unknown;
 	for (const MenuItem &item : menu->items) {
-		if (!item.icon.empty() && icon_surface(item.icon) != nullptr)
-			return icon_size_ + 4;
+		if (item.icon.empty())
+			continue;
+		std::optional<CairoSurface> icon =
+				server_->icon_cache->find(item.icon, icon_theme_, icon_size_);
+		any = any || !icon || *icon;
+		if (!icon)
+			unknown.push_back(item.icon);
 	}
-	return 0;
+	if (!unknown.empty())
+		server_->icon_cache->preload(unknown, icon_theme_, icon_size_,
+				*server_->worker_sched, *server_->main_sched, {});
+	return any ? icon_size_ + 4 : 0;
 }
 
-
-/* Resolve and load an icon once, caching the surface (or nullptr on miss, so we
- * never retry). PNG is loaded with Cairo; SVG with librsvg when built with it
- * (otherwise SVG candidates are skipped safely). */
-cairo_surface_t *MenuWidget::icon_surface(const std::string &name) {
-	if (name.empty())
-		return nullptr;
-	if (auto it = icon_cache_.find(name); it != icon_cache_.end())
-		return it->second.get();
-	/* From the server's cache, shared by every opening (this map holds this
-	 * menu's own references; what it returns is borrowed from them). */
-	CairoSurface loaded = server_->icon_cache != nullptr
-			? server_->icon_cache->get(name, icon_theme_, icon_size_)
-			: load_themed_icon(name, icon_theme_, icon_size_);
-	return icon_cache_.emplace(name, std::move(loaded)).first->second.get();
+/* Drawn soon, with whatever others come meanwhile. */
+void MenuWidget::icon_loaded() {
+	if (icon_redraw_armed_ || icon_timer_ == nullptr ||
+			std::ranges::none_of(levels_, &Level::icons_missing))
+		return;
+	icon_redraw_armed_ = true;
+	wl_event_source_timer_update(icon_timer_, 16);
 }
 
 int MenuWidget::text_width(std::string_view label) const {
@@ -233,6 +247,7 @@ bool MenuWidget::open(std::string_view root_id, int lx, int ly, const Placement 
 void MenuWidget::render_level(Level &level) {
 	cairo_t *cr = level.canvas->cr();
 	const Rect &r = level.rect;
+	level.icons_missing = false;
 
 	/* Border first (full panel), then the interior fill inset by the border. */
 	const Border &b = style_.panel.border;
@@ -271,7 +286,11 @@ void MenuWidget::render_level(Level &level) {
 
 		/* Optional icon in the reserved column, vertically centred. */
 		if (level.icon_col > 0 && !item.icon.empty()) {
-			if (cairo_surface_t *icon = icon_surface(item.icon)) {
+			std::optional<CairoSurface> known =
+					server_->icon_cache->find(item.icon, icon_theme_, icon_size_);
+			if (!known)
+				level.icons_missing = true;  /* (on its way) */
+			else if (cairo_surface_t *icon = known->get()) {
 				int iw = cairo_image_surface_get_width(icon);
 				int ih = cairo_image_surface_get_height(icon);
 				if (iw > 0 && ih > 0) {
@@ -399,6 +418,15 @@ const Menu *MenuWidget::resolve_menu(std::string_view id) {
 				locale_names(message_locale()), current_desktops(),
 				terminal != nullptr && terminal[0] != '\0' ? terminal : "xdg-terminal-exec");
 		pipe_results_[key] = std::make_unique<MenuFile>(apps);
+		/* All its submenus' icons, before the first is opened. */
+		if (behavior_.show_icons && icon_size_ > 0) {
+			std::vector<std::string> names;
+			for (const Menu &m : apps.menus)
+				for (const MenuItem &item : m.items)
+					names.push_back(item.icon);
+			server_->icon_cache->preload(names, icon_theme_, icon_size_,
+					*server_->worker_sched, *server_->main_sched, {});
+		}
 		return find_menu(id);
 	}
 	return menu;

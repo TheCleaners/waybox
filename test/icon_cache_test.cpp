@@ -69,7 +69,7 @@ WB_TEST(icon_preload_keeps_the_icon) {
 	WB_CHECK(pool.run() == 1);  /* decoded */
 	WB_CHECK(main.run() >= 1);  /* kept */
 	WB_CHECK(done == 1);
-	wb::CairoSurface got = cache.get("wb-test-icon", "hicolor", 48);
+	wb::CairoSurface got = cache.find("wb-test-icon", "hicolor", 48).value_or(wb::CairoSurface());
 	WB_CHECK(got);
 	/* The cache's reference and the caller's: clear() leaves the caller's. */
 	WB_CHECK(cairo_surface_get_reference_count(got.get()) == 2);
@@ -128,4 +128,94 @@ WB_TEST(icon_preload_dropped_unrun) {
 		WB_CHECK(pool.run() == 1);
 		WB_CHECK(!main.q.empty());
 	}
+}
+
+/* Not loaded yet, missing and there are three answers; an icon on its way
+ * isn't asked for twice, and each one's coming is told. */
+WB_TEST(icon_cache_unknown_missing_known) {
+	Theme theme;
+	Stepped pool, main;
+	wb::IconCache cache;
+	int told = 0;
+	cache.on_loaded = [&] { ++told; };
+	WB_CHECK(!cache.find("wb-test-icon", "hicolor", 48));
+	cache.preload({"wb-test-icon", "wb-none"}, "hicolor", 48, pool, main, {});
+	cache.preload({"wb-test-icon", "wb-none"}, "hicolor", 48, pool, main, {});
+	WB_CHECK(pool.run() == 2);
+	WB_CHECK(!cache.find("wb-test-icon", "hicolor", 48));
+	main.run();
+	WB_CHECK(told == 2);
+	auto there = cache.find("wb-test-icon", "hicolor", 48);
+	auto none = cache.find("wb-none", "hicolor", 48);
+	WB_CHECK(there && *there);
+	WB_CHECK(none && !*none);
+	cache.preload({"wb-test-icon", "wb-none"}, "hicolor", 48, pool, main, {});
+	WB_CHECK(pool.q.empty());
+	/* Cleared with one on its way: it can be asked for again. */
+	cache.clear();
+	cache.preload({"wb-test-icon"}, "hicolor", 48, pool, main, {});
+	cache.clear();
+	cache.preload({"wb-test-icon"}, "hicolor", 48, pool, main, {});
+	pool.run();
+	main.run();
+	WB_CHECK(cache.find("wb-test-icon", "hicolor", 48).has_value());
+}
+
+namespace {
+wb::IconRequest request(std::vector<std::string> names) {
+	return {std::move(names), "hicolor", 48};
+}
+}  // namespace
+
+/* A window's icon: the first name there is; an answer is kept, "none" too,
+ * until cleared. */
+WB_TEST(icon_requests_first_name_there_is) {
+	Theme theme;
+	Stepped pool, main;
+	int found = 0;
+	wb::IconRequests icons(pool, main, [&] { ++found; });
+	auto some = request({"wb-none", "wb-test-icon"}), none = request({"wb-none"});
+	WB_CHECK(!icons.get(some));
+	WB_CHECK(!icons.get(some));  /* (one lookup) */
+	WB_CHECK(!icons.get(none));
+	WB_CHECK(icons.under_way() == 2);
+	WB_CHECK(pool.run() == 2);
+	main.run();
+	WB_CHECK(found == 2);
+	auto a = icons.get(some), b = icons.get(none);
+	WB_CHECK(a && *a);
+	WB_CHECK(b && !*b);
+	WB_CHECK(pool.q.empty());
+	icons.clear();
+	WB_CHECK(!icons.get(some));
+	WB_CHECK(pool.q.size() == 1);
+	/* Cleared under way: its answer is dropped. */
+	icons.clear();
+	pool.run();
+	main.run();
+	WB_CHECK(found == 2 && icons.kept() == 0 && icons.under_way() == 0);
+}
+
+/* A program naming ever other icons: few lookups at a time, few answers
+ * kept, but never one still in use dropped. */
+WB_TEST(icon_requests_are_limited) {
+	Theme theme;
+	Stepped pool, main;
+	wb::IconRequests icons(pool, main, [] {});
+	icons.get(request({"wb-test-icon"}));
+	pool.run();
+	main.run();
+	wb::CairoSurface used = *icons.get(request({"wb-test-icon"}));
+	for (int i = 0; i < 1000; ++i)
+		icons.get(request({"wb-flood-" + std::to_string(i)}));
+	WB_CHECK(icons.under_way() == wb::IconRequests::kAtOnce);
+	WB_CHECK(pool.q.size() == wb::IconRequests::kAtOnce);
+	for (int i = 0; i < 1000; ++i) {
+		icons.get(request({"wb-flood-" + std::to_string(i)}));
+		pool.run();
+		main.run();
+	}
+	WB_CHECK(icons.kept() <= wb::IconRequests::kKept);
+	auto again = icons.get(request({"wb-test-icon"}));
+	WB_CHECK(again && again->get() == used.get());
 }

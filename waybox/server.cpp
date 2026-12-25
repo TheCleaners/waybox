@@ -130,8 +130,12 @@ bool wb_reconfigure(struct wb_server *server, std::string *problem) {
 	/* Drop anything that points into the old config (menu model, key-binding
 	 * tree, switcher list) before it is freed. */
 	server->menu.reset();
+	/* The theme or icon theme may have changed, or icons come. */
+	wb::icon_folders_forget();
 	if (server->icon_cache)
-		server->icon_cache->clear();  /* the theme or icon theme may have changed */
+		server->icon_cache->clear();
+	if (server->window_icons)
+		server->window_icons->clear();
 	wb::private_windows_forget();  /* (an app installed or changed meanwhile) */
 	server->switcher.reset();
 	server->about_card.reset();
@@ -172,6 +176,8 @@ bool wb_reconfigure(struct wb_server *server, std::string *problem) {
 			toplevel->frame.reset();
 			update_toplevel_decoration(toplevel);
 		}
+		if (!toplevel->frame)  /* (a new frame asked for it) */
+			toplevel_update_icon(toplevel);  /* the switcher's */
 	}
 	desktops_reconfigured(server);
 	/* <outputs> rules (outputs a client configured keep that), then <hdr>. */
@@ -605,6 +611,12 @@ bool wb_start_server(struct wb_server* server) {
 	};
 	server->glib = std::make_unique<wb::GLibThread>();
 	server->icon_cache = std::make_unique<wb::IconCache>();
+	server->icon_cache->on_loaded = [server] {
+		if (server->menu)
+			server->menu->icon_loaded();
+	};
+	server->window_icons = std::make_unique<wb::IconRequests>(*server->worker_sched,
+			*server->main_sched, [server] { window_icon_found(server); });
 	/* Fonts warmed once Waybox is idle after starting: their first use costs
 	 * fontconfig's and pango's setup (some 15 ms), which would otherwise
 	 * fall on the first menu opened. */
@@ -672,6 +684,7 @@ bool wb_terminate(struct wb_server* server) {
 	server->glib.reset();
 	server->menu.reset();  /* (before the icons it holds references to) */
 	server->icon_cache.reset();
+	server->window_icons.reset();
 	/* First: the workers finish (or give up) and stop, then results still
 	 * waiting are dropped, before what they'd have been applied to goes. */
 	server->workers.reset();

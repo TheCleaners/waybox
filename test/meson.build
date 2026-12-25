@@ -1582,6 +1582,7 @@ if python.found() and not get_option('tests_only')
     ['agent_capture', 'agent_capture_test.py', [agent_hub_exe, agent_shim_exe, activate_client,
         lock_client, meson.project_source_root()], 90],
     ['menu_icon_cache', 'menu_icon_cache_test.py', [], 60],
+    ['icons_background', 'icons_background_test.py', [activate_client], 90],
     ['session_lock', 'session_lock_test.py', [lock_client], 60],
     ['session_lock_virtual_always', 'session_lock_test.py', [lock_client, 'always'], 60],
     ['session_lock_x11', 'session_lock_x11_test.py', [lock_client], 60],
