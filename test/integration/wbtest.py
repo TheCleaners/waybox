@@ -50,16 +50,20 @@ os.environ["DBUS_SESSION_BUS_ADDRESS"] = "disabled:"
 
 _procs = []
 
+# Nor an installed Agent UI window: a test that wants one names it.
+os.environ["WAYBOX_AGENT_UI"] = ""
+# Nor gvfs, which GIO loads where it's installed (services on the test's bus).
+os.environ["GIO_USE_VFS"] = "local"
 
 def _on_sigterm(signum, frame):
     sys.exit(128 + signum)  # unwinds: finally blocks, then atexit
 
 
 def _private_home():
-    """HOME, a new folder. The XDG folders' variables go rather than being
-    set: a session may export them (they'd win over HOME), and a test that
-    sets a HOME of its own gets them in that one. A helper a test starts
-    keeps the test's."""
+    """HOME, a new folder, and an XDG_RUNTIME_DIR in it. The other XDG
+    folders' variables go rather than being set: a session may export them
+    (they'd win over HOME), and a test that sets a HOME of its own gets them
+    in that one. A helper a test starts keeps the test's."""
     if "WB_TEST_HOME" in os.environ:
         return
     home = tempfile.mkdtemp(prefix="wbtest-home-")
@@ -127,6 +131,10 @@ def kept_by_wbconf(path, text, home=None):
         with open(os.path.join(folder, name)) as f:
             found = found or any(i.get("target") == path and
                                  (i.get("before") or {}).get("text") == text
+    # (never the session's: a bus, dconf, a portal or gvfs started without
+    # one of the test's would put its sockets and mounts there)
+    run = os.environ["XDG_RUNTIME_DIR"] = os.path.join(home, "run")
+    os.mkdir(run, 0o700)
                                  for i in json.load(f).get("items", []))
     return found and not os.path.exists(path + ".bak")
 

@@ -27,8 +27,6 @@ Usage: agent_state_test.py <hub> <compositor interface XML>
 """
 import os
 import shutil
-import signal
-import subprocess
 import sys
 import tempfile
 import threading
@@ -56,14 +54,7 @@ def main():
         print("SKIP: no dbus-daemon", file=sys.stderr)
         return 77
     work = tempfile.mkdtemp(prefix="waybox-agentstate-", dir="/tmp")
-    # (a session bus of the test's own: never the user's)
-    bus = subprocess.run(["dbus-daemon", "--session", "--fork", "--print-address=1", "--print-pid=1"],
-                         capture_output=True, text=True, timeout=10)
-    lines = bus.stdout.split()
-    if bus.returncode != 0 or len(lines) < 2:
-        print(f"SKIP: dbus-daemon didn't start: {bus.stderr}", file=sys.stderr)
-        return 77
-    address, bus_pid = lines[0], int(lines[1])
+    bus, address = wbtest.private_bus(work)
     sysdir = os.path.join(work, "etc", "agents", "tools")
     os.makedirs(sysdir)
     with open(os.path.join(sysdir, "settings.ini"), "w") as f:
@@ -275,11 +266,7 @@ def main():
     finally:
         h.stop()
         loop.quit()
-        if bus_pid > 1:
-            try:
-                os.kill(bus_pid, signal.SIGTERM)
-            except OSError:
-                pass
+        bus.terminate()
     if failures:
         for f in failures:
             print("FAIL:", f, file=sys.stderr)

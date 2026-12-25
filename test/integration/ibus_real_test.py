@@ -57,12 +57,7 @@ def main():
 """)
     runtime = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
-    # Services D-Bus starts on it (portals, the a11y bus) inherit its output:
-    # not the test's, or the test runner waits on them.
-    bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"],
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                           stdin=subprocess.DEVNULL, text=True)
-    address = bus.stdout.readline().strip()
+    bus, address = wbtest.private_bus(workdir)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, HOME=home,
                DBUS_SESSION_BUS_ADDRESS=address, GSETTINGS_BACKEND="memory",

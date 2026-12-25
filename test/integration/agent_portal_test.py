@@ -41,7 +41,6 @@ Usage: agent_portal_test.py <hub> <compositor interface XML>
 import json
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -131,14 +130,7 @@ def main():
         shutil.rmtree(work, ignore_errors=True)
         print("SKIP: no bwrap, or no user namespaces for it", file=sys.stderr)
         return 77
-    address = f"unix:path={work}/bus"
-    bus = subprocess.run(["dbus-daemon", "--session", "--fork", f"--address={address}", "--print-pid=1"],
-                         capture_output=True, text=True, timeout=10)
-    if bus.returncode != 0 or not bus.stdout.strip():
-        shutil.rmtree(work, ignore_errors=True)
-        print("SKIP: dbus-daemon didn't start", file=sys.stderr)
-        return 77
-    bus_pid = int(bus.stdout.split()[0])
+    bus, address = wbtest.private_bus(work)
     sysdir = os.path.join(work, "etc", "agents", "tools")
     os.makedirs(sysdir)
     with open(os.path.join(sysdir, "settings.ini"), "w") as f:
@@ -394,11 +386,7 @@ def main():
         for x in apps:
             x.stop()
         h.stop()
-        if bus_pid > 1:
-            try:
-                os.kill(bus_pid, signal.SIGTERM)
-            except OSError:
-                pass
+        bus.terminate()
     if failures:
         for f in failures:
             print("FAIL:", f, file=sys.stderr)

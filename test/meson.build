@@ -1048,6 +1048,9 @@ integration_env = {
   # The hub starts Waybox's own Agent UI window only where a test asks
   # (agent_ui_window_builtin): an installed one never.
   'WAYBOX_AGENT_UI': '',
+  # Nor GIO's gvfs module, where one is installed: it starts services of its
+  # own on a test's bus, and leaks a little in the hub.
+  'GIO_USE_VFS': 'local',
   # Nor the session's D-Bus: a test's Waybox reporting a broken rc.xml (as
   # tests make on purpose) would notify the user's desktop, and anything a
   # test starts could reach that session's services. Tests that need a

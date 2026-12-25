@@ -154,9 +154,7 @@ def main():
                 ("allow", ["48.86", "2.35"], "48.86, 2.35 \u00b7 near Paris"),
                 ("deny", ["51.5", "-0.1"], "The system didn't say where this is"),
                 ("no-geoclue", ["51.5", "-0.1"], "")):
-            daemon = subprocess.run(["dbus-daemon", "--session", "--fork", "--print-address=1",
-                                     "--print-pid=1"], capture_output=True, text=True)
-            address, pid = daemon.stdout.split("\n")[:2]
+            bus, address = wbtest.private_bus(workdir)
             try:
                 fake = subprocess.Popen([sys.executable, os.path.join(here, "fake_location_portal.py")]
                                         + (["deny"] if mode == "deny" else []),
@@ -175,7 +173,7 @@ def main():
                 fake.kill()
                 said = fake.communicate()[0]
             finally:
-                subprocess.run(["kill", pid], capture_output=True)
+                bus.terminate()
             asked = [l for l in err if l.startswith("geo-locate:")]
             got = [l.split("|") for l in err if l.startswith("geo|")]
             if mode == "no-geoclue":
