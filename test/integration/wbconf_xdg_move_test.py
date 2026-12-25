@@ -14,6 +14,7 @@ Skips (77) without ps or a headless display.
 
 Usage: wbconf_xdg_move_test.py <waybox> <wbconf> <schema-dir> <fake_daemon>
 """
+import atexit
 import os
 import re
 import shutil
@@ -45,6 +46,7 @@ def main():
         print("SKIP: ps not found", file=sys.stderr)
         sys.exit(SKIP)
     workdir = tempfile.mkdtemp(prefix="waybox-xdgmove-", dir="/tmp")
+    atexit.register(shutil.rmtree, workdir, ignore_errors=True)  # (after what runs in it)
     cfg = os.path.join(workdir, "config")
     sysxdg = os.path.join(workdir, "etc-xdg")
     bindir = os.path.join(workdir, "bin")
@@ -155,7 +157,6 @@ def main():
         for f in failures:
             print(f"FAIL: {f}", file=sys.stderr)
         return 1
-    shutil.rmtree(workdir, ignore_errors=True)
     print("integration wbconf xdg move: OK")
     return 0
 

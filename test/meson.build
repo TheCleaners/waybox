@@ -1750,6 +1750,10 @@ if python.found() and not get_option('tests_only')
          meson.project_source_root()], 60]]
     integration_tests += [['wbconf_assistants', 'wbconf_assistants_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf', dbus_tools_exe], 90]]
+    integration_tests += [['wbconf_managed', 'wbconf_managed_test.py',
+        [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 120]]
+    integration_tests += [['wbconf_assistants_files', 'wbconf_assistants_files_test.py',
+        [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 240]]
     integration_tests += [['wbconf_location', 'wbconf_location_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf',
          meson.project_source_root()], 60]]

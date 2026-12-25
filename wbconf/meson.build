@@ -30,7 +30,7 @@ wbconf_exe = executable(
    monitor_layout_src, color_text_src, xcursor_themes_src, change_list_src, setting_problems_src,
    page_protocol_src, json_src, name_list_src, font_spec_src, atomic_file_src, config_history_src,
    files('save_files.cpp', 'history_window.cpp', 'compare.cpp', 'reset_all.cpp', '../agent/line_diff.cpp'), trust_src,
-   agent_clients_src, assistant_setup_src, ini_doc_src, launch_options_src, files('../agent/ui_choice.cpp'), jsonc_doc_src],
+   agent_clients_src, agent_settings_files_src, assistant_setup_src, ini_doc_src, launch_options_src, files('../agent/ui_choice.cpp'), jsonc_doc_src],
   include_directories: [inc_dir],
   dependencies: [gtk4, dependency('gio-unix-2.0'), json_glib, libxml2, cairo, pango, pangocairo],
   cpp_args: wbconf_args + ['-DWB_PAGE_RUNNER="' + get_option('prefix') / get_option('libexecdir') / 'wbconf-lua' + '"',

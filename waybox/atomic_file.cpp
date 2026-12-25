@@ -84,6 +84,51 @@ std::string resolve_links(const std::string &path) {
 	return path;
 }
 
+std::optional<std::string> save_target(const std::string &path, std::string *why) {
+	namespace fs = std::filesystem;
+	std::error_code ec;
+	const fs::path target = resolve_links(path);
+	struct stat st;
+	if (stat(target.c_str(), &st) != 0) {
+		if (fs::is_symlink(fs::symlink_status(target, ec))) {
+			*why = "it's a link that leads nowhere";
+			return std::nullopt;
+		}
+		if (target != fs::path(path) && !fs::is_directory(target.parent_path(), ec)) {
+			*why = "it's a link to " + target.string() + ", whose folder isn't there";
+			return std::nullopt;
+		}
+	}
+	return target.string();
+}
+
+std::optional<FileToEdit> file_to_edit(const std::string &path, size_t max_bytes,
+		std::string *why) {
+	auto fail = [&](const std::string &what) {
+		*why = path + ": " + what;
+		return std::nullopt;
+	};
+	std::string reason;
+	std::optional<std::string> target = save_target(path, &reason);
+	if (!target)
+		return fail(reason);
+	struct stat st;
+	if (stat(target->c_str(), &st) != 0) {
+		if (errno == ENOENT)
+			return FileToEdit{*target, "", std::nullopt};
+		return fail(std::string("it can't be read: ") + strerror(errno));
+	}
+	if (!S_ISREG(st.st_mode))
+		return fail("it isn't a regular file");
+	if (static_cast<unsigned long long>(st.st_size) > max_bytes)
+		return fail("it's larger than " + std::to_string(max_bytes >> 10) + " KiB");
+	errno = 0;
+	std::optional<std::string> text = read_regular_file(*target, max_bytes);
+	if (!text)
+		return fail(std::string("it can't be read") + (errno != 0 ? std::string(": ") + strerror(errno) : ""));
+	return FileToEdit{*target, *text, st.st_mode & 07777};
+}
+
 std::optional<std::string> read_regular_file(const std::string &path, size_t max_bytes) {
 	wb::UniqueFd fd(open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
 	if (!fd)
@@ -98,7 +143,9 @@ std::optional<std::string> read_regular_file(const std::string &path, size_t max
 		ssize_t n = read(fd.get(), buf, sizeof buf);
 		if (n < 0 && errno == EINTR)
 			continue;
-		if (n <= 0)
+		if (n < 0)
+			return std::nullopt;  /* (what came before isn't the file) */
+		if (n == 0)
 			break;
 		out.append(buf, static_cast<size_t>(n));
 	}
