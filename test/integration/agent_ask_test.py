@@ -483,6 +483,16 @@ def main():
             if confirmed_of(pq)[0] != "no":
                 failures.append(f"the provider's card, Escape: {confirmed_of(pq)}")
             wait_for(lambda: f"wb-ask done {pq}" in text(), 5)
+        # (more than the rows hold: counted, the rest said to be under Show all)
+        many = [dict(tools[0], name=f"m{i}") for i in range(203)]
+        many[0]["arguments"] = [{"name": f"a{i}", "type": "string"} for i in range(204)]
+        mq = confirm(kind="provider", lines=EVERYTHING, id="org.example.Echo", name="Echo", exec="/bin/echo",
+                     arguments_known=True, tools=many)
+        if mq is None or not wait_for(lambda: re.search(rf"wb-ask rows {mq} at \d+ \d+ more 3 4\n", text())):
+            failures.append(f"203 tools, one with 204 arguments: {re.findall(rf'wb-ask rows {mq} .*', text())[-1:]}")
+        time.sleep(0.45)
+        key("Escape")
+        wait_for(lambda: f"wb-ask done {mq}" in text(), 5)
         # (keep denying: Tab past the answers to "15 minutes", Return: denied,
         # and the hub told to keep denying for 15 minutes)
         kq = ask()

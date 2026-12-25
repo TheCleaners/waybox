@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
 #include "waybox/icon_loader.hpp"
 #include "waybox/render.hpp"
@@ -210,8 +211,11 @@ void AskCard::layout() {
 			: Rect{kPad + content_w - lw - 6, well_y_ + well_h_ - line_h - 4, lw, line_h};
 
 	if (q.provider_card.given)
-		wlr_log(WLR_INFO, "wb-ask %s %u at %d %d", model_.expanded() ? "everything" : "rows", q.id,
-				buttons_[0].x + buttons_[0].width / 2, buttons_[0].y + buttons_[0].height / 2);
+		wlr_log(WLR_INFO, "wb-ask %s %u at %d %d more %zu %zu", model_.expanded() ? "everything" : "rows", q.id,
+				buttons_[0].x + buttons_[0].width / 2, buttons_[0].y + buttons_[0].height / 2,
+				q.provider_card.more_tools.size(), std::accumulate(q.provider_card.tools.begin(),
+						q.provider_card.tools.end(), size_t{0},
+						[](size_t n, const ProviderTool &t) { return n + t.args_more; }));
 	canvas_ = std::make_unique<SceneCanvas>(tree_, rect_.width, rect_.height, scale_);
 	canvas_->set_position(rect_.x, rect_.y);
 	render();

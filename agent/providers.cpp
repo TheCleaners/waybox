@@ -1155,7 +1155,7 @@ std::optional<ProviderReview> providers_review(const std::string &id) {
 	}
 	/* Then each whole, exactly as assistants get it: the rows above leave
 	 * out some of its texts (its schemas' own, what it returns). */
-	if (listed && !languages_review)
+	if (listed)
 		for (const json::Value &def : p->client->tools()) {
 			auto t = m.tools.find(def.str("name"));
 			if (t == m.tools.end())

@@ -12,8 +12,9 @@ up the rest (doc/agent-tools.md), with a stand-in compositor
 3. "lower" in the handshake: held to (listing, search, calls), a level above
    the profile's raises nothing; what can't be applied refuses the
    connection.
-4. A session's grant and a "don't ask again": gone once the provider's
-   approval changes, or is refused; kept for another provider.
+4. A session's grant and a "keep denying": gone once the provider's
+   approval changes, or is refused; another provider's, kept; a call being
+   asked about then, refused.
 5. The list with other whitespace: still approved. With a tool twice:
    refused whole, the approval withdrawn, the card says why. Endless:
    stopped at the limit, which the card names.
@@ -120,6 +121,15 @@ class Rig:
                     f"Exec={sys.executable} {os.path.join(HERE, 'list_provider.py')}\n" +
                     "".join(f"[Tool {n}]\nSensitivity={s}\nUntrusted=no\nDescription={n} it\n"
                             for n, s in tools.items()))
+
+    def read_again(self, state):
+        """Its manifest read again, as its card reads it (the card closed
+        unanswered): in that state then."""
+        self.propose([])
+        self.h.confirm_answer(self.cards()[-1]["id"], False, closed="locked")
+        ok = wait(lambda: self.state().get("state") == state, 5)
+        time.sleep(0.2)
+        return check(ok, f"its manifest changed: not {state}: {self.state()}")
 
     def tools(self, tools):
         """Its list: a list of tools, or the text itself."""
@@ -265,43 +275,67 @@ def lowered(hub, xml):
 
 
 def grants(hub, xml):
-    tools = [tool("hi"), tool("ho")]
-    with Rig(hub, xml, tools, {"hi": "destroy", "ho": "destroy"}) as r:
+    # (zap: a tool of that name is the compositor's, too)
+    tools = [tool("hi"), tool("ho"), tool("zap")]
+    with Rig(hub, xml, tools, {"hi": "destroy", "ho": "destroy", "zap": "destroy"}) as r:
         r.approve()
-        a = r.h.agent()
+        # (b calls nothing else: no flow guard to ask in the grant's place)
+        a, b = r.h.agent(), r.h.agent()
         a.offers("list__hi")
 
-        def asked(name, answer):
+        def asked(name, answer, agent=a):
             n = len(r.h.questions)
             r.h.answers = [answer]
-            got = r.ask(a, name, {})
+            got = r.ask(agent, name, {})
             r.h.answers = []
             return len(r.h.questions) > n, text_of(got)
 
-        check(asked("list__hi", "session") == (True, "ran hi"), "a session's grant, first call")
-        check(asked("list__hi", "deny") == (False, "ran hi"), "a session's grant doesn't hold")
+        check(asked("list__hi", "session", b) == (True, "ran hi"), "a session's grant, first call")
+        check(asked("list__hi", "deny", b) == (False, "ran hi"), "a session's grant doesn't hold")
+        check(asked("list__zap", ("deny", {"stop_asking": True}))[0], "zap wasn't asked about")
+        check(not asked("list__zap", "deny")[0], "keep denying: asked again")
         check(asked("harness__zap", "session")[0], "the other provider's first call")
         # More than it was: approved again, asked again.
-        r.manifest({"hi": "exec", "ho": "destroy"})
-        wait(lambda: r.state().get("state") == "pending")
+        # (meanwhile a call of it is being asked about, another waits)
+        r.h.answers = [None]
+        n = len(r.h.questions)
+        a.call("up", "list__ho")
+        wait(lambda: len(r.h.questions) > n)
+        a.call("next", "list__ho")
+        time.sleep(0.2)
+        r.manifest({"hi": "exec", "ho": "destroy", "zap": "destroy"})
+        r.read_again("pending")
+        for rid in ("up", "next"):
+            got = text_of(a.answer(rid, 5))
+            check("approval of this tool's provider changed" in got, f"{rid}, its provider's approval gone: {got}")
+        check(r.h.questions[n]["id"] in r.h.closed and len(r.h.questions) == n + 1,
+              f"the question about it stayed, or another came: {r.h.closed}")
         r.approve()
         a.offers("list__hi")
-        was, got = asked("list__hi", "session")
-        check(was and got != "", f"a grant for a tool that destroys held once it runs commands: {got}")
+        check(asked("list__zap", "deny")[0], "keep denying outlived the approval")
+        was, got = asked("list__hi", "deny", b)
+        check(was and "ran" not in got, f"a grant for a tool that destroys held once it runs commands: {got}")
         check(not asked("harness__zap", "deny")[0], "the other provider's grant went too")
         # A grant after a refused approval: nothing of it left.
         asked("list__ho", "session")
-        r.manifest({"hi": "exec", "ho": "exec"})
-        wait(lambda: r.state().get("state") == "pending")
+        r.manifest({"hi": "exec", "ho": "exec", "zap": "destroy"})
+        r.read_again("pending")
         r.propose([False])
-        wait(lambda: r.state().get("state") == "refused")
         a.call("gone", "list__ho")
         check("ran" not in text_of(a.answer("gone")), "a refused provider's tool ran")
-        r.manifest({"hi": "exec", "ho": "destroy"})
-        wait(lambda: r.state().get("state") == "pending")
-        r.approve()
+        # (the manifest that was approved, back: approved still, no card needed)
+        r.manifest({"hi": "exec", "ho": "destroy", "zap": "destroy"})
+        r.read_again("approved")
         a.offers("list__ho")
         check(asked("list__ho", "deny")[0], "a grant from before a refused approval holds again")
+        # The user refuses it, as it is: the same.
+        asked("list__ho", "session")
+        check(not asked("list__ho", "deny")[0], "a session's grant doesn't hold")
+        r.c.call_sync(NAME, PATH, NAME, "RefuseProvider", GLib.Variant("(s)", (ID,)), None,
+                      Gio.DBusCallFlags.NONE, 5000, None)
+        r.approve()
+        a.offers("list__ho")
+        check(asked("list__ho", "deny")[0], "a grant from before the user refused the provider holds again")
         check(any(l.get("event") == "revoke" and l.get("why") == "approval" for l in r.h.audit()),
               "the grants' end isn't in the audit")
 
