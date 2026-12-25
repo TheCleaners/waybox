@@ -8,7 +8,8 @@ windows of the user's programs, and the test types into them.
 
 1. A Waybox started as every test starts one reserves a display from :10 up,
    and holds no lower one's lock file.
-2. start_xvfb's is from :40 up, and answers.
+2. start_xvfb's is from :40 up, and answers. One killed leaves its display
+   to the next; one ended with stop_xvfb leaves no file.
 3. Every integration test gets both from wbtest: each imports it (or
    wbconf_rig, which does), and none
    starts an X server itself.
@@ -105,10 +106,23 @@ def main():
         xvfb, display = wbtest.start_xvfb(["-screen", "0", "64x64x24", "-nolisten", "tcp"],
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wbtest.reap_on_exit(xvfb)
-        if display is None:
-            failures.append("start_xvfb started none")
-        elif int(display[1:]) < 40 or locks_of(xvfb.pid) != [int(display[1:])]:
+        if int(display[1:]) < 40 or locks_of(xvfb.pid) != [int(display[1:])]:
             failures.append(f"start_xvfb's is on {display}, its locks {locks_of(xvfb.pid)}")
+        n = int(display[1:])
+        if not wbtest._x_display_held(n):
+            failures.append(f"{display} is an Xvfb's, but counts as free")
+        xvfb.kill()
+        xvfb.wait()
+        if locks_of(xvfb.pid) and wbtest._x_display_held(n):
+            failures.append(f"{display}, left by one killed, counts as taken")
+        after, display = wbtest.start_xvfb(["-screen", "0", "64x64x24", "-nolisten", "tcp"],
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        wbtest.reap_on_exit(after)
+        if int(display[1:]) > n and not wbtest._x_display_held(n):
+            failures.append(f"the display of one killed (:{n}) was passed over for {display}")
+        wbtest.stop_xvfb(after)
+        if locks_of(after.pid):
+            failures.append(f"stop_xvfb left {display}'s lock file")
 
     if failures:
         for f in failures:
