@@ -95,10 +95,6 @@ def main():
     xvfb, x_display = wbtest.start_xvfb(["-screen", "0", "1600x1000x24", "-nolisten", "tcp",
                                          "-noreset"], stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL)
-    if x_display is None:
-        xvfb.kill()
-        print("SKIP: Xvfb did not start", file=sys.stderr)
-        return SKIP
     d = None
     for _ in range(30):
         try:
@@ -107,7 +103,7 @@ def main():
         except Exception:
             time.sleep(0.1)
     if d is None:
-        xvfb.kill()
+        wbtest.stop_xvfb(xvfb)
         print("SKIP: could not connect to Xvfb", file=sys.stderr)
         return SKIP
 
@@ -335,7 +331,7 @@ def main():
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
-        xvfb.kill()
+        wbtest.stop_xvfb(xvfb)
         log.close()
     if failures:
         for f in failures:

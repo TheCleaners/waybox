@@ -20,7 +20,7 @@ Xwayland gets one from :10 up (test_preload.cpp, preloaded into what the
 test starts), start_xvfb's from :40 up.
 
 start_xvfb(args, **popen): an Xvfb on a display of its own: (the process,
-":N"), or (the process, None) if it didn't start.
+":N"). It raises if none starts. stop_xvfb(proc): ends it, its files gone.
 
 image_data_dir(workdir): data folders with only what gdk-pixbuf needs to
 read images (glycin's loaders, the MIME database), for a test that sets
@@ -231,14 +231,26 @@ _BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Confi
 """
 
 
+def _x_display_held(n):
+    """Whether display `n`'s lock file names a process that's there. One
+    killed leaves its lock file and socket: an Xvfb replaces those."""
+    try:
+        with open(f"/tmp/.X{n}-lock") as f:
+            os.kill(int(f.read().strip(" \n\0")), 0)
+        return True
+    except PermissionError:
+        return True  # (another user's)
+    except (OSError, ValueError, OverflowError):
+        return False
+
+
 def start_xvfb(args, **popen):
     """Xvfb with `args`, on the first display free from :40 up: above those
     wlroots tries, and never a session's (Xvfb's own -displayfd starts at :0,
     and takes no lock file). Ready when the display's lock file names it and
     its socket answers; it ends by itself when the display is another's."""
-    proc = None
     for n in range(40, 99):
-        if os.path.exists(f"/tmp/.X11-unix/X{n}") and os.path.exists(f"/tmp/.X{n}-lock"):
+        if _x_display_held(n):
             continue
         proc = subprocess.Popen(["Xvfb", f":{n}"] + list(args), **popen)
         end = time.monotonic() + 30
@@ -254,8 +266,19 @@ def start_xvfb(args, **popen):
                 pass  # (not there yet)
             time.sleep(0.05)
         if proc.poll() is None:
-            break  # (up, but not answering: no display is going to help)
-    return proc, None
+            stop_xvfb(proc)
+            raise RuntimeError(f"Xvfb on :{n} doesn't answer")
+    raise RuntimeError("Xvfb started on no display from :40 to :98")
+
+
+def stop_xvfb(proc):
+    """Asked to end, so it takes its lock file and socket away with it."""
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
 
 
 def private_bus(workdir):
