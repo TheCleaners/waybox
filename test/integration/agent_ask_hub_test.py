@@ -144,6 +144,13 @@ def main():
             time.sleep(0.05)
         return pred()
 
+    def settle(pause):
+        """A card just opened is on the screen (its input pause starts there, not as it's laid
+        out), then `pause` s for the pause to pass. With no new card: only the wait."""
+        wait_for(lambda: text().rfind("wb-ask seen ") > text().rfind("wb-ask open ") or
+                 "wb-ask open " not in text(), 3)
+        time.sleep(pause)
+
     def key(name):
         code = d.keysym_to_keycode(XK.string_to_keysym(name))
         xtest.fake_input(d, X.KeyPress, code)
@@ -206,7 +213,7 @@ def main():
             windows.append(w)
             if not wait_for(lambda name=name: f"wb-geom mapped" in text() and name in text(), 5):
                 failures.append(f"{name} didn't show")
-        time.sleep(0.6)
+        settle(0.6)
         # 1, 2
         choose_the_ask()
         if not wait_for(lambda: os.path.exists(started_out), 20):
@@ -268,12 +275,12 @@ def main():
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         procs.append(secret)
         wait_for(lambda: text().count("wb-geom mapped") >= 3, 5)
-        time.sleep(0.6)
+        settle(0.6)
         os.remove(started_out)
         choose_the_ask()
         if not wait_for(lambda: "wb-ask-private shown" in text(), 5):
             failures.append("asking about a private window showed no card")
-        time.sleep(0.8)
+        settle(0.8)
         key("Escape")
         wait_for(lambda: "wb-ask-private answered deny" in text(), 5)
         time.sleep(1.0)
@@ -281,7 +288,7 @@ def main():
             failures.append("Cancel still started the assistant")
         choose_the_ask()
         wait_for(lambda: text().count("wb-ask-private shown") >= 2, 5)
-        time.sleep(0.8)
+        settle(0.8)
         key("Right")
         key("Return")
         if not wait_for(lambda: os.path.exists(started_out), 20):
@@ -308,10 +315,10 @@ def main():
                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         procs.append(secret2)
         wait_for(lambda: text().count("wb-geom mapped") >= 4, 5)
-        time.sleep(0.6)
+        settle(0.6)
         choose_the_ask()
         wait_for(lambda: text().count("wb-ask-private shown") >= 4, 5)
-        time.sleep(0.8)
+        settle(0.8)
         # (a line that means nothing, and comments: all kept)
         before = open(settings).read()
         odd = before.replace("Preset=safe\n", "Preset=safe\na line that is no key\n# mine\n")
@@ -331,7 +338,7 @@ def main():
                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         procs.append(secret3)
         wait_for(lambda: text().count("wb-geom mapped") >= 5, 5)
-        time.sleep(0.6)
+        settle(0.6)
         choose_the_ask()
         if not wait_for(lambda: os.path.exists(started_out), 20) or text().count("wb-ask-private shown") != shown:
             failures.append("the app's window still asked after don't ask again")
@@ -348,7 +355,7 @@ def main():
             combo("Super_L", "Escape")
             if not wait_for(lambda: text().count("wb-ask open 0 confirm resume") > n, 5):
                 return False
-            time.sleep(0.8)
+            settle(0.8)
             n = text().count("wb-agents resumed")
             key("Right")
             key("Return")
@@ -365,7 +372,7 @@ def main():
             if not wait_for(lambda: len(re.findall(r"started the hub \(", text())) > len(hubs), 15):
                 failures.append("the hub wasn't started again")
             wait_for(lambda: text().count("wb-ask-offers 1") > offers, 15)
-            time.sleep(0.5)
+            settle(0.5)
 
         def private_card():
             n = text().count("wb-ask-private shown")
@@ -388,7 +395,7 @@ def main():
         if not private_card():
             failures.append("the system's settings: no card for a private window")
         n = text().count("wb-ask-private remembered secret")
-        time.sleep(0.8)
+        settle(0.8)
         key("Right")
         key("Right")
         key("Return")
@@ -405,7 +412,7 @@ def main():
         if not private_card():
             failures.append("no card once the answer was forgotten")
         os.mkdir(settings)
-        time.sleep(0.8)
+        settle(0.8)
         key("Right")
         key("Right")
         key("Return")
@@ -424,7 +431,7 @@ def main():
                 f.write(text)
             os.replace(sysfile + ".new", sysfile)
         write_system(ours.replace("[Agent Tools]\n", "[Agent Tools]\nUserSettings=ignore\n"))
-        time.sleep(0.8)
+        settle(0.8)
         key("Right")
         key("Right")
         key("Return")
@@ -449,7 +456,7 @@ def main():
             cards = re.findall(r"wb-ask queued 0 lines=\d+ scopes=(\d+)", text())
             if cards[-2:] != ["3", "1"]:
                 failures.append(f"the answers offered, before and with ignored settings: {cards[-2:]}")
-            time.sleep(0.8)
+            settle(0.8)
             combo("Super_L", "Escape")
             if not wait_for(lambda: "wb-ask closed 0 (stopped)" in text(), 5):
                 failures.append("ignored settings' StopKey= counted")
@@ -469,7 +476,7 @@ def main():
         stops = text().count("wb-ask closed 0 (stopped)")
         if not private_card():
             failures.append("a private window's card wasn't shown again after the hub died under it")
-        time.sleep(0.8)
+        settle(0.8)
         combo("Super_L", "Escape")
         if not wait_for(lambda: text().count("wb-ask closed 0 (stopped)") >= stops + 1, 5):
             failures.append("a private window's card stayed after the stop key")
@@ -497,6 +504,7 @@ def main():
     if failures:
         for f in failures:
             print("FAIL:", f, file=sys.stderr)
+        print("the hub:", *re.findall(r"^.*(?:the hub|wb-ask-offers).*$", text(), re.M), sep="\n  ", file=sys.stderr)
         print(text()[-3000:], file=sys.stderr)
         return 1
     shutil.rmtree(work, ignore_errors=True)

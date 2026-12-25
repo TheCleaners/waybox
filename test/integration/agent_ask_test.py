@@ -223,6 +223,13 @@ def main():
         return wait_for(lambda: text().rfind(f"wb-ask seen {qid}\n") > text().rfind(f"wb-ask open {qid} ") >= 0,
                         timeout)
 
+    def settle(pause):
+        """A card just opened is on the screen (its input pause starts there, not as it's laid
+        out), then `pause` s for the pause to pass. With no new card: only the wait."""
+        wait_for(lambda: text().rfind("wb-ask seen ") > text().rfind("wb-ask open ") or
+                 "wb-ask open " not in text(), 3)
+        time.sleep(pause)
+
     # Keys as a real keyboard's (XTEST into Waybox's X window).
     def key(name):
         code = d.keysym_to_keycode(XK.string_to_keysym(name))
@@ -256,7 +263,7 @@ def main():
         time.sleep(0.1)
         if answer_of(q, 0.1)[0] is not None:
             failures.append("a key within InputPause answered")
-        time.sleep(0.4)
+        settle(0.4)
         key("Return")
         if answer_of(q)[0] != "deny":
             failures.append(f"Enter by default: {answer_of(q)}")
@@ -264,7 +271,7 @@ def main():
         for presses, want in ((1, "once"), (2, "session"), (3, "timed")):
             q = ask()
             shown(q)
-            time.sleep(0.45)
+            settle(0.45)
             for _ in range(presses):
                 key("Right")
             key("Return")
@@ -276,10 +283,10 @@ def main():
         # 3
         q = ask()
         shown(q)
-        time.sleep(0.45)
+        settle(0.45)
         if shutil.which("wtype"):
             subprocess.run(["wtype", "-k", "Return"], env=wenv, capture_output=True, timeout=10)
-            time.sleep(0.4)
+            settle(0.4)
             if answer_of(q, 0.2)[0] is not None:
                 failures.append("a virtual keyboard answered the question")
         key("Escape")
@@ -297,7 +304,7 @@ def main():
             opened.append(line.strip())
             if line.strip() == "ok":
                 break
-        time.sleep(0.45)
+        settle(0.45)
         key("a")
         key("Return")
         if answer_of(q)[0] != "deny":
@@ -317,11 +324,11 @@ def main():
         shown(q1)
         if f"wb-ask open {q2} " in text():
             failures.append("two questions shown at once")
-        time.sleep(0.45)
+        settle(0.45)
         key("Escape")
         if not shown(q2):
             failures.append("the next question didn't follow")
-        time.sleep(0.45)
+        settle(0.45)
         key("Escape")
         answer_of(q2)
         # 6
@@ -332,7 +339,7 @@ def main():
             if not wait_for(lambda: "changed Busy=True" in events(), 10):
                 failures.append("a fullscreen window focused: not busy")
             q = ask()
-            time.sleep(0.6)
+            settle(0.6)
             if f"wb-ask open {q} " in text():
                 failures.append("a question shown over a fullscreen window")
             foot.kill()
@@ -341,21 +348,21 @@ def main():
                 failures.append("the fullscreen window gone: still busy")
             if not shown(q):
                 failures.append("the held question didn't show after")
-            time.sleep(0.45)
+            settle(0.45)
             key("Escape")
             answer_of(q)
         # 7
         c = confirm()
         if c is None or not shown(c):
             failures.append(f"a confirmation wasn't shown: {c}")
-        time.sleep(0.45)
+        settle(0.45)
         key("Return")
         if confirmed_of(c)[0] != "no":
             failures.append(f"a confirmation's default: {confirmed_of(c)}")
         c_no = c
         c = confirm()
         shown(c)
-        time.sleep(0.45)
+        settle(0.45)
         key("Right")
         key("Return")
         if confirmed_of(c)[0] != "yes":
@@ -366,7 +373,7 @@ def main():
         bc = confirm(kind="binding", lines=["Profile: trusted", "Label: laptop"])
         if bc is None or not wait_for(lambda: f"wb-ask open {bc} confirm binding" in text()):
             failures.append(f"a binding's confirmation wasn't shown: {bc}")
-        time.sleep(0.45)
+        settle(0.45)
         key("Escape")
         if confirmed_of(bc)[0] != "no":
             failures.append(f"a binding's confirmation, Escape: {confirmed_of(bc)}")
@@ -379,7 +386,7 @@ def main():
                          lines=["App: Example (org.example.Agent)", "Profile: safe"])
             if ac is None or not wait_for(lambda: f"wb-ask open {ac} confirm portal {role}" in text()):
                 failures.append(f"a portal's confirmation wasn't shown: {ac}")
-            time.sleep(0.45)
+            settle(0.45)
             if want == "yes":
                 key("Right")
             key("Return")
@@ -391,7 +398,7 @@ def main():
                                              "Tool echo (read): Says it back", "  text (string): what to say"])
         if pc is None or not wait_for(lambda: f"wb-ask open {pc} confirm provider" in text()):
             failures.append(f"a provider's confirmation wasn't shown: {pc}")
-        time.sleep(0.45)
+        settle(0.45)
         key("Escape")
         if confirmed_of(pc)[0] != "no":
             failures.append(f"a provider's confirmation, Escape: {confirmed_of(pc)}")
@@ -410,7 +417,7 @@ def main():
         elif not wait_for(lambda: re.search(rf"wb-ask provider {pq} changed plain program", text())):
             failures.append("the card doesn't show that its tools changed, or what assistants read")
         else:
-            time.sleep(0.6)
+            settle(0.6)
             key("Down")
             key("space")
             if not wait_for(lambda: f"wb-ask tool {pq} 1 open" in text()):
@@ -512,14 +519,17 @@ def main():
                      arguments_known=True, tools=many)
         if mq is None or not wait_for(lambda: re.search(rf"wb-ask rows {mq} at \d+ \d+ more 3 4\n", text())):
             failures.append(f"203 tools, one with 204 arguments: {re.findall(rf'wb-ask rows {mq} .*', text())[-1:]}")
-        time.sleep(0.45)
+        settle(0.45)
         key("Escape")
-        wait_for(lambda: f"wb-ask done {mq}" in text(), 5)
+        if not wait_for(lambda: f"wb-ask done {mq}" in text(), 5):
+            failures.append("the card of 203 tools wasn't closed by Escape")
         # (keep denying: Tab past the answers to "15 minutes", Return: denied,
         # and the hub told to keep denying for 15 minutes)
         kq = ask()
-        if shown(kq):
-            time.sleep(0.5)
+        if not shown(kq):
+            failures.append("the question to keep denying wasn't shown")
+        else:
+            settle(0.5)
             for _ in range(4):  # (Deny → Allow Once, This Session, 15 Minutes → keep denying 15 minutes)
                 key("Tab")
             key("Return")
@@ -531,8 +541,10 @@ def main():
         # (a program's card: Tab to "1 hour", Return: no, and the hub told to
         # mute the program for an hour)
         mq = confirm(kind="binding", lines=["Profile: safe", "Label: pushy"], by_program=True)
-        if mq is not None and shown(mq):
-            time.sleep(0.5)
+        if mq is None or not shown(mq):
+            failures.append("the program's card wasn't shown")
+        else:
+            settle(0.5)
             for _ in range(3):  # (Not now → yes → 5 minutes → 1 hour)
                 key("Tab")
             key("Return")
@@ -547,12 +559,12 @@ def main():
         if eq is None or not shown(eq):
             failures.append("the question before the exit prompt wasn't shown")
         else:
-            time.sleep(0.5)
+            settle(0.5)
             key("F8")
             if not wait_for(lambda: "wb-confirm open" in text() and f"wb-ask hold {eq}" in text()):
                 failures.append("the exit prompt didn't hold the question up back")
             later = confirm(kind="binding", lines=["Profile: safe", "Label: later"])
-            time.sleep(0.6)
+            settle(0.6)
             if later is not None and f"wb-ask open {later} " in text():
                 failures.append("a question asked during the exit prompt was shown over it")
             key("Escape")
@@ -560,14 +572,14 @@ def main():
                 failures.append("the held question wasn't shown again after the prompt")
             if confirmed_of(eq, 0.2)[0] is not None:
                 failures.append("the Escape meant for the exit prompt answered the question")
-            time.sleep(0.6)
+            settle(0.6)
             key("Escape")
             if confirmed_of(eq)[0] != "no":
                 failures.append(f"the held question, then Escape: {confirmed_of(eq)}")
             if later is not None:
                 if not wait_for(lambda: f"wb-ask open {later} " in text()):
                     failures.append("the question asked during the prompt wasn't shown after it")
-                time.sleep(0.6)
+                settle(0.6)
                 key("Escape")
                 confirmed_of(later)
             wait_for(lambda: f"wb-ask done {eq}" in text(), 5)
@@ -587,7 +599,7 @@ def main():
                 time.sleep(0.15)
             nq = ask()
             shown(nq)
-            time.sleep(0.6)
+            settle(0.6)
             key("F9")
             if not wait_for(lambda: os.path.exists(os.path.join(work, "shortcut-ran"))):
                 failures.append("a shortcut didn't run while a card was up")
@@ -657,7 +669,7 @@ def main():
             failures.append("the stop key again: no resume card")
         if "wb-ask asked-by-program" in text():
             failures.append("the user's own resume card said a program asked")
-        time.sleep(0.6)
+        settle(0.6)
         key("Return")
         time.sleep(0.3)
         if "resumed" in events() or "changed AssistantsStopped=False" in events():
@@ -669,7 +681,7 @@ def main():
             failures.append("Confirm kind resume didn't show the resume card")
         if "wb-ask asked-by-program 0" not in text():
             failures.append("a resume card a program asked for didn't say so")
-        time.sleep(0.6)
+        settle(0.6)
         key("Escape")
         wait_for(lambda: text().count("wb-ask done 0") >= 2, 5)
         if "wb-indicator stopped" not in text():
@@ -683,7 +695,7 @@ def main():
             xtest.fake_input(d, X.ButtonPress, 1)
             xtest.fake_input(d, X.ButtonRelease, 1)
             d.sync()
-            time.sleep(0.4)
+            settle(0.4)
             if text().count("wb-ask open 0 confirm resume") != 2:
                 failures.append("a click away from the indicator asked to resume")
             xtest.fake_input(d, X.MotionNotify, x=g.x + g.width - 24, y=g.y + g.height - 16)
@@ -696,7 +708,7 @@ def main():
             d.sync()
         if not wait_for(lambda: text().count("wb-ask open 0 confirm resume") >= 3):
             failures.append("clicking the indicator didn't ask to resume")
-        time.sleep(0.6)
+        settle(0.6)
         key("Right")
         key("Return")
         if not wait_for(lambda: "changed AssistantsStopped=False" in events() and "resumed" in events()):
@@ -705,7 +717,7 @@ def main():
             failures.append("the indicator stayed after resuming")
         wait_for(lambda: text().count("wb-ask done 0") >= 3, 5)
         confirm(kind="resume")
-        time.sleep(0.5)
+        settle(0.5)
         if text().count("wb-ask open 0 confirm resume") != 3:
             failures.append("the resume card shown while not stopped")
         wait_for(lambda: text().count("wb-ask done 0") >= 3, 5)
@@ -717,7 +729,7 @@ def main():
                 failures.append(f"{qid}: the outcome didn't close")
         q = ask()
         shown(q)
-        time.sleep(0.45)
+        settle(0.45)
         key("Right")
         key("Return")
         answer_of(q)
@@ -727,7 +739,7 @@ def main():
             failures.append("the next question over the outcome")
         if f"wb-ask acknowledged {q} Allowed once" not in text() or not shown(q2):
             failures.append("allowed once, then the next question")
-        time.sleep(0.45)
+        settle(0.45)
         key("Escape")
         answer_of(q2)
         # 8b "Ask AI about this window" (before 9, whose lock stays): the hub offers one ask; the window
@@ -744,7 +756,7 @@ def main():
         threading.Thread(target=lambda: [win_lines.put(l.strip()) for l in win.stdout], daemon=True).start()
         if not wait_for(lambda: "wb-geom mapped" in text() and "askme" in text(), 5):
             failures.append("the window didn't show")
-        time.sleep(0.5)
+        settle(0.5)
         # (RedeemActivation: a token the window makes from a physical
         # click's serial: yes, once, for its process only; another token
         # from the same act, no; a typing key's, no)
@@ -824,7 +836,7 @@ def main():
         if shutil.which("wtype"):
             subprocess.run(["wtype", "-M", "alt", "-k", "space", "-m", "alt", "-k", "Up", "-k", "Up",
                             "-k", "Up", "-k", "Return"], env=wenv, capture_output=True, timeout=10)
-            time.sleep(0.8)
+            settle(0.8)
             if any(e.startswith("askabout ") for e in events()) or \
                     "wb-ask-about refused" not in text():
                 failures.append("a virtual keyboard chose the ask")
@@ -843,7 +855,7 @@ def main():
         wait_for(lambda: f"wb-ask done {q2}" in text(), 5)
         q0 = ask()
         shown(q0)
-        time.sleep(0.45)
+        settle(0.45)
         key("Escape")
         answer_of(q0)
         q = ask()
