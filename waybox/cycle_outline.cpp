@@ -10,7 +10,7 @@
 namespace wb {
 
 CycleOutline::CycleOutline(struct wb_server *server) : server_(server) {
-	tree_ = wlr_scene_tree_create(&server_->scene->tree);
+	tree_ = wlr_scene_tree_create(server_->session_tree);
 	wlr_scene_node_set_enabled(&tree_->node, false);
 }
 
@@ -79,7 +79,6 @@ void CycleOutline::show(struct wb_toplevel *t) {
 			white);
 	wlr_scene_node_set_enabled(&tree_->node, true);
 	wlr_scene_node_raise_to_top(&tree_->node);
-	session_lock_keep_on_top(server_);
 	wlr_log(WLR_INFO, "wb-cycle-outline %s %d,%d %dx%d", view_app_id(t) ? view_app_id(t) : "",
 			x, y, w, h);
 }

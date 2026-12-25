@@ -53,7 +53,7 @@ struct LockSurface {
 struct wb_session_lock_state {
 	struct wb_server *server = nullptr;
 	struct wlr_session_lock_manager_v1 *manager = nullptr;
-	struct wlr_scene_tree *tree = nullptr;        /* on top of the scene */
+	struct wlr_scene_tree *tree = nullptr;        /* above the session's */
 	struct wlr_scene_tree *blank_tree = nullptr;  /* child of tree: one rect per output */
 
 	/* Locked from the first lock until an unlock. `lock` is the live locker;
@@ -102,12 +102,6 @@ bool session_lock_owns_surface(const struct wb_server *server,
 	});
 }
 
-void session_lock_keep_on_top(struct wb_server *server) {
-	struct wb_session_lock_state *st = state_of(server);
-	if (st != nullptr && st->tree != nullptr)
-		wlr_scene_node_raise_to_top(&st->tree->node);
-}
-
 struct wlr_surface *session_lock_surface_at(struct wb_server *server,
 		double lx, double ly, double *sx, double *sy) {
 	struct wb_session_lock_state *st = state_of(server);
@@ -145,6 +139,10 @@ static void position_surface(struct wb_session_lock_state *st, LockSurface *s) {
 	struct wlr_output *output = s->lock_surface->output;
 	struct wlr_box box;
 	wlr_output_layout_get_box(st->server->output_layout, output, &box);
+	/* Its output off: not drawn over the one at 0,0. */
+	wlr_scene_node_set_enabled(&s->tree->node, !wlr_box_empty(&box));
+	if (wlr_box_empty(&box))
+		return;
 	wlr_scene_node_set_position(&s->tree->node, box.x, box.y);
 	int w = 0, h = 0;
 	wlr_output_effective_resolution(output, &w, &h);
@@ -259,7 +257,7 @@ static void begin_lock(struct wb_session_lock_state *st) {
 	 * lock screen). */
 	seat_recheck_keyboard(server);
 	wlr_scene_node_set_enabled(&st->tree->node, true);
-	session_lock_keep_on_top(server);
+	wlr_scene_node_set_enabled(&server->session_tree->node, false);
 	session_lock_arrange(server);
 }
 
@@ -272,6 +270,7 @@ static void end_lock(struct wb_session_lock_state *st) {
 	st->awaiting_frame.clear();
 	st->shown_locked.clear();
 	wlr_scene_node_set_enabled(&st->tree->node, false);
+	wlr_scene_node_set_enabled(&server->session_tree->node, true);
 
 	if (server->seat->focused_layer != nullptr) {
 		seat_focus_surface(server->seat.get(),

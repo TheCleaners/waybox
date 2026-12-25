@@ -7,7 +7,6 @@
 
 #include "waybox/render.hpp"
 #include "waybox/server.h"
-#include "waybox/session_lock.h"
 #include "waybox/output.h"
 #include "waybox/xdg_shell.h"
 
@@ -96,9 +95,8 @@ void AgentIndicator::draw() {
 		return;
 	}
 	if (tree_ == nullptr)
-		tree_ = wlr_scene_tree_create(&server_->scene->tree);
+		tree_ = wlr_scene_tree_create(server_->session_tree);
 	wlr_scene_node_raise_to_top(&tree_->node);
-	session_lock_keep_on_top(server_);
 
 	FontSpec title = style_.item_text.font;
 	title.weight = 700;

@@ -101,6 +101,11 @@ struct wb_server {
 	/* color-management-v1, when the renderer supports it (else null). */
 	struct wlr_color_manager_v1 *color_manager = nullptr;
 	struct wlr_scene *scene;
+	/* The session: everything on screen but the lock screen (windows, panels,
+	 * menus, cards). Disabled while locked, so nothing of it can be drawn
+	 * or pointed at, whatever happens to the outputs meanwhile: what the
+	 * lock screen doesn't cover is black. */
+	struct wlr_scene_tree *session_tree = nullptr;
 	/* Container for all xdg toplevels, kept at a fixed z between the lower
 	 * (background, bottom) and upper (top, overlay) layer-shell trees so panels
 	 * like Waybar correctly render above ordinary windows. */

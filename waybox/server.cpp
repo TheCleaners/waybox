@@ -482,15 +482,16 @@ bool wb_start_server(struct wb_server* server) {
 #endif
 	server->scene_layout =
 		wlr_scene_attach_output_layout(server->scene, server->output_layout);
+	server->session_tree = wlr_scene_tree_create(&server->scene->tree);
 	/* The toplevel container. Created up-front so per-output layer trees (made
 	 * as outputs come up) can be stacked relative to it; toplevels are added as
 	 * its children, so adding/raising a window never lifts it above the panel
 	 * layers. */
-	server->toplevel_tree = wlr_scene_tree_create(&server->scene->tree);
+	server->toplevel_tree = wlr_scene_tree_create(server->session_tree);
 	for (struct wlr_scene_tree *&layer : server->toplevel_layers)
 		layer = wlr_scene_tree_create(server->toplevel_tree);
-	server->unmanaged_tree = wlr_scene_tree_create(&server->scene->tree);
-	server->drag_icon_tree = wlr_scene_tree_create(&server->scene->tree);
+	server->unmanaged_tree = wlr_scene_tree_create(server->session_tree);
+	server->drag_icon_tree = wlr_scene_tree_create(server->session_tree);
 
 	const char *socket = wl_display_add_socket_auto(server->wl_display);
 	/* On failure the caller runs wb_terminate(), which frees the backend
