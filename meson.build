@@ -149,6 +149,8 @@ setting_problems_src = files('waybox/setting_problems.cpp')
 page_protocol_src = files('waybox/page_protocol.cpp')
 ini_doc_src = files('waybox/ini_doc.cpp')
 launch_options_src = files('waybox/launch_options.cpp')
+# Which agent settings files count: needs glib, ini_doc and atomic_file.
+agent_settings_files_src = files('waybox/agent_settings_files.cpp')
 # Agent integration files (the hub, wbconf): needs glib and ini_doc (json in it).
 agent_clients_src = files('waybox/agent_clients.cpp', 'waybox/json.cpp', 'waybox/numbers.cpp')
 # wbconf's "Add assistant": an agent's configuration written (glib, jsonc_doc).

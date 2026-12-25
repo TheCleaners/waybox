@@ -614,6 +614,11 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 90)
+  test('integration_agent_managed', find_program('python3'),
+    args: [files('integration' / 'agent_managed_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 90)
   test('integration_agent_pins', find_program('python3'),
     args: [files('integration' / 'agent_pins_test.py'), agent_hub_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
@@ -801,6 +806,18 @@ if glib_for_tests.found()
     dependencies: [glib_for_tests],
     )
   test('asks', asks_test, suite: 'unit')
+endif
+
+# Which agent settings files count (GLib: not in tests_only).
+if glib_for_tests.found()
+  agent_settings_files_test = executable(
+    'agent_settings_files_test',
+    ['agent_settings_files_test.cpp', 'wb_test_main.cpp', agent_settings_files_src, atomic_file_src,
+     ini_doc_src],
+    include_directories: [inc_dir],
+    dependencies: [glib_for_tests],
+    )
+  test('agent_settings_files', agent_settings_files_test, suite: 'unit')
 endif
 
 # Other programs' providers: manifests found, approvals pinned (GLib: not in tests_only).

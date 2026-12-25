@@ -6,6 +6,8 @@
  * "How raises wait for a confirmation"), on the hub's GLib main loop:
  * - read: the distribution's settings, the confirmed values
  *   ($XDG_STATE_HOME/agents/tools/confirmed.ini), the user's file;
+ * - the user's file and what they confirmed left out when the system's say
+ *   UserSettings=ignore;
  * - the user's file watched: read again when it changes;
  * - lowerings applied at once, and written as confirmed;
  * - raises sent to the compositor to confirm (Confirm, kind "level"), one
@@ -38,6 +40,9 @@ void settings_reload();
 /* Values the file raises, unconfirmed, for surfaces (AgentHub1's
  * Unconfirmed). */
 json::Array settings_unconfirmed_state();
+/* Why the user's file doesn't count ("": it does), as the system's files
+ * are now: nothing to raise then, nothing to confirm. */
+std::string settings_ignored();
 /* A surface proposed it (Propose, kind "level"): the waiting raises asked
  * about again, even those kept as they were; false if none wait. */
 bool settings_propose();

@@ -347,6 +347,11 @@ void propose_now(GDBusMethodInvocation *inv, GVariant *params_change, bool count
 		}
 		shown = true;
 	} else if (kind == "level") {
+		if (std::string why = settings_ignored(); !why.empty()) {
+			g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.AccessDenied",
+					("the user's settings are ignored here, so there's nothing to raise: " + why).c_str());
+			return;
+		}
 		shown = settings_propose();
 	} else if (kind == "resume") {
 		compositor_confirm(json::Object{{"kind", "resume"}}, [](uint32_t) {});

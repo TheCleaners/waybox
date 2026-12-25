@@ -1496,7 +1496,9 @@ who said so (the user's rule, or the app's own hint). The answers:
 The two "don't ask again" answers are kept in the settings
 (`AskPrivate=` in `[Agent Tools]`: app ids, or `any`) and shown there to
 undo; the rest of the file stays as it is, and one that can't be read isn't
-replaced: the user is told the answer wasn't kept. They only skip this
+replaced: the user is told the answer wasn't kept. Where the system's
+settings have the user's ignored (`UserSettings=ignore`), the two aren't
+offered, and the card says that the system manages them. Both only skip this
 confirmation when the user asks about a window, and make no app capturable
 otherwise (its `<private>` still holds for everything else).
 
@@ -1958,6 +1960,16 @@ person at the screen isn't the one setting it:
   so there's nothing to raise and no confirmation for a passerby to
   answer. Only the system's settings can set it; the hub logs that the
   user's file is ignored, and settings tools show the settings as managed.
+  - The first system file that sets the key decides, as for any other.
+    One before it that is there but can't be read counts as setting it:
+    what an administrator wrote is never dropped for not being readable.
+  - What the user confirmed earlier (`confirmed.ini`) doesn't count
+    either; it stays on disk, and counts again if the key goes.
+  - Proposing a raise (`Propose`, kind `level`) is refused, saying why.
+    "Don't ask again" about private windows, an answer kept in the user's
+    file, isn't offered: `AskPrivate=` is the system's to set.
+  - The system's files aren't watched: the key counts from the next login
+    at the latest.
 - **The indicator** as the guard sets it.
 - **The stop key** stays (see "Not switchable"): the system's settings
   can bind it to keys the public can't reach, or a kiosk can have no

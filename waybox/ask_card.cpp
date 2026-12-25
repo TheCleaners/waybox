@@ -687,6 +687,9 @@ int AskCard::paint_head(cairo_t *cr, int w) const {
 		put(AskModel::escaped(q.reason, 120), normal.fg, font);
 		put("Sharing lets this ask's assistant see it, for this ask only.",
 				dimmed(normal.fg, 0.8), small);
+		if (std::ranges::find(q.scopes, "session") == q.scopes.end())
+			put("The system manages the settings here: Waybox asks each time.",
+					dimmed(normal.fg, 0.8), small);
 	} else if (q.confirm) {
 		/* A confirmation: all of it the compositor's words, but the lines
 		 * (the settings' keys and values, in the well). */
