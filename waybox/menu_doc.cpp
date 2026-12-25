@@ -16,9 +16,7 @@ namespace xe = xml_edit;
 
 struct MenuDocument::Impl {
 	xmlDocPtr doc = nullptr;
-	/* The file's own <?xml ...?> line and the space after it (libxml
-	 * writes its own, and drops blank lines there). */
-	std::string prolog;
+	xe::TextStyle style;
 	~Impl() {
 		if (doc != nullptr)
 			xmlFreeDoc(doc);
@@ -208,16 +206,7 @@ std::optional<MenuDocument> MenuDocument::from_string(std::string_view text, std
 	MenuDocument d;
 	d.impl_ = std::make_unique<Impl>();
 	d.impl_->doc = doc;
-	if (text.starts_with("<?xml")) {
-		size_t end = text.find("?>");
-		if (end != std::string_view::npos) {
-			end += 2;
-			while (end < text.size() && (text[end] == '\n' || text[end] == '\r' ||
-					text[end] == ' ' || text[end] == '\t'))
-				++end;
-			d.impl_->prolog = std::string(text.substr(0, end));
-		}
-	}
+	d.impl_->style = xe::text_style(text);
 	return d;
 }
 
@@ -234,23 +223,7 @@ std::optional<MenuDocument> MenuDocument::load_file(const std::string &path, std
 }
 
 std::string MenuDocument::to_string() const {
-	xmlChar *buf = nullptr;
-	int size = 0;
-	xmlDocDumpFormatMemoryEnc(impl_->doc, &buf, &size, "UTF-8", 0);
-	std::string out = buf != nullptr ? std::string(reinterpret_cast<const char *>(buf),
-			static_cast<size_t>(size)) : std::string();
-	xmlFree(buf);
-	/* The file's own declaration line, as it was. */
-	if (!impl_->prolog.empty() && out.starts_with("<?xml")) {
-		size_t end = out.find("?>");
-		if (end != std::string::npos) {
-			end += 2;
-			while (end < out.size() && (out[end] == '\n' || out[end] == '\r'))
-				++end;
-			out = impl_->prolog + out.substr(end);
-		}
-	}
-	return out;
+	return xe::to_text(impl_->doc, impl_->style);
 }
 
 bool MenuDocument::save_file(const std::string &path, std::string *error) const {

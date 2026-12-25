@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <cerrno>
 
 #include <fcntl.h>
@@ -205,10 +207,19 @@ std::optional<xmlDocPtr> parse_strict(const char *data, int size, const char *pa
 
 std::optional<RcDocument> RcDocument::load_file(const std::string &path,
 		LoadError *error) {
-	auto doc = parse_strict(nullptr, 0, path.c_str(), error);
+	std::ifstream in(path, std::ios::binary);
+	std::stringstream text;
+	text << in.rdbuf();
+	std::string xml = text.str();
+	/* (Not read here: libxml2 says why.) */
+	auto doc = in && !xml.empty()
+			? parse_strict(xml.data(), static_cast<int>(xml.size()), path.c_str(), error)
+			: parse_strict(nullptr, 0, path.c_str(), error);
 	if (!doc)
 		return std::nullopt;
-	return RcDocument(*doc);
+	RcDocument rc(*doc);
+	rc.keep_style(xml);
+	return rc;
 }
 
 std::optional<RcDocument> RcDocument::from_string(const std::string &xml,
@@ -216,7 +227,15 @@ std::optional<RcDocument> RcDocument::from_string(const std::string &xml,
 	auto doc = parse_strict(xml.c_str(), static_cast<int>(xml.size()), "rc.xml", error);
 	if (!doc)
 		return std::nullopt;
-	return RcDocument(*doc);
+	RcDocument rc(*doc);
+	rc.keep_style(xml);
+	return rc;
+}
+
+void RcDocument::keep_style(const std::string &text) {
+	xml_edit::TextStyle style = xml_edit::text_style(text);
+	prolog_ = style.prolog;
+	crlf_ = style.crlf;
 }
 
 bool output_rule_matches(const OutputMatch &rule, const OutputMatch &monitor) {
@@ -410,7 +429,7 @@ void put_names(xmlNode *root, const std::optional<std::vector<std::string>> &nam
 	xmlNode *list = ensure_path(root, {"desktops", "names"});
 	for (const std::string &n : *names) {
 		xmlNode *name = xmlNewNode(list->ns, xc("name"));
-		xmlNodeSetContent(name, xc(n.c_str()));
+		xmlNodeAddContent(name, xc(n.c_str()));  /* (escapes; SetContent wouldn't) */
 		xmlAddChild(list, name);
 	}
 }
@@ -590,7 +609,8 @@ void put_font(xmlNode *root, const char *place,
 			c = xmlNewNode(theme->ns, xc(name));
 			xmlAddChild(font, c);
 		}
-		xmlNodeSetContent(c, xc(text.c_str()));
+		xmlNodeSetContent(c, nullptr);
+		xmlNodeAddContent(c, xc(text.c_str()));  /* (escapes; SetContent wouldn't) */
 	};
 	auto drop_child = [&](const char *name) {
 		if (xmlNode *c = xml::child(font, name)) {
@@ -876,16 +896,7 @@ void RcDocument::restore(const std::vector<const char *> &path, const std::strin
 }
 
 std::string RcDocument::to_string() const {
-	xmlChar *buf = nullptr;
-	int size = 0;
-	xmlDocDumpFormatMemory(doc_.get(), &buf, &size, 0);
-	std::string out;
-	if (buf != nullptr) {
-		out.assign(reinterpret_cast<const char *>(buf),
-				static_cast<size_t>(size));
-		xmlFree(buf);
-	}
-	return out;
+	return xml_edit::to_text(doc_.get(), {prolog_, crlf_});
 }
 
 namespace {
@@ -904,12 +915,16 @@ bool RcDocument::save_file(const std::string &path, std::string *error) const {
 		return false;
 	};
 	std::error_code ec;
-	/* Follow a symlink to the real file, so the link survives the rename. */
-	fs::path target = fs::exists(path, ec) ? fs::canonical(path, ec) : fs::path(path);
-	if (ec)
-		target = path;
+	/* Follow a symlink to the real file, so the link survives the rename;
+	 * one to a file that isn't there (dotfiles not checked out yet) too. */
+	fs::path target = resolve_links(path);
 	struct stat st {};
 	bool existed = ::stat(target.c_str(), &st) == 0;
+	if (!existed && fs::is_symlink(fs::symlink_status(target, ec)))
+		return fail("could not save " + path + ": it's a link that leads nowhere");
+	if (!existed && target != fs::path(path) && !fs::is_directory(target.parent_path(), ec))
+		return fail("could not save " + path + ": it's a link to " + target.string() +
+				", whose folder isn't there");
 
 	if (keeper.before) {
 		std::string why;

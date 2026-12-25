@@ -9,6 +9,7 @@
  */
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <libxml/tree.h>
@@ -40,6 +41,16 @@ std::vector<BoundAction> read_actions(xmlNode *parent);
  * already keep their elements as written (an advanced one's insides, its
  * attributes, comments), a changed one is changed in place. */
 void write_actions(xmlNode *parent, const std::vector<BoundAction> &actions);
+
+/* How a file was written, where libxml2 doesn't keep it. */
+struct TextStyle {
+	std::string prolog;  /* its <?xml ...?> line, and the blanks after it */
+	bool crlf = false;
+};
+TextStyle text_style(std::string_view text);
+/* The document as text, in that style: in the encoding it declares, or
+ * UTF-8. */
+std::string to_text(xmlDoc *doc, const TextStyle &style);
 
 }  // namespace wb::xml_edit
 

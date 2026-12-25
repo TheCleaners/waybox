@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <filesystem>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
@@ -67,6 +68,20 @@ bool write_file_atomic(const std::string &path, const std::string &text, std::st
 		return fail(strerror(saved));
 	}
 	return true;
+}
+
+std::string resolve_links(const std::string &path) {
+	std::filesystem::path at = path;
+	for (int hops = 0; hops < 40; ++hops) {
+		std::error_code ec;
+		if (!std::filesystem::is_symlink(std::filesystem::symlink_status(at, ec)))
+			return at.string();
+		std::filesystem::path to = std::filesystem::read_symlink(at, ec);
+		if (ec)
+			return path;
+		at = to.is_absolute() ? to : at.parent_path() / to;
+	}
+	return path;
 }
 
 std::optional<std::string> read_regular_file(const std::string &path, size_t max_bytes) {

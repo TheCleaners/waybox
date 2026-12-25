@@ -1310,3 +1310,75 @@ WB_TEST(app_rules_found_by_content) {
 	WB_CHECK((wb::find_app_rules({a, b, a}, {a, b}) == Places{std::nullopt, 1, std::nullopt}));
 	WB_CHECK((wb::find_app_rules({a, b}, {a, a, b}) == Places{std::nullopt, 2}));
 }
+
+/* A name is text, whatever is in it. */
+WB_TEST(names_with_markup_characters) {
+	auto doc = RcDocument::from_string(kMinimalRc);
+	WB_CHECK(doc.has_value());
+	const std::string font = "A&B <Sans> &amp;";
+	doc->set({"", "", "ActiveWindow", ""}, font + " 11");
+	WayboxSettings before = doc->read(), s = before;
+	s.desktop_names = std::vector<std::string>{"A&B", "<one>", "&lt;"};
+	doc->apply(s, before);
+	auto again = RcDocument::from_string(doc->to_string());
+	WB_CHECK(again.has_value());
+	WB_CHECK(again->read().desktop_names == s.desktop_names);
+	WB_CHECK_EQ(again->get({"", "", "ActiveWindow", ""}).value_or(""), font + " 11");
+}
+
+/* The lines, the declaration and the characters of a file are its own. */
+WB_TEST(rc_text_keeps_its_style) {
+	auto crlf = [](std::string t) {
+		for (size_t at = 0; (at = t.find('\n', at)) != std::string::npos; at += 2)
+			t.replace(at, 1, "\r\n");
+		return t;
+	};
+	const std::string body = "<openbox_config xmlns=\"http://openbox.org/3.4/rc\">\n"
+			"  <!-- f\xC3\xBCr mich -->\n  <theme><name>Gr\xC3\xBCn</name></theme>\n</openbox_config>\n";
+	for (const std::string &head : {std::string("<?xml version=\"1.0\"?>\n"),
+			std::string("<?xml version='1.0' encoding='UTF-8'?>\n\n\n")}) {
+		for (const std::string &text : {head + body, crlf(head + body)}) {
+			auto doc = RcDocument::from_string(text);
+			WB_CHECK(doc.has_value());
+			WB_CHECK_EQ(doc->to_string(), text);
+			doc->set({"theme/name", "", "", ""}, "Ros\xC3\xA9");
+			std::string want = text;
+			want.replace(want.find("Gr\xC3\xBCn"), 5, "Ros\xC3\xA9");
+			WB_CHECK_EQ(doc->to_string(), want);
+			/* A new element's lines too. */
+			doc->set({"margins/top", "", "", ""}, "4");
+			std::string out = doc->to_string();
+			size_t bare = 0;
+			for (size_t at = 0; (at = out.find('\n', at)) != std::string::npos; ++at)
+				bare += at == 0 || out[at - 1] != '\r' ? 1 : 0;
+			WB_CHECK(text.find('\r') == std::string::npos || bare == 0);
+		}
+	}
+	/* Another encoding stays that one. */
+	auto latin = RcDocument::from_string("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n"
+			"<openbox_config><theme><name>Gr\xFCn</name></theme></openbox_config>\n");
+	WB_CHECK(latin && latin->to_string().find("Gr\xFCn") != std::string::npos);
+}
+
+/* rc.xml a link to a file that isn't there: written there, or not at all;
+ * never in the link's place. */
+WB_TEST(save_through_a_dangling_link) {
+	namespace fs = std::filesystem;
+	char tmpl[] = "/tmp/wbconf-test-XXXXXX";
+	WB_CHECK(mkdtemp(tmpl) != nullptr);
+	fs::path dir = tmpl, rc = dir / "rc.xml", loop = dir / "loop.xml";
+	fs::create_symlink("dotfiles/rc.xml", rc);
+	fs::create_symlink("loop.xml", loop);
+	auto doc = RcDocument::from_string(kMinimalRc);
+	std::string err;
+	WB_CHECK(!doc->save_file(rc.string(), &err));
+	WB_CHECK(err.find((dir / "dotfiles/rc.xml").string() + ", whose folder isn't there") !=
+			std::string::npos);
+	WB_CHECK(!doc->save_file(loop.string(), &err) && fs::is_symlink(loop));
+	WB_CHECK(fs::is_symlink(rc) && !fs::exists(dir / "dotfiles"));
+	fs::create_directory(dir / "dotfiles");
+	WB_CHECK(doc->save_file(rc.string(), &err));
+	WB_CHECK(fs::is_symlink(rc) && slurp(dir / "dotfiles" / "rc.xml") == kMinimalRc);
+	WB_CHECK(doc->save_file(rc.string(), &err) && fs::is_symlink(rc));
+	fs::remove_all(dir);
+}
