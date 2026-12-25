@@ -2,7 +2,12 @@
 
 #include "waybox/jsonc_doc.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <random>
 #include <string>
+#include <vector>
 
 using wb::jsonc::Document;
 using wb::jsonc::Path;
@@ -269,4 +274,199 @@ WB_TEST(jsonc_remove_last_keeps_comment) {
 	WB_CHECK(d.remove({"b"}));
 	WB_CHECK(d.ok());
 	WB_CHECK(d.text() == "{\n  \"a\": 1 // keep me\n}\n");
+}
+
+/* A comment between a value and its comma: seen past, not taken for the
+ * end of the value's line. */
+WB_TEST(jsonc_comments_before_a_comma) {
+	/* A key added after a last one whose comma is a line further down. */
+	auto d = Document::parse("{\n  \"a\": 1 // one\n  ,\n}\n");
+	WB_CHECK(d.set({"b"}, integer(2)));
+	WB_CHECK(d.text() == "{\n  \"a\": 1 // one\n  ,\n  \"b\": 2,\n}\n");
+	auto s = Document::parse("{\n  \"a\": 1 /* one */,\n  \"b\": 2 /* two */\n}\n");
+	WB_CHECK(s.set({"c"}, integer(3)));
+	WB_CHECK(s.text() ==
+			"{\n  \"a\": 1 /* one */,\n  \"b\": 2, /* two */\n  \"c\": 3\n}\n");
+	/* Removed: its comma goes with it. */
+	WB_CHECK(s.remove({"a"}));
+	WB_CHECK(s.text() == "{\n  \"b\": 2, /* two */\n  \"c\": 3\n}\n");
+	/* The last on a line with others: the comment before its comma stays. */
+	auto o = Document::parse("[1 /* one */, 2]");
+	WB_CHECK(o.remove({size_t{1}}) && o.text() == "[1 /* one */]");
+	/* A list one item a line. */
+	Value list;
+	list.type = Value::Type::Array;
+	list.items = {str("y"), str("x")};
+	auto l = Document::parse("[\n  \"x\" /* ex */,\n  \"y\" // why\n]");
+	WB_CHECK(l.set({}, list));
+	WB_CHECK(l.text() == "[\n  \"y\", // why\n  \"x\" /* ex */\n]");
+	auto far = Document::parse("[\n  \"x\" // ex\n  ,\n  \"y\"\n]");
+	WB_CHECK(far.set({}, list) && wb::jsonc::same(*far.get({}), list));
+	auto below = Document::parse("[ /* goes\n on */\n  \"x\"\n]");
+	WB_CHECK(below.set({}, list) && wb::jsonc::same(*below.get({}), list));
+}
+
+/* What couldn't be done leaves the text as it was. */
+WB_TEST(jsonc_a_failed_edit_changes_nothing) {
+	auto d = Document::parse("// mine");
+	WB_CHECK(!d.set({size_t{0}}, integer(1)));
+	WB_CHECK(d.ok() && d.text() == "// mine");
+	/* A number JSON has no text for isn't written as another value. */
+	Value inf;
+	inf.type = Value::Type::Number;
+	inf.number = HUGE_VAL;
+	auto n = Document::parse("{\"a\": 1}");
+	WB_CHECK(!n.set({"a"}, inf) && n.text() == "{\"a\": 1}" && n.get({"a"})->integer == 1);
+	WB_CHECK(!n.set({"b"}, inf) && n.text() == "{\"a\": 1}");
+}
+
+namespace {
+
+/* Random JSONC (comments and commas wherever they may be) with the value
+ * it has, and the same edit made to both. A fixed seed: the same texts
+ * every run. */
+struct Maker {
+	std::mt19937 rng{20261224};
+	int comments = 0;
+
+	size_t pick(size_t n) { return rng() % n; }
+	bool chance(size_t percent) { return pick(100) < percent; }
+
+	std::string space(const std::string &indent) {
+		std::string out;
+		for (size_t i = pick(3); i > 0; --i) {
+			if (chance(35))
+				out += " /* c" + std::to_string(++comments) + (chance(20) ? ",\n } */" : " */");
+			else if (chance(35))
+				out += " // c" + std::to_string(++comments) + " }, \"\n" + indent;
+			else
+				out += chance(50) ? "\n" + indent : " ";
+		}
+		return out;
+	}
+
+	Value scalar() {
+		switch (pick(5)) {
+		case 0: return integer(static_cast<int64_t>(pick(9)));
+		case 1: return str("a // b");
+		case 2: return str("/* \"q\" */,");
+		case 3: return str("x");
+		default: return Value{};
+		}
+	}
+
+	std::string make(Value &v, int depth, const std::string &indent) {
+		size_t kind = depth >= 3 ? 9 : pick(10);
+		if (kind > 5) {
+			v = scalar();
+			return wb::jsonc::serialize(v);
+		}
+		bool object = depth == 0 || kind < 3;
+		v.type = object ? Value::Type::Object : Value::Type::Array;
+		bool lines = chance(65);
+		std::string inner = indent + "  ";
+		std::string out = object ? "{" : "[";
+		size_t n = pick(4);
+		for (size_t i = 0; i < n; ++i) {
+			out += space(inner) + (lines ? "\n" + inner : "");
+			Value item;
+			std::string key(1, static_cast<char>('a' + i));
+			if (object)
+				out += "\"" + key + "\"" + (chance(20) ? space(inner) : "") + ": ";
+			out += make(item, depth + 1, inner) + space(inner);
+			if (i + 1 < n || chance(25))
+				out += ",";
+			if (object)
+				v.members.emplace_back(key, std::move(item));
+			else
+				v.items.push_back(std::move(item));
+		}
+		return out + space(indent) + (lines ? "\n" + indent : "") + (object ? "}" : "]");
+	}
+};
+
+/* Every place in `v`, itself first. */
+void places(Value &v, const Path &at, std::vector<std::pair<Path, Value *>> &out) {
+	out.emplace_back(at, &v);
+	for (size_t i = 0; i < v.items.size(); ++i) {
+		Path p = at;
+		p.emplace_back(i);
+		places(v.items[i], p, out);
+	}
+	for (auto &[k, m] : v.members) {
+		Path p = at;
+		p.emplace_back(k);
+		places(m, p, out);
+	}
+}
+
+/* How many of the first `n` comments are in `text`. */
+int kept_comments(const std::string &text, int n) {
+	int kept = 0;
+	for (int i = 1; i <= n; ++i)
+		kept += has(text, " c" + std::to_string(i) + " ") ||
+				has(text, " c" + std::to_string(i) + ",") ? 1 : 0;
+	return kept;
+}
+
+}  // namespace
+
+WB_TEST(jsonc_random_edits) {
+	Maker m;
+	for (int round = 0; round < 3000; ++round) {
+		m.comments = 0;
+		Value model;
+		std::string text = m.make(model, 0, "") + m.space("");
+		auto d = Document::parse(text);
+		WB_CHECK(d.ok() && wb::jsonc::same(*d.get({}), model));
+		if (!d.ok())
+			continue;
+		std::vector<std::pair<Path, Value *>> all;
+		places(model, {}, all);
+		auto [path, at] = all[m.pick(all.size())];
+		Value v = m.scalar();
+		if (m.chance(30)) {
+			v = Value{};
+			v.type = Value::Type::Array;
+			for (size_t i = m.pick(4); i > 0; --i)
+				v.items.push_back(m.scalar());
+		}
+		bool container = at->type == Value::Type::Object || at->type == Value::Type::Array;
+		bool done, keeps_comments = true;
+		if (container && m.chance(60)) {
+			/* One more in it. */
+			if (at->type == Value::Type::Object) {
+				path.emplace_back(std::string("new"));
+				at->members.emplace_back("new", v);
+			} else {
+				path.emplace_back(at->items.size());
+				at->items.push_back(v);
+			}
+			done = d.set(path, v);
+		} else if (path.empty() || m.chance(50)) {
+			keeps_comments = !container;
+			*at = v;
+			done = d.set(path, v);
+		} else {
+			keeps_comments = false;
+			Path up(path.begin(), path.end() - 1);
+			Value *parent = std::ranges::find(all, up, &std::pair<Path, Value *>::first)->second;
+			if (const auto *key = std::get_if<std::string>(&path.back()))
+				std::erase_if(parent->members, [key](const auto &e) { return e.first == *key; });
+			else
+				parent->items.erase(parent->items.begin() +
+						static_cast<long>(std::get<size_t>(path.back())));
+			done = d.remove(path);
+		}
+		/* Done, says just that (read afresh), and no comment lost. */
+		auto again = Document::parse(d.text());
+		bool good = done && again.ok() && wb::jsonc::same(*again.get({}), model) &&
+				(!keeps_comments || kept_comments(d.text(), m.comments) == m.comments);
+		WB_CHECK(good);
+		if (!good) {
+			fprintf(stderr, "round %d:\n%s\n--- became (%d)\n%s\n", round, text.c_str(), done,
+					d.text().c_str());
+			break;
+		}
+	}
 }
