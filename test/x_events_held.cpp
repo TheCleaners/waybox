@@ -6,7 +6,8 @@
  *
  * WB_TEST_X_HOLD names a file. The first flush to find it there waits before it
  * reads and writes: it renames it to FILE.held, and goes on once that is
- * gone. Without the file, xcb is as it is. */
+ * gone, or 30 s later: a killed test leaves no Waybox waiting, and its X
+ * display taken. Without the file, xcb is as it is. */
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
@@ -43,7 +44,7 @@ WB_EXPORT int xcb_flush(xcb_connection_t *c) {
 	if (hold != nullptr && access(hold, F_OK) == 0) {
 		std::string held = std::string(hold) + ".held";
 		if (rename(hold, held.c_str()) == 0) {
-			while (access(held.c_str(), F_OK) == 0)
+			for (int i = 0; i < 3000 && access(held.c_str(), F_OK) == 0; i++)
 				usleep(10 * 1000);
 			while (xcb_generic_event_t *event = real<EventFn>("xcb_poll_for_event")(c))
 				g_queue.push_back(event);

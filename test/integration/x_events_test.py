@@ -15,6 +15,7 @@ Skips (exit 77) without Xwayland or python3-xlib.
 
 Usage: x_events_test.py <waybox-binary> <x_events_held library>
 """
+import atexit
 import os
 import re
 import shutil
@@ -47,6 +48,7 @@ def main():
         print("SKIP: python-xlib not installed", file=sys.stderr)
         return SKIP
     workdir = tempfile.mkdtemp(prefix="waybox-xevents-", dir="/tmp")
+    atexit.register(shutil.rmtree, workdir, ignore_errors=True)
     run = os.path.join(workdir, "run")
     os.makedirs(run, 0o700)
     rc = os.path.join(workdir, "config", "waybox", "rc.xml")
@@ -132,7 +134,6 @@ def main():
             print(f"FAIL: {f}", file=sys.stderr)
         sys.stderr.write(text()[-3000:])
         return 1
-    shutil.rmtree(workdir, ignore_errors=True)
     print("integration x events: OK")
     return 0
 

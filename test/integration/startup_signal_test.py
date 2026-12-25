@@ -10,6 +10,7 @@ Skips (exit 77) without Xvfb.
 
 Usage: startup_signal_test.py <waybox-binary>
 """
+import atexit
 import os
 import shutil
 import signal
@@ -32,13 +33,11 @@ def main():
     xvfb, display = wbtest.start_xvfb(["-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     wbtest.reap_on_exit(xvfb)
-    if display is None:
-        print("SKIP: Xvfb did not start", file=sys.stderr)
-        return SKIP
     failures = []
     early = 0
     for sig in (signal.SIGUSR1, signal.SIGUSR2, signal.SIGTERM):
         workdir = tempfile.mkdtemp(prefix="waybox-startsig-", dir="/tmp")
+        atexit.register(shutil.rmtree, workdir, ignore_errors=True)
         run = os.path.join(workdir, "run")
         os.makedirs(run, 0o700)
         env = dict(os.environ, DISPLAY=display, WLR_BACKENDS="x11", WLR_RENDERER="pixman",
@@ -73,7 +72,7 @@ def main():
             status = "still running"
         if status != 0:
             failures.append(f"{sig.name} while starting: Waybox's status {status}")
-        shutil.rmtree(workdir, ignore_errors=True)
+    wbtest.stop_xvfb(xvfb)
     if failures:
         for f in failures:
             print(f"FAIL: {f}", file=sys.stderr)
