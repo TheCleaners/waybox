@@ -38,6 +38,7 @@ import os
 import queue
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -352,6 +353,36 @@ def main():
         if not b_.none("call Ask ") or "no UI provider answered" not in json.dumps(r):
             failures.append(f"a provider whose process the compositor refused was sent it: {json.dumps(r)[:200]}")
         h.ui_refuse = False
+        # 10b: refused in the settings while it holds an OpenOutput (stopped):
+        # the call answered by the next one, at once; the name an agent gives
+        # itself is shown escaped and bounded
+        c_ = start("org.example.UiA")
+        claims = h.agent()
+        claims.send({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                     "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                                "clientInfo": {"name": "Bank\n\u202eevil" + "x" * 100, "version": "1"}}})
+        claims.answer(0)
+        c_.p.send_signal(signal.SIGSTOP)
+        t0 = time.time()
+        r = call(claims, "ui__output_open", {"title": "Held"}, wait_answer=False)
+        time.sleep(0.2)
+        conn.call_sync(NAME, PATH, IFACE, "RefuseProvider", GLib.Variant("(s)", ("org.example.UiA",)), None,
+                       Gio.DBusCallFlags.NONE, 3000, None)
+        ans = claims.answer(r, timeout=10) or {}
+        got = b_.line("open out")
+        if not sc(ans).get("id") or got is None or time.time() - t0 > 3 or \
+                "org.example.UiA: OpenOutput failed" not in h.hub_log():
+            failures.append(f"an output held by a provider that was refused: {json.dumps(ans)[:300]}, {got}")
+        c_.p.send_signal(signal.SIGCONT)
+        r = call(claims, "ui__ask", {"prompt": "Q10b?"}, wait_answer=False)
+        got = b_.line("call Ask ")
+        said = json.loads(got.split(" ", 3)[3])[1].get("from", "") if got else ""
+        if "Bank\\x0a" not in said or "\u202e" in said or "\n" in said or len(said) > 130:
+            failures.append(f"an agent's claimed name on a UI provider: {said!r}")
+        if got:
+            b_.send(f"respond {token(got)} 1 {{}}")
+        claims.answer(r, timeout=10)
+        claims.close()
         # 11
         def builtin_text():
             try:

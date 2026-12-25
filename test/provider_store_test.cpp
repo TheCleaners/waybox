@@ -264,3 +264,15 @@ WB_TEST(sandboxed_manifests_found) {
 			WB_CHECK(f.app_id == "org.example.Bad" && !f.manifest.error.empty());
 	}
 }
+
+/* A header with blanks before it, written like a translation: a group to the
+ * manifest's reader, so part of what's approved. */
+WB_TEST(approval_digest_covers_what_looks_translated) {
+	const std::string base = "[Provider]\nVersion=1\nName=N\nName[de]=M\n";
+	const std::string d = wb::agent::approval_digest(base, {});
+	WB_CHECK(wb::agent::approval_digest(replaced(base, "Name[de]=M", "Name[de]=O"), {}) == d);
+	for (const char *line : {" [Tool read]=x]", "\t[Tool [a]=x]", " [Tool read]=x] \r"})
+		WB_CHECK(wb::agent::approval_digest(base + line + "\nSensitivity=read\n", {}) !=
+				wb::agent::approval_digest(base + "\nSensitivity=read\n", {}) &&
+				wb::agent::translated_languages(line).empty());
+}

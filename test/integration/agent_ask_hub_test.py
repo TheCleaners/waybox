@@ -15,7 +15,11 @@ through XTEST), a binding "laptop" at "safe" (capture off), two windows.
    Cancel starts nothing; Share It starts the assistant, which captures
    it; a binding at "full" (no ask) still can't; "don't ask again for this
    app" writes AskPrivate= and the app's next window asks without a card;
-5. the stop key: the grant is gone.
+   with a line in the settings that means nothing (it stays), and with
+   the settings the system's alone (agent tools stay on);
+5. the stop key: the grant is gone; a private window's card up is closed
+   by it, its answer not taken for the next one's;
+6. the hub dying with Waybox's resume card up: the stop key shows it again.
 
 Skips (exit 77) without Xvfb, python3-xlib, or a headless display.
 
@@ -25,7 +29,9 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -306,12 +312,18 @@ def main():
         choose_the_ask()
         wait_for(lambda: text().count("wb-ask-private shown") >= 4, 5)
         time.sleep(0.8)
+        # (a line that means nothing, and comments: all kept)
+        before = open(settings).read()
+        odd = before.replace("Preset=safe\n", "Preset=safe\na line that is no key\n# mine\n")
+        with open(settings, "w") as f:
+            f.write(odd)
         key("Right")
         key("Right")
         key("Return")
         wait_for(lambda: "wb-ask-private remembered secret" in text(), 5)
-        if "AskPrivate=secret" not in open(settings).read():
-            failures.append(f"don't ask again for this app: {open(settings).read()}")
+        now = open(settings).read()
+        if "AskPrivate=secret\n" not in now or now.replace("AskPrivate=secret\n", "") != odd:
+            failures.append(f"don't ask again for this app: {now}")
         shown = text().count("wb-ask-private shown")
         os.remove(started_out) if os.path.exists(started_out) else None
         # (a window of that app not shared before: only the setting spares it)
@@ -329,6 +341,86 @@ def main():
         r = agent([("tools/list", {})])
         if "desktop__capture_window" in [t["name"] for t in r.get(0, {}).get("result", {}).get("tools", [])]:
             failures.append("the grant outlived the stop key")
+
+        # (resumed, for what follows)
+        def resume():
+            n = text().count("wb-ask open 0 confirm resume")
+            combo("Super_L", "Escape")
+            if not wait_for(lambda: text().count("wb-ask open 0 confirm resume") > n, 5):
+                return False
+            time.sleep(0.8)
+            n = text().count("wb-agents resumed")
+            key("Right")
+            key("Return")
+            return wait_for(lambda: text().count("wb-agents resumed") > n, 5)
+
+        def private_card():
+            n = text().count("wb-ask-private shown")
+            choose_the_ask()
+            return wait_for(lambda: text().count("wb-ask-private shown") > n, 8)
+
+        # 9 (the settings are the system's, the user has none: the answer kept
+        # in a file of the user's own doesn't turn agent tools off)
+        if not resume():
+            failures.append("not resumed")
+        sysfile = os.path.join(work, "etc", "agents", "tools", "settings.ini")
+        os.makedirs(os.path.dirname(sysfile))
+        shutil.copy(settings, sysfile)
+        with open(sysfile, "w") as f:
+            f.write(before.replace("[Agent Tools]\n", "[Agent Tools]\nAskPrivate=org.example.Other\n"))
+        offers = text().count("wb-ask-offers 1")
+        os.remove(settings)
+        wait_for(lambda: text().count("wb-ask-offers 1") > offers, 10)
+        time.sleep(1.5)
+        if not private_card():
+            failures.append("the system's settings: no card for a private window")
+        n = text().count("wb-ask-private remembered secret")
+        time.sleep(0.8)
+        key("Right")
+        key("Right")
+        key("Return")
+        wait_for(lambda: text().count("wb-ask-private remembered secret") > n, 5)
+        now = open(settings).read() if os.path.exists(settings) else ""
+        if now != "[Agent Tools]\nAskPrivate=org.example.Other;secret\n":
+            failures.append(f"the user's own file, made for the answer: {now!r}")
+        proc.send_signal(signal.SIGUSR2)  # (Reconfigure)
+        if wait_for(lambda: "agent tools: turned off" in text(), 3):
+            failures.append("keeping the answer turned agent tools off")
+        # (a file that's there but can't be read: not replaced, the user told)
+        os.remove(settings)
+        time.sleep(1.5)
+        if not private_card():
+            failures.append("no card once the answer was forgotten")
+        os.mkdir(settings)
+        time.sleep(0.8)
+        key("Right")
+        key("Right")
+        key("Return")
+        if not wait_for(lambda: "settings.ini can't be read" in text(), 5) or not os.path.isdir(settings):
+            failures.append("settings that can't be read were replaced, or nothing said")
+        os.rmdir(settings)
+        time.sleep(2.5)  # (its outcome shown, the settings settled)
+        # 5b (stopped under a private window's card)
+        if not private_card():
+            failures.append("no card before the stop")
+        time.sleep(0.8)
+        combo("Super_L", "Escape")
+        if not wait_for(lambda: "wb-ask closed 0 (stopped)" in text(), 5):
+            failures.append("a private window's card stayed after the stop key")
+        # 6
+        n = text().count("wb-ask open 0 confirm resume")
+        combo("Super_L", "Escape")
+        if not wait_for(lambda: text().count("wb-ask open 0 confirm resume") > n, 5):
+            failures.append("no resume card")
+        hubs = re.findall(r"started the hub \((\d+)\)", text())
+        hub_pid = int(hubs[-1]) if hubs else 0
+        if hub_pid > 1:
+            os.kill(hub_pid, signal.SIGKILL)
+        if not wait_for(lambda: len(re.findall(r"started the hub \(", text())) > len(hubs), 15):
+            failures.append("the hub wasn't started again")
+        time.sleep(1.0)
+        if not resume():
+            failures.append("the resume card wasn't shown again after the hub died under it")
     except StopIteration:
         pass
     finally:

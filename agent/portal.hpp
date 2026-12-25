@@ -48,6 +48,9 @@ void portal_stop();
  * Start's (then handled). */
 bool portal_confirmed(uint32_t id, bool yes, const std::string &closed);
 /* A binding revoked: the sessions it started end, their sockets closed. */
+/* Assistants stopped: the compositor closed the Starts' cards with no
+ * answer, so each is answered "other" (2) here. */
+void portal_stopped();
 void portal_binding_revoked(const std::string &binding);
 
 }  // namespace wb::agent

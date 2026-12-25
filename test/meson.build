@@ -112,6 +112,9 @@ numbers_test = executable(
   )
 test('numbers', numbers_test, suite: 'unit')
 
+test('whole_chars', executable('whole_chars_test', ['whole_chars_test.cpp', 'wb_test_main.cpp'],
+    include_directories: [inc_dir]), suite: 'unit')
+
 test('unique_fd', executable('unique_fd_test', ['unique_fd_test.cpp', 'wb_test_main.cpp'],
     include_directories: [inc_dir]), suite: 'unit')
 

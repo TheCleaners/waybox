@@ -3,6 +3,8 @@
  */
 #include "shim_session.hpp"
 
+#include <algorithm>
+
 #include "waybox/json.hpp"
 
 namespace wb::agent {
@@ -104,13 +106,22 @@ std::vector<std::string> ShimSession::lost() {
 							{"message", "the desktop's hub restarted: ask again"}}}}));
 		}
 	}
-	pending_.clear();
+	std::erase_if(pending_, [](const auto &e) { return e.second.method != "initialize"; });
 	return out;
+}
+
+bool ShimSession::initializing() const {
+	return std::ranges::any_of(pending_, [](const auto &e) { return e.second.method == "initialize"; });
 }
 
 std::vector<std::string> ShimSession::replay() {
 	std::vector<std::string> out;
-	if (!initialize_.empty()) {
+	if (initializing()) {
+		/* (never answered: as the agent sent it, and the answer is its) */
+		out.push_back(initialize_);
+		if (!initialized_.empty())
+			out.push_back(initialized_);
+	} else if (!initialize_.empty()) {
 		/* Its initialize again, under an id of the shim's own: the answer
 		 * isn't the agent's to see. */
 		auto m = json::parse(initialize_);
@@ -133,7 +144,7 @@ std::vector<std::string> ShimSession::replay() {
 
 std::vector<std::string> ShimSession::after_replay() const {
 	std::vector<std::string> out;
-	if (!initialize_.empty())
+	if (!initialize_.empty() && !initializing())
 		out.push_back(json::dump(json::Object{{"jsonrpc", "2.0"},
 				{"method", "notifications/tools/list_changed"}}));
 	for (const std::string &key : tool_listens_) {

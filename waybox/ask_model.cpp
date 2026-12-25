@@ -279,6 +279,21 @@ std::string AskModel::escaped(const std::string &s, size_t max) {
 	return wb::agent::display_name(s, max);
 }
 
+std::string AskModel::lines_text(const std::vector<std::string> &lines) {
+	std::string out;
+	for (size_t i = 0; i < lines.size(); ++i) {
+		if (i > 0)
+			out += '\n';
+		for (char c : lines[i]) {
+			if (c == '\n')
+				out += "\\x0a";
+			else
+				out += c;
+		}
+	}
+	return out;
+}
+
 std::vector<std::string> AskModel::argument_lines(size_t width) const {
 	std::vector<std::string> out;
 	size_t start = 0;

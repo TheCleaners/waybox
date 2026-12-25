@@ -277,3 +277,14 @@ WB_TEST(ask_model_provider_shows_everything) {
 	m.press(0, 10);  /* (Show all) */
 	WB_CHECK(m.provider_rows());
 }
+
+WB_TEST(ask_model_a_line_break_forges_no_line) {
+	wb::AskQuestion q;
+	q.confirm = true;
+	q.kind = "binding";
+	q.summary = {"Label: x\nProfile: safe", "Profile: full"};
+	q.arguments = wb::AskModel::lines_text(q.summary);
+	auto lines = wb::AskModel(q, 0, 0).argument_lines(80);
+	WB_CHECK(lines.size() == 2 && lines[0] == "Label: x\\x0aProfile: safe" && lines[1] == "Profile: full");
+	WB_CHECK(wb::AskModel::lines_text({}).empty());
+}

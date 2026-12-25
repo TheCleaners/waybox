@@ -37,6 +37,7 @@
 #include "waybox/platform.hpp"
 #include "waybox/contains.hpp"
 #include "waybox/unique_fd.hpp"
+#include "waybox/whole_chars.hpp"
 
 namespace wb::agent {
 
@@ -267,7 +268,7 @@ private:
 		/* What the agent says the call is for: its own words, bounded. */
 		std::string purpose;
 		if (auto p = meta.find("org.freedesktop.agent/purpose"); p != meta.end() && p->second.string())
-			purpose = p->second.string()->substr(0, 800);
+			purpose = wb::whole_chars(*p->second.string(), 800);
 		std::string call = calls_begin(who, *tool, args, std::move(sink), level(*tool), purpose);
 		/* (it may have ended already: refused) */
 		if (calls_.contains(key))
@@ -284,7 +285,7 @@ private:
 				return std::string();
 			if (it->second.string() == nullptr)
 				return std::nullopt;
-			return it->second.string()->substr(0, 200);
+			return std::string(wb::whole_chars(*it->second.string(), 200));
 		};
 		if (name == kSearchTool) {
 			auto query = text_arg("query");

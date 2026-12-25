@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "agent_portal_xml.h"
@@ -124,6 +125,14 @@ void respond(const std::string &request, const std::string &sender, guint32 resp
 	unregister(g->request_regs, request);
 }
 
+/* A Start no longer awaiting its answer: its card, if it's up, closed. */
+void forget_question(const Pending &p) {
+	if (p.question == 0)
+		return;  /* (not given an id yet: closed when it is, in start()) */
+	g->by_question.erase(p.question);
+	compositor_close_question(p.question);
+}
+
 /* A session ended (`why`): its socket closed, its Start's question no
  * longer awaited; Closed sent when the hub ended it, not its app. */
 void ended(const PortalSession &s, const char *why, bool by_hub) {
@@ -135,7 +144,7 @@ void ended(const PortalSession &s, const char *why, bool by_hub) {
 	std::erase_if(g->pending, [&](auto &kv) {
 		if (kv.second.session != s.handle)
 			return false;
-		g->by_question.erase(kv.second.question);
+		forget_question(kv.second);
 		unregister(g->request_regs, kv.first);
 		return true;
 	});
@@ -288,7 +297,7 @@ void request_method(GDBusConnection *, const char *sender, const char *path, con
 	/* Withdrawn: no Response; the session can't be started again. */
 	Pending p = std::move(it->second);
 	g->pending.erase(it);
-	g->by_question.erase(p.question);
+	forget_question(p);
 	if (PortalSession *s = g->sessions.find(p.session))
 		PortalSessions::refused(*s);
 	g_dbus_method_invocation_return_value(inv, nullptr);
@@ -468,8 +477,11 @@ void start(GDBusMethodInvocation *inv, const AppIdentity &app, GVariant *params)
 		if (!g)
 			return;
 		auto it = g->pending.find(req);
-		if (it == g->pending.end())
-			return;  /* (withdrawn, or its session ended, meanwhile) */
+		if (it == g->pending.end()) {  /* (withdrawn, or its session ended, meanwhile) */
+			if (id != 0)
+				compositor_close_question(id);
+			return;
+		}
 		if (id == 0) {
 			Pending gone = std::move(it->second);
 			g->pending.erase(it);
@@ -718,6 +730,20 @@ bool portal_confirmed(uint32_t id, bool yes, const std::string &closed) {
 	s->answered = true;
 	start_answered(*s, request, p.profile, binding, token, "yes");
 	return true;
+}
+
+void portal_stopped() {
+	if (!g)
+		return;
+	auto pending = std::exchange(g->pending, {});
+	g->by_question.clear();
+	for (const auto &[request, p] : pending) {
+		if (PortalSession *s = g->sessions.find(p.session))
+			PortalSessions::refused(*s);
+		respond(request, p.sender, 2);
+		say("portal: {}'s Start ended: assistants are stopped", p.app_id);
+		note(json::Object{{"what", "start"}, {"app_id", p.app_id}, {"session", p.session}, {"answer", "stopped"}}, true);
+	}
 }
 
 void portal_binding_revoked(const std::string &binding) {

@@ -293,8 +293,27 @@ int main(int argc, char **argv) {
 		fail(why);
 
 	wb::agent::ShimSession session;
-	std::string from_agent;
+	/* What's for the hub, sent as it takes it and never waited on: it
+	 * stops reading an agent whose answers queue up (MaxQueued), and those
+	 * answers come through here. The agent isn't read meanwhile. */
+	std::string from_agent, to_hub;
 	bool stdin_open = true;
+	/* False: the hub is gone. */
+	auto send_to_hub = [&] {
+		size_t sent = 0;
+		while (sent < to_hub.size()) {
+			ssize_t n = send(sock, to_hub.data() + sent, to_hub.size() - sent, MSG_DONTWAIT);
+			if (n < 0 && errno == EINTR)
+				continue;
+			if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+				break;
+			if (n <= 0)
+				return false;
+			sent += static_cast<size_t>(n);
+		}
+		to_hub.erase(0, sent);
+		return true;
+	};
 	auto to_agent = [](std::string_view line) {
 		std::string l(line);
 		l += '\n';
@@ -310,7 +329,10 @@ int main(int argc, char **argv) {
 	hub_lines();
 	char buf[65536];
 	for (;;) {
-		struct pollfd p[2] = {{sock, POLLIN, 0}, {stdin_open ? STDIN_FILENO : -1, POLLIN, 0}};
+		struct pollfd p[2] = {
+			{sock, static_cast<short>(to_hub.empty() ? POLLIN : POLLIN | POLLOUT), 0},
+			{stdin_open && to_hub.empty() ? STDIN_FILENO : -1, POLLIN, 0},
+		};
 		if (poll(p, 2, -1) < 0) {
 			if (errno == EINTR)
 				continue;
@@ -328,17 +350,17 @@ int main(int argc, char **argv) {
 			} else {
 				from_agent.append(buf, static_cast<size_t>(n));
 				each_line(from_agent, [&](std::string_view line) {
-					if (hub_gone || line.empty())
+					if (line.empty())
 						return;
 					session.from_agent(line);
-					std::string l(line);
-					l += '\n';
-					if (!write_all(sock, l.data(), l.size()))
-						hub_gone = true;
+					to_hub += line;
+					to_hub += '\n';
 				});
 			}
 		}
-		if (!hub_gone && p[0].revents != 0) {
+		if (!to_hub.empty() && !send_to_hub())
+			hub_gone = true;
+		if (!hub_gone && (p[0].revents & ~POLLOUT) != 0) {
 			ssize_t n = read(sock, buf, sizeof(buf));
 			if (n < 0 && errno == EINTR)
 				continue;
@@ -359,6 +381,7 @@ int main(int argc, char **argv) {
 			to_agent(line);
 		close(sock);
 		from_hub.clear();
+		to_hub.clear();
 		fprintf(stderr, "waybox-mcp: the desktop's hub went away; reconnecting\n");
 		sock = -1;
 		for (int waited = 0, delay = kRetryFirstMs; sock < 0 && waited < kRetryForMs;
@@ -369,11 +392,8 @@ int main(int argc, char **argv) {
 		if (sock < 0)
 			fail("the desktop's hub didn't come back: " + why);
 		fprintf(stderr, "waybox-mcp: reconnected\n");
-		for (const std::string &line : session.replay()) {
-			std::string l = line + "\n";
-			if (!write_all(sock, l.data(), l.size()))
-				break;  /* (gone again: the next read says so) */
-		}
+		for (const std::string &line : session.replay())
+			to_hub += line + "\n";
 		hub_lines();
 		for (const std::string &line : session.after_replay())
 			to_agent(line);
