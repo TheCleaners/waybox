@@ -199,3 +199,58 @@ WB_TEST(menu_save_ignores_planted_temporary_names) {
 	}
 	fs::remove_all(dir);
 }
+
+/* What the editor has no words for stays as it's written: an entry's label
+ * or icon changed, or another of its actions, leaves If's branches, the
+ * nested startup notification and the comments between them. */
+WB_TEST(menu_keeps_actions_it_does_not_understand) {
+	const std::string advanced =
+		"<action name=\"If\"><maximized>yes</maximized>\n"
+		"      <then><action name=\"Unmaximize\"/></then>\n"
+		"      <else><action name=\"Maximize\"/></else></action>";
+	const std::string notify =
+		"<action name=\"Execute\"><command>foot</command><startupnotify>"
+		"<enabled>yes</enabled><name>Foot</name></startupnotify></action>";
+	auto d = MenuDocument::from_string("<openbox_menu>\n<menu id=\"root-menu\" label=\"W\">\n"
+			"  <item label=\"One\">\n    " + advanced + "\n  </item>\n"
+			"  <item label=\"Two\">\n    <!-- first -->\n    <action name=\"Raise\" mine=\"1\"/>\n"
+			"    <!-- then -->\n    " + notify + "\n    <action name=\"Execute\">"
+			"<!-- why --><command>true</command></action>\n  </item>\n</menu>\n</openbox_menu>\n");
+	WB_CHECK(d.has_value());
+	if (!d)
+		return;
+	std::string text = d->to_string();
+	auto expect = [&](const std::string &from, const std::string &to) {
+		size_t at = text.find(from);
+		WB_CHECK(at != std::string::npos);
+		if (at != std::string::npos)
+			text.replace(at, from.size(), to);
+		WB_CHECK_EQ(d->to_string(), text);
+	};
+	MenuEntry one = d->menu("root-menu")->children[0];
+	WB_CHECK(one.actions.size() == 1 && one.actions[0].advanced);
+	one.label = "Uno";
+	WB_CHECK(d->set("root-menu", {0}, one));
+	expect("label=\"One\"", "label=\"Uno\"");
+	/* Another action of the same entry changed: only its own text. */
+	MenuEntry two = d->menu("root-menu")->children[1];
+	WB_CHECK(two.actions.size() == 3 && two.actions[1].advanced);
+	two.actions[2].options[0].second = "a & b";
+	WB_CHECK(d->set("root-menu", {1}, two));
+	expect("<command>true</command>", "<command>a &amp; b</command>");
+	two.actions[0].name = "Lower";
+	WB_CHECK(d->set("root-menu", {1}, two));
+	expect("name=\"Raise\"", "name=\"Lower\"");
+	/* One taken away, and one put between: the rest where they are. */
+	two.actions.erase(two.actions.begin());
+	two.actions.insert(two.actions.begin() + 1, {"Focus", {}, false});
+	WB_CHECK(d->set("root-menu", {1}, two));
+	WB_CHECK(d->menu("root-menu")->children[1] == two);
+	std::string out = d->to_string();
+	WB_CHECK(out.find(notify) != std::string::npos && out.find("<!-- why -->") != std::string::npos);
+	/* An advanced one replaced by a simple one: nothing of it left. */
+	one.actions = {{"Execute", {{"maximized", "no"}, {"then", ""}, {"else", ""}}, false}};
+	WB_CHECK(d->set("root-menu", {0}, one));
+	WB_CHECK(d->to_string().find("Unmaximize") == std::string::npos);
+	WB_CHECK(d->menu("root-menu")->children[0] == one);
+}
