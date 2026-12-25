@@ -36,7 +36,9 @@ void detach(xmlNode *node);
 /* <action>s: simple options (elements holding only text); anything more
  * (If, ForEach, nested elements) advanced. */
 std::vector<BoundAction> read_actions(xmlNode *parent);
-/* `parent`'s actions replaced by `actions` (its other children kept). */
+/* `parent`'s actions made `actions` (its other children kept): those there
+ * already keep their elements as written (an advanced one's insides, its
+ * attributes, comments), a changed one is changed in place. */
 void write_actions(xmlNode *parent, const std::vector<BoundAction> &actions);
 
 }  // namespace wb::xml_edit

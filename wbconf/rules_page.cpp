@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <map>
+#include <numeric>
 #include <string_view>
 
 #include "waybox/glib_ptr.hpp"
@@ -1101,48 +1102,75 @@ Restore keep_rule_edits(Ui *ui) {
 	};
 }
 
-void apply_rules(Ui *ui, wb::RcDocument &doc) {
+bool apply_rules(Ui *ui, wb::RcDocument &doc, std::string *error) {
 	auto &v = ui->rule_edits;
-	/* 1. Changed in place (indices as loaded still hold). */
+	const bool reordered = order_changed(ui);
+	/* rc.xml as it is now may have other rules than when it was read: each
+	 * rule found by what it was, never by its number alone. */
+	std::vector<RuleEdit *> saved;
 	for (auto &e : v)
-		if (e->orig && e->now && dirty(e.get()))
-			doc.set_app_rule(*e->orig, *e->now);
+		if (e->orig && e->was)
+			saved.push_back(e.get());
+	std::ranges::sort(saved, {}, [](RuleEdit *e) { return *e->orig; });
+	std::vector<wb::AppRule> was, now;
+	for (RuleEdit *e : saved)
+		was.push_back(*e->was);
+	for (const wb::AppRuleEntry &e : doc.app_rules())
+		now.push_back(e.rule);
+	const std::vector<std::optional<size_t>> found = wb::find_app_rules(was, now);
+	/* What's at each place in the document: a rule here, or one that came
+	 * since (nullptr), left where it is. */
+	std::vector<RuleEdit *> in_doc(now.size(), nullptr);
+	for (size_t i = 0; i < saved.size(); ++i) {
+		if (found[i]) {
+			in_doc[*found[i]] = saved[i];
+		} else if (reordered || dirty(saved[i])) {
+			bool there = std::ranges::find(now, was[i]) != now.end();
+			*error = wb::printf_string(there
+					? _("rc.xml changed, and which of its rules for \"%s\" is meant can't be told. "
+							"Reload from rc.xml to see what's there now.")
+					: _("the rule for \"%s\" isn't in rc.xml as it was read. Reload from rc.xml "
+							"to see what's there now."), match_text(was[i]).c_str());
+			return false;
+		}
+	}
+	/* 1. Changed in place. */
+	for (size_t i = 0; i < in_doc.size(); ++i)
+		if (in_doc[i] != nullptr && in_doc[i]->now && dirty(in_doc[i]))
+			doc.set_app_rule(i, *in_doc[i]->now);
 	/* 2. New ones at the end, in the list's order. */
-	std::vector<RuleEdit *> in_doc;
-	for (auto &e : v)
-		if (e->orig && e->now)
-			in_doc.push_back(e.get());
-	std::ranges::sort(in_doc, [](RuleEdit *a, RuleEdit *b) {
-		return *a->orig < *b->orig;
-	});
 	for (auto &e : v)
 		if (!e->orig && e->now && !incomplete(e.get())) {
 			doc.set_app_rule(std::nullopt, *e->now);
 			in_doc.push_back(e.get());
 		}
-	/* 3. Removed, from the last up (indices before it hold). */
-	std::vector<size_t> gone;
-	for (auto &e : v)
-		if (e->orig && !e->now)
-			gone.push_back(*e->orig);
-	std::sort(gone.rbegin(), gone.rend());
-	for (size_t i : gone)
-		doc.set_app_rule(i, std::nullopt);
-	/* 4. In the list's order. */
+	/* 3. Removed, from the last up (places before it hold). */
+	for (size_t i = in_doc.size(); i-- > 0;)
+		if (in_doc[i] != nullptr && !in_doc[i]->now) {
+			doc.set_app_rule(i, std::nullopt);
+			in_doc.erase(in_doc.begin() + static_cast<long>(i));
+		}
+	if (!reordered)
+		return true;
+	/* 4. In the list's order, those that came since where they are. */
 	std::vector<RuleEdit *> want;
 	for (auto &e : v)
 		if (e->now && !incomplete(e.get()))
 			want.push_back(e.get());
-	for (size_t t = 0; t < want.size() && t < in_doc.size(); ++t) {
-		size_t at = static_cast<size_t>(std::ranges::find(in_doc, want[t]) -
-				in_doc.begin());
-		if (at == t || at >= in_doc.size())
+	std::vector<size_t> at(in_doc.size()), target;  /* by the places above */
+	std::iota(at.begin(), at.end(), size_t{0});
+	auto next = want.begin();
+	for (size_t i = 0; i < in_doc.size(); ++i)
+		target.push_back(in_doc[i] == nullptr ? i : static_cast<size_t>(
+				std::ranges::find(in_doc, *next++) - in_doc.begin()));
+	for (size_t t = 0; t < target.size(); ++t) {
+		auto from = std::ranges::find(at, target[t]);
+		size_t k = static_cast<size_t>(from - at.begin());
+		if (k == t || !doc.move_app_rule(k, t))
 			continue;
-		doc.move_app_rule(at, t);
-		RuleEdit *r = in_doc[at];
-		in_doc.erase(in_doc.begin() + static_cast<long>(at));
-		in_doc.insert(in_doc.begin() + static_cast<long>(t), r);
+		std::rotate(at.begin() + static_cast<long>(t), from, from + 1);
 	}
+	return true;
 }
 
 void rule_changes(Ui *ui, const std::string &where, GtkWidget *target,

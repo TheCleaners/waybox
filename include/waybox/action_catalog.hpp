@@ -47,10 +47,11 @@ struct BoundAction {
 	bool operator==(const BoundAction &) const = default;
 };
 
-/* "Go to desktop 2", "Run foot", "Snap to the left half". */
-std::string describe_action(const BoundAction &a);
+/* "Go to desktop 2", "Run foot", "Snap to the left half". An advanced one
+ * is said to be edited in `file`, the one it's in. */
+std::string describe_action(const BoundAction &a, const char *file = "rc.xml");
 /* Several, as a key does them in order: "Raise, then Move". */
-std::string describe_actions(const std::vector<BoundAction> &a);
+std::string describe_actions(const std::vector<BoundAction> &a, const char *file = "rc.xml");
 
 }  // namespace wb
 

@@ -1,6 +1,9 @@
 #include "waybox/xml_edit.hpp"
 
+#include <algorithm>
 #include <cstring>
+#include <optional>
+#include <utility>
 
 namespace wb::xml_edit {
 
@@ -103,47 +106,112 @@ void remove(xmlNode *node) {
 	xmlFreeNode(node);
 }
 
+namespace {
+
+BoundAction read_action(xmlNode *action) {
+	BoundAction a;
+	a.name = attr(action, "name").value_or("");
+	if (a.name == "If" || a.name == "ForEach")
+		a.advanced = true;
+	for (xmlNode *c = action->children; c != nullptr; c = c->next) {
+		if (c->type != XML_ELEMENT_NODE)
+			continue;
+		for (xmlNode *g = c->children; g != nullptr; g = g->next)
+			if (g->type == XML_ELEMENT_NODE)
+				a.advanced = true;
+		xmlChar *t = xmlNodeGetContent(c);
+		std::string text = t != nullptr ? reinterpret_cast<const char *>(t) : "";
+		xmlFree(t);
+		a.options.emplace_back(reinterpret_cast<const char *>(c->name), trimmed(text));
+	}
+	return a;
+}
+
+std::vector<xmlNode *> action_nodes(xmlNode *parent) {
+	std::vector<xmlNode *> out;
+	for (xmlNode *c = parent->children; c != nullptr; c = c->next)
+		if (is_element(c, "action"))
+			out.push_back(c);
+	return out;
+}
+
+/* `a` in the element `was` was read from. The same options in the same
+ * order: only the text of those that differ (comments between them stay);
+ * else they're all written again. */
+void rewrite_action(xmlNode *node, const BoundAction &was, const BoundAction &a) {
+	xmlSetProp(node, xc("name"), xc(a.name.c_str()));
+	auto set_text = [](xmlNode *o, const std::string &v) {
+		xmlNodeSetContent(o, nullptr);
+		xmlNodeAddContent(o, xc(v.c_str()));  /* (escapes; SetContent wouldn't) */
+	};
+	if (!was.advanced && std::ranges::equal(was.options, a.options, {}, &std::pair<std::string, std::string>::first,
+			&std::pair<std::string, std::string>::first)) {
+		size_t i = 0;
+		for (xmlNode *c = node->children; c != nullptr; c = c->next)
+			if (c->type == XML_ELEMENT_NODE && i < a.options.size()) {
+				if (was.options[i].second != a.options[i].second)
+					set_text(c, a.options[i].second);
+				++i;
+			}
+		return;
+	}
+	xmlNodeSetContent(node, nullptr);
+	for (const auto &[k, v] : a.options) {
+		xmlNode *o = xmlNewNode(node->ns, xc(k.c_str()));
+		set_text(o, v);
+		xmlAddChild(node, o);
+	}
+}
+
+}  // namespace
+
 std::vector<BoundAction> read_actions(xmlNode *parent) {
 	std::vector<BoundAction> out;
-	for (xmlNode *action = parent->children; action != nullptr; action = action->next) {
-		if (!is_element(action, "action"))
-			continue;
-		BoundAction a;
-		a.name = attr(action, "name").value_or("");
-		if (a.name == "If" || a.name == "ForEach")
-			a.advanced = true;
-		for (xmlNode *c = action->children; c != nullptr; c = c->next) {
-			if (c->type != XML_ELEMENT_NODE)
-				continue;
-			for (xmlNode *g = c->children; g != nullptr; g = g->next)
-				if (g->type == XML_ELEMENT_NODE)
-					a.advanced = true;
-			xmlChar *t = xmlNodeGetContent(c);
-			std::string text = t != nullptr ? reinterpret_cast<const char *>(t) : "";
-			xmlFree(t);
-			a.options.emplace_back(reinterpret_cast<const char *>(c->name), trimmed(text));
-		}
-		out.push_back(std::move(a));
-	}
+	for (xmlNode *n : action_nodes(parent))
+		out.push_back(read_action(n));
 	return out;
 }
 
 void write_actions(xmlNode *parent, const std::vector<BoundAction> &actions) {
-	for (xmlNode *c = parent->children; c != nullptr;) {
-		xmlNode *next = c->next;
-		if (is_element(c, "action"))
-			remove(c);
-		c = next;
-	}
-	for (const BoundAction &a : actions) {
-		xmlNode *node = add_child(parent, "action");
-		xmlSetProp(node, xc("name"), xc(a.name.c_str()));
-		for (const auto &[k, v] : a.options) {
-			xmlNode *o = xmlNewNode(node->ns, xc(k.c_str()));
-			xmlNodeAddContent(o, xc(v.c_str()));
-			xmlAddChild(node, o);
+	const std::vector<xmlNode *> nodes = action_nodes(parent);
+	const std::vector<BoundAction> was = read_actions(parent);
+	/* Each action that's there already keeps its element, untouched. */
+	std::vector<std::optional<size_t>> from(actions.size());
+	std::vector<bool> used(nodes.size(), false);
+	size_t next = 0;
+	for (size_t j = 0; j < actions.size(); ++j)
+		for (size_t k = next; k < was.size(); ++k)
+			if (was[k] == actions[j]) {
+				from[j] = k;
+				used[k] = true;
+				next = k + 1;
+				break;
+			}
+	/* The others: in the element of one that isn't kept, where there's one
+	 * between their neighbors, or a new one. */
+	size_t free = 0;
+	for (size_t j = 0; j < actions.size(); ++j) {
+		if (from[j]) {
+			free = *from[j] + 1;
+			continue;
 		}
+		size_t end = nodes.size();
+		for (size_t i = j + 1; i < actions.size() && end == nodes.size(); ++i)
+			if (from[i])
+				end = *from[i];
+		if (free < end) {
+			used[free] = true;
+			rewrite_action(nodes[free], was[free], actions[j]);
+			++free;
+			continue;
+		}
+		xmlNode *node = xmlNewNode(parent->ns, xc("action"));
+		insert_before(parent, node, end < nodes.size() ? nodes[end] : nullptr);
+		rewrite_action(node, {}, actions[j]);
 	}
+	for (size_t k = 0; k < nodes.size(); ++k)
+		if (!used[k])
+			remove(nodes[k]);
 }
 
 }  // namespace wb::xml_edit

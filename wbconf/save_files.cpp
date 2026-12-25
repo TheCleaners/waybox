@@ -145,6 +145,14 @@ bool write_file_atomic(const std::string &path, const std::string &text, std::st
 	return keep_file(path, error) && wb::write_file_atomic(H::resolve_links(path), text, error);
 }
 
+std::optional<std::string> file_text(const std::string &path) {
+	wb::GCharPtr text;
+	gsize len = 0;
+	if (!g_file_get_contents(path.c_str(), wb::out_ptr(text), &len, nullptr))
+		return std::nullopt;
+	return std::string(text.get(), len);
+}
+
 bool remove_file(const std::string &path, std::string *error) {
 	if (!keep_file(path, error))
 		return false;

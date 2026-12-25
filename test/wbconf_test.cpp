@@ -1288,3 +1288,25 @@ WB_TEST(save_ignores_planted_temporary_names) {
 	}
 	fs::remove_all(dir);
 }
+
+/* Rules found again in a file changed since: by what they are, not by
+ * their number. */
+WB_TEST(app_rules_found_by_content) {
+	auto rule = [](const char *app) {
+		wb::AppRule r;
+		r.class_pattern = app;
+		return r;
+	};
+	using Places = std::vector<std::optional<size_t>>;
+	const wb::AppRule a = rule("a"), b = rule("b"), c = rule("c"), x = rule("x");
+	WB_CHECK((wb::find_app_rules({a, b, c}, {a, b, c}) == Places{0, 1, 2}));
+	/* One added first, two swapped, one gone, one changed. */
+	WB_CHECK((wb::find_app_rules({a, b, c}, {x, a, b, c}) == Places{1, 2, 3}));
+	WB_CHECK((wb::find_app_rules({a, b, c}, {b, a, c}) == Places{1, 0, 2}));
+	WB_CHECK((wb::find_app_rules({a, b, c}, {b, c}) == Places{std::nullopt, 0, 1}));
+	WB_CHECK((wb::find_app_rules({a, b, c}, {a, x, c}) == Places{0, std::nullopt, 2}));
+	/* Two alike: each its own while both are there; else it can't be told. */
+	WB_CHECK((wb::find_app_rules({a, b, a}, {x, a, b, a}) == Places{1, 2, 3}));
+	WB_CHECK((wb::find_app_rules({a, b, a}, {a, b}) == Places{std::nullopt, 1, std::nullopt}));
+	WB_CHECK((wb::find_app_rules({a, b}, {a, a, b}) == Places{std::nullopt, 2}));
+}

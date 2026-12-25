@@ -42,6 +42,8 @@ WB_TEST(descriptions) {
 	WB_CHECK(describe_action({"ShowMenu", {{"menu", "client-menu"}}}) == "Show the window menu");
 	WB_CHECK(describe_action({"Close", {}}) == "Close the window");
 	WB_CHECK(describe_action({"If", {}, true}) == "If (edit in rc.xml)");
+	WB_CHECK(wb::describe_actions({{"Raise", {}}, {"If", {}, true}}, "menu.xml").ends_with(
+			"(edit in menu.xml)"));
 	WB_CHECK(wb::describe_actions({{"Raise", {}}, {"Move", {}}}) ==
 			"Raise, then move with the mouse");
 }

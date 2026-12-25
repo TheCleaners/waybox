@@ -70,9 +70,10 @@ public:
 	std::optional<Value> get(const Path &path) const;
 	/* Objects on the way that aren't there are made; an index may be one
 	 * past the end (appending). False (nothing changed) through something
-	 * that isn't an object or array, or past the end. */
+	 * that isn't an object or array, or past the end, or if the edited text
+	 * wouldn't say just that. */
 	bool set(const Path &path, const Value &value);
-	/* False if it wasn't there. */
+	/* False (nothing changed) if it wasn't there, or couldn't be taken out. */
 	bool remove(const Path &path);
 	const std::string &text() const { return text_; }
 
@@ -84,10 +85,17 @@ private:
 	std::optional<Node> root_;
 
 	void reparse();
+	bool checked(const Path &path, const Value *value);
+	bool write(const Path &path, const Value &value);
+	bool take_out(const Path &path);
 	const Node *find(const Path &path) const;
 	void edit(size_t at, size_t len, const std::string &with);
 	std::string indent_unit() const;
 };
+
+/* The same value, whatever the order of an object's keys (30 and 30.0 are
+ * the same number). */
+bool same(const Value &a, const Value &b);
 
 /* Serialized as a new value would be, at `indent` (the line's), with
  * `unit` per level: scalars and arrays of scalars on one line, objects
