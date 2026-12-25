@@ -1588,6 +1588,7 @@ if python.found() and not get_option('tests_only')
         [capture_session_client, session_client, lock_client], 120],
     ['window_menu', 'window_menu_test.py', [], 90],
     ['window_state', 'window_state_test.py', [], 60],
+    ['startup_signal', 'startup_signal_test.py', [], 90],
     ['wlr_data_control', 'wlr_data_control_test.py', [wlr_dc_client, lock_client, dnd_client], 60],
     ['workspace', 'workspace_test.py', [workspace_client], 60],
     ['urgency', 'urgency_test.py', [activate_client, workspace_client], 60],

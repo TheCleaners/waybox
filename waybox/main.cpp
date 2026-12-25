@@ -118,23 +118,31 @@ int main(int argc, char **argv) {
 	wlr_log(WLR_INFO, "%s %s", PACKAGE_NAME, WB_BUILD_VERSION);
 	/* Programs Waybox starts (wbconf, scripts) can tell which build runs. */
 	setenv("WAYBOX_VERSION", WB_BUILD_VERSION, true);
-	if (wb_start_server(&server)) {
-		wlr_log(WLR_INFO, "%s", _("Successfully started server"));
-	} else {
-		wlr_log(WLR_ERROR, "%s", _("Failed to start server"));
-		wb_terminate(&server);
-		exit(EXIT_FAILURE);
-	}
-
+	/* Before the server starts: by then programs (and tests) see its log and
+	 * its socket, and a signal not listened for yet would end it. What comes
+	 * while it starts, a script's program ending too, is handled once the
+	 * loop runs. */
 	struct wl_event_source *signal_sources[5];
 	int n_signal_sources = 0;
 	for (int sig : {SIGINT, SIGTERM, SIGUSR1, SIGUSR2, SIGCHLD}) {
 		signal_sources[n_signal_sources++] = wl_event_loop_add_signal(
 				server.wl_event_loop, sig, handle_signal, &server);
 	}
-	/* What the scripts started while loading may have ended before SIGCHLD
-	 * was listened for: that signal is lost, so looked at once now. */
-	handle_signal(SIGCHLD, &server);
+	/* (event sources are not freed with the loop: before it goes) */
+	auto stop_listening = [&] {
+		for (int i = 0; i < n_signal_sources; i++) {
+			if (signal_sources[i] != nullptr)
+				wl_event_source_remove(signal_sources[i]);
+		}
+	};
+	if (wb_start_server(&server)) {
+		wlr_log(WLR_INFO, "%s", _("Successfully started server"));
+	} else {
+		wlr_log(WLR_ERROR, "%s", _("Failed to start server"));
+		stop_listening();
+		wb_terminate(&server);
+		exit(EXIT_FAILURE);
+	}
 
 	/* The input method's variables first: the autostart script, and what
 	 * it starts and hands to D-Bus, need them too. */
@@ -146,12 +154,7 @@ int main(int argc, char **argv) {
 
 	wl_display_run(server.wl_display);
 
-	/* Event sources are not freed with the loop; remove them first. */
-	for (int i = 0; i < n_signal_sources; i++) {
-		if (signal_sources[i] != nullptr)
-			wl_event_source_remove(signal_sources[i]);
-	}
-
+	stop_listening();
 	wb_terminate(&server);
 
 	return 0;

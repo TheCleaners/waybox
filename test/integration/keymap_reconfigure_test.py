@@ -81,10 +81,13 @@ def main():
         log.flush()
         return re.findall(r"wb-keymap (.+)", open(log_path).read())
 
-    def wait_keymaps(n, timeout=5.0):
+    def started():
+        return "Successfully started server" in open(log_path).read()
+
+    def wait_keymaps(n, timeout=15.0):
         end = time.time() + timeout
-        while time.time() < end:
-            if len(keymaps()) >= n:
+        while time.time() < end and proc.poll() is None:
+            if len(keymaps()) >= n and started():
                 break
             time.sleep(0.1)
         return keymaps()
