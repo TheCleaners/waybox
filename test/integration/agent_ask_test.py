@@ -54,6 +54,8 @@ QUESTION = {"profile": "trusted", "label": "laptop", "agent_claim": "Claude Code
             "sensitivity": "destroy", "summary": ["window: \"wb-1\""], "arguments": "window: \"wb-1\"",
             "digest": "sha256:x", "scopes": ["once", "session", "timed"], "timed_for": 900,
             "input_pause_ms": 300}
+EVERYTHING = ["Provider: Echo (org.example.Echo)", "All that assistants get of t0:"] + \
+             [f'  "line {i}": "{"word " * (i % 4)}"' for i in range(120)]
 CHANGE = {"kind": "level", "title": "Allow assistants more?",
           "lines": ["[Levels] destroy=ask   (now: unset)"], "digest": "sha256:y", "input_pause_ms": 300}
 
@@ -399,7 +401,7 @@ def main():
         # selection; none of it an answer)
         tools = [{"name": f"t{i}", "sensitivity": "act" if i == 1 else "read", "reach": "local",
                   "description": f"Tool {i}", "arguments": []} for i in range(14)]
-        pq = confirm(kind="provider", lines=["Provider: Echo (org.example.Echo)"], id="org.example.Echo",
+        pq = confirm(kind="provider", lines=EVERYTHING, id="org.example.Echo",
                      name="Echo", exec="/usr/bin/python3 /opt/echo/echo_provider.py", description="Echoes",
                      note="Approve to run it.", arguments_known=True, tools=tools, tools_changed=True,
                      description_plain="Echoes text back")
@@ -462,12 +464,57 @@ def main():
                 d.sync()
                 if not wait_for(lambda: text().count(f"wb-ask scroll {pq} ") > scrolls):
                     failures.append("the wheel over the card didn't scroll its list")
+            # ("Show all": every line it was given, scrolled to the last and no
+            # further; then the rows again)
+            def click_all():
+                at = re.findall(rf"wb-ask (?:rows|everything) {pq} at (\d+) (\d+)", text())
+                m = re.findall(rf"wb-ask rect {pq} (-?\d+) (-?\d+) \d+ \d+", text())
+                xtest.fake_input(d, X.MotionNotify, x=g.x + int(m[-1][0]) + int(at[-1][0]),
+                                 y=g.y + int(m[-1][1]) + int(at[-1][1]))
+                d.sync()
+                time.sleep(0.05)
+                xtest.fake_input(d, X.ButtonPress, 1)
+                xtest.fake_input(d, X.ButtonRelease, 1)
+                d.sync()
+            if wins:
+                click_all()
+                if not wait_for(lambda: f"wb-ask everything {pq} " in text()):
+                    failures.append("Show all didn't show everything on a provider's card")
+                before = len(text())
+                key("Next")
+                if not wait_for(lambda: f"wb-ask scroll {pq} 12\n" in text()[before:]):
+                    failures.append("Page Down didn't scroll what Show all shows")
+                before = len(text())
+                for _ in range(60):
+                    xtest.fake_input(d, X.ButtonPress, 5)
+                    xtest.fake_input(d, X.ButtonRelease, 5)
+                d.sync()
+
+                def ends():
+                    return re.findall(rf"wb-ask scroll {pq} (\d+)", text()[before:])
+                if not wait_for(lambda: len(ends()) > 3 and ends()[-1] == ends()[-2]) or \
+                        not 60 < int(ends()[-1]) < len(EVERYTHING):
+                    failures.append(f"everything, scrolled to its end: {ends()[-3:]}")
+                before = len(text())
+                click_all()
+                if not wait_for(lambda: f"wb-ask rows {pq} " in text()[before:]):
+                    failures.append("Show less didn't bring the rows back")
             if answer_of(pq, 0.2)[0] is not None or confirmed_of(pq, 0.2)[0] is not None:
                 failures.append("unfolding or scrolling answered the card")
             key("Escape")
             if confirmed_of(pq)[0] != "no":
                 failures.append(f"the provider's card, Escape: {confirmed_of(pq)}")
             wait_for(lambda: f"wb-ask done {pq}" in text(), 5)
+        # (more than the rows hold: counted, the rest said to be under Show all)
+        many = [dict(tools[0], name=f"m{i}") for i in range(203)]
+        many[0]["arguments"] = [{"name": f"a{i}", "type": "string"} for i in range(204)]
+        mq = confirm(kind="provider", lines=EVERYTHING, id="org.example.Echo", name="Echo", exec="/bin/echo",
+                     arguments_known=True, tools=many)
+        if mq is None or not wait_for(lambda: re.search(rf"wb-ask rows {mq} at \d+ \d+ more 3 4\n", text())):
+            failures.append(f"203 tools, one with 204 arguments: {re.findall(rf'wb-ask rows {mq} .*', text())[-1:]}")
+        time.sleep(0.45)
+        key("Escape")
+        wait_for(lambda: f"wb-ask done {mq}" in text(), 5)
         # (keep denying: Tab past the answers to "15 minutes", Return: denied,
         # and the hub told to keep denying for 15 minutes)
         kq = ask()

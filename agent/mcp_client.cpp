@@ -68,12 +68,43 @@ std::vector<std::string> McpClient::list(const std::string &cursor) {
 		return {};
 	}
 	listing_now_ = true;
-	if (cursor.empty())
+	if (cursor.empty()) {
 		listing_.clear();
+		listed_names_.clear();
+		list_bytes_ = list_pages_ = 0;
+	}
 	json::Object params;
 	if (!cursor.empty())
 		params["cursor"] = cursor;
 	return {request("list:" + std::to_string(next_++), "tools/list", std::move(params))};
+}
+
+bool McpClient::take_page(const json::Value &result, size_t size) {
+	auto refuse = [this](std::string why) {
+		listing_now_ = relist_ = false;
+		listing_.clear();
+		listed_names_.clear();
+		state_ = State::Failed;
+		bad_list_ = true;
+		error_ = std::move(why);
+		return false;
+	};
+	list_bytes_ += size;
+	if (list_bytes_ > kMaxListBytes)
+		return refuse(std::format("its tool list is longer than {} bytes", kMaxListBytes));
+	if (++list_pages_ > kMaxListPages)
+		return refuse(std::format("its tool list has more than {} pages", kMaxListPages));
+	const json::Value *t = result.get("tools");
+	if (t == nullptr || t->array() == nullptr)
+		return true;
+	for (const json::Value &tool : *t->array()) {
+		if (listing_.size() >= kMaxListTools)
+			return refuse(std::format("its tool list has more than {} tools", kMaxListTools));
+		if (std::string name = tool.str("name"); !listed_names_.insert(name).second)
+			return refuse("its tool list has \"" + name + "\" twice");
+		listing_.push_back(tool);
+	}
+	return true;
 }
 
 bool McpClient::take_tools_changed() {
@@ -212,9 +243,8 @@ std::vector<std::string> McpClient::on_response(const std::string &rid, const js
 			error_ = "tools/list refused";
 			return {};
 		}
-		if (const json::Value *t = result->get("tools"); t != nullptr && t->array() != nullptr)
-			for (const json::Value &tool : *t->array())
-				listing_.push_back(tool);
+		if (!take_page(*result, size))
+			return {};
 		std::string cursor = result->str("nextCursor");
 		if (!cursor.empty()) {
 			listing_now_ = false;
@@ -223,6 +253,7 @@ std::vector<std::string> McpClient::on_response(const std::string &rid, const js
 		listing_now_ = false;
 		tools_ = std::move(listing_);
 		listing_.clear();
+		listed_names_.clear();
 		state_ = State::Ready;
 		tools_changed_ = true;
 		if (std::exchange(relist_, false))

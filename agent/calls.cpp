@@ -23,6 +23,7 @@
 #include "line_diff.hpp"
 #include "providers.hpp"
 #include "ui_tools.hpp"
+#include "waybox/whole_chars.hpp"
 
 namespace wb::agent {
 
@@ -89,8 +90,8 @@ struct Asking {
 	std::deque<std::string> behind;     /* calls waiting for it */
 	std::deque<std::chrono::steady_clock::time_point> asked;  /* QuestionRate */
 	std::vector<Grant> grants;
-	/* Tools the user said to keep denying, until when (unix seconds; 0:
-	 * for the rest of the connection): denied unasked. */
+	/* Tools the user said to keep denying ("provider\ntool"), until when
+	 * (unix seconds; 0: for the rest of the connection): denied unasked. */
 	std::unordered_map<std::string, int64_t> stop_asking;
 };
 
@@ -197,6 +198,11 @@ double ms_since(std::chrono::steady_clock::time_point t) {
 	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
 }
 
+/* A tool of a provider: two providers' tools may share a name. */
+std::string tool_key(const OfferedTool &t) {
+	return t.provider + "\n" + t.tool;
+}
+
 void release(Call &c);
 void dispatch_waiting();
 void record_flow(const Call &c);
@@ -275,6 +281,8 @@ void unknown(Call &c, const char *why) {
 	 * provider) */
 }
 
+void deny(Call &c, const std::string &text, const char *outcome, const char *why);
+
 gboolean on_timeout(gpointer data) {
 	auto *id = static_cast<std::string *>(data);
 	auto it = g != nullptr ? g->calls.find(*id) : decltype(g->calls)::iterator{};
@@ -289,8 +297,16 @@ gboolean on_deadline(gpointer data) {
 	auto *id = static_cast<std::string *>(data);
 	auto it = g != nullptr ? g->calls.find(*id) : decltype(g->calls)::iterator{};
 	if (g != nullptr && it != g->calls.end()) {
-		it->second->deadline = 0;
-		unknown(*it->second, "CallDeadline");
+		Call &c = *it->second;
+		c.deadline = 0;
+		if (c.state == State::Waiting)
+			/* (never sent: its provider, or the agent, is at MaxInFlight
+			 * still, with calls that don't end) */
+			deny(c, "Refused: it waited too long for a free slot (CallDeadline): " + (c.tool.provider_name.empty()
+					? c.tool.provider : c.tool.provider_name) + " is still busy with earlier calls. "
+					"Nothing was done.", "refused", "busy");
+		else
+			unknown(c, "CallDeadline");
 	}
 	return G_SOURCE_REMOVE;
 }
@@ -302,7 +318,14 @@ void arm_timeout(Call &c) {
 			on_timeout, new std::string(c.id), [](gpointer d) { delete static_cast<std::string *>(d); });
 }
 
-void deny(Call &c, const std::string &text, const char *outcome, const char *why);
+/* CallDeadline from now: how long it may wait for a slot, then (anew, once
+ * it's sent) how long its provider may take. */
+void arm_deadline(Call &c) {
+	if (c.deadline != 0)
+		g_source_remove(c.deadline);
+	c.deadline = g_timeout_add_full(G_PRIORITY_DEFAULT, static_cast<guint>(g->t.call_deadline.count()),
+			on_deadline, new std::string(c.id), [](gpointer d) { delete static_cast<std::string *>(d); });
+}
 
 /* A Replaces= tool's file now: its digest ("absent": no file), or "" if
  * it can't be read. Its content in `text`. */
@@ -348,8 +371,7 @@ void dispatch(Call &c) {
 	++g->by_provider[c.tool.provider];
 	c.holds_slot = true;
 	arm_timeout(c);
-	c.deadline = g_timeout_add_full(G_PRIORITY_DEFAULT, static_cast<guint>(g->t.call_deadline.count()),
-			on_deadline, new std::string(c.id), [](gpointer d) { delete static_cast<std::string *>(d); });
+	arm_deadline(c);
 	std::string id = c.id;
 	/* (its answer may come at once, ending the call: the handle is then
 	 * kept only if the call still is) */
@@ -460,31 +482,55 @@ bool may_run(const Call &c) {
 			g->by_provider[c.tool.provider] < g->t.max_in_flight;
 }
 
+/* Every waiting call that has a slot, in order: one whose agent or
+ * provider is at MaxInFlight holds back only its own, never the others
+ * behind it. */
 void dispatch_waiting() {
 	if (g == nullptr)
 		return;
-	for (auto it = g->waiting.begin(); it != g->waiting.end();) {
-		auto c = g->calls.find(*it);
-		if (c == g->calls.end() || c->second->state != State::Waiting) {
-			it = g->waiting.erase(it);
-			continue;
-		}
-		if (!may_run(*c->second)) {
-			++it;
-			continue;
-		}
-		it = g->waiting.erase(it);
-		dispatch(*c->second);
+	std::erase_if(g->waiting, [](const std::string &id) {
+		auto c = g->calls.find(id);
+		return c == g->calls.end() || c->second->state != State::Waiting;
+	});
+	/* (looked for anew each time: sending one may end it at once, and
+	 * bring others in line) */
+	for (;;) {
+		auto it = std::ranges::find_if(g->waiting, [](const std::string &id) {
+			auto c = g->calls.find(id);
+			return c != g->calls.end() && c->second->state == State::Waiting && may_run(*c->second);
+		});
+		if (it == g->waiting.end())
+			return;
+		std::string id = *it;
+		g->waiting.erase(it);
+		dispatch(*g->calls.at(id));
 	}
 }
 
-/* Run once allowed: a slot now, or in line for one. */
+constexpr const char *kLockedText = "the screen is locked: nothing is read or done until it's unlocked";
+
+/* A call that got as far as waiting when the screen locked: answered as
+ * one made while it's locked. */
+void refuse_locked(Call &c) {
+	std::string id = c.id;
+	if (c.sink.fail)
+		c.sink.fail(-32603, kLockedText);
+	c.sink = {};
+	end(c, "refused", "locked");
+	erase(id);
+}
+
+/* Run once allowed: a slot now, or in line for one. (`c` may be gone
+ * after: answered already.) */
 void admit(Call &c) {
+	if (g->locked) {
+		refuse_locked(c);
+		return;
+	}
 	c.state = State::Waiting;
-	if (may_run(c) && g->waiting.empty())
-		dispatch(c);
-	else
-		g->waiting.push_back(c.id);
+	arm_deadline(c);
+	g->waiting.push_back(c.id);
+	dispatch_waiting();
 }
 
 /* What a grant or a question is scoped to: destroy's target window. */
@@ -633,7 +679,7 @@ json::Object question_for(const Call &c) {
 					std::to_string(c.replaced.removed) + " removed; the change below)";
 		std::string line = k + ": " + val;
 		if (line.size() > 160)
-			line = line.substr(0, 157) + "\xe2\x80\xa6";
+			line = std::string(wb::whole_chars(line, 157)) + "\xe2\x80\xa6";
 		summary.push_back(line);
 		arguments += std::string(first ? "\n" : ",\n") + "  " + json::dump(json::Value(k)) + ": " + val;
 		first = false;
@@ -753,7 +799,7 @@ void decide(Call &c) {
 		return;
 	}
 	Asking &a = g->asking[c.who.conn];
-	if (auto it = a.stop_asking.find(c.tool.tool); it != a.stop_asking.end()) {
+	if (auto it = a.stop_asking.find(tool_key(c.tool)); it != a.stop_asking.end()) {
 		if (it->second == 0 || it->second > static_cast<int64_t>(time(nullptr))) {
 			deny(c, it->second == 0 ? "The user asked not to be asked about this tool again; nothing was done."
 					: "The user asked not to be asked about this tool for a while; nothing was done.",
@@ -838,8 +884,58 @@ void calls_stop() {
 }
 
 void calls_set_locked(bool locked) {
-	if (g != nullptr)
-		g->locked = locked;
+	if (g == nullptr)
+		return;
+	g->locked = locked;
+	if (!locked)
+		return;
+	/* Allowed, or about to be asked about, but not sent yet: refused, as
+	 * new ones are. (Its question, if one is up, the compositor closes.) */
+	std::vector<std::string> ids;
+	for (const auto &[id, c] : g->calls)
+		if (c->state == State::Waiting || c->state == State::AskWait)
+			ids.push_back(id);
+	for (const std::string &id : ids)
+		if (auto it = g->calls.find(id); it != g->calls.end())
+			refuse_locked(*it->second);
+}
+
+void calls_provider_changed(const std::string &provider) {
+	if (g == nullptr)
+		return;
+	size_t grants = 0;
+	for (auto &[conn, a] : g->asking) {
+		grants += std::erase_if(a.grants, [&](const Grant &gr) { return gr.provider == provider; });
+		std::erase_if(a.stop_asking, [&](const auto &s) { return s.first.starts_with(provider + "\n"); });
+	}
+	if (grants > 0 && g->audit != nullptr)
+		g->audit->write(json::Object{{"event", "revoke"}, {"provider", provider},
+				{"grants", static_cast<double>(grants)}, {"why", "approval"}}, true);
+	/* Its calls not sent yet, for the tool as it was: refused. Those
+	 * waiting first, so closing a question doesn't ask the next. */
+	std::vector<std::string> waiting, up;
+	for (const auto &[id, c] : g->calls)
+		if (c->tool.provider == provider) {
+			if (c->state == State::AskWait || c->state == State::Waiting)
+				waiting.push_back(id);
+			else if (c->state == State::Asking)
+				up.push_back(id);
+		}
+	waiting.insert(waiting.end(), up.begin(), up.end());
+	for (const std::string &id : waiting) {
+		auto it = g->calls.find(id);
+		if (it == g->calls.end())
+			continue;
+		Call &c = *it->second;
+		if (c.state == State::Asking && c.question != 0) {
+			compositor_close_question(c.question);
+			g->questions.erase(c.question);
+		}
+		deny(c, "Refused: the user's approval of this tool's provider changed meanwhile. Nothing was done.",
+				"refused", "approval");
+	}
+	if (grants > 0 || !waiting.empty())
+		hub_state_changed();
 }
 
 void calls_refused(const Caller &who, const OfferedTool &tool, const json::Object &args,
@@ -878,7 +974,7 @@ std::string calls_begin(const Caller &who, const OfferedTool &tool, const json::
 		end(*c, "refused", why);
 	};
 	if (g->locked) {
-		refuse("locked", "the screen is locked: nothing is read or done until it's unlocked");
+		refuse("locked", kLockedText);
 		return id;
 	}
 	/* Stopped: only reading, until the user resumes. */
@@ -1017,7 +1113,7 @@ void calls_answered(uint32_t question, const std::string &answer, const AnswerDe
 	}
 	c.decision = "asked-denied";
 	if (d.stop_asking)
-		g->asking[conn].stop_asking[c.tool.tool] = d.stop_until;
+		g->asking[conn].stop_asking[tool_key(c.tool)] = d.stop_until;
 	deny(c, d.closed.empty() ? "The user declined this call; nothing was done."
 			: "The question was closed (" + d.closed + "); nothing was done.", "denied",
 			d.closed.empty() ? "asked" : d.closed.c_str());
@@ -1183,6 +1279,7 @@ void calls_cancel(const std::string &id) {
 			next_question(conn);
 	} else if (c.state == State::Waiting) {
 		end(c, "cancelled", "agent");
+		std::erase(g->waiting, id);
 		erase(id);
 	} else if (c.state == State::Dispatched) {
 		c.state = State::CancellationRequested;

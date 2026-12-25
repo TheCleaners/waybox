@@ -114,6 +114,12 @@ std::string offered_name(const std::string &short_name, const std::string &tool)
  * - `compositor`: the compositor's own provider (named in Hello), the only
  *   one that may have its short name; `desktop` and `ui` are the hub's
  *   own. */
+/* What agents get of a tool, whole: its name, the manifest's description
+ * and title, the schemas of the program's definition (`def`), the hints the
+ * manifest implies. merge_tools offers exactly this, and the approval's
+ * card shows it. */
+json::Object given_definition(const std::string &name, const ManifestTool &t, const json::Value &def);
+
 std::vector<OfferedTool> merge_tools(const Manifest &m, const json::Array &live,
 		const json::Array *approved, std::vector<std::string> &notes, bool compositor);
 /* Short names no other provider may take. */

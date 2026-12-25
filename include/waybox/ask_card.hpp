@@ -7,7 +7,8 @@
  * monitor under the pointer: what an assistant asks to do, who asks (the
  * user's facts plainly, the agent's claims set apart), the arguments in
  * monospace (cut visibly, or all of them with Show All), and the answers,
- * Deny first. Its logic is AskModel's (ask_model.hpp): this draws it and
+ * Deny first. A provider's card has its tools as rows, and under Show All
+ * every word assistants get of them. Its logic is AskModel's (ask_model.hpp): this draws it and
  * maps clicks to its buttons.
  *
  * Answered, it stays up briefly with the outcome in place of its buttons
@@ -99,6 +100,7 @@ private:
 	CairoSurface provider_icon_;
 	Rect program_hit_{0, 0, 0, 0}, above_hit_{0, 0, 0, 0}, below_hit_{0, 0, 0, 0};
 	std::vector<std::pair<size_t, Rect>> tool_hits_;  /* each shown row's header */
+	int count_y_ = 0;  /* the line above the tools: how many, and Show all */
 	size_t tools_shown_ = 0;  /* rows whose header is in view */
 	int list_h_ = 0;  /* the tools' well's height, as measured */
 	int content_h_ = 0;  /* all its rows' height */
@@ -106,14 +108,22 @@ private:
 	bool follow_selection_ = false;  /* (the keys moved it: kept in view) */
 	std::vector<std::pair<int, int>> row_spans_;  /* each row's top and bottom, in the list */
 	void scroll_list(int by);
-	/* The well's rows in view, and how many come after them. */
+	/* The well's rows from the scroll on, as many as it shows; `more`: how
+	 * many are left below. */
 	std::vector<std::string> well_rows(int w, size_t *more);
-	/* All of them, wrapped once for a width, folded or not (long arguments
-	 * take a while). */
-	const std::vector<std::string> &wrapped(int w);
-	std::vector<std::string> rows_;
-	int rows_w_ = -1;
-	bool rows_expanded_ = false;
+	/* The full view's text as rows, wrapped as far as asked for: it may be
+	 * long (all that assistants get of a provider), and is wrapped once. */
+	struct {
+		int w = -1;
+		std::vector<std::string> lines, rows;
+		size_t next = 0;  /* the first line not wrapped yet */
+	} full_;
+	void wrap_full(int w, size_t rows);
+	/* The folded one's, wrapped once too. */
+	struct {
+		int w = -1;
+		std::vector<std::string> rows;
+	} summary_;
 
 	struct wb_server *server_;
 	SwitcherStyle style_;

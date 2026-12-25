@@ -12,7 +12,9 @@ For an agent of each era, through waybox-mcp:
    replayed (its new acknowledgement not passed on);
 3. the agent is told its tools may have changed (on its listen stream,
    with its id, in the stateless era);
-4. calls work again, on the new hub.
+4. calls work again, on the new hub;
+5. an initialize the hub went away before answering is answered by the
+   new one, once, and to the agent.
 
 Usage: agent_reconnect_test.py <hub> <shim> <compositor interface XML>
 """
@@ -20,6 +22,7 @@ import json
 import os
 import queue
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -142,6 +145,26 @@ def main():
                 if m.get("method") == "notifications/subscriptions/acknowledged"]
         if acks:
             failures.append(f"newer: a second acknowledgement reached the agent: {acks}")
+        # 5 (the hub held, so that it can't answer first)
+        early = ShimAgent(shim, h.env)
+        agents.append(early)
+        if "connected to" not in early.p.stderr.readline():
+            failures.append("early: not connected")
+        h.hub.send_signal(signal.SIGSTOP)
+        early.send({"jsonrpc": "2.0", "id": "first", "method": "initialize",
+                    "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                               "clientInfo": {"name": "early", "version": "1"}}})
+        time.sleep(0.5)
+        h.restart()
+        r = early.until(lambda m: m.get("id") == "first", 15)
+        if not r or "serverInfo" not in r.get("result", {}):
+            failures.append(f"early: its initialize after the restart: {r}")
+        early.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        early.send({"jsonrpc": "2.0", "id": 2, "method": "ping"})
+        if not early.until(lambda m: m.get("id") == 2):
+            failures.append("early: nothing answered after its initialize")
+        if len(early.seen) != 2:
+            failures.append(f"early: more than its answers: {early.seen}")
     finally:
         for a in agents:
             if a.p.poll() is None:

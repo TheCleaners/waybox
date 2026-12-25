@@ -17,6 +17,8 @@
  *   not have taken effect; the provider is asked to stop. Its slot stays
  *   taken until the provider answers or goes away: one that ignores the
  *   request to stop still gets at most MaxInFlight calls.
+ * - Past MaxInFlight (per agent, per provider) a call waits, at most
+ *   CallDeadline; one that can't run holds back no other that can.
  * - Cancelled by the agent: waiting, it's cancelled (nothing was done);
  *   dispatched, the provider is asked to stop, and its answer, when it
  *   comes, is recorded, not sent. Likewise for an agent that leaves.
@@ -101,7 +103,13 @@ json::Array calls_flow_seen(unsigned conn);
 /* A refusal by level, for the audit (the agent was told "unknown tool"). */
 void calls_refused(const Caller &who, const OfferedTool &tool, const json::Object &args,
 		const std::string &why);
-/* The screen locked or unlocked: calls are refused meanwhile. */
+/* A provider's approval changed (withdrawn, refused, or its manifest isn't
+ * the one approved any more): what the user granted was for its tools as
+ * they were, so its grants and "don't ask again"s go, and its calls not
+ * sent yet are refused. */
+void calls_provider_changed(const std::string &provider);
+/* The screen locked or unlocked: calls are refused meanwhile, those
+ * waiting to be sent when it locks included. */
 void calls_set_locked(bool locked);
 
 /* The text an agent gets for an outcome unknown. */

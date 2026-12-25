@@ -305,7 +305,7 @@ UiNotice ui_notice(const std::string &title, const std::string &body,
 		return std::string(e.get());
 	};
 	n.summary = title;
-	std::string who = from.empty() ? "an assistant" : "an assistant calling itself “" + from + "”";
+	std::string who = ui_from_text(from);
 	n.body = (body.empty() ? std::string() : plain(body) + "\n\n") + "From " + plain(who) + ".";
 	for (size_t i = 0; i < labels.size() && i < kMaxActions; ++i) {
 		n.actions.push_back(std::format("a{}", i));
