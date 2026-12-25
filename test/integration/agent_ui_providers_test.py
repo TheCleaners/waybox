@@ -167,13 +167,15 @@ def main():
 
     def start(pid):
         token = os.path.join(tokens, pid + ".token")
+        before = h.hub_log().count(f"agent UI: {pid} renders")  # (started before, maybe)
         s = Standin(uiprov, sock, pid, ui_xml, token if os.path.exists(token) else "-")
         standins.append(s)
         got = s.line("answer ")
         if got is None or json.loads(got.split(' ', 1)[1]).get('ok') is not True or \
                 json.loads(got.split(' ', 1)[1]).get('state') != "approved":
             failures.append(f"{pid} registering: {got}")
-        if s.line("ready") is None or not wait(lambda: f"agent UI: {pid} renders" in h.hub_log()):
+        if s.line("ready") is None or \
+                not wait(lambda: h.hub_log().count(f"agent UI: {pid} renders") > before):
             failures.append(f"{pid}: no D-Bus with the hub: {h.hub_log()[-600:]}")
         return s
 
