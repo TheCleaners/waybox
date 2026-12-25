@@ -23,8 +23,6 @@ driven as an assistant drives it (MCP on its stdin and stdout):
 9. a hub whose program was replaced on disk since it started (an install
    over it; here, a copy beside a copied shim, deleted): still the hub.
 
-Skips (exit 77) without a headless display.
-
 Usage: agent_shim_test.py <waybox> <hub> <shim>
 """
 import json
@@ -37,8 +35,6 @@ import sys
 import tempfile
 import time
 import wbtest
-
-SKIP = 77
 
 
 def main():
@@ -134,9 +130,16 @@ def main():
             line = self.p.stdout.readline()
             return json.loads(line) if line else None
 
+        def until(self, pred):
+            """The next line `pred` takes; None: the shim ended first."""
+            while (line := self.read()) is not None and not pred(line):
+                pass
+            return line
+
         def call(self, obj):
+            """The answer to `obj` (a notification can come before it)."""
             self.send(obj)
-            return self.read()
+            return self.until(lambda m: m.get("id") == obj["id"])
 
     meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientCapabilities": {},
@@ -144,9 +147,6 @@ def main():
 
     try:
         if not wait_for(lambda: os.path.exists(agent_sock)):
-            if "started the hub" not in text():
-                print("SKIP: no hub started (headless display?)", file=sys.stderr)
-                return SKIP
             failures.append("the hub's agent socket never appeared")
         # 2, 3
         a = Shim("--label", "laptop")
@@ -184,9 +184,11 @@ def main():
         res = (disc or {}).get("result", {})
         if res.get("supportedVersions") != ["2026-07-28"] or res.get("resultType") != "complete":
             failures.append(f"server/discover: {disc}")
-        ack = b.call({"jsonrpc": "2.0", "id": "listen-1", "method": "subscriptions/listen",
-                      "params": {"_meta": meta, "notifications": {"toolsListChanged": True}}})
-        if not ack or ack.get("method") != "notifications/subscriptions/acknowledged" or \
+        b.send({"jsonrpc": "2.0", "id": "listen-1", "method": "subscriptions/listen",
+                "params": {"_meta": meta, "notifications": {"toolsListChanged": True}}})
+        ack = b.until(lambda m: m.get("id") == "listen-1" or
+                      m.get("method") == "notifications/subscriptions/acknowledged")
+        if not ack or "params" not in ack or \
                 ack["params"]["_meta"].get("io.modelcontextprotocol/subscriptionId") != "listen-1":
             failures.append(f"subscriptions/listen: {ack}")
         lst = b.call({"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {"_meta": meta}})
