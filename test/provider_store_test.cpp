@@ -107,6 +107,19 @@ WB_TEST(provider_argument_lines) {
 	WB_CHECK(few.size() == 3 && few.back() == "  \u2026 2 more");
 }
 
+WB_TEST(provider_definition_lines_leave_nothing_out) {
+	auto v = *wb::json::parse(R"({"name":"a","deep":{"list":[1,"two",{"three":"d\u202eeep\nline"}],"e":{},"f":[]},
+		"long":[")" + std::string(200, 'x') + R"("]})");
+	auto lines = wb::agent::json_lines(v);
+	std::string all;
+	for (const std::string &l : lines)
+		all += l + "\n";
+	auto back = wb::json::parse(all);
+	WB_CHECK(back && *back == v);
+	WB_CHECK(std::ranges::find(lines, "  \"name\": \"a\",") != lines.end() ||
+			std::ranges::find(lines, "  \"name\": \"a\"") != lines.end());
+}
+
 WB_TEST(provider_approval_digest_translations) {
 	using wb::agent::approval_digest;
 	std::string base = "[Provider]\nId=org.x.Y\nName=Y\nName[de]=Ypsilon\nName[fr]=Igrec\n"
@@ -250,4 +263,16 @@ WB_TEST(sandboxed_manifests_found) {
 		else
 			WB_CHECK(f.app_id == "org.example.Bad" && !f.manifest.error.empty());
 	}
+}
+
+/* A header with blanks before it, written like a translation: a group to the
+ * manifest's reader, so part of what's approved. */
+WB_TEST(approval_digest_covers_what_looks_translated) {
+	const std::string base = "[Provider]\nVersion=1\nName=N\nName[de]=M\n";
+	const std::string d = wb::agent::approval_digest(base, {});
+	WB_CHECK(wb::agent::approval_digest(replaced(base, "Name[de]=M", "Name[de]=O"), {}) == d);
+	for (const char *line : {" [Tool read]=x]", "\t[Tool [a]=x]", " [Tool read]=x] \r"})
+		WB_CHECK(wb::agent::approval_digest(base + line + "\nSensitivity=read\n", {}) !=
+				wb::agent::approval_digest(base + "\nSensitivity=read\n", {}) &&
+				wb::agent::translated_languages(line).empty());
 }

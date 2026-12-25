@@ -22,6 +22,8 @@
 #include <vector>
 
 #include "say.hpp"
+#include "waybox/agent_settings_files.hpp"
+#include "waybox/atomic_file.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "agents.hpp"
 #include "ask_hub.hpp"
@@ -155,6 +157,7 @@ void on_changed(GDBusConnection *, const char *, const char *, const char *, con
 					wb::agent::settings_stopped();
 					wb::agent::ask_hub_stopped();
 					wb::agent::hub_state_stopped();
+					wb::agent::portal_stopped();
 				}
 			}
 			else
@@ -232,27 +235,26 @@ bool start(Hub &hub, int fd) {
 }
 
 /* The tunables: suggested values, then the distribution's settings
- * (each system folder, the least preferred first), then the user's. */
+ * (each system folder, the least preferred first), then the user's if it
+ * counts. */
 wb::agent::Tunables read_tunables() {
 	wb::agent::Tunables t;
 	std::vector<std::string> notes;
-	auto apply = [&](const std::string &dir, bool system) {
-		std::string path = dir + "/agents/tools/settings.ini";
-		wb::GCharPtr text;
-		gsize len = 0;
-		if (!g_file_get_contents(path.c_str(), wb::out_ptr(text), &len, nullptr))
+	auto apply = [&](const std::string &path, bool system) {
+		/* (a regular file: a FIFO there would hold up the hub) */
+		auto text = wb::read_regular_file(path, 1024 * 1024);
+		if (!text)
 			return;
 		std::vector<std::string> mine;
-		wb::agent::apply_tunables(t, std::string_view(text.get(), len), system, mine);
+		wb::agent::apply_tunables(t, *text, system, mine);
 		for (const std::string &n : mine)
 			say("{}: {}", path.c_str(), n.c_str());
 	};
-	std::vector<std::string> system;
-	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
-		system.emplace_back(*d);
-	for (auto it = system.rbegin(); it != system.rend(); ++it)
+	const wb::AgentSettingsFiles files = wb::agent_settings_files();
+	for (auto it = files.system.rbegin(); it != files.system.rend(); ++it)
 		apply(*it, true);
-	apply(g_get_user_config_dir(), false);
+	if (!files.user.empty())
+		apply(files.user, false);
 	return t;
 }
 
@@ -324,6 +326,9 @@ int main() {
 		wb::agent::providers_start_external(std::string(g_get_user_state_dir()) + "/agents/tools",
 				WB_HUB_VERSION, tunables);
 		wb::agent::providers_listen(dir + "/hub");
+		wb::agent::providers_on_approval_lost([](const std::string &id) {
+			wb::agent::calls_provider_changed(id);
+		});
 		wb::agent::providers_on_review([](const std::string &id, bool by_app) {
 			wb::agent::hub_state_review_provider(id, by_app);
 		});

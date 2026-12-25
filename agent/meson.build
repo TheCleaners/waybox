@@ -21,7 +21,7 @@ agent_hub_exe = executable(
    'hub_state.cpp', 'bindings.cpp', 'peer.cpp', 'desktop_tools.cpp', 'ui_providers.cpp',
   'ui_tools.cpp', 'file_chooser.cpp', 'ui_choice.cpp', 'tool_list.cpp', 'line_diff.cpp', 'asks.cpp', 'ask_hub.cpp', 'provider_store.cpp', 'json_schema.cpp', 'portal.cpp', agent_hub_xml_h, agent_portal_xml_h,
    agent_portal_src, agent_hub_src,
-   json_src, ini_doc_src, agent_clients_src],
+   json_src, ini_doc_src, agent_clients_src, agent_settings_files_src, atomic_file_src],
   include_directories: [inc_dir],
   dependencies: [dependency('gio-unix-2.0')],
   cpp_args: ['-DWB_HUB_VERSION="' + meson.project_version() + '"', '-DWB_SCHEMA_GREGEX',

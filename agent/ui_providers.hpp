@@ -50,6 +50,9 @@ void ui_providers_start(const Tunables &t);
 /* How often a request waiting on the user says so: well within
  * CallTimeout (a third of it, at most every 10 s). */
 guint ui_keepalive_ms(const Tunables &t);
+/* Who asks, as every surface says it: the name an agent gives itself is a
+ * claim, shown escaped and bounded. */
+std::string ui_from_text(const std::string &from);
 
 /* The user's choice of what shows each kind ([Agent UI], ui_choice.hpp):
  * set by the settings, followed by every request after. */

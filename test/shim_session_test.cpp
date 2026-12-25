@@ -86,3 +86,26 @@ WB_TEST(shim_answered_calls_not_owed) {
 	s.from_hub(R"({"jsonrpc":"2.0","id":"l","result":{}})");
 	WB_CHECK(s.replay().empty() && s.after_replay().empty());
 }
+
+WB_TEST(shim_unanswered_initialize_answered_by_the_next_hub) {
+	ShimSession s;
+	const std::string init = R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})";
+	s.from_agent(init);
+	s.from_agent(R"({"jsonrpc":"2.0","id":2,"method":"ping"})");
+	/* Nothing is owed for it yet; the ping is told to ask again. */
+	auto owed = s.lost();
+	WB_CHECK(owed.size() == 1 && *parse(owed[0]).get("id")->number() == 2);
+	/* As it was sent, its answer the agent's. */
+	auto replay = s.replay();
+	WB_CHECK(replay.size() == 1 && replay[0] == init);
+	WB_CHECK(s.after_replay().empty());
+	/* (that hub gone too, before answering) */
+	WB_CHECK(s.lost().empty());
+	WB_CHECK(s.replay().size() == 1);
+	WB_CHECK(s.from_hub(R"({"jsonrpc":"2.0","id":1,"result":{}})"));
+	/* Answered: from here on replayed under the shim's own id. */
+	s.lost();
+	replay = s.replay();
+	WB_CHECK(replay.size() == 1 && parse(replay[0]).get("id")->string() != nullptr);
+	WB_CHECK(s.after_replay().size() == 1);
+}

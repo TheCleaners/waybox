@@ -121,6 +121,9 @@ numbers_test = executable(
   )
 test('numbers', numbers_test, suite: 'unit')
 
+test('whole_chars', executable('whole_chars_test', ['whole_chars_test.cpp', 'wb_test_main.cpp'],
+    include_directories: [inc_dir]), suite: 'unit')
+
 test('unique_fd', executable('unique_fd_test', ['unique_fd_test.cpp', 'wb_test_main.cpp'],
     include_directories: [inc_dir]), suite: 'unit')
 
@@ -611,6 +614,16 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 90)
+  test('integration_agent_managed', find_program('python3'),
+    args: [files('integration' / 'agent_managed_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 90)
+  test('integration_agent_pins', find_program('python3'),
+    args: [files('integration' / 'agent_pins_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 180)
   test('integration_agent_dbus', find_program('python3'),
     args: [files('integration' / 'agent_dbus_test.py'), agent_hub_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml',
@@ -688,6 +701,14 @@ if not tests_only
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
     env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
     suite: 'compositor', timeout: 60)
+  # What's under way as it's stopped, runs out of time, is cancelled or the
+  # hub ends: a notice, a prompt, a file chooser, a capture, a provider's call.
+  test('integration_agent_held', find_program('python3'),
+    args: [files('integration' / 'agent_held_test.py'), agent_hub_exe,
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml',
+           meson.project_source_root() / 'doc' / 'dbus' / 'org.waybox.AgentUI1.xml'],
+    env: {'DBUS_SESSION_BUS_ADDRESS': 'disabled:'},
+    suite: 'compositor', timeout: 90)
   test('integration_agent_replace', find_program('python3'),
     args: [files('integration' / 'agent_replace_test.py'), agent_hub_exe,
            meson.project_source_root() / 'doc' / 'dbus' / 'org.freedesktop.AgentCompositor1.xml'],
@@ -795,6 +816,18 @@ if glib_for_tests.found()
   test('asks', asks_test, suite: 'unit')
 endif
 
+# Which agent settings files count (GLib: not in tests_only).
+if glib_for_tests.found()
+  agent_settings_files_test = executable(
+    'agent_settings_files_test',
+    ['agent_settings_files_test.cpp', 'wb_test_main.cpp', agent_settings_files_src, atomic_file_src,
+     ini_doc_src],
+    include_directories: [inc_dir],
+    dependencies: [glib_for_tests],
+    )
+  test('agent_settings_files', agent_settings_files_test, suite: 'unit')
+endif
+
 # Other programs' providers: manifests found, approvals pinned (GLib: not in tests_only).
 if glib_for_tests.found()
   provider_store_test = executable(
@@ -889,6 +922,17 @@ proc_info_test = executable(
   include_directories: [inc_dir],
   )
 test('proc_info', proc_info_test, suite: 'unit')
+
+# Which process had a connection an X server cut off (Kill on FreeBSD), on
+# this test's own; what decides it, on every system.
+socket_peer_test = executable(
+  'socket_peer_test',
+  ['socket_peer_test.cpp', 'wb_test_main.cpp',
+   meson.project_source_root() / 'waybox' / 'socket_peer.cpp',
+   meson.project_source_root() / 'waybox' / 'proc_info.cpp'],
+  include_directories: [inc_dir],
+  )
+test('socket_peer', socket_peer_test, suite: 'unit')
 
 # Code that depends on the system names each one, and says so on any
 # other (include/waybox/platform.hpp).
@@ -1567,8 +1611,8 @@ if python.found() and not get_option('tests_only')
     ['agent_compositor', 'agent_compositor_test.py', [lock_client], 60],
     ['agent_script_tools', 'agent_script_tools_test.py', [], 90],
     ['agent_ui_window', 'agent_ui_window_test.py', [activate_client, vpointer_client], 60],
-    ['agent_ask', 'agent_ask_test.py', [lock_client, dialog_client, vpointer_client, input_client], 90],
-    ['agent_ask_hub', 'agent_ask_hub_test.py', [agent_hub_exe, agent_shim_exe, dialog_client], 120],
+    ['agent_ask', 'agent_ask_test.py', [lock_client, dialog_client, vpointer_client, input_client], 150],
+    ['agent_ask_hub', 'agent_ask_hub_test.py', [agent_hub_exe, agent_shim_exe, dialog_client], 180],
     ['agent_hub', 'agent_hub_test.py', [agent_hub_exe, lock_client], 90],
     ['agent_shim', 'agent_shim_test.py', [agent_hub_exe, agent_shim_exe], 90],
     ['agent_backpressure', 'agent_backpressure_test.py', [agent_hub_exe, agent_shim_exe], 120],

@@ -182,8 +182,8 @@ WB_TEST(ask_model_provider_rows) {
 	q.confirm = true;
 	q.kind = "provider";
 	q.provider_card.given = true;
-	q.provider_card.tools = {{"a", "", "read", "local", "", "", {}, ""}, {"b", "", "act", "local", "", "", {}, ""},
-			{"c", "", "content", "local", "", "", {}, ""}};
+	q.provider_card.tools = {{"a", "", "read", "local", "", "", {}, 0, ""}, {"b", "", "act", "local", "", "", {}, 0, ""},
+			{"c", "", "content", "local", "", "", {}, 0, ""}};
 	WB_CHECK(q.provider_card.highest() == "act");
 	wb::AskModel m(q, 0, 500);
 	/* Up and Down move along the tools, held at the ends; never an answer,
@@ -251,4 +251,40 @@ WB_TEST(ask_model_keep_saying_no) {
 	wb::AskQuestion priv;
 	priv.kind = "ask_private";
 	WB_CHECK(wb::AskModel(priv, 0, 0).lasting_lead().empty());
+}
+
+WB_TEST(ask_model_provider_shows_everything) {
+	wb::AskQuestion q;
+	q.confirm = true;
+	q.kind = "provider";
+	q.provider_card.given = true;
+	q.provider_card.tools = {{"a", "", "read", "local", "", "", {}, 0, ""}};
+	/* A tool past those laid out still counts toward the highest. */
+	q.provider_card.more_tools = {"exec"};
+	WB_CHECK(q.provider_card.highest() == "exec");
+	q.arguments = "one\ntwo";
+	wb::AskModel m(q, 0, 0);
+	WB_CHECK(m.provider_rows());
+	m.press(0, 10);  /* (Show all) */
+	WB_CHECK(!m.provider_rows() && m.expanded());
+	/* The keys scroll it; Space on a row has no row to unfold. */
+	m.key("Down", 10);
+	m.key("Page_Down", 10);
+	WB_CHECK(m.scroll() == 1 + wb::AskModel::kPage && m.tool_selected() == 0);
+	m.key("Page_Up", 10);
+	m.key("Page_Up", 10);
+	WB_CHECK(m.scroll() == 0);
+	m.press(0, 10);  /* (Show all) */
+	WB_CHECK(m.provider_rows());
+}
+
+WB_TEST(ask_model_a_line_break_forges_no_line) {
+	wb::AskQuestion q;
+	q.confirm = true;
+	q.kind = "binding";
+	q.summary = {"Label: x\nProfile: safe", "Profile: full"};
+	q.arguments = wb::AskModel::lines_text(q.summary);
+	auto lines = wb::AskModel(q, 0, 0).argument_lines(80);
+	WB_CHECK(lines.size() == 2 && lines[0] == "Label: x\\x0aProfile: safe" && lines[1] == "Profile: full");
+	WB_CHECK(wb::AskModel::lines_text({}).empty());
 }

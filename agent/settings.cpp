@@ -2,6 +2,8 @@
  * The hub's levels from the settings, kept current (settings.hpp).
  */
 #include "say.hpp"
+#include "waybox/agent_settings_files.hpp"
+#include "waybox/atomic_file.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "settings.hpp"
 
@@ -36,7 +38,8 @@ struct Settings {
 	bool watch = false;
 	bool loaded = false;
 	LevelSettings levels;
-	std::string confirmed_path, user_path;
+	std::string confirmed_path;
+	std::string ignored;  /* why the user's file isn't read ("": it is) */
 	wb::GObjectPtr<GFileMonitor> monitor;
 	~Settings();
 	guint settle = 0;
@@ -57,12 +60,10 @@ Settings::~Settings() {
 std::unique_ptr<Settings> g;
 
 std::string read_file(const std::string &path, bool *found = nullptr) {
-	wb::GCharPtr text;
-	gsize len = 0;
-	bool ok = g_file_get_contents(path.c_str(), wb::out_ptr(text), &len, nullptr);
+	auto text = wb::read_regular_file(path, 1024 * 1024);
 	if (found != nullptr)
-		*found = ok;
-	return ok ? std::string(text.get(), len) : std::string();
+		*found = text.has_value();
+	return text.value_or("");
 }
 
 json::Array keys_of(const std::vector<Unconfirmed> &us) {
@@ -139,15 +140,20 @@ void ask_if_needed() {
 void load() {
 	LevelSettings next;
 	std::vector<std::string> notes;
-	std::vector<std::string> system;
-	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
-		system.emplace_back(*d);
+	const wb::AgentSettingsFiles files = wb::agent_settings_files();
+	if (!files.note.empty())
+		notes.push_back(files.note);
+	if (files.ignored != g->ignored)
+		say("settings: {}", files.ignored.empty() ? "the user's settings.ini is read again"
+				: "the user's settings.ini is ignored: " + files.ignored);
+	g->ignored = files.ignored;
+	const bool managed = files.user.empty();
 	AskSettings asks;
 	UiChoice ui;
 	ListSettings lists;
-	for (auto it = system.rbegin(); it != system.rend(); ++it) {
+	for (auto it = files.system.rbegin(); it != files.system.rend(); ++it) {
 		bool found = false;
-		std::string text = read_file(*it + "/agents/tools/settings.ini", &found);
+		std::string text = read_file(*it, &found);
 		if (found) {
 			next.apply(text, true, notes);
 			asks.apply(text, notes);
@@ -155,11 +161,13 @@ void load() {
 			lists.apply(text, notes);
 		}
 	}
-	std::string on_disk = read_file(g->confirmed_path);
+	/* (the user's file ignored: what they confirmed of it is, too, and
+	 * stays on disk for when it counts again) */
+	std::string on_disk = managed ? std::string() : read_file(g->confirmed_path);
 	next.set_confirmed(on_disk, notes);
 	std::string before = g->levels.confirmed_text(), preset = g->levels.preset();
 	/* (a missing file sets nothing: everything back to the defaults) */
-	std::string user_text = read_file(g->user_path);
+	std::string user_text = managed ? std::string() : read_file(files.user);
 	next.apply(user_text, false, notes);
 	/* (the asks: menu entries and how each starts; offering one raises
 	 * nothing, the click is the consent) */
@@ -179,9 +187,11 @@ void load() {
 	std::string after = g->levels.confirmed_text();
 	/* The file lowered something: confirmed at once, and recorded. */
 	static const std::string none = LevelSettings().confirmed_text();
-	if (after != on_disk && !(on_disk.empty() && after == none))
-		g->audit->write(json::Object{{"event", "settings"}, {"what", "lowered"}}, true);
-	write_confirmed();
+	if (!managed) {
+		if (after != on_disk && !(on_disk.empty() && after == none))
+			g->audit->write(json::Object{{"event", "settings"}, {"what", "lowered"}}, true);
+		write_confirmed();
+	}
 	if (g->loaded && (after != before || g->levels.preset() != preset))
 		agents_tools_changed();
 	g->loaded = true;
@@ -218,7 +228,6 @@ void settings_start(const Tunables &t, Audit *audit, bool watch) {
 	g->audit = audit;
 	g->watch = watch;
 	std::string dir = std::string(g_get_user_config_dir()) + "/agents/tools";
-	g->user_path = dir + "/settings.ini";
 	g->confirmed_path = std::string(g_get_user_state_dir()) + "/agents/tools/confirmed.ini";
 	load();
 	if (!watch)
@@ -247,6 +256,15 @@ json::Array settings_unconfirmed_state() {
 		out.push_back(json::Object{{"key", LevelSettings::shown_key(u.key)},
 				{"file", u.file_value}, {"confirmed", u.confirmed_value}});
 	return out;
+}
+
+std::string settings_ignored() {
+	if (!g)
+		return {};
+	/* (as the files are now: the system's aren't watched) */
+	if (wb::agent_settings_files().ignored != g->ignored)
+		load();
+	return g->ignored;
 }
 
 bool settings_propose() {
@@ -285,6 +303,12 @@ void settings_confirmed(uint32_t id, bool yes, const std::string &closed) {
 		g->audit->write(json::Object{{"event", "settings"}, {"what", "kept"},
 				{"question", static_cast<double>(id)}, {"keys", keys_of(shown)}}, true);
 		say("settings: the raises were kept waiting (not asked again until the file changes)");
+		return;
+	}
+	if (!settings_ignored().empty()) {
+		/* (the system's settings changed under the card) */
+		g->audit->write(json::Object{{"event", "confirm"}, {"what", "closed"}, {"why", "managed"},
+				{"question", static_cast<double>(id)}});
 		return;
 	}
 	/* Exactly what was shown, then the file looked at again. */
