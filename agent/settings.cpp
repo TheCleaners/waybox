@@ -3,6 +3,7 @@
  */
 #include "say.hpp"
 #include "waybox/agent_settings_files.hpp"
+#include "waybox/atomic_file.hpp"
 #include "waybox/glib_ptr.hpp"
 #include "settings.hpp"
 
@@ -59,12 +60,10 @@ Settings::~Settings() {
 std::unique_ptr<Settings> g;
 
 std::string read_file(const std::string &path, bool *found = nullptr) {
-	wb::GCharPtr text;
-	gsize len = 0;
-	bool ok = g_file_get_contents(path.c_str(), wb::out_ptr(text), &len, nullptr);
+	auto text = wb::read_regular_file(path, 1024 * 1024);
 	if (found != nullptr)
-		*found = ok;
-	return ok ? std::string(text.get(), len) : std::string();
+		*found = text.has_value();
+	return text.value_or("");
 }
 
 json::Array keys_of(const std::vector<Unconfirmed> &us) {
