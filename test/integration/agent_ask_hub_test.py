@@ -19,6 +19,9 @@ through XTEST), a binding "laptop" at "safe" (capture off), two windows.
    the settings the system's alone (agent tools stay on);
 5. the stop key: the grant is gone; a private window's card up is closed
    by it, its answer not taken for the next one's;
+5c. UserSettings=ignore in the system's file: the user's Enabled=,
+   StopKey= and AskPrivate= don't count, "don't ask again" isn't offered,
+   nor kept when the card was up before;
 6. the hub dying with one of Waybox's own cards up (a private window's,
    the resume card): it's shown again when next asked for.
 
@@ -410,16 +413,65 @@ def main():
             failures.append("settings that can't be read were replaced, or nothing said")
         os.rmdir(settings)
         time.sleep(2.5)  # (its outcome shown, the settings settled)
+        # 10 (UserSettings=ignore set under a private window's card: the
+        # answer isn't kept)
+        if not private_card():
+            failures.append("no card before the settings were managed")
+        ours = open(sysfile).read()
+
+        def write_system(text):
+            with open(sysfile + ".new", "w") as f:
+                f.write(text)
+            os.replace(sysfile + ".new", sysfile)
+        write_system(ours.replace("[Agent Tools]\n", "[Agent Tools]\nUserSettings=ignore\n"))
+        time.sleep(0.8)
+        key("Right")
+        key("Right")
+        key("Return")
+        if not wait_for(lambda: "your settings are ignored here: " + sysfile in text(), 5) \
+                or os.path.exists(settings):
+            failures.append("don't ask again was kept in settings that are ignored, or nothing said")
+        time.sleep(2.5)
+        # (then the user's file isn't read: agent tools stay on, the stop key
+        # as it was, private windows asked about, "don't ask again" not
+        # offered)
+        theirs = "[Agent Tools]\nEnabled=false\nStopKey=Super+F9\nAskPrivate=any\n"
+        with open(settings, "w") as f:
+            f.write(theirs)
+        proc.send_signal(signal.SIGUSR2)  # (Reconfigure)
+        if not wait_for(lambda: "agent tools: the user's settings.ini is ignored: " + sysfile in text(), 5):
+            failures.append("ignoring the user's settings isn't logged")
+        if wait_for(lambda: "agent tools: turned off" in text(), 2):
+            failures.append("ignored settings turned agent tools off")
+        elif not private_card():
+            failures.append("ignored settings' AskPrivate= counted")
+        else:
+            cards = re.findall(r"wb-ask queued 0 lines=\d+ scopes=(\d+)", text())
+            if cards[-2:] != ["3", "1"]:
+                failures.append(f"the answers offered, before and with ignored settings: {cards[-2:]}")
+            time.sleep(0.8)
+            combo("Super_L", "Escape")
+            if not wait_for(lambda: "wb-ask closed 0 (stopped)" in text(), 5):
+                failures.append("ignored settings' StopKey= counted")
+            if not resume():
+                failures.append("not resumed (managed)")
+        if open(settings).read() != theirs:
+            failures.append(f"ignored settings were written: {open(settings).read()!r}")
+        write_system(ours)
+        os.remove(settings)
+        proc.send_signal(signal.SIGUSR2)
+        time.sleep(2.0)
         # 6 (a private window's card)
         if not private_card():
             failures.append("no card before the hub died")
         kill_hub()
         # 5b (stopped under a private window's card)
+        stops = text().count("wb-ask closed 0 (stopped)")
         if not private_card():
             failures.append("a private window's card wasn't shown again after the hub died under it")
         time.sleep(0.8)
         combo("Super_L", "Escape")
-        if not wait_for(lambda: "wb-ask closed 0 (stopped)" in text(), 5):
+        if not wait_for(lambda: text().count("wb-ask closed 0 (stopped)") >= stops + 1, 5):
             failures.append("a private window's card stayed after the stop key")
         # 6 (the resume card)
         n = text().count("wb-ask open 0 confirm resume")

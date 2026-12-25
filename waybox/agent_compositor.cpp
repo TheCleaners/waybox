@@ -44,6 +44,7 @@ extern char **environ;
 #include "waybox/agent_tools_provider.hpp"
 #include "waybox/proc_info.hpp"
 #include "waybox/xdg_shell.h"
+#include "waybox/agent_settings_files.hpp"
 #include "waybox/ask.hpp"
 #include "waybox/atomic_file.hpp"
 #include "waybox/async.hpp"
@@ -822,12 +823,10 @@ namespace {
  * setting there). A file that can't be read: off, as nothing says
  * otherwise for certain. */
 bool agent_tools_enabled() {
-	std::vector<std::string> dirs;
-	dirs.emplace_back(g_get_user_config_dir());
-	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
-		dirs.emplace_back(*d);
-	for (const std::string &dir : dirs) {
-		std::string path = dir + "/agents/tools/settings.ini";
+	const wb::AgentSettingsFiles files = wb::agent_settings_files();
+	if (!files.ignored.empty())  /* (said here too: the hub may not run) */
+		wlr_log(WLR_INFO, "agent tools: the user's settings.ini is ignored: %s", files.ignored.c_str());
+	for (const std::string &path : files.by_preference()) {
 		wb::GKeyFilePtr kf(g_key_file_new());
 		wb::GErrorPtr err;
 		bool loaded = g_key_file_load_from_file(kf.get(), path.c_str(), G_KEY_FILE_NONE, wb::out_ptr(err));
@@ -847,13 +846,8 @@ bool agent_tools_enabled() {
  * default, said in the log (never no stop key at all). */
 void read_stop_key(AgentCompositor *ac) {
 	std::string spec = "Super+Escape";
-	std::vector<std::string> dirs;
-	dirs.emplace_back(g_get_user_config_dir());
-	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
-		dirs.emplace_back(*d);
-	for (const std::string &dir : dirs) {
+	for (const std::string &path : wb::agent_settings_files().by_preference()) {
 		wb::GKeyFilePtr kf(g_key_file_new());
-		std::string path = dir + "/agents/tools/settings.ini";
 		wb::GCharPtr v;
 		if (g_key_file_load_from_file(kf.get(), path.c_str(), G_KEY_FILE_NONE, nullptr))
 			v.reset(g_key_file_get_string(kf.get(), "Agent Tools", "StopKey", nullptr));
@@ -1367,12 +1361,8 @@ constexpr size_t kMaxSettings = 1024 * 1024;
 /* The agent settings' files, the user's first: AskPrivate= is read from
  * the first that says it (app ids, ;-separated, or "any"). */
 std::string ask_private_setting() {
-	std::vector<std::string> dirs;
-	dirs.emplace_back(g_get_user_config_dir());
-	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
-		dirs.emplace_back(*d);
-	for (const std::string &dir : dirs)
-		if (auto text = wb::read_regular_file(dir + "/agents/tools/settings.ini", kMaxSettings))
+	for (const std::string &path : wb::agent_settings_files().by_preference())
+		if (auto text = wb::read_regular_file(path, kMaxSettings))
 			if (auto v = wb::ini::Document::parse(*text).get("Agent Tools", "AskPrivate"))
 				return *v;
 	return {};
@@ -1390,10 +1380,14 @@ bool ask_private_allowed(const std::string &app_id) {
 
 /* The user's settings with AskPrivate= set, the rest as it is (its other
  * lines, one that means nothing here included). "" if done, else why not:
- * a file that's there but can't be read isn't replaced. */
+ * a file that's there but can't be read isn't replaced, one that doesn't
+ * count isn't written. */
 std::string write_ask_private(const std::string &value) {
 	namespace fs = std::filesystem;
-	const fs::path path = fs::path(g_get_user_config_dir()) / "agents/tools/settings.ini";
+	const wb::AgentSettingsFiles files = wb::agent_settings_files();
+	if (files.user.empty())
+		return "your settings are ignored here: " + files.ignored;
+	const fs::path path = files.user;
 	std::error_code ec;
 	fs::path target = path;
 	if (fs::is_symlink(path, ec)) {  /* (a link stays one: its file is written) */
@@ -1477,7 +1471,11 @@ void agent_compositor_ask_about(struct wb_server *server, struct wb_toplevel *t,
 	q.summary = {"Ask: " + label, "Window: " + (app_id.empty() ? std::string("(no app id)")
 			: "\"" + app_id + "\" (as the app calls itself)")};
 	q.arguments = wb::AskModel::lines_text(q.summary);
-	q.scopes = {"once", "session", "timed"};
+	/* (not asking again is a setting of the user's: not offered where
+	 * theirs don't count; the card says so) */
+	q.scopes = {"once"};
+	if (wb::agent_settings_files().ignored.empty())
+		q.scopes.insert(q.scopes.end(), {"session", "timed"});
 	wlr_log(WLR_INFO, "wb-ask-private shown %s %s", window.c_str(), ask.c_str());
 	ask_enqueue(server, q, 500);
 }
