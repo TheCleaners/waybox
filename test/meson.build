@@ -1611,6 +1611,8 @@ if python.found() and not get_option('tests_only')
     ['urgency', 'urgency_test.py', [activate_client, workspace_client], 60],
     ['switcher_keys', 'switcher_keys_test.py', [activate_client], 60],
     ['stuck_window', 'stuck_window_test.py', [activate_client], 90],
+    ['idle_wakeups', 'idle_wakeups_test.py', [activate_client] + (is_variable('wbconf_exe')
+        ? [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'] : []), 120],
     ['geometry_actions', 'geometry_actions_test.py', [activate_client], 60],
     ['x_display', 'x_display_test.py', [], 60],
     ['xwayland', 'xwayland_test.py', [vpointer_client], 90],

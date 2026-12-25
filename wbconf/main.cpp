@@ -78,6 +78,38 @@ void refresh_save_state(Ui *ui) {
 
 namespace {
 
+/* Whether the user is here: a window of wbconf's (a dialog too) has the
+ * focus. */
+bool focused() {
+	GListModel *all = gtk_window_get_toplevels();
+	bool any = false;
+	for (guint i = 0; !any && i < g_list_model_get_n_items(all); ++i) {
+		gpointer w = g_list_model_get_item(all, i);
+		any = gtk_window_is_active(GTK_WINDOW(w));
+		g_object_unref(w);
+	}
+	return any;
+}
+
+/* The save state now, then every 400 ms until no window has the focus. */
+void watch_save_state(Ui *ui) {
+	if (ui->window == nullptr || !ui->ready)
+		return;
+	refresh_save_state(ui);
+	if (ui->save_watch != 0 || !focused())
+		return;
+	ui->save_watch = g_timeout_add(400, [](gpointer data) -> gboolean {
+		auto *ui = static_cast<Ui *>(data);
+		if (ui->window != nullptr) {
+			refresh_save_state(ui);
+			if (focused())
+				return G_SOURCE_CONTINUE;
+		}
+		ui->save_watch = 0;
+		return G_SOURCE_REMOVE;
+	}, ui);
+}
+
 void save(Ui *ui, const std::vector<OutsideChange> &accepted);
 
 std::string file_names(const std::vector<OutsideChange> &files) {
@@ -552,16 +584,12 @@ void build_window(GtkApplication *app, Ui *ui) {
 	}
 	if (const char *toc = getenv("WBCONF_TEST_TOC"))
 		start_toc_script(ui, toc);
-	refresh_save_state(ui);
 	/* The custom editors (theme, monitors, programs) change in many ways:
-	 * check now and then rather than wire every widget. */
-	g_timeout_add(400, [](gpointer data) -> gboolean {
-		auto *ui = static_cast<Ui *>(data);
-		if (ui->window == nullptr)
-			return G_SOURCE_REMOVE;
-		refresh_save_state(ui);
-		return G_SOURCE_CONTINUE;
-	}, ui);
+	 * check now and then rather than wire every widget, while the user is
+	 * here (a window of wbconf's has the focus). */
+	watch_save_state(ui);
+	g_signal_connect_swapped(ui->window, "notify::is-active",
+			G_CALLBACK(+[](Ui *ui) { watch_save_state(ui); }), ui);
 	g_signal_connect_swapped(ui->window, "destroy", G_CALLBACK(+[](Ui *ui) {
 		ui->window = nullptr;
 	}), ui);

@@ -270,6 +270,7 @@ struct Ui {
 	std::string test_choice;
 	GtkWindow *window = nullptr;
 	GtkLabel *status = nullptr;
+	guint save_watch = 0;  /* refreshes the save state while wbconf has the focus */
 
 	/* Theme (its own editor: a list with a live preview) */
 	GtkListBox *theme_list = nullptr;

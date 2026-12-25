@@ -2175,10 +2175,12 @@ double toplevel_ping_now_ms() {
 }
 
 /* wlroots says only when a ping goes unanswered: an answer shows as the
- * client's ping serial back to 0. Looked at every kPingPollMs while any
+ * client's ping serial back to 0. Looked at every kPingPollMs while a
  * ping is out. A window not responding is pinged again every
- * kRepingMs, to see it answer again. */
+ * kRepingMs, to see it answer again: nothing waits for that answer, so
+ * it's looked for every kRepingPollMs only. */
 static constexpr int kPingPollMs = 40;
+static constexpr int kRepingPollMs = 500;
 static constexpr int kRepingMs = 2000;
 static int ping_poll(void *data);
 
@@ -2219,7 +2221,7 @@ static constexpr double kPingTimeoutMs = 2500;  /* (xdg's too: create_xdg_shell)
 
 static int ping_poll(void *data) {
 	auto *server = static_cast<struct wb_server *>(data);
-	bool waiting = false, hung = false;
+	bool waiting = false, again = false, hung = false;  /* (again: repeated pings) */
 	double now = toplevel_ping_now_ms();
 	struct wb_toplevel *t;
 	/* (an answer's note can take a question away, never a window) */
@@ -2230,7 +2232,7 @@ static int ping_poll(void *data) {
 					now - t->ping_settled_ms >= kRepingMs - kPingPollMs)
 				toplevel_ping(t);
 			if (t->ping == wb_toplevel::Ping::Waiting)
-				waiting = true;
+				again = true;
 			else if (t->not_responding)
 				hung = true;
 			continue;
@@ -2251,11 +2253,13 @@ static int ping_poll(void *data) {
 			toplevel_ping_unanswered(t);
 			hung = true;
 		} else {
-			waiting = true;
+			(t->not_responding ? again : waiting) = true;
 		}
 	}
 	if (waiting)
 		wl_event_source_timer_update(server->ping_poll, kPingPollMs);
+	else if (again)
+		wl_event_source_timer_update(server->ping_poll, kRepingPollMs);
 	else if (hung)
 		wl_event_source_timer_update(server->ping_poll, kRepingMs);
 	return 0;
