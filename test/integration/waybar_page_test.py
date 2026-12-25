@@ -105,7 +105,7 @@ def main():
     home = os.path.join(work, "home")
     conf = os.path.join(home, ".config", "waybar", "config.jsonc")
     os.makedirs(os.path.dirname(conf))
-    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
+    env = dict(os.environ)
     # Not the system's default: the page goes on without it.
     opened = {"open": {"script": os.path.join(integ, "waybar.lua"), "home": home,
                        "files": ["~/.config/waybar/config.jsonc", "~/.config/waybar/config"],

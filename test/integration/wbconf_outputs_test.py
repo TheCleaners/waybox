@@ -27,7 +27,7 @@ A headless Waybox with three outputs.
 3. The same, kept, then changed again and saved again in the same session:
    the rules just written are edited, none added (HEADLESS-3's one rule
    has the new scale).
-Skips (exit 77) without wtype, wlr-randr, or a headless display.
+Skips (exit 77) without wtype or wlr-randr.
 
 Usage: wbconf_outputs_test.py <waybox> <wbconf> <schema-dir>
 """
@@ -103,7 +103,7 @@ def main():
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
                WLR_HEADLESS_OUTPUTS="3", HOME=workdir,
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="",
-               WB_MENU_XML="", ASAN_OPTIONS="detect_leaks=0")
+               WB_MENU_XML="")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log_path = os.path.join(workdir, "waybox.log")
@@ -111,21 +111,7 @@ def main():
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                 DBUS_SESSION_BUS_ADDRESS="disabled:",  # never the user's wbconf
                 GSETTINGS_BACKEND="memory", GIO_USE_VFS="local", NO_AT_BRIDGE="1",

@@ -11,7 +11,6 @@ An integration "opt" (installed as a package's, so trusted) with
    it was, and says why.
 4. "evil": its own Exec= names a file not in Files= (-c SECRET): its page
    can't read it (only a file the user sets is allowed).
-Skips (exit 77) without a headless display.
 
 Usage: wbconf_page_option_test.py <waybox> <wbconf> <schema-dir> <wbconf-lua>
 """
@@ -20,10 +19,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import wbtest
 
-SKIP = 77
 
 INTEGRATION = """[Integration]
 Name=Opt
@@ -99,28 +96,13 @@ def main():
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman", HOME=home,
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-               XDG_DATA_DIRS=share, ASAN_OPTIONS="detect_leaks=0",
-               PATH=bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin"))
+               XDG_DATA_DIRS=share, PATH=bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin"))
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log = open(os.path.join(workdir, "waybox.log"), "w")
     proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     steps = ["luapage:opt",                                   # 1. FIRST, on
              "luaset:opt.on=", "save", "luapage:opt",         #    saved: FIRST off
              f"set:option.opt.config={second}", "wait", "luapage:opt",   # 2. SECOND, on
@@ -131,20 +113,10 @@ def main():
                 DBUS_SESSION_BUS_ADDRESS="disabled:", GSETTINGS_BACKEND="memory",
                 GIO_USE_VFS="local", NO_AT_BRIDGE="1", WBCONF_SCHEMA_DIR=schema,
                 WBCONF_TEST_TRUSTED_OWNER=str(os.getuid()),  # the stand-in for root
-                WAYBOX_PID=str(proc.pid), WBCONF_LUA=runner,
-                WBCONF_TEST_TOC=";".join(steps))
+                WAYBOX_PID=str(proc.pid), WBCONF_LUA=runner)
     failures = []
-    app = subprocess.Popen([wbconf], env=wenv, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.PIPE, text=True)
-    wbtest.reap_on_exit(app)
-    time.sleep(0.8 * (len(steps) + 2) + 1.5)
-    if app.poll() is not None:
-        _, err = app.communicate()
-        failures.append(f"wbconf ended ({app.returncode}): {err[-800:]}")
-    else:
-        app.kill()
-        _, err = app.communicate()
-    dumps = [l.split("|")[1:] for l in err.splitlines() if l.startswith("luapage-dump:opt|")]
+    lines = wbtest.wbconf_steps(wbconf, wenv, steps)
+    dumps = [l.split("|")[1:] for l in lines if l.startswith("luapage-dump:opt|")]
     want = [[f"path={first}", "on=on"],
             [f"path={first}", "on="],
             [f"path={second}", "on=on"]]
@@ -154,7 +126,7 @@ def main():
             not any("Its command changed" in d for d in dumps[3]):
         failures.append(f"with a change not saved, the page reopened or didn't say: "
                         f"{dumps[3]}")
-    evil = [l for l in err.splitlines() if l.startswith("luapage-dump:evil|")]
+    evil = [l for l in lines if l.startswith("luapage-dump:evil|")]
     if len(evil) != 1 or "isn't in the integration's Files=" not in evil[0]:
         failures.append(f"evil's page read the file its own Exec= names: {evil}")
     if open(first).read() != "off":

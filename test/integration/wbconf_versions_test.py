@@ -7,7 +7,6 @@ Integration files with Version= commands (stand-ins for real programs):
 - its command runs without the session's display or bus: it can't reach
   the Wayland display or D-Bus (checked from what it saw);
 - a program with no Version= is never run to ask.
-Skips (77) without a headless display.
 
 Usage: wbconf_versions_test.py <waybox> <wbconf> <schema-dir>
 """
@@ -21,8 +20,6 @@ import tempfile
 import time
 
 import wbtest
-
-SKIP = 77
 
 
 def main():
@@ -65,26 +62,13 @@ def main():
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-               PATH=bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
-               ASAN_OPTIONS="detect_leaks=0")
+               PATH=bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin"))
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log = open(os.path.join(workdir, "waybox.log"), "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     failures = []
     wb_log = os.path.join(workdir, "wbconf.log")
     try:

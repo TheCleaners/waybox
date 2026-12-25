@@ -14,7 +14,6 @@ Then the mouse and search: a binding given Alt and moved to the window, one
 moved to the wheel (its event becomes Click), one added; searching
 "maximize" shows only the bindings that maximize and offers the actions no
 key runs yet; picking one adds a shortcut for it.
-Skips (exit 77) without a headless display.
 
 Usage: wbconf_shortcuts_test.py <waybox> <wbconf> <schema-dir>
 """
@@ -23,10 +22,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import wbtest
 
-SKIP = 77
 
 RC = """<?xml version="1.0" encoding="UTF-8"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
@@ -113,15 +110,6 @@ def keybinds(path):
     return out
 
 
-def run_wbconf(wbconf, wenv, steps, wait):
-    app = subprocess.Popen([wbconf], env=dict(wenv, WBCONF_TEST_TOC=steps),
-                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    wbtest.reap_on_exit(app)
-    time.sleep(wait)
-    app.kill()
-    return app.communicate()[1]
-
-
 def main():
     if len(sys.argv) != 4:
         print(__doc__)
@@ -135,42 +123,26 @@ def main():
     runtime = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
-               XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-               ASAN_OPTIONS="detect_leaks=0")
+               XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log = open(os.path.join(workdir, "waybox.log"), "w")
     proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                 DBUS_SESSION_BUS_ADDRESS="disabled:", GSETTINGS_BACKEND="memory",
                 GIO_USE_VFS="local", NO_AT_BRIDGE="1", WBCONF_SCHEMA_DIR=schema,
                 WAYBOX_PID=str(proc.pid))
-    err = run_wbconf(wbconf, wenv, "click:Shortcuts;shortcuts", 0.8 * 4 + 1.5)
-    got = [l[len("shortcut:"):] for l in err.splitlines() if l.startswith("shortcut:")]
+    lines = wbtest.wbconf_steps(wbconf, wenv, "click:Shortcuts;shortcuts")
+    got = [l[len("shortcut:"):] for l in lines if l.startswith("shortcut:")]
     failures = []
     if got != WANT:
         failures.append("rows:\n  " + "\n  ".join(got) + "\nnot:\n  " + "\n  ".join(WANT))
 
     # Edited, then saved.
     rc = os.path.join(cfg, "waybox", "rc.xml")
-    err = run_wbconf(wbconf, wenv, "click:Shortcuts;" + EDITS, 0.8 * 15 + 2)
-    lines = err.splitlines()
+    lines = wbtest.wbconf_steps(wbconf, wenv, "click:Shortcuts;" + EDITS)
     cut = next((i for i, l in enumerate(lines) if l.startswith("changes-dump:")), len(lines))
 
     def keyrows(part):
@@ -209,16 +181,15 @@ def main():
     if 'key="W-Return" repeat="yes"' not in text:
         failures.append("Repeat while held wasn't written as repeat=\"yes\"")
     # Only "Repeat while held" turned on: a change of its own, unsaved.
-    e2 = run_wbconf(wbconf, wenv, "click:Shortcuts;shortcut-repeat:W-S-d=on;changes", 0.8 * 3 + 2)
-    c2 = [l for l in e2.splitlines() if l.startswith("changes-dump:")]
+    lines2 = wbtest.wbconf_steps(wbconf, wenv, "click:Shortcuts;shortcut-repeat:W-S-d=on;changes")
+    c2 = [l for l in lines2 if l.startswith("changes-dump:")]
     if not c2 or not c2[0].startswith("changes-dump:1|"):
         failures.append(f"repeat alone isn't a change: {c2}")
     if 'key="C-a"' in text:
         failures.append("the removed chain left its C-a behind")
 
     # The mouse, and search.
-    err = run_wbconf(wbconf, wenv, "click:Shortcuts;" + MOUSE_EDITS, 0.8 * 16 + 2)
-    lines = err.splitlines()
+    lines = wbtest.wbconf_steps(wbconf, wenv, "click:Shortcuts;" + MOUSE_EDITS)
     visible = [l for l in lines if l.startswith("shortcut-visible:")]
     # The new mouse binding too: rows being set up stay in sight.
     want_visible = ("shortcut-visible:W-n,Client A-Left DoubleClick,Icon Middle Click"

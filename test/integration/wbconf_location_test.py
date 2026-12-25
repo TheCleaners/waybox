@@ -10,7 +10,7 @@ note says what's kept here. Without a session bus: the page says the
 store isn't there.
 
 Skips (exit 77) without dbus-daemon, xdg-permission-store, the Python
-GObject bindings, or a headless display.
+GObject bindings.
 
 Usage: wbconf_location_test.py <waybox> <wbconf> <schema-dir> <source-root>
 """
@@ -102,48 +102,28 @@ def main():
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-               ASAN_OPTIONS="detect_leaks=0", PATH=bindir + ":" + os.environ.get("PATH", ""))
+               PATH=bindir + ":" + os.environ.get("PATH", ""))
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log = open(os.path.join(workdir, "waybox.log"), "w")
     proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
     procs.append(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
+    sock = wbtest.wait_display(proc, runtime, log)
     failures = []
     try:
-        if sock is None:
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            return SKIP
         wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                     DBUS_SESSION_BUS_ADDRESS=address, GSETTINGS_BACKEND="memory",
                     GIO_USE_VFS="local", NO_AT_BRIDGE="1", WBCONF_SCHEMA_DIR=schema,
-                    XDG_DATA_DIRS=share, WAYBOX_PID=str(proc.pid),
-                    WBCONF_TEST_TOC=";".join(["location:dump", "location:forget:some.tool",
-                                              "location:dump", "location:forget-all",
-                                              "location:dump"]))
+                    XDG_DATA_DIRS=share, WAYBOX_PID=str(proc.pid))
 
         def run_wbconf(e, steps):
-            app = subprocess.Popen([wbconf], env=e, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.PIPE, text=True)
-            wbtest.reap_on_exit(app)
-            time.sleep(0.8 * steps + 3)
-            app.kill()
-            err = app.communicate()[1]
-            with open(os.path.join(workdir, "wbconf.log"), "a") as f:
-                f.write(err)
-            return [l[len("location-dump:"):] for l in err.splitlines()
+            return [l[len("location-dump:"):] for l in wbtest.wbconf_steps(wbconf, e, steps)
                     if l.startswith("location-dump:")]
 
         before = kept()
-        dumps = run_wbconf(wenv, 5)
+        dumps = run_wbconf(wenv, ["location:dump", "location:forget:some.tool", "location:dump",
+                                  "location:forget-all", "location:dump"])
         if before != ["org.example.Maps", "some.tool"]:
             failures.append(f"the store wasn't seeded: {before}")
         maps = "org.example.Maps=Allowed, to within a city · answered 3 days ago"
@@ -160,8 +140,7 @@ def main():
         if kept():
             failures.append(f"Forget All left the store with {kept()}")
         # No session bus: the page says the store isn't there.
-        dumps = run_wbconf(dict(wenv, DBUS_SESSION_BUS_ADDRESS="disabled:",
-                                WBCONF_TEST_TOC="location:dump"), 1)
+        dumps = run_wbconf(dict(wenv, DBUS_SESSION_BUS_ADDRESS="disabled:"), ["location:dump"])
         if not dumps or not dumps[0].startswith("unreachable|note=The permission store"):
             failures.append(f"with no session bus: {dumps}")
     finally:

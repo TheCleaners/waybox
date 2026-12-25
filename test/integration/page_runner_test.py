@@ -138,7 +138,7 @@ def main():
     script = os.path.join(work, "demo.lua")
     with open(script, "w") as f:
         f.write(PAGE)
-    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
+    env = dict(os.environ)
     failures = []
     opened = {"open": {"script": script, "home": home,
                        "files": ["~/.config/demo/config"], "runs": ["notify-send", "makoctl"]}}

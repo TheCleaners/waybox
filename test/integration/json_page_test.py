@@ -129,7 +129,7 @@ def main():
     script = os.path.join(work, "waybar.lua")
     with open(script, "w") as f:
         f.write(PAGE)
-    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
+    env = dict(os.environ)
     failures = []
     r = Runner(exe, env)
     try:

@@ -18,7 +18,7 @@ says is read from wbconf's debug messages).
    connected stays as it was, as do HDR's. Rules taken away by a reset (not saved)
    stay away when the monitors found have changed.
 5. Closed while it's asking: wbconf ends, and wlr-randr with it.
-Skips (exit 77) without wtype or a headless display.
+Skips (exit 77) without wtype.
 
 Usage: wbconf_monitor_query_test.py <waybox> <wbconf> <schema-dir>
 """
@@ -117,7 +117,7 @@ def main():
 
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman", HOME=workdir,
                XDG_CONFIG_HOME=path("config"), XDG_RUNTIME_DIR=path("run"),
-               ASAN_OPTIONS="detect_leaks=0")
+               XDG_DATA_DIRS=path("none"))  # (no icon theme: GTK leaks a path of an SVG's text)
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log_path = path("waybox.log")
@@ -126,13 +126,8 @@ def main():
     with open(log_path, "w") as log:
         proc = wbtest.reap_on_exit(subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                                                     stderr=subprocess.STDOUT))
-    socks = lambda: [n for n in os.listdir(path("run"))
-                     if n.startswith("wayland-") and not n.endswith(".lock")]
-    wait_for(lambda: proc.poll() is not None or socks())
-    if proc.poll() is not None or not socks():
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        sys.exit(SKIP)
-    cenv = dict(env, WAYLAND_DISPLAY=socks()[0], GDK_BACKEND="wayland", GSK_RENDERER="cairo",
+    sock = wbtest.wait_display(proc, path("run"), log)
+    cenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                 GSETTINGS_BACKEND="memory", GIO_USE_VFS="local", NO_AT_BRIDGE="1",
                 WBCONF_SCHEMA_DIR=schema, WAYBOX_PID=str(proc.pid),
                 WBCONF_TEST_CHOICE="monitors-keep", G_MESSAGES_DEBUG="wbconf")
@@ -333,7 +328,6 @@ def main():
     if failures:
         for f in failures:
             print(f"FAIL: {f}", file=sys.stderr)
-        print(f"(kept: {workdir})", file=sys.stderr)
         return 1
     shutil.rmtree(workdir, ignore_errors=True)
     print("integration wbconf_monitor_query: OK")

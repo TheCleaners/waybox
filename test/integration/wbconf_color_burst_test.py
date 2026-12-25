@@ -8,8 +8,6 @@ picked froze it for minutes. Here the bell color's button is changed 200
 times (WBCONF_TEST_TOC set:colorburst...), which must take well under a
 second or two, and leave the last color in the field and its tint.
 
-Skips (exit 77) without a headless display.
-
 Usage: wbconf_color_burst_test.py <waybox> <wbconf> <schema-dir>
 """
 import os
@@ -21,8 +19,6 @@ import sys
 import tempfile
 import time
 import wbtest
-
-SKIP = 77
 
 
 def main():
@@ -40,27 +36,13 @@ def main():
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="",
-               WB_MENU_XML="", ASAN_OPTIONS="detect_leaks=0")
+               WB_MENU_XML="")
     for k in ("WAYLAND_DISPLAY", "DISPLAY", "WAYBOX_SOCK", "WAYBOX_PID"):
         env.pop(k, None)
     log = open(os.path.join(workdir, "waybox.log"), "w")
     proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        proc.kill()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                 DBUS_SESSION_BUS_ADDRESS="disabled:",  # never the user's wbconf
                 GSETTINGS_BACKEND="memory", WBCONF_SCHEMA_DIR=schema,
