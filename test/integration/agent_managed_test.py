@@ -12,6 +12,7 @@ compositor (agent_harness.py).
 3. The key gone again: what was confirmed counts, not asked again.
 4. Set while a raise's card is up: its "Allow" raises nothing.
 5. A system file that can't be read: as with the key.
+6. A FIFO as the user's file: the hub starts, without their settings.
 
 Usage: agent_managed_test.py <hub> <compositor interface XML>
 """
@@ -175,6 +176,12 @@ def main():
         check(zap() == "off", f"a system file that can't be read: zap {zap()}")
         check(system + " can't be read" in h.hub_log(), "the log doesn't say it can't be read")
         check("can't be read" in propose(), f"Propose then: {propose()!r}")
+        # 6 (opening one waits for a writer: the hub would never start)
+        os.rmdir(system)
+        os.remove(user)
+        os.mkfifo(user)
+        restart()
+        check(zap() == "off", f"a FIFO as the user's file: zap {zap()}")
     except Exception as e:
         failures.append(f"{type(e).__name__}: {e}")
     finally:

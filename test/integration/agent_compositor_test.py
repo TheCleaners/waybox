@@ -12,7 +12,10 @@ interface's socket:
    Capture is refused (AccessDenied: the compositor's own refusal, the
    hub's aside); unlocked: back to false;
 5. SIGTERM: Waybox exits cleanly (0) with its D-Bus thread running, and
-   the hub sees the connection close.
+   the hub sees the connection close;
+6. a FIFO as a settings.ini (the user's, where Enabled= is read; a system
+   one, where StopKey= is): Waybox starts and exits as ever, never waiting
+   for someone to write to it.
 
 Skips (exit 77) without the Python GObject bindings or a headless display.
 
@@ -29,6 +32,55 @@ import wbtest
 
 SKIP = 77
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def with_fifo(waybox, env, user, first, fifo, hub_starts):
+    """Waybox started with `fifo` ("user" or "second") a FIFO, the user's
+    and the first system file's texts given (None: not there): what went
+    wrong."""
+    work = tempfile.mkdtemp(prefix="waybox-agentfifo-", dir="/tmp")
+    proc = None
+    try:
+        run, out = os.path.join(work, "run"), os.path.join(work, "hub.out")
+        os.makedirs(run, 0o700)
+        open(out, "w").close()
+        for name, text in (("user", user), ("first", first), ("second", None)):
+            tools = os.path.join(work, name, "agents", "tools")
+            os.makedirs(tools)
+            if name == fifo:
+                os.mkfifo(os.path.join(tools, "settings.ini"))
+            elif text is not None:
+                with open(os.path.join(tools, "settings.ini"), "w") as f:
+                    f.write(text)
+        env = dict(env, XDG_RUNTIME_DIR=run, XDG_CONFIG_HOME=os.path.join(work, "user"), STANDIN_OUT=out,
+                   XDG_CONFIG_DIRS=os.path.join(work, "first") + ":" + os.path.join(work, "second"))
+        with open(os.path.join(work, "log"), "w") as log:
+            proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
+        wbtest.reap_on_exit(proc)
+
+        def up():
+            if hub_starts:
+                with open(out) as f:
+                    return "hello " in f.read()
+            with open(os.path.join(work, "log"), errors="replace") as f:
+                return "settings.ini: no regular file" in f.read()
+        end = time.time() + 10
+        while time.time() < end and not up():
+            time.sleep(0.05)
+        if not up():
+            return f"a FIFO as the {fifo} settings.ini: Waybox waits for it"
+        proc.send_signal(signal.SIGTERM)
+        try:
+            if proc.wait(timeout=15) != 0:
+                return f"a FIFO as the {fifo} settings.ini: exit status {proc.returncode}"
+        except subprocess.TimeoutExpired:
+            return f"a FIFO as the {fifo} settings.ini: Waybox didn't exit"
+        return None
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def main():
@@ -50,6 +102,7 @@ def main():
         f.write("[Agent Tools]\nEnabled=true\n")
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
                XDG_RUNTIME_DIR=run, XDG_CONFIG_HOME=os.path.join(work, "config"),
+               XDG_CONFIG_DIRS=os.path.join(work, "etc"),
                XDG_DATA_HOME=os.path.join(work, "data"), XDG_DATA_DIRS=os.path.join(work, "data-dirs"),
                WB_RC_XML="", WB_MENU_XML="", STANDIN_OUT=out,
                WAYBOX_AGENT_HUB=f"{sys.executable} {os.path.join(HERE, 'agent_hub_standin.py')}")
@@ -124,6 +177,11 @@ def main():
             failures.append(f"the hub didn't see its connection close: {lines()}")
         if any(x.startswith("error") for x in lines()):
             failures.append(f"the hub failed: {lines()}")
+        # 6
+        failures += filter(None, (
+            with_fifo(waybox, env, None, None, "user", False),
+            with_fifo(waybox, env, "[Agent Tools]\nEnabled=true\n", "[Agent Tools]\nUserSettings=\n",
+                      "second", True)))
     finally:
         if proc.poll() is None:
             proc.kill()
