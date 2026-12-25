@@ -14,11 +14,10 @@ the question answered "let Waybox start it, and stop the running copy"
 - Waybox, reloaded, starts its own.
 Then a program turned on and left to the script: switched back off,
 nothing written, nothing stopped.
-Skips (77) without wtype or a headless display.
+Skips (77) without wtype.
 
 Usage: wbconf_move_test.py <waybox> <wbconf> <schema-dir> <fake_daemon>
 """
-import atexit
 import os
 import re
 import shutil
@@ -58,28 +57,6 @@ wbt-sun &
 INTEGRATION = "[Integration]\nName={name}\nCategory=Other\nComment=test\nExec={name}\n"
 
 
-RUNTIME = None  # the test's own XDG_RUNTIME_DIR, once made
-
-
-def in_this_test(pid):
-    """Not another test run's (or the user's): by its environment, where
-    it can be read (Linux); elsewhere all count."""
-    try:
-        with open(f"/proc/{pid}/environ", "rb") as f:
-            return f"XDG_RUNTIME_DIR={RUNTIME}".encode() in f.read().split(b"\0")
-    except FileNotFoundError:
-        return not os.path.exists("/proc/self/environ")
-    except OSError:
-        return False
-
-
-def pids_named(name):
-    out = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "comm="], capture_output=True,
-                         text=True).stdout
-    return {int(p) for p, _, c in (l.strip().partition(" ") for l in out.splitlines() if l.strip())
-            if c.strip() == name and in_this_test(int(p))}
-
-
 def pids_running(path):
     """Processes whose arguments include `path` (a script's shells: named
     after it on Linux, after the shell on the BSDs)."""
@@ -107,7 +84,6 @@ def main():
         print("SKIP: wtype or ps not found", file=sys.stderr)
         sys.exit(SKIP)
     workdir = tempfile.mkdtemp(prefix="waybox-wbmove-", dir="/tmp")
-    atexit.register(shutil.rmtree, workdir, ignore_errors=True)  # (after what runs in it)
     cfg = os.path.join(workdir, "config")
     bindir = os.path.join(workdir, "bin")
     for d in (os.path.join(cfg, "waybox", "integrations"), bindir):
@@ -124,19 +100,18 @@ def main():
     with open(script_path, "w") as f:
         f.write(SCRIPT)
     os.chmod(script_path, 0o755)
-    global RUNTIME
-    runtime = RUNTIME = os.path.join(workdir, "run")
+    runtime = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
     path = bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin")
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="",
-               WB_MENU_XML="", PATH=path, ASAN_OPTIONS="detect_leaks=0")
+               WB_MENU_XML="", PATH=path)
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
 
     # Made-up names, so nothing of a real session can match; still, any
     # process that has one before the test isn't ours, and must survive.
-    theirs = {n: pids_named(n) for n in ("wbt-notify", "wbt-wall", "wbt-sun")}
+    theirs = {n: wbtest.pids_named(n, runtime) for n in ("wbt-notify", "wbt-wall", "wbt-sun")}
 
     # Its own process group, and none of our output: what it leaves
     # running (the loop's sleep) mustn't hold the test's output open, and
@@ -146,28 +121,16 @@ def main():
                               stderr=subprocess.DEVNULL)
     script.wait(timeout=10)  # it starts them in the background and ends
     time.sleep(1.0)
-    started = {n: pids_named(n) - theirs[n] for n in ("wbt-notify", "wbt-wall", "wbt-sun")}
+    started = {n: wbtest.pids_named(n, runtime) - theirs[n] for n in ("wbt-notify", "wbt-wall", "wbt-sun")}
     loops = pids_running(script_path)
     log_path = os.path.join(workdir, "waybox.log")
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
+    sock = wbtest.wait_display(proc, runtime, log)
     failures = []
     leftovers = set()
     try:
-        if sock is None:
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            sys.exit(SKIP)
         if not all(len(started[n]) == 1 for n in started) or len(loops) != 1:
             raise RuntimeError(f"the script didn't start its programs: {started} {loops}")
         leftovers |= set().union(*started.values()) | loops
@@ -217,7 +180,7 @@ def main():
                     failures.append(f"another {name} ({pid}) was stopped")
         time.sleep(1.0)
         for name in ("wbt-notify", "wbt-wall"):
-            mine = pids_named(name) - theirs[name] - started[name]
+            mine = wbtest.pids_named(name, runtime) - theirs[name] - started[name]
             leftovers |= mine
             if not mine:
                 failures.append(f"Waybox didn't start its own {name}")
