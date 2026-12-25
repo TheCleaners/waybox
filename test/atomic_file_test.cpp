@@ -1,4 +1,6 @@
 #include "wb_test.hpp"
+#include <cerrno>
+#include <cstring>
 
 #include <dirent.h>
 #include <filesystem>
@@ -110,6 +112,47 @@ WB_TEST(read_regular_file_bounds) {
 	WB_CHECK(!wb::read_regular_file(fifo, 1024));  /* returns, refused */
 	WB_CHECK(!wb::read_regular_file(d + "/missing", 1024));
 	WB_CHECK(!wb::read_regular_file(d, 1024));  /* a directory */
+}
+
+/* A file about to be changed: only a missing one starts empty; a link is
+ * followed to where it's written; one that can't be read says why. */
+WB_TEST(file_to_edit_keeps_what_is_there) {
+	std::string d = dir() + "/edit", why;
+	mkdir(d.c_str(), 0700);
+	mkdir((d + "/dotfiles").c_str(), 0700);
+	auto f = wb::file_to_edit(d + "/none", 16, &why);
+	WB_CHECK(f && f->text.empty() && f->target == d + "/none" && !f->mode);
+	std::string real = d + "/dotfiles/a.ini", link = d + "/a.ini";
+	{
+		std::ofstream(real) << "[a]\nb=1\n";
+	}
+	chmod(real.c_str(), 0640);
+	symlink("dotfiles/a.ini", link.c_str());
+	f = wb::file_to_edit(link, 16, &why);
+	WB_CHECK(f && f->text == "[a]\nb=1\n" && f->target == real && f->mode == mode_t{0640});
+	WB_CHECK(!wb::file_to_edit(link, 7, &why) && why.starts_with(link + ": it's larger than"));
+	WB_CHECK(!wb::file_to_edit(d, 16, &why) && why == d + ": it isn't a regular file");
+	if (geteuid() != 0) {
+		chmod(real.c_str(), 0);
+		WB_CHECK(!wb::file_to_edit(link, 16, &why) &&
+				why == link + ": it can't be read: " + strerror(EACCES));
+	}
+	/* Links to nothing: made there if its folder is, never in the link's place. */
+	symlink("dotfiles/new.ini", (d + "/new").c_str());
+	f = wb::file_to_edit(d + "/new", 16, &why);
+	WB_CHECK(f && f->text.empty() && f->target == d + "/dotfiles/new.ini");
+	symlink("gone/x.ini", (d + "/lost").c_str());
+	WB_CHECK(!wb::file_to_edit(d + "/lost", 16, &why) &&
+			why.find(d + "/gone/x.ini, whose folder isn't there") != std::string::npos);
+	symlink("loop", (d + "/loop").c_str());
+	WB_CHECK(!wb::file_to_edit(d + "/loop", 16, &why) && why.ends_with("leads nowhere"));
+}
+
+/* A read that fails isn't the end of the file. */
+WB_TEST(read_error_is_not_a_short_file) {
+	struct stat st;
+	if (stat("/proc/self/mem", &st) == 0 && S_ISREG(st.st_mode))  /* (address 0: EIO) */
+		WB_CHECK(!wb::read_regular_file("/proc/self/mem", 1024));
 }
 
 /* A mode given (the session store's private 0600) wins over the file's. */

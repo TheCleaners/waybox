@@ -917,15 +917,12 @@ bool RcDocument::save_file(const std::string &path, std::string *error) const {
 	std::error_code ec;
 	/* Follow a symlink to the real file, so the link survives the rename;
 	 * one to a file that isn't there (dotfiles not checked out yet) too. */
-	fs::path target = resolve_links(path);
-	struct stat st {};
-	bool existed = ::stat(target.c_str(), &st) == 0;
-	if (!existed && fs::is_symlink(fs::symlink_status(target, ec)))
-		return fail("could not save " + path + ": it's a link that leads nowhere");
-	if (!existed && target != fs::path(path) && !fs::is_directory(target.parent_path(), ec))
-		return fail("could not save " + path + ": it's a link to " + target.string() +
-				", whose folder isn't there");
 	std::string why;
+	const std::optional<std::string> leads_to = save_target(path, &why);
+	if (!leads_to)
+		return fail("could not save " + path + ": " + why);
+	const fs::path target = *leads_to;
+	const bool existed = fs::exists(target, ec);
 	std::optional<std::string> text = xml_edit::text_to_save(doc_.get(), {prolog_, crlf_}, &why);
 	if (!text)
 		return fail("could not save " + path + ": " + why);

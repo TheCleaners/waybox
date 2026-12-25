@@ -24,9 +24,28 @@ bool write_file_atomic(const std::string &path, const std::string &text, std::st
  * a dangling link says one would be. A loop: `path` itself. */
 std::string resolve_links(const std::string &path);
 
+/* Where a save of `path` goes, a link kept a link: the file it leads to,
+ * there or (dotfiles not checked out yet) still to be made in a folder
+ * that is. nullopt, and why (without the path), if it leads nowhere. */
+std::optional<std::string> save_target(const std::string &path, std::string *why);
+
+/* A file about to be changed: what it says now, and where to write it. */
+struct FileToEdit {
+	std::string target;          /* save_target()'s: write_file_atomic() there */
+	std::string text;            /* "" if there's none */
+	std::optional<mode_t> mode;  /* the file's own; nullopt: there's none */
+};
+
+/* `path` to be read, changed and written back. Only a missing file starts
+ * empty: one that's there but can't be read (not allowed, not a regular
+ * file, over `max_bytes`) or a link that leads nowhere gives nullopt, and
+ * why ("PATH: ..."), so that nothing in it is lost. */
+std::optional<FileToEdit> file_to_edit(const std::string &path, size_t max_bytes,
+		std::string *why);
+
 /* A regular file's contents, at most `max_bytes` (a longer one isn't
  * read at all); nullopt for anything else (missing, a FIFO or device,
- * which is opened without blocking and refused). For files a client's
+ * which is opened without blocking and refused, one that fails halfway). For files a client's
  * choice of name picks, read on the compositor's thread. */
 std::optional<std::string> read_regular_file(const std::string &path, size_t max_bytes);
 

@@ -137,6 +137,7 @@ struct Page {
 	GtkWidget *managed = nullptr, *managed_why = nullptr;
 	GtkWidget *enabled_word = nullptr;  /* then: "On" or "Off" (a gray switch hardly shows it) */
 	std::unordered_map<std::string, GtkDropDown *> ui_drops;
+	std::unordered_map<std::string, GtkSwitch *> dbus_switches;  /* per interface listed */
 	std::unordered_map<std::string, std::vector<std::string>> ui_values;
 	GtkWidget *providers_box = nullptr;  /* a list box, framed */
 	std::unordered_set<std::string> open_providers;  /* unfolded rows, kept across refreshes */
@@ -176,6 +177,22 @@ std::string state_file() {
 	return std::string(g_get_user_state_dir()) + "/wbconf/assistants.ini";
 }
 
+constexpr size_t kMaxIni = 1 << 20;
+
+/* An INI file changed, one the user may write or link to: the rest of it
+ * kept, a link kept a link, and one that's there but can't be read left
+ * as it is. "", or why it wasn't changed. */
+std::string edit_ini(const std::string &path, const std::function<void(wb::ini::Document &)> &change) {
+	std::string why;
+	auto file = wb::file_to_edit(path, kMaxIni, &why);
+	if (!file)
+		return why;
+	auto doc = wb::ini::Document::parse(file->text);
+	change(doc);
+	g_mkdir_with_parents(std::filesystem::path(path).parent_path().c_str(), 0700);
+	return wb::write_file_atomic(file->target, doc.text(), &why) ? "" : why;
+}
+
 void load_added(Page *p) {
 	wb::GCharPtr text;
 	if (!g_file_get_contents(state_file().c_str(), wb::out_ptr(text), nullptr, nullptr))
@@ -185,18 +202,28 @@ void load_added(Page *p) {
 		p->added_for[id] = app;
 }
 
-void save_added(Page *p) {
-	wb::ini::Document doc = wb::ini::Document::parse("");
-	for (const auto &[id, app] : p->added_for)
-		doc.set("Added", id, app);
-	g_mkdir_with_parents((std::string(g_get_user_state_dir()) + "/wbconf").c_str(), 0700);
-	wb::write_file_atomic(state_file(), doc.text(), nullptr);
+/* One noted ("" app: not any more); the others stay as the file has them.
+ * "", or why it couldn't be. */
+std::string save_added(Page *p, const std::string &id, const std::string &app) {
+	if (app.empty())
+		p->added_for.erase(id);
+	else
+		p->added_for[id] = app;
+	return edit_ini(state_file(), [&](wb::ini::Document &doc) {
+		if (app.empty())
+			doc.remove("Added", id);
+		else
+			doc.set("Added", id, app);
+	});
 }
 
 /* Agent tools on: Enabled= from the first settings file that sets it, as
  * Waybox reads it (a file that can't be read: off). */
 bool tools_enabled() {
 	for (const std::string &path : wb::agent_settings_files().by_preference()) {
+		std::error_code ec;
+		if (std::filesystem::is_fifo(path, ec))
+			return false;  /* (opening it would wait for a writer) */
 		wb::GKeyFilePtr kf(g_key_file_new());
 		wb::GErrorPtr err;
 		if (!g_key_file_load_from_file(kf.get(), path.c_str(), G_KEY_FILE_NONE, wb::out_ptr(err))) {
@@ -287,16 +314,19 @@ bool configure(Page *p, const wb::AgentClient &c, const std::string &token_file,
 			return false;
 	} else if (!c.mcp_config.empty()) {
 		std::string path = wb::assistant::expand_home(c.mcp_config, g_get_home_dir());
-		std::string text = wb::read_regular_file(path, 4 << 20).value_or("");
-		auto edited = wb::assistant::add_server(text, c.mcp_key, shim, c.mcp_entry);
+		auto file = wb::file_to_edit(path, 4 << 20, why);
+		if (!file)
+			return false;
+		auto edited = wb::assistant::add_server(file->text, c.mcp_key, shim, c.mcp_entry);
 		if (!edited) {
 			*why = wb::printf_string(_("%s: not JSON wbconf can add to"), path.c_str());
 			return false;
 		}
-		if (!text.empty())
-			wb::write_file_atomic(path + ".bak", text, nullptr);
+		/* (the copy as private as the file: these may hold keys) */
+		if (!file->text.empty() && !wb::write_file_atomic(file->target + ".bak", file->text, why, file->mode))
+			return false;
 		g_mkdir_with_parents(fs::path(path).parent_path().c_str(), 0700);
-		if (!wb::write_file_atomic(path, *edited, why))
+		if (!wb::write_file_atomic(file->target, *edited, why))
 			return false;
 	} else {
 		*why = _("its description says neither how to add a server nor where its file is");
@@ -317,9 +347,9 @@ void unconfigure(const wb::AgentClient &c) {
 			run(*argv, &ignored);
 	} else if (!c.mcp_config.empty()) {
 		std::string path = wb::assistant::expand_home(c.mcp_config, g_get_home_dir());
-		if (auto text = wb::read_regular_file(path, 4 << 20))
-			if (auto edited = wb::assistant::remove_server(*text, c.mcp_key); edited && *edited != *text)
-				wb::write_file_atomic(path, *edited, nullptr);
+		if (auto file = wb::file_to_edit(path, 4 << 20, &ignored))
+			if (auto edited = wb::assistant::remove_server(file->text, c.mcp_key); edited && *edited != file->text)
+				wb::write_file_atomic(file->target, *edited, nullptr);
 	}
 }
 
@@ -459,10 +489,12 @@ void finish_add(Page *p) {
 					why.c_str(), wb::assistant::shim_line(token).c_str()), true);
 			return;
 		}
-		p->added_for[id->second] = c->app_id;
-		save_added(p);
-		set_status(p, wb::printf_string(_("%s is set up as \"%s\" (%s). It connects from its "
-				"next start."), c->name.c_str(), done.label.c_str(), done.profile.c_str()));
+		std::string text = wb::printf_string(_("%s is set up as \"%s\" (%s). It connects from its "
+				"next start."), c->name.c_str(), done.label.c_str(), done.profile.c_str());
+		if (why = save_added(p, id->second, c->app_id); !why.empty())
+			text += " " + wb::printf_string(_("Revoking it later won't take it out of the "
+					"assistant's settings, since that couldn't be noted: %s"), why.c_str());
+		set_status(p, text, !why.empty());
 		return;
 	}
 }
@@ -696,8 +728,7 @@ void revoke(Page *p, const std::string &id) {
 		if (auto it = p->added_for.find(id); it != p->added_for.end()) {
 			if (const wb::AgentClient *c = client_of(p, it->second))
 				unconfigure(*c);
-			p->added_for.erase(it);
-			save_added(p);
+			save_added(p, id, "");
 		}
 		set_status(p, err != nullptr ? reason(err, true) : _("Revoked: its token no longer works."),
 				err != nullptr);
@@ -980,20 +1011,19 @@ std::string short_service(const std::string &service) {
 void fill_dbus(Page *p);
 
 /* Turned on or off: dbus.ini, then the manifest written anew, then its
- * card asked for (the user's own act: Waybox shows every tool). */
-void dbus_turn(Page *p, const std::string &interface, bool on) {
-	std::string path = dbus_ini();
-	auto doc = wb::ini::Document::parse(wb::read_regular_file(path, 1 << 20).value_or(""));
-	std::string section = "Interface " + interface;
-	if (on)
-		doc.set(section, "Enabled", "true");
-	else
-		doc.remove_section(section);
-	g_mkdir_with_parents(config_dir().c_str(), 0700);
-	std::string why;
-	if (!wb::write_file_atomic(path, doc.text(), &why)) {
-		set_status(p, why, true);
-		return;
+ * card asked for (the user's own act: Waybox shows every tool). False if
+ * dbus.ini couldn't be changed: nothing is. */
+bool dbus_turn(Page *p, const std::string &interface, bool on) {
+	std::string why = edit_ini(dbus_ini(), [&](wb::ini::Document &doc) {
+		std::string section = "Interface " + interface;
+		if (on)
+			doc.set(section, "Enabled", "true");
+		else
+			doc.remove_section(section);
+	});
+	if (!why.empty()) {
+		set_status(p, wb::printf_string(_("Not saved: %s"), why.c_str()), true);
+		return false;
 	}
 	const char *argv[] = {nullptr, "--write-manifest", nullptr};
 	std::string exe = dbus_tools();
@@ -1002,20 +1032,21 @@ void dbus_turn(Page *p, const std::string &interface, bool on) {
 	wb::GObjectPtr<GSubprocess> proc(g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDOUT_SILENCE, wb::out_ptr(err)));
 	if (!proc) {
 		set_status(p, std::string(_("The interfaces' tools couldn't be written: ")) + err->message, true);
-		return;
+		return true;
 	}
 	g_subprocess_wait_async(proc.get(), nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
 		auto *p = static_cast<Page *>(d);
 		g_subprocess_wait_finish(G_SUBPROCESS(src), res, nullptr);
 		if (current != p)
 			return;
+		fill_dbus(p);  /* (not before: the switch is still in use, and goes) */
 		std::string manifest = std::string(g_get_user_data_dir()) + "/agents/tools/org.waybox.DBus.ini";
 		if (g_file_test(manifest.c_str(), G_FILE_TEST_EXISTS))
 			review_provider(p, "org.waybox.DBus");
 		else
 			set_status(p, _("No interface turned on has a program providing it now: no tools."));
 	}, p);
-	fill_dbus(p);
+	return true;
 }
 
 void dbus_scan(Page *p) {
@@ -1069,6 +1100,7 @@ void dbus_scan(Page *p) {
  * others found, each with its switch. */
 void fill_dbus(Page *p) {
 	clear(p->dbus_box);
+	p->dbus_switches.clear();
 	std::vector<std::string> on = dbus_turned_on();
 	std::vector<Page::Interface> rows;
 	for (const std::string &name : on) {
@@ -1096,13 +1128,19 @@ void fill_dbus(Page *p) {
 		gtk_widget_set_valign(sw, GTK_ALIGN_CENTER);
 		g_object_set_data_full(G_OBJECT(sw), "wb-iface", g_strdup(i.name.c_str()), g_free);
 		g_signal_connect(sw, "state-set", G_CALLBACK(+[](GtkSwitch *s, gboolean state, gpointer d) -> gboolean {
-			dbus_turn(static_cast<Page *>(d), static_cast<const char *>(g_object_get_data(G_OBJECT(s), "wb-iface")),
-					state);
-			return FALSE;
+			auto *page = static_cast<Page *>(d);
+			if (page->updating || dbus_turn(page,
+					static_cast<const char *>(g_object_get_data(G_OBJECT(s), "wb-iface")), state))
+				return FALSE;
+			page->updating = true;
+			gtk_switch_set_active(s, !state);
+			page->updating = false;
+			return TRUE;
 		}), p);
 		name_control(sw, i.name.c_str());
 		gtk_box_append(GTK_BOX(row), sw);
 		gtk_list_box_append(GTK_LIST_BOX(p->dbus_box), row);
+		p->dbus_switches[i.name] = GTK_SWITCH(sw);
 	}
 	if (rows.empty()) {
 		GtkWidget *none = row_label(p->scanned ? _("No interfaces found.")
@@ -1282,33 +1320,29 @@ std::string settings_to_write(Page *p) {
 	std::string path = wb::agent_settings_files().user;
 	if (path.empty())
 		refresh(p);
-	else
-		g_mkdir_with_parents(config_dir().c_str(), 0700);
 	return path;
+}
+
+/* A change that wasn't made: the controls show what's in force, and why. */
+void not_changed(Page *p, const std::string &why) {
+	refresh(p);
+	set_status(p, wb::printf_string(_("Not saved: %s"), why.c_str()), true);
 }
 
 void set_ui_choice(Page *p, const std::string &kind, const std::string &value) {
 	std::string path = settings_to_write(p);
 	if (path.empty())
 		return;
-	auto doc = wb::ini::Document::parse(wb::read_regular_file(path, 1 << 20).value_or(""));
-	if (value.empty()) {
-		/* (automatic: the user's line gone; "" only over a distribution's choice) */
+	auto set = [&](wb::ini::Document &doc) { doc.set("Agent UI", kind, value); };
+	/* (automatic: the user's line gone; "" only over a distribution's choice) */
+	std::string why = value.empty() ? edit_ini(path, [&](wb::ini::Document &doc) {
 		doc.remove("Agent UI", kind);
-	} else {
-		doc.set("Agent UI", kind, value);
-	}
-	std::string why;
-	if (!wb::write_file_atomic(path, doc.text(), &why)) {
-		set_status(p, why, true);
+	}) : edit_ini(path, set);
+	if (why.empty() && value.empty() && !ui_value(kind).empty())
+		why = edit_ini(path, set);
+	if (!why.empty()) {
+		not_changed(p, why);
 		return;
-	}
-	if (value.empty() && !ui_value(kind).empty()) {
-		doc.set("Agent UI", kind, "");
-		if (!wb::write_file_atomic(path, doc.text(), &why)) {
-			set_status(p, why, true);
-			return;
-		}
 	}
 	/* (the hub reads it as it changes) */
 	std::string what = ui_kind_label(kind);
@@ -1513,12 +1547,10 @@ void set_enabled(Page *p, bool on) {
 	std::string path = settings_to_write(p);
 	if (path.empty())
 		return;
-	std::string text = wb::read_regular_file(path, 1 << 20).value_or("");
-	auto doc = wb::ini::Document::parse(text);
-	doc.set("Agent Tools", "Enabled", on ? "true" : "false");
-	std::string why;
-	if (!wb::write_file_atomic(path, doc.text(), &why)) {
-		set_status(p, why, true);
+	if (std::string why = edit_ini(path, [on](wb::ini::Document &doc) {
+			doc.set("Agent Tools", "Enabled", on ? "true" : "false");
+		}); !why.empty()) {
+		not_changed(p, why);
 		return;
 	}
 	/* Waybox starts or ends the hub as its settings are applied. */
@@ -1810,9 +1842,11 @@ std::string assistants_test(const std::string &step) {
 	} else if (step == "dbus_scan") {
 		dbus_scan(p);
 	} else if (step.starts_with("dbus_on=")) {
-		dbus_turn(p, step.substr(8), true);
+		if (auto it = p->dbus_switches.find(step.substr(8)); it != p->dbus_switches.end())
+			gtk_switch_set_active(it->second, TRUE);
 	} else if (step.starts_with("dbus_off=")) {
-		dbus_turn(p, step.substr(9), false);
+		if (auto it = p->dbus_switches.find(step.substr(9)); it != p->dbus_switches.end())
+			gtk_switch_set_active(it->second, FALSE);
 	} else if (step.starts_with("unmute=")) {
 		/* "unmute=N": the Nth muted program's Unmute clicked (from 0) */
 		int n = wb::parse_number<int>(step.substr(7)).value_or(0);
@@ -1901,6 +1935,10 @@ std::string assistants_test(const std::string &step) {
 		ifaces += (ifaces.empty() ? "" : ";") + i.name + ":" +
 				(std::ranges::find(on, i.name) != on.end() ? "on" : "off") + ":" + svc;
 	}
+	std::string switches;  /* NAME:on|off;... as the switches show them */
+	for (const auto &[name, sw] : p->dbus_switches)
+		switches += (switches.empty() ? "" : ";") + name + ":" +
+				(gtk_switch_get_active(sw) && gtk_switch_get_state(sw) ? "on" : "off");
 	std::string bind_form = "closed";  /* open:TEXT, the one open */
 	for (const auto &[id, form] : p->bind_forms)
 		if (GtkPopover *pop = gtk_menu_button_get_popover(GTK_MENU_BUTTON(form.first));
@@ -1934,13 +1972,13 @@ std::string assistants_test(const std::string &step) {
 			live += (live.empty() ? "" : ",") + std::string(what);
 	return std::format("|tools={}|clients={}|connected={}|bound={}|status={}|rows={}|shared={}|providers={}"
 			"|provider_tools={}|mutes={}|interfaces={}|bind_form={}|fills={}|ui={}|window_mutes={}|muted_agents={}"
-			"|searched={}|managed={}|live={}",
+			"|searched={}|managed={}|live={}|dbus={}",
 			gtk_switch_get_active(p->enabled) ? "on" : "off", clients, list(p->agents),
 			bound, gtk_label_get_text(GTK_LABEL(p->status)), rows, shared, providers, tools,
 			mutes, ifaces, bind_form, p->connected_fills, ui, window_mutes, muted_agents, searched,
 			gtk_widget_get_visible(p->managed) ? std::string(gtk_label_get_text(GTK_LABEL(p->managed_why))) +
 					": " + (gtk_widget_get_visible(p->enabled_word)
-					? gtk_label_get_text(GTK_LABEL(p->enabled_word)) : "") : "", live);
+					? gtk_label_get_text(GTK_LABEL(p->enabled_word)) : "") : "", live, switches);
 }
 
 }  // namespace wbconf
