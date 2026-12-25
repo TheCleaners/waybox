@@ -1454,6 +1454,17 @@ if python.found() and not get_option('tests_only')
     dependencies: [dependency('wayland-client')],
     )
 
+  # Windows and layer surfaces by name, and the input each gets.
+  input_client = executable(
+    'input_client',
+    [
+      'integration' / 'input_client.c',
+      wayland_scanner_client.process(layer_shell_xml, xdg_shell_xml),
+      wayland_scanner_code.process(layer_shell_xml, xdg_shell_xml),
+    ],
+    dependencies: [dependency('wayland-client')],
+    )
+
   # A panel's popup with a popup of its own (a tray submenu).
   nested_popup_client = executable(
     'nested_popup_client',
@@ -1510,6 +1521,7 @@ if python.found() and not get_option('tests_only')
     ['desktop_context', 'desktop_context_test.py', [desktop_client, vpointer_client], 60],
     ['openbox_actions', 'openbox_actions_test.py', [touch_client], 60],
     ['if_foreach', 'if_foreach_test.py', [touch_client], 60],
+    ['held_input', 'input_test.py', ['held', input_client, vpointer_client, lock_client], 60],
     ['key_chain', 'key_chain_test.py', [], 60],
     ['key_repeat', 'key_repeat_test.py', [], 60],
     ['lock_popup', 'lock_popup_test.py', [popup_client, lock_client], 60],

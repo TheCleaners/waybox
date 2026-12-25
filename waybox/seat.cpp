@@ -1646,13 +1646,9 @@ void wb_keyboard::on_key(void *data) {
 			if (handled && !repeat.empty())
 				start_repeat(std::move(repeat), modifiers, std::move(name));
 		}
-	} else if (server->menu != nullptr || server->switcher != nullptr) {
-		/* Swallow key releases too while a menu or the switcher OSD is up.
-		 * (The modifier-release that commits the switcher arrives via
-		 * on_modifiers, not here.) */
-		idle_activity(server, seat);
-		return;
 	}
+	/* (Releases pass on while a menu or the switcher is up, too: a key held
+	 * as it opened mustn't stick in the focused program.) */
 
 	if (card_keys || script_card_keys) {
 		if (handled) {
