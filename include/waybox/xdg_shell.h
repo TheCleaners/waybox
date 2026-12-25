@@ -72,7 +72,6 @@ struct wb_toplevel {
 	wb::DecorMode decorations = wb::DecorMode::Default;
 
 	struct wlr_ext_foreign_toplevel_handle_v1 *foreign_toplevel_handle = nullptr;
-	struct wlr_ext_foreign_toplevel_handle_v1_state foreign_toplevel_state = {};
 
 	/* zwlr-foreign-toplevel-management handle (taskbar control), created while
 	 * mapped. */

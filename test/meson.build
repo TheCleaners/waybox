@@ -1539,7 +1539,7 @@ if python.found() and not get_option('tests_only')
     ['options', 'options_test.py', [], 60],
     ['reconfigure', 'reconfigure_test.py', [], 60],
     ['render_reset', 'render_reset_test.py', [scale_client, touch_client], 60],
-    ['robustness', 'robustness_test.py', [layer_client, nested_popup_client], 90],
+    ['robustness', 'robustness_test.py', [layer_client, nested_popup_client, session_client], 90],
     ['sandbox', 'sandbox_test.py', [sandbox_client], 60],
     ['agent_compositor', 'agent_compositor_test.py', [lock_client], 60],
     ['agent_script_tools', 'agent_script_tools_test.py', [], 90],
