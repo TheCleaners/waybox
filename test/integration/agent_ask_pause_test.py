@@ -369,6 +369,8 @@ def touches(waybox, power_client):
         s.wait_seen(c, n + 1)
         s.ipc({"request": "test_output", "what": "remove", "name": second})
         time.sleep(0.3)
+        if s.text().rfind(f"wb-ask hold {c}\n") < s.text().rfind(f"wb-ask open {c} "):
+            failures.append("a card is open with no monitor left")
         n = s.seen(c)
         s.ipc({"request": "test_output", "what": "add"})
         if s.wait_seen(c, n + 1):

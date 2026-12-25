@@ -86,22 +86,19 @@ double lightness(Color c) {
 }
 
 std::vector<std::string> wrap_text(std::string_view text, const FontSpec &font, int max_width) {
-	/* Pango shapes the text once and says how wide each of its clusters is;
-	 * the rows are broken by that. Its own wrapping would break a command's
+	/* Pango shapes each paragraph once and says how wide its clusters are;
+	 * the rows are broken by that. (Its own wrapping would break a command's
 	 * "--option" after the dashes, and its time grows with the square of a
-	 * paragraph's length (60 KB without a space: a second). So it gets a
-	 * piece at a time; the next starts at the last piece's unfinished row.
-	 * A piece that's all one row is tried longer, up to kLongest. */
-	constexpr size_t kPiece = 512, kLongest = 8192;
+	 * paragraph's length: a second for 60 KB without a space.) */
 	std::vector<std::string> rows;
 	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
 	cairo_t *cr = cairo_create(surface);
 	PangoLayout *layout = make_layout(cr, "", font);
 	pango_layout_set_single_paragraph_mode(layout, TRUE);
 	std::vector<int> widths;  /* (by the byte each cluster starts at; -1 inside one) */
-	auto shape = [&](std::string_view piece) {
-		pango_layout_set_text(layout, piece.data(), static_cast<int>(piece.size()));
-		widths.assign(piece.size(), -1);
+	auto shape = [&](std::string_view line) {
+		pango_layout_set_text(layout, line.data(), static_cast<int>(line.size()));
+		widths.assign(line.size(), -1);
 		PangoLayoutIter *it = pango_layout_get_iter(layout);
 		do {
 			size_t i = static_cast<size_t>(pango_layout_iter_get_index(it));
@@ -119,9 +116,9 @@ std::vector<std::string> wrap_text(std::string_view text, const FontSpec &font, 
 	 * break): then it ends earlier. */
 	PangoLayout *alone = make_layout(cr, "", font);
 	pango_layout_set_single_paragraph_mode(alone, TRUE);
-	auto add = [&](std::string_view piece, size_t from, size_t next) {
+	auto add = [&](std::string_view line, size_t from, size_t next) {
 		for (;;) {
-			std::string_view row = piece.substr(from, next - from);
+			std::string_view row = line.substr(from, next - from);
 			if (max_width > 0)  /* (spaces at its end may reach past the width) */
 				row = row.substr(0, row.find_last_not_of(' ') + 1);
 			if (max_width <= 0 || row.empty()) {
@@ -147,57 +144,45 @@ std::vector<std::string> wrap_text(std::string_view text, const FontSpec &font, 
 
 	for (size_t at = 0; at <= text.size();) {
 		size_t end = std::min(text.find('\n', at), text.size());
-		size_t size = max_width > 0 ? kPiece : end - at;
-		while (at < end) {
-			size_t n = std::min(size, end - at);
-			while (at + n < end && n > 1 && (static_cast<unsigned char>(text[at + n]) & 0xC0) == 0x80)
-				--n;  /* (between characters) */
-			std::string_view piece = text.substr(at, n);
-			shape(piece);
-			size_t row = 0, space = 0;  /* where the row starts; after its last space (0: none) */
-			bool word = false;  /* (it has more than spaces) */
-			int64_t width = 0;
-			for (size_t i = 0; i < n; ++i) {
-				if (widths[i] < 0)
-					continue;
-				if (piece[i] == ' ') {
-					width += widths[i];
-					if (word)
-						space = i + 1;
-					continue;
-				}
-				if (width + widths[i] > most && i > row) {
-					/* At its last space, else (a word wider than the row)
-					 * here; what's after the break is counted again. */
-					size_t next = space > row ? space : i;
-					row = add(piece, row, next);
-					width = 0;
-					for (size_t k = row; k < i; ++k)
-						width += std::max(widths[k], 0);
-				}
-				word = true;
+		std::string_view line = text.substr(at, end - at);
+		at = end + 1;
+		if (line.empty()) {
+			rows.emplace_back();
+			continue;
+		}
+		shape(line);
+		size_t row = 0, space = 0;  /* where the row starts; after its last space (0: none) */
+		bool word = false;  /* (it has more than spaces) */
+		int64_t width = 0;
+		auto measure = [&](size_t to) {
+			width = 0;
+			for (size_t k = row; k < to; ++k)
+				width += std::max(widths[k], 0);
+		};
+		for (size_t i = 0; i < line.size(); ++i) {
+			if (widths[i] < 0)
+				continue;
+			if (line[i] == ' ') {
 				width += widths[i];
-				if (width > most && i > row) {  /* (the rest of its word doesn't fit either) */
-					row = add(piece, row, i);
-					width = 0;
-					for (size_t k = row; k <= i; ++k)
-						width += std::max(widths[k], 0);
-				}
+				if (word)
+					space = i + 1;
+				continue;
 			}
-			if (at + n == end) {
-				while ((row = add(piece, row, n)) < n)
-					;
-				at = end;
-			} else if (row == 0 && size < kLongest) {
-				size *= 2;
-			} else {
-				at += row == 0 ? add(piece, 0, n) : row;
-				size = kPiece;
+			if (width + widths[i] > most && i > row) {
+				/* At its last space, else (a word wider than the row)
+				 * here; what's after the break is counted again. */
+				row = add(line, row, space > row ? space : i);
+				measure(i);
+			}
+			word = true;
+			width += widths[i];
+			if (width > most && i > row) {  /* (the rest of its word doesn't fit either) */
+				row = add(line, row, i);
+				measure(i + 1);
 			}
 		}
-		if (end == 0 || text[end - 1] == '\n')
-			rows.emplace_back();  /* (an empty line) */
-		at = end + 1;
+		while ((row = add(line, row, line.size())) < line.size())
+			;
 	}
 	g_object_unref(alone);
 	g_object_unref(layout);
