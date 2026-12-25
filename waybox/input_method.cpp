@@ -118,7 +118,6 @@ static void update_popup(wb_ime_popup *p) {
 	wlr_scene_node_set_position(&p->tree->node, placed.x, placed.y);
 	wlr_scene_node_set_enabled(&p->tree->node, true);
 	wlr_scene_node_raise_to_top(&relay->popup_tree->node);
-	session_lock_keep_on_top(relay->server);  /* never above the lock screen */
 
 	/* The cursor, relative to the popup, so it can point at it. Only when it
 	 * changes: the popup may redraw (and commit) in response. */
@@ -345,7 +344,7 @@ void init_input_method(struct wb_server *server) {
 	relay->server = server;
 	relay->text_input_manager = wlr_text_input_manager_v3_create(server->wl_display);
 	relay->input_method_manager = wlr_input_method_manager_v2_create(server->wl_display);
-	relay->popup_tree = wlr_scene_tree_create(&server->scene->tree);
+	relay->popup_tree = wlr_scene_tree_create(server->session_tree);
 	/* The signals were renamed in wlroots 0.20. */
 #if WLR_CHECK_VERSION(0, 20, 0)
 	struct wl_signal *new_text_input_signal =

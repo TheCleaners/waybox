@@ -13,6 +13,8 @@ struct wb_seat {
 	struct wlr_seat *seat = nullptr;
 	struct wb_server *server = nullptr;
 
+	/* The layer surface with the keyboard to itself (keyboard interactivity
+	 * "exclusive", on the top or overlay layer), if any. */
 	struct wlr_layer_surface_v1 *focused_layer = nullptr;
 
 	struct wl_list keyboards;
@@ -83,7 +85,6 @@ void seat_finish_test_touch(struct wb_server *server); /* before the cursor goes
 bool seat_test_touch(struct wb_server *server, const std::string &what, int32_t id,
 		double x, double y, uint32_t ago_ms);
 void seat_focus_surface(struct wb_seat *seat, struct wlr_surface *surface);
-void seat_set_focus_layer(struct wb_seat *seat, struct wlr_layer_surface_v1 *layer);
 
 /* Alt+Tab task-switcher lifecycle (defined in seat.cpp). commit focuses the
  * selected window and drops the OSD; cancel drops it without changing focus.

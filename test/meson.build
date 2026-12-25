@@ -1454,6 +1454,17 @@ if python.found() and not get_option('tests_only')
     dependencies: [dependency('wayland-client')],
     )
 
+  # Windows and layer surfaces by name, and the input each gets.
+  input_client = executable(
+    'input_client',
+    [
+      'integration' / 'input_client.c',
+      wayland_scanner_client.process(layer_shell_xml, xdg_shell_xml),
+      wayland_scanner_code.process(layer_shell_xml, xdg_shell_xml),
+    ],
+    dependencies: [dependency('wayland-client')],
+    )
+
   # A panel's popup with a popup of its own (a tray submenu).
   nested_popup_client = executable(
     'nested_popup_client',
@@ -1510,6 +1521,7 @@ if python.found() and not get_option('tests_only')
     ['desktop_context', 'desktop_context_test.py', [desktop_client, vpointer_client], 60],
     ['openbox_actions', 'openbox_actions_test.py', [touch_client], 60],
     ['if_foreach', 'if_foreach_test.py', [touch_client], 60],
+    ['held_input', 'input_test.py', ['held', input_client, vpointer_client, lock_client], 60],
     ['key_chain', 'key_chain_test.py', [], 60],
     ['key_repeat', 'key_repeat_test.py', [], 60],
     ['lock_popup', 'lock_popup_test.py', [popup_client, lock_client], 60],
@@ -1518,6 +1530,7 @@ if python.found() and not get_option('tests_only')
     ['lua', 'lua_test.py', [touch_client, meson.project_source_root() / 'data' / 'scripts'], 60],
     ['lua_policy', 'lua_policy_test.py', [touch_client, meson.project_source_root() / 'data' / 'scripts'], 60],
     ['lua_spawn', 'lua_spawn_test.py', [], 60],
+    ['lua_budget', 'lua_budget_test.py', [touch_client], 60],
     ['lua_menu', 'lua_menu_test.py', [touch_client, meson.project_source_root() / 'data' / 'scripts'], 60],
     ['lua_ui', 'lua_ui_test.py', [touch_client, vpointer_client,
         meson.project_source_root() / 'data' / 'scripts'], 90],
@@ -1536,6 +1549,7 @@ if python.found() and not get_option('tests_only')
     ['output_power', 'output_power_test.py', [power_client], 60],
     ['output_rules', 'output_rules_test.py', [], 60],
     ['panel_reflow', 'panel_reflow_test.py', [layer_client], 60],
+    ['layer_keyboard', 'input_test.py', ['layers', input_client, vpointer_client, lock_client], 60],
     ['layer_order', 'layer_order_test.py', [layer_client, desktop_client], 60],
     ['pipe_menu', 'pipe_menu_test.py', [], 60],
     ['apps_menu', 'apps_menu_test.py', [], 60],
@@ -1548,12 +1562,12 @@ if python.found() and not get_option('tests_only')
     ['options', 'options_test.py', [], 60],
     ['reconfigure', 'reconfigure_test.py', [], 60],
     ['render_reset', 'render_reset_test.py', [scale_client, touch_client], 60],
-    ['robustness', 'robustness_test.py', [layer_client, nested_popup_client], 90],
+    ['robustness', 'robustness_test.py', [layer_client, nested_popup_client, session_client], 90],
     ['sandbox', 'sandbox_test.py', [sandbox_client], 60],
     ['agent_compositor', 'agent_compositor_test.py', [lock_client], 60],
     ['agent_script_tools', 'agent_script_tools_test.py', [], 90],
     ['agent_ui_window', 'agent_ui_window_test.py', [activate_client, vpointer_client], 60],
-    ['agent_ask', 'agent_ask_test.py', [lock_client, dialog_client, vpointer_client], 150],
+    ['agent_ask', 'agent_ask_test.py', [lock_client, dialog_client, vpointer_client, input_client], 150],
     ['agent_ask_pause', 'agent_ask_pause_test.py', [power_client], 120],
     ['agent_ask_hub', 'agent_ask_hub_test.py', [agent_hub_exe, agent_shim_exe, dialog_client], 120],
     ['agent_hub', 'agent_hub_test.py', [agent_hub_exe, lock_client], 90],
@@ -1570,6 +1584,7 @@ if python.found() and not get_option('tests_only')
     ['menu_icon_cache', 'menu_icon_cache_test.py', [], 60],
     ['session_lock', 'session_lock_test.py', [lock_client], 60],
     ['session_lock_virtual_always', 'session_lock_test.py', [lock_client, 'always'], 60],
+    ['session_lock_outputs', 'session_lock_outputs_test.py', [lock_client, screencopy_client], 60],
     ['shortcuts_inhibit', 'shortcuts_inhibit_test.py', [kbinhibit_client], 60],
     ['small_protocols', 'small_protocols_test.py', [fixes_client, gestures_client], 60],
     ['ssd', 'ssd_test.py', [], 60],

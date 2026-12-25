@@ -48,6 +48,9 @@ void init_layer_shell(struct wb_server *server);
 void arrange_layers(struct wb_output *output);
 /* Close the layer surfaces on an output that is being destroyed. */
 void layer_shell_output_destroy(struct wb_output *output);
+/* A press or a tap on `surface`, if it's a layer surface's: the keyboard to
+ * it, if it may have it. */
+void layer_shell_clicked(struct wb_server *server, struct wlr_surface *surface);
 void assign_scene_descriptor(struct wlr_scene_node *node,
 	wb_scene_descriptor_type type, void *data);
 

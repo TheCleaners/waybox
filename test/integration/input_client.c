@@ -1,0 +1,256 @@
+/*
+ * Input test client: windows and layer surfaces by name, and what input each
+ * gets. Commands on stdin, each answered "ok":
+ *   top NAME W H               a window (app_id NAME)
+ *   layer NAME LAYER KB W H    a layer surface, centered (LAYER: 0 background,
+ *                              1 bottom, 2 top, 3 overlay; KB, its keyboard
+ *                              interactivity: 0 none, 1 exclusive, 2 on demand)
+ *   kb NAME KB | setlayer NAME LAYER | destroy NAME
+ * Prints "kenter NAME", "kleave NAME", "key NAME CODE down|up",
+ * "btn NAME CODE down|up", "touch NAME" (if the seat has a touchscreen).
+ */
+#define _GNU_SOURCE
+#include <poll.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <wayland-client.h>
+
+#include "xdg-shell-client-protocol.h"
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
+
+static struct wl_display *display;
+static struct wl_compositor *compositor;
+static struct wl_shm *shm;
+static struct wl_seat *seat;
+static struct xdg_wm_base *wm_base;
+static struct zwlr_layer_shell_v1 *layer_shell;
+
+struct win {
+	char name[32];
+	struct wl_surface *surface;
+	struct xdg_surface *xs;
+	struct xdg_toplevel *tl;
+	struct zwlr_layer_surface_v1 *ls;
+	int w, h;
+};
+static struct win wins[64];
+static int num_wins;
+static const char *key_on = "?", *pointer_on = "?";
+
+static struct win *by_name(const char *n) {
+	for (int i = 0; i < num_wins; i++)
+		if (wins[i].surface != NULL && strcmp(wins[i].name, n) == 0)
+			return &wins[i];
+	return NULL;
+}
+static const char *name_of(struct wl_surface *s) {
+	for (int i = 0; i < num_wins; i++)
+		if (s != NULL && wins[i].surface == s)
+			return wins[i].name;
+	return "?";
+}
+
+static void draw(struct win *w) {
+	size_t stride = (size_t) w->w * 4, size = stride * (size_t) w->h;
+	int fd = memfd_create("buf", MFD_CLOEXEC);
+	if (fd < 0 || ftruncate(fd, (off_t) size) < 0)
+		exit(1);
+	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t) size);
+	struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 0, w->w, w->h, (int32_t) stride,
+			WL_SHM_FORMAT_XRGB8888);
+	wl_shm_pool_destroy(pool);
+	close(fd);
+	wl_surface_attach(w->surface, b, 0, 0);
+	wl_surface_commit(w->surface);
+}
+
+static void xs_configure(void *d, struct xdg_surface *xs, uint32_t serial) {
+	xdg_surface_ack_configure(xs, serial);
+	draw(d);
+}
+static const struct xdg_surface_listener xs_listener = {.configure = xs_configure};
+static void tl_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *s) {}
+static void tl_close(void *d, struct xdg_toplevel *t) {}
+static const struct xdg_toplevel_listener tl_listener = {
+	.configure = tl_configure, .close = tl_close,
+};
+static void ls_configure(void *d, struct zwlr_layer_surface_v1 *l, uint32_t serial, uint32_t w,
+		uint32_t h) {
+	zwlr_layer_surface_v1_ack_configure(l, serial);
+	draw(d);
+}
+static void ls_closed(void *d, struct zwlr_layer_surface_v1 *l) {}
+static const struct zwlr_layer_surface_v1_listener ls_listener = {
+	.configure = ls_configure, .closed = ls_closed,
+};
+static void wm_ping(void *d, struct xdg_wm_base *b, uint32_t serial) { xdg_wm_base_pong(b, serial); }
+static const struct xdg_wm_base_listener wm_listener = {.ping = wm_ping};
+
+static void k_keymap(void *d, struct wl_keyboard *k, uint32_t f, int32_t fd, uint32_t size) { close(fd); }
+static void k_enter(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s,
+		struct wl_array *keys) {
+	key_on = name_of(s);
+	printf("kenter %s\n", key_on);
+}
+static void k_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {
+	printf("kleave %s\n", name_of(s));
+}
+static void k_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32_t key,
+		uint32_t state) {
+	printf("key %s %u %s\n", key_on, key, state ? "down" : "up");
+}
+static void k_modifiers(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t dep,
+		uint32_t lat, uint32_t lock, uint32_t group) {}
+static void k_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay) {}
+static const struct wl_keyboard_listener k_listener = {
+	k_keymap, k_enter, k_leave, k_key, k_modifiers, k_repeat,
+};
+static void p_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s,
+		wl_fixed_t x, wl_fixed_t y) {
+	pointer_on = name_of(s);
+}
+static void p_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {}
+static void p_motion(void *d, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y) {}
+static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button,
+		uint32_t state) {
+	printf("btn %s %u %s\n", pointer_on, button, state ? "down" : "up");
+}
+static void p_axis(void *d, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t v) {}
+static const struct wl_pointer_listener p_listener = {
+	.enter = p_enter, .leave = p_leave, .motion = p_motion, .button = p_button, .axis = p_axis,
+};
+
+static void t_down(void *d, struct wl_touch *t, uint32_t serial, uint32_t time,
+		struct wl_surface *s, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+	printf("touch %s\n", name_of(s));
+}
+static void t_up(void *d, struct wl_touch *t, uint32_t serial, uint32_t time, int32_t id) {}
+static void t_motion(void *d, struct wl_touch *t, uint32_t time, int32_t id, wl_fixed_t x,
+		wl_fixed_t y) {}
+static void t_frame(void *d, struct wl_touch *t) {}
+static void t_cancel(void *d, struct wl_touch *t) {}
+static const struct wl_touch_listener t_listener = {
+	.down = t_down, .up = t_up, .motion = t_motion, .frame = t_frame, .cancel = t_cancel,
+};
+static void s_capabilities(void *d, struct wl_seat *s, uint32_t caps) {
+	static int have_touch;
+	if ((caps & WL_SEAT_CAPABILITY_TOUCH) != 0 && !have_touch) {
+		have_touch = 1;
+		wl_touch_add_listener(wl_seat_get_touch(s), &t_listener, NULL);
+	}
+}
+static const struct wl_seat_listener s_listener = {.capabilities = s_capabilities};
+
+static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *iface,
+		uint32_t version) {
+	if (strcmp(iface, wl_compositor_interface.name) == 0) {
+		compositor = wl_registry_bind(r, name, &wl_compositor_interface, 4);
+	} else if (strcmp(iface, wl_shm_interface.name) == 0) {
+		shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
+	} else if (strcmp(iface, wl_seat_interface.name) == 0) {
+		seat = wl_registry_bind(r, name, &wl_seat_interface, 1);
+		wl_seat_add_listener(seat, &s_listener, NULL);
+		wl_keyboard_add_listener(wl_seat_get_keyboard(seat), &k_listener, NULL);
+		wl_pointer_add_listener(wl_seat_get_pointer(seat), &p_listener, NULL);
+	} else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
+		wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
+		xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
+	} else if (strcmp(iface, zwlr_layer_shell_v1_interface.name) == 0) {
+		layer_shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, 4);
+	}
+}
+static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {}
+static const struct wl_registry_listener reg_listener = {
+	.global = reg_global, .global_remove = reg_remove,
+};
+
+static struct win *new_win(const char *name, int w, int h) {
+	if (num_wins == (int) (sizeof wins / sizeof wins[0]))
+		exit(1);
+	struct win *n = &wins[num_wins++];
+	snprintf(n->name, sizeof n->name, "%s", name);
+	n->w = w;
+	n->h = h;
+	n->surface = wl_compositor_create_surface(compositor);
+	return n;
+}
+
+static void run(const char *line) {
+	char cmd[16] = "", name[32] = "";
+	int a = 0, b = 0, c = 0, e = 0;
+	sscanf(line, "%15s %31s %d %d %d %d", cmd, name, &a, &b, &c, &e);
+	struct win *w = by_name(name);
+	if (strcmp(cmd, "top") == 0) {
+		w = new_win(name, a, b);
+		w->xs = xdg_wm_base_get_xdg_surface(wm_base, w->surface);
+		xdg_surface_add_listener(w->xs, &xs_listener, w);
+		w->tl = xdg_surface_get_toplevel(w->xs);
+		xdg_toplevel_add_listener(w->tl, &tl_listener, w);
+		xdg_toplevel_set_app_id(w->tl, name);
+		wl_surface_commit(w->surface);
+	} else if (strcmp(cmd, "layer") == 0) {
+		w = new_win(name, c, e);
+		w->ls = zwlr_layer_shell_v1_get_layer_surface(layer_shell, w->surface, NULL,
+				(uint32_t) a, name);
+		zwlr_layer_surface_v1_add_listener(w->ls, &ls_listener, w);
+		zwlr_layer_surface_v1_set_size(w->ls, (uint32_t) c, (uint32_t) e);
+		zwlr_layer_surface_v1_set_keyboard_interactivity(w->ls, (uint32_t) b);
+		wl_surface_commit(w->surface);
+	} else if (w == NULL) {
+		printf("no %s\n", name);
+	} else if (strcmp(cmd, "kb") == 0) {
+		zwlr_layer_surface_v1_set_keyboard_interactivity(w->ls, (uint32_t) a);
+		wl_surface_commit(w->surface);
+	} else if (strcmp(cmd, "setlayer") == 0) {
+		zwlr_layer_surface_v1_set_layer(w->ls, (uint32_t) a);
+		wl_surface_commit(w->surface);
+	} else if (strcmp(cmd, "destroy") == 0) {
+		if (w->tl != NULL)
+			xdg_toplevel_destroy(w->tl);
+		if (w->xs != NULL)
+			xdg_surface_destroy(w->xs);
+		if (w->ls != NULL)
+			zwlr_layer_surface_v1_destroy(w->ls);
+		wl_surface_destroy(w->surface);
+		w->surface = NULL;
+	}
+}
+
+int main(void) {
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	display = wl_display_connect(NULL);
+	if (display == NULL)
+		return 1;
+	wl_registry_add_listener(wl_display_get_registry(display), &reg_listener, NULL);
+	wl_display_roundtrip(display);
+	wl_display_roundtrip(display);  /* (what the seat has) */
+	if (compositor == NULL || shm == NULL || seat == NULL || wm_base == NULL || layer_shell == NULL)
+		return 1;
+	printf("ready\n");
+	struct pollfd fds[2] = {
+		{.fd = wl_display_get_fd(display), .events = POLLIN},
+		{.fd = STDIN_FILENO, .events = POLLIN},
+	};
+	char line[128];
+	setvbuf(stdin, NULL, _IONBF, 0);  /* (poll sees what's left) */
+	for (;;) {
+		wl_display_flush(display);
+		if (poll(fds, 2, -1) < 0)
+			return 1;
+		if (fds[0].revents != 0 && wl_display_dispatch(display) < 0)
+			return 1;
+		if (fds[1].revents != 0) {
+			if (fgets(line, sizeof line, stdin) == NULL)
+				return 0;
+			run(line);
+			/* (twice: the configure, then the buffer that maps it) */
+			if (wl_display_roundtrip(display) < 0 || wl_display_roundtrip(display) < 0)
+				return 1;
+			printf("ok\n");
+		}
+	}
+}

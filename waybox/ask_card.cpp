@@ -14,7 +14,6 @@
 #include "waybox/icon_loader.hpp"
 #include "waybox/render.hpp"
 #include "waybox/server.h"
-#include "waybox/session_lock.h"
 
 namespace wb {
 
@@ -81,9 +80,8 @@ AskCard::AskCard(struct wb_server *server, const SwitcherStyle &style, AskModel 
 			unseen();
 		});
 	}
-	tree_ = wlr_scene_tree_create(&server_->scene->tree);
+	tree_ = wlr_scene_tree_create(server_->session_tree);
 	wlr_scene_node_raise_to_top(&tree_->node);
-	session_lock_keep_on_top(server_);
 	/* (armed once it's seen) */
 	pause_timer_ = wl_event_loop_add_timer(wl_display_get_event_loop(server_->wl_display),
 			[](void *data) {
@@ -177,7 +175,6 @@ bool AskCard::misplaced() const {
 
 void AskCard::raise() {
 	wlr_scene_node_raise_to_top(&tree_->node);
-	session_lock_keep_on_top(server_);
 }
 
 void AskCard::set_waiting(size_t n) {

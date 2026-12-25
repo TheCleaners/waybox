@@ -287,8 +287,7 @@ def keys_and_clicks(waybox):
     finally:
         if s is not None:
             s.end()
-        xvfb.kill()
-        xvfb.wait()
+        wbtest.stop_xvfb(xvfb)
 
 
 def touches(waybox, power_client):
