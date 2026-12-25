@@ -10,7 +10,7 @@ list of the assistants it set up.
    it says kept; the assistant's copy (.bak) is as private as the file.
 3. A link to a file not there yet: made where it leads. One into a folder
    that isn't there: refused. The list not writable: said.
-4. No file: made.
+4. No file, nor its folder: made.
 
 wbconf has a config folder of its own here: Waybox reads none of these.
 Skips (exit 77) without dbus-daemon, the Python GObject bindings, or a
@@ -203,8 +203,10 @@ def check(rig):
     rig.check("noted.token" in read(client) and "is set up as" in add["status"] and
               added + ": it isn't a regular file" in add["status"], f"not noted: {add['status']}")
 
-    # 4. None.
+    # 4. None, nor their folders.
     clear()
+    os.rmdir(tools)
+    os.rmdir(os.path.dirname(client))
     on, ask, one, add = page("fresh")
     rig.check("Enabled=true" in (read(settings) or "") and "ask=off" in read(settings) and
               IFACE in (read(dbus) or "") and "fresh.token" in (read(client) or "") and

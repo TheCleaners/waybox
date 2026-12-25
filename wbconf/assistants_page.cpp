@@ -1947,10 +1947,11 @@ std::string assistants_test(const std::string &step) {
 		ifaces += (ifaces.empty() ? "" : ";") + i.name + ":" +
 				(std::ranges::find(on, i.name) != on.end() ? "on" : "off") + ":" + svc;
 	}
-	std::string switches;  /* NAME:on|off;... as the switches show them */
+	std::string switches;  /* NAME:on|off|between;... as the switches show them */
 	for (const auto &[name, sw] : p->dbus_switches)
 		switches += (switches.empty() ? "" : ";") + name + ":" +
-				(gtk_switch_get_active(sw) && gtk_switch_get_state(sw) ? "on" : "off");
+				(gtk_switch_get_active(sw) != gtk_switch_get_state(sw) ? "between"
+				: gtk_switch_get_active(sw) ? "on" : "off");
 	std::string bind_form = "closed";  /* open:TEXT, the one open */
 	for (const auto &[id, form] : p->bind_forms)
 		if (GtkPopover *pop = gtk_menu_button_get_popover(GTK_MENU_BUTTON(form.first));
