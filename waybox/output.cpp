@@ -12,6 +12,7 @@
 
 #include "waybox/output.h"
 #include "waybox/agent_compositor.hpp"
+#include "waybox/ask.hpp"
 #include "waybox/xdg_shell.h"
 #include "waybox/output_rules.hpp"
 #include "waybox/session_lock.h"
@@ -405,8 +406,10 @@ static void commit_frame(wb_output *output, struct wlr_scene_output *scene_outpu
 				wlr_log(WLR_INFO, "wb-tearing %s %s", output->wlr_output->name,
 						output->tearing ? "on" : "unsupported");
 			}
-			if (wlr_output_commit_state(output->wlr_output, state.get()))
+			if (wlr_output_commit_state(output->wlr_output, state.get())) {
 				session_lock_output_frame(output);
+				ask_output_frame(output->wlr_output);
+			}
 		}
 	} else {
 		if (output->tearing) {
@@ -431,8 +434,10 @@ static void commit_frame(wb_output *output, struct wlr_scene_output *scene_outpu
 		if (built) {
 			wb::StallScope commit_timing("frame-commit");
 			wb::StallScope commit_output_timing(output->stall_commit.c_str());
-			if (wlr_output_commit_state(output->wlr_output, state.get()))
+			if (wlr_output_commit_state(output->wlr_output, state.get())) {
 				session_lock_output_frame(output);
+				ask_output_frame(output->wlr_output);
+			}
 		}
 	}
 }
@@ -722,6 +727,7 @@ void init_output(struct wb_server *server) {
 		windows_return_home(server);
 		arrange_toplevels(server);
 		desktops_outputs_changed(server);
+		ask_outputs_changed(server);
 	});
 
 	server->tearing_control = wlr_tearing_control_manager_v1_create(server->wl_display, 1);

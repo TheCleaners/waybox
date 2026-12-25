@@ -359,7 +359,7 @@ Value handle(Client *c, const Value &req) {
 		};
 		if (!seat_test_touch(server, req.str("event"),
 				static_cast<int32_t>(std::clamp(num("id"), -1e6, 1e6)),
-				num("x"), num("y")))
+				num("x"), num("y"), static_cast<uint32_t>(std::clamp(num("ago"), 0.0, 4e9))))
 			return error("no test touchscreen");
 		return Object{{"ok", true}};
 	}

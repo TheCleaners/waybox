@@ -14,21 +14,27 @@
  * (a check mark when allowed), takes no input, and fades: then `done`.
  *
  * Only physical input reaches it (seat.cpp, cursor.cpp drop virtual
- * keyboards and pointers while it's up), and only after InputPause; the
+ * keyboards and pointers while it's up), and only after InputPause, which
+ * starts when its monitor has shown a frame with it (and again after it
+ * changed other than by the user's own doing, or its monitor was off); the
  * buttons are drawn dimmed until then.
  */
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "waybox/ask_model.hpp"
 #include "waybox/cairo_surface.hpp"
 #include "waybox/geometry.hpp"
+#include "waybox/listener.hpp"
 #include "waybox/scene_buffer.h"
 #include "waybox/style.hpp"
 
 struct wb_server;
+struct wlr_output;
+struct wlr_output_event_present;
 struct wlr_scene_tree;
 struct wl_event_source;
 
@@ -46,8 +52,9 @@ public:
 	bool local() const { return model_.question().local; }
 	const std::string &kind() const { return model_.question().kind; }
 	const AskQuestion &question() const { return model_.question(); }
-	/* A key, by its xkb name ("Return", "Left"…). */
-	AskModel::Answer on_key(const std::string &name);
+	/* A key, by its xkb name ("Return", "Left"…), pressed at `time_msec`
+	 * (the event's). */
+	AskModel::Answer on_key(const std::string &name, uint32_t time_msec);
 	/* The wheel over the card: a provider's tools scrolled; true if taken. */
 	bool on_scroll(double x, double y, double delta);
 	/* Whether (x, y), in layout coordinates, is on the card. */
@@ -57,9 +64,13 @@ public:
 	void set_has_keys(bool on);
 	bool has_keys() const { return has_keys_; }
 	void on_motion(double x, double y);
-	/* A press at layout (x, y): a button's answer; elsewhere, nothing (a
-	 * stray click doesn't decide). */
-	AskModel::Answer on_press(double x, double y);
+	/* A press at layout (x, y), made at `time_msec` (the event's): a
+	 * button's answer; elsewhere, nothing (a stray click doesn't decide). */
+	AskModel::Answer on_press(double x, double y, uint32_t time_msec);
+	/* `output` committed a frame of the scene as it is. */
+	void on_frame(struct wlr_output *output);
+	/* Its monitor is gone, or isn't where it was: it's to be shown anew. */
+	bool misplaced() const;
 	/* How many more questions wait behind this one. */
 	void set_waiting(size_t n);
 	/* Its question, to wait again (held back while the user is busy). */
@@ -74,6 +85,11 @@ public:
 private:
 	void layout();
 	void render();
+	/* Changed, or its monitor off: no answer until it's seen anew. */
+	void unseen();
+	void on_present(const struct wlr_output_event_present *event);
+	void on_pause_timer();
+	double input_time(uint32_t time_msec) const;
 	int button_at(double x, double y) const;
 	int paint_head(cairo_t *cr, int w) const;
 	/* A provider's card (its fields given): icon and title, its facts, its
@@ -90,7 +106,14 @@ private:
 	bool follow_selection_ = false;  /* (the keys moved it: kept in view) */
 	std::vector<std::pair<int, int>> row_spans_;  /* each row's top and bottom, in the list */
 	void scroll_list(int by);
-	std::vector<std::string> well_rows(int w, size_t *more) const;
+	/* The well's rows in view, and how many come after them. */
+	std::vector<std::string> well_rows(int w, size_t *more);
+	/* All of them, wrapped once for a width, folded or not (long arguments
+	 * take a while). */
+	const std::vector<std::string> &wrapped(int w);
+	std::vector<std::string> rows_;
+	int rows_w_ = -1;
+	bool rows_expanded_ = false;
 
 	struct wb_server *server_;
 	SwitcherStyle style_;
@@ -98,6 +121,11 @@ private:
 	struct wlr_scene_tree *tree_ = nullptr;
 	std::unique_ptr<SceneCanvas> canvas_;
 	struct wl_event_source *pause_timer_ = nullptr;
+	struct wlr_output *monitor_ = nullptr;  /* the one it's on; null once gone */
+	Listener present_, commit_, monitor_gone_;
+	std::optional<uint32_t> shown_in_;  /* the first commit with it as it is, until shown */
+	bool pause_over_ = false;  /* the buttons live, */
+	bool settled_ = false;     /* and input waited for since (AskModel::input_time) */
 	Rect rect_{0, 0, 0, 0};
 	struct wlr_box output_{0, 0, 1920, 1080};
 	float scale_ = 1.0f;

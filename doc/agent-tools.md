@@ -1072,7 +1072,10 @@ literal text, visibly apart from the compositor's own words.
 
 **The dialog resists rushed or tricked answers:**
 - input is ignored for a moment after it appears (`InputPause`), so a click
-  meant for something else can't land on "Allow";
+  meant for something else can't land on "Allow". The moment starts when the
+  screen has shown the question, and again if it changes; what counts is
+  when a key or button was pressed, not when it's handled, and a question
+  that isn't on a screen that's on can't be allowed;
 - **Deny** is the default, so Enter never allows;
 - questions are rate-limited per agent;
 - the user can keep saying no: under the answers, "Keep denying: 15
@@ -2614,7 +2617,7 @@ interoperability, not taste.
 
 | Tunable | Suggested | Trades |
 |---|---|---|
-| `InputPause` | 500 ms | input ignored after a question or confirmation appears: shorter answers faster, but a click or keypress meant for something else can land on it |
+| `InputPause` | 500 ms | input ignored after a question or confirmation is on the screen: shorter answers faster, but a click or keypress meant for something else can land on it |
 | `CallDeadline` | 10 min | an absolute limit from dispatch, which progress doesn't extend: longer suits slow tools, but a stuck or stalling provider holds a call that long |
 | `MaxInFlight` | 8 per agent, 8 per provider | calls running at once; more wait: higher suits busy agents, but lets one flood a provider |
 | `MaxShownArgs` | 64 KiB | what a question shows (arguments, or a replaced file's change) longer than this can't be shown, so such calls are refused rather than asked |

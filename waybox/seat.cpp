@@ -1484,7 +1484,7 @@ void wb_keyboard::on_key(void *data) {
 	if (ask_has_keys()) {
 		if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 			for (int i = 0; i < nsyms; i++)
-				if (ask_key(server, &keyboard->base, syms[i])) {
+				if (ask_key(server, &keyboard->base, syms[i], event->time_msec)) {
 					idle_activity(server, seat);
 					return;
 				}
@@ -2108,13 +2108,13 @@ void seat_finish_test_touch(struct wb_server *server) {
 }
 
 bool seat_test_touch(struct wb_server *server, const std::string &what, int32_t id,
-		double x, double y) {
+		double x, double y, uint32_t ago_ms) {
 	struct wlr_touch *t = server->seat->test_touch;
 	if (t == nullptr)
 		return false;
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
-	uint32_t ms = static_cast<uint32_t>(now.tv_sec * 1000 + now.tv_nsec / 1000000);
+	uint32_t ms = static_cast<uint32_t>(now.tv_sec * 1000 + now.tv_nsec / 1000000) - ago_ms;
 	if (what == "down") {
 		struct wlr_touch_down_event e = {t, ms, id, x, y};
 		wl_signal_emit_mutable(&t->events.down, &e);

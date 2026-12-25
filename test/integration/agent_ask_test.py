@@ -217,7 +217,9 @@ def main():
         return parts[2], json.loads(parts[3])
 
     def shown(qid, timeout=5.0):
-        return wait_for(lambda: f"wb-ask open {qid} " in text(), timeout)
+        # (on the screen: its input pause started; after its last opening)
+        return wait_for(lambda: text().rfind(f"wb-ask seen {qid}\n") > text().rfind(f"wb-ask open {qid} ") >= 0,
+                        timeout)
 
     # Keys as a real keyboard's (XTEST into Waybox's X window).
     def key(name):

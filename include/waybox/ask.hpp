@@ -25,8 +25,9 @@
 
 struct wb_server;
 struct wlr_input_device;
+struct wlr_output;
 
-/* A question to show (input counts `input_pause_ms` after it appears). */
+/* A question to show (input counts `input_pause_ms` after it's seen). */
 void ask_enqueue(struct wb_server *server, wb::AskQuestion q, double input_pause_ms);
 /* The hub withdrew it: gone, no answer sent. */
 void ask_close(struct wb_server *server, uint32_t id);
@@ -43,8 +44,10 @@ bool ask_user_busy(struct wb_server *server);
 /* While a card is up and has the keyboard: true if the key is one the
  * card answers with (Return, Escape, Tab, the arrows, space), from a
  * physical keyboard, taken; a virtual keyboard's keys are all taken
- * (dropped). Other physical keys run the user's shortcuts. */
-bool ask_key(struct wb_server *server, struct wlr_input_device *device, uint32_t keysym);
+ * (dropped). Other physical keys run the user's shortcuts. `time_msec`: the
+ * event's: a key pressed before the pause was over never answers. */
+bool ask_key(struct wb_server *server, struct wlr_input_device *device, uint32_t keysym,
+		uint32_t time_msec);
 /* The card has the keyboard (it does when it appears). */
 bool ask_has_keys();
 /* The desktop's again (a shortcut ran, a click elsewhere). */
@@ -53,12 +56,17 @@ void ask_release_keys();
  * card's (a physical press answers, and gives it the keyboard; a virtual
  * one's nothing), true; elsewhere, false: the windows get it, and a
  * physical press gives the keyboard back to the desktop. */
-bool ask_pointer(struct wb_server *server, bool physical, bool pressed, double x, double y);
+bool ask_pointer(struct wb_server *server, bool physical, bool pressed, double x, double y,
+		uint32_t time_msec);
 void ask_motion(struct wb_server *server, double x, double y);
 /* The wheel at (x, y): the card's, if it's over a card that scrolls. */
 bool ask_axis(double x, double y, double delta);
 /* A question is up (input goes to it). */
 bool ask_showing();
+/* An output committed a frame of the scene (a card on it may be in it). */
+void ask_output_frame(struct wlr_output *output);
+/* Monitors came, went or moved: a card whose monitor did is shown anew. */
+void ask_outputs_changed(struct wb_server *server);
 /* Its card raised above what was just put up (a script's card). */
 void ask_raise();
 /* Shutting down: everything dropped, nothing sent. */

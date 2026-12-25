@@ -907,7 +907,7 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 	/* (a touch comes as a press with no pointer: whether it's physical is
 	 * the device's that sent it, as dispatch set it) */
 	if (ask_pointer(server, !server->input_virtual, event->state == WL_POINTER_BUTTON_STATE_PRESSED,
-			cursor->x, cursor->y)) {
+			cursor->x, cursor->y, event->time_msec)) {
 		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
 			release_owed();
 		idle_activity(server, seat);

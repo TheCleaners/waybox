@@ -21,36 +21,46 @@ AskQuestion question() {
 }  // namespace
 
 WB_TEST(ask_buttons_by_scope) {
-	AskModel m(question(), 0, 500);
+	AskModel m(question(), 500);
+	m.seen(0);
 	/* (then the lasting no's: keep denying 15 minutes, this session) */
 	WB_CHECK((m.buttons() == std::vector<B>{B::ShowAll, B::Deny, B::Once, B::Session, B::Timed,
 			B::KeepDenying, B::KeepDenyingSession}));
 	AskQuestion once = question();
 	once.scopes = {"once"};
-	AskModel m2(once, 0, 500);
+	AskModel m2(once, 500);
+	m2.seen(0);
 	WB_CHECK((m2.buttons() == std::vector<B>{B::ShowAll, B::Deny, B::Once, B::KeepDenying,
 			B::KeepDenyingSession}));
 	/* "timed" without a time: not offered. */
 	AskQuestion t = question();
 	t.timed_for = 0;
-	WB_CHECK(AskModel(t, 0, 500).buttons().size() == 6);
+	WB_CHECK(AskModel(t, 500).buttons().size() == 6);
 	/* Unknown scopes: ignored, never a button. */
 	AskQuestion u = question();
 	u.scopes = {"forever"};
-	WB_CHECK(AskModel(u, 0, 500).buttons().size() == 4);
+	WB_CHECK(AskModel(u, 500).buttons().size() == 4);
 }
 
 WB_TEST(ask_deny_is_the_default) {
-	AskModel m(question(), 0, 500);
+	AskModel m(question(), 500);
+	m.seen(0);
 	WB_CHECK(m.buttons()[m.focus()] == B::Deny);
 	auto a = m.key("Return", 600);
 	WB_CHECK(a.given && a.answer == "deny");
-	AskModel e(question(), 0, 500);
+	AskModel e(question(), 500);
+	e.seen(0);
 	WB_CHECK(e.key("Escape", 600).answer == "deny");
 }
 
 WB_TEST(ask_input_pause) {
-	AskModel m(question(), 1000, 500);
+	AskModel m(question(), 500);
+	/* Not seen yet: nothing counts, however long it takes. */
+	WB_CHECK(!m.is_seen() && !m.accepting(1e12));
+	WB_CHECK(!m.key("Return", 1e12).given && !m.press(2, 1e12).given);
+	m.seen(1000);
+	/* (once: a later frame doesn't start it again) */
+	m.seen(1400);
 	/* Before InputPause is over: nothing counts, Escape and clicks too. */
 	WB_CHECK(!m.key("Right", 1200).given && m.focus() == 1);
 	WB_CHECK(!m.key("Return", 1499).given);
@@ -58,23 +68,50 @@ WB_TEST(ask_input_pause) {
 	WB_CHECK(!m.press(2, 1300).given);
 	WB_CHECK(m.accepting(1500));
 	m.key("Right", 1500);
-	auto a = m.key("Return", 1501);
+	/* Changed: nothing counts until it's seen anew; the focus stays. */
+	m.unseen();
+	WB_CHECK(!m.key("Return", 1600).given && m.focus() == 2);
+	m.seen(2000);
+	WB_CHECK(!m.key("Return", 2499).given);
+	auto a = m.key("Return", 2501);
 	WB_CHECK(a.given && a.answer == "once");
 	/* Shown again (after another question): the pause again, Deny again. */
-	AskModel n(question(), 0, 500);
+	AskModel n(question(), 500);
+	n.seen(0);
 	n.key("Right", 600);
-	n.shown(2000);
+	n.show();
 	WB_CHECK(!n.accepting(2400) && n.buttons()[n.focus()] == B::Deny);
 }
 
+WB_TEST(ask_input_time) {
+	/* The event's own time, however late it's handled. */
+	WB_CHECK(AskModel::input_time(5000, 5000.7, false) == 5000);
+	WB_CHECK(AskModel::input_time(3000, 5000.7, true) == 3000);
+	/* The 32-bit time wrapped around (every 49.7 days), or about to. */
+	double wrap = 4294967296.0;
+	WB_CHECK(AskModel::input_time(100, wrap * 3 + 150, true) == wrap * 3 + 100);
+	WB_CHECK(AskModel::input_time(4294967286u, wrap + 20, true) == wrap - 10);
+	/* Another clock's: now, once the event loop has waited for input since
+	 * the pause ended; until then, before anything. */
+	for (uint32_t other : {6000u, 900000000u}) {
+		WB_CHECK(AskModel::input_time(other, 5000.7, true) == 5000.7);
+		WB_CHECK(AskModel::input_time(other, 5000.7, false) < 0);
+	}
+	AskModel m(question(), 0);
+	m.seen(0);
+	WB_CHECK(!m.accepting(AskModel::input_time(900000000u, 5000, false)));
+}
+
 WB_TEST(ask_keys_and_presses) {
-	AskModel m(question(), 0, 0);
+	AskModel m(question(), 0);
+	m.seen(0);
 	m.key("Right", 1);
 	m.key("Right", 1);
 	m.key("Right", 1);
 	auto a = m.key("space", 1);
 	WB_CHECK(a.answer == "timed" && a.timed_for == 900);
-	AskModel w(question(), 0, 0);
+	AskModel w(question(), 0);
+	w.seen(0);
 	/* Left from Deny: Show All, which opens the full view, no answer. */
 	w.key("Left", 1);
 	WB_CHECK(w.buttons()[w.focus()] == B::ShowAll);
@@ -82,7 +119,8 @@ WB_TEST(ask_keys_and_presses) {
 	w.key("Down", 1);
 	WB_CHECK(w.scroll() == 1);
 	/* A press: that button's answer. */
-	AskModel p(question(), 0, 0);
+	AskModel p(question(), 0);
+	p.seen(0);
 	WB_CHECK(p.press(3, 1).answer == "session");
 	WB_CHECK(!p.press(99, 1).given);
 }
@@ -115,7 +153,8 @@ WB_TEST(ask_labels) {
 	pq.local = true;
 	pq.kind = "ask_private";
 	pq.scopes = {"once", "session", "timed"};
-	AskModel pm(pq, 0, 0);
+	AskModel pm(pq, 0);
+	pm.seen(0);
 	WB_CHECK(pm.buttons().size() == 5 && pm.buttons().back() == B::Timed);
 	WB_CHECK(AskModel::label_for(B::Deny, 0) == "Deny");
 	WB_CHECK(AskModel::label_for(B::ShowAll, 0) == "Show all");
@@ -163,7 +202,8 @@ WB_TEST(ask_agent_text_escaped) {
 	WB_CHECK(AskModel::escaped("Claude\n\xe2\x80\xae" "evil", 64) == "Claude\\x0a\\u202eevil");
 	AskQuestion q = question();
 	q.arguments = std::string("cmd: rm -rf ~\x1b[2K\nnext: ") + std::string(30, 'x');
-	AskModel m(q, 0, 0);
+	AskModel m(q, 0);
+	m.seen(0);
 	auto lines = m.argument_lines(20);
 	/* Escaped, and wrapped (never cut): every character is there. */
 	WB_CHECK(lines[0] == "cmd: rm -rf ~\\x1b[2K");
@@ -174,7 +214,7 @@ WB_TEST(ask_agent_text_escaped) {
 	/* An opened-up question starts expanded. */
 	AskQuestion x = question();
 	x.expanded = true;
-	WB_CHECK(AskModel(x, 0, 0).expanded());
+	WB_CHECK(AskModel(x, 0).expanded());
 }
 
 WB_TEST(ask_model_provider_rows) {
@@ -185,7 +225,8 @@ WB_TEST(ask_model_provider_rows) {
 	q.provider_card.tools = {{"a", "", "read", "local", "", "", {}, ""}, {"b", "", "act", "local", "", "", {}, ""},
 			{"c", "", "content", "local", "", "", {}, ""}};
 	WB_CHECK(q.provider_card.highest() == "act");
-	wb::AskModel m(q, 0, 500);
+	wb::AskModel m(q, 500);
+	m.seen(0);
 	/* Up and Down move along the tools, held at the ends; never an answer,
 	 * not even in the pause. */
 	WB_CHECK(!m.key("Down", 10).given && m.tool_selected() == 1);
@@ -217,7 +258,8 @@ WB_TEST(ask_model_keep_saying_no) {
 	/* A tool's question: "keep denying", last; Deny still the default. */
 	wb::AskQuestion q;
 	q.scopes = {"once", "session"};
-	wb::AskModel m(q, 0, 0);
+	wb::AskModel m(q, 0);
+	m.seen(0);
 	WB_CHECK(m.lasting_lead() == "Keep denying:");
 	WB_CHECK(m.buttons().back() == B::KeepDenyingSession && m.buttons()[m.focus()] == B::Deny);
 	size_t keep = 0;
@@ -228,7 +270,8 @@ WB_TEST(ask_model_keep_saying_no) {
 	WB_CHECK(a.given && a.answer == "deny" && a.keep_for == 900);
 	WB_CHECK(wb::AskModel::outcome_of(a, false).text == "Denied; not asked again for 15 minutes");
 	/* Return answers Deny, never a lasting one. */
-	wb::AskModel r(q, 0, 0);
+	wb::AskModel r(q, 0);
+	r.seen(0);
 	auto plain = r.key("Return", 10);
 	WB_CHECK(plain.answer == "deny" && plain.keep_for == -1);
 	/* A program's confirmation: "don't ask again"; the user's: none. */
@@ -236,19 +279,20 @@ WB_TEST(ask_model_keep_saying_no) {
 	c.confirm = true;
 	c.kind = "provider";
 	c.by_program = true;
-	wb::AskModel pm(c, 0, 0);
+	wb::AskModel pm(c, 0);
+	pm.seen(0);
 	WB_CHECK(pm.lasting_lead() == "Don't ask again for:" && pm.buttons().back() == B::MuteTomorrow);
 	auto mute = pm.press(pm.buttons().size() - 2, 10);  /* (1 hour) */
 	WB_CHECK(mute.answer == "no" && mute.mute_for == 3600);
 	WB_CHECK(wb::AskModel::outcome_of(mute, true, "provider").text == "Not now; this program isn't asked again for an hour");
 	/* None to mute (an interpreter running inline code): no mute offered. */
 	c.can_mute = false;
-	WB_CHECK(wb::AskModel(c, 0, 0).lasting_lead().empty());
+	WB_CHECK(wb::AskModel(c, 0).lasting_lead().empty());
 	c.can_mute = true;
 	c.by_program = false;
-	WB_CHECK(wb::AskModel(c, 0, 0).lasting_lead().empty());
+	WB_CHECK(wb::AskModel(c, 0).lasting_lead().empty());
 	/* Nor a private window's, nor the compositor's own. */
 	wb::AskQuestion priv;
 	priv.kind = "ask_private";
-	WB_CHECK(wb::AskModel(priv, 0, 0).lasting_lead().empty());
+	WB_CHECK(wb::AskModel(priv, 0).lasting_lead().empty());
 }

@@ -76,12 +76,12 @@ bool wb_input_blocked(struct wb_server *server, struct wlr_input_device *device)
  * policy changed): another allowed one, or none. */
 void seat_recheck_keyboard(struct wb_server *server);
 /* The test touchscreen (only with WAYBOX_TEST_TOUCH=1): "down", "motion",
- * "up" or "frame" for a touch point at (x, y) in 0..1 of the layout.
- * False without it. */
+ * "up" or "frame" for a touch point at (x, y) in 0..1 of the layout, made
+ * `ago_ms` before now. False without it. */
 void seat_init_test_touch(struct wb_server *server);   /* after the cursor */
 void seat_finish_test_touch(struct wb_server *server); /* before the cursor goes */
 bool seat_test_touch(struct wb_server *server, const std::string &what, int32_t id,
-		double x, double y);
+		double x, double y, uint32_t ago_ms);
 void seat_focus_surface(struct wb_seat *seat, struct wlr_surface *surface);
 void seat_set_focus_layer(struct wb_seat *seat, struct wlr_layer_surface_v1 *layer);
 

@@ -61,8 +61,8 @@
     <!--
       Ask: a question about a call, drawn by the compositor, answered by
       physical input only (virtual keyboards and pointers ignored), input
-      ignored for a moment after it appears (the InputPause tunable), Deny the
-      default.
+      ignored for a moment (the InputPause tunable) after the screen shows it,
+      by when it was made, Deny the default.
       Returns at once; the answer comes as Answered.
       question: "profile" (s), "label" (s, the user's own name for the agent,
       from its binding: shown as fact), "agent_claim" (s, the agent's

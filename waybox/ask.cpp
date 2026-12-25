@@ -93,12 +93,13 @@ void ask_update(struct wb_server *server) {
 	}
 	/* (one card at a time: Waybox's own prompt up, "Exit Waybox?", a
 	 * question waits behind it, its keys and clicks never meant for it) */
-	bool can_show = !busy && !session_locked(server) && server->confirm == nullptr;
+	bool can_show = !busy && !session_locked(server) && server->confirm == nullptr &&
+			!wl_list_empty(&server->output_layout->outputs);
 	if (s.card && s.card->acknowledged())
 		return;  /* (answered: it closes itself, then the next) */
 	if (!can_show && s.card) {
 		/* Held back (a fullscreen window took the focus, Waybox's own prompt
-		 * came up): it waits again,
+		 * came up, no monitor is left): it waits again,
 		 * first in line, its pause anew when it's shown. */
 		wlr_log(WLR_INFO, "wb-ask hold %u", s.card->id());
 		s.waiting.push_front(s.card->take_model());
@@ -108,7 +109,7 @@ void ask_update(struct wb_server *server) {
 	if (can_show && !s.card && !s.waiting.empty()) {
 		wb::AskModel m = std::move(s.waiting.front());
 		s.waiting.pop_front();
-		m.shown(wb::ask_now_ms());
+		m.show();
 		s.card = std::make_unique<wb::AskCard>(server, wb_osd_style(server), std::move(m));
 	}
 	if (s.card)
@@ -125,7 +126,7 @@ void ask_enqueue(struct wb_server *server, wb::AskQuestion q, double input_pause
 		q.consequence = agent_tools_kill_note(server, q.window);
 	if (!q.consequence.empty())
 		wlr_log(WLR_INFO, "wb-ask consequence %u %s", q.id, q.consequence.c_str());
-	asks().waiting.emplace_back(std::move(q), wb::ask_now_ms(), input_pause_ms);
+	asks().waiting.emplace_back(std::move(q), input_pause_ms);
 	ask_update(server);
 }
 
@@ -166,7 +167,8 @@ void ask_close_all(struct wb_server *server, const char *why) {
 	}
 }
 
-bool ask_key(struct wb_server *server, struct wlr_input_device *device, uint32_t keysym) {
+bool ask_key(struct wb_server *server, struct wlr_input_device *device, uint32_t keysym,
+		uint32_t time_msec) {
 	Asks &s = asks();
 	if (!asking() || !s.card->has_keys())
 		return false;
@@ -180,7 +182,7 @@ bool ask_key(struct wb_server *server, struct wlr_input_device *device, uint32_t
 			"Up", "Down", "Return", "KP_Enter", "space"};
 	if (std::ranges::find(kCards, std::string_view(name)) == std::end(kCards))
 		return false;
-	wb::AskModel::Answer a = s.card->on_key(name);
+	wb::AskModel::Answer a = s.card->on_key(name, time_msec);
 	if (a.given)
 		answered(server, a);
 	return true;
@@ -197,7 +199,8 @@ void ask_release_keys() {
 	}
 }
 
-bool ask_pointer(struct wb_server *server, bool physical, bool pressed, double x, double y) {
+bool ask_pointer(struct wb_server *server, bool physical, bool pressed, double x, double y,
+		uint32_t time_msec) {
 	Asks &s = asks();
 	if (!asking())
 		return false;
@@ -218,7 +221,7 @@ bool ask_pointer(struct wb_server *server, bool physical, bool pressed, double x
 		s.card->set_has_keys(true);
 		wlr_log(WLR_INFO, "wb-ask keys %u card", s.card->id());
 	}
-	wb::AskModel::Answer a = s.card->on_press(x, y);
+	wb::AskModel::Answer a = s.card->on_press(x, y, time_msec);
 	if (a.given)
 		answered(server, a);
 	return true;
@@ -236,6 +239,21 @@ void ask_motion(struct wb_server *server, double x, double y) {
 
 bool ask_showing() {
 	return asking();
+}
+
+void ask_output_frame(struct wlr_output *output) {
+	if (asking())
+		asks().card->on_frame(output);
+}
+
+void ask_outputs_changed(struct wb_server *server) {
+	Asks &s = asks();
+	if (asking() && s.card->misplaced()) {
+		wlr_log(WLR_INFO, "wb-ask hold %u", s.card->id());
+		s.waiting.push_front(s.card->take_model());
+		s.card.reset();
+	}
+	ask_update(server);
 }
 
 void ask_raise() {

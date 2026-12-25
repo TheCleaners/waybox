@@ -4,6 +4,7 @@
 #include "waybox/ask_model.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <ctime>
 #include <string_view>
 #include <cctype>
@@ -58,9 +59,8 @@ void AskModel::toggle_tool(size_t i) {
 	tool_sel_ = i;
 }
 
-AskModel::AskModel(AskQuestion q, double now_ms, double input_pause_ms)
-	: q_(std::move(q)), expanded_(q_.expanded), pause_ms_(input_pause_ms),
-	  accept_from_(now_ms + input_pause_ms) {
+AskModel::AskModel(AskQuestion q, double input_pause_ms)
+	: q_(std::move(q)), expanded_(q_.expanded), pause_ms_(input_pause_ms) {
 	buttons_.push_back(Button::ShowAll);
 	buttons_.push_back(Button::Deny);
 	if (q_.confirm)
@@ -111,9 +111,24 @@ int64_t until_tomorrow() {
 
 }  // namespace
 
-void AskModel::shown(double now_ms) {
-	accept_from_ = now_ms + pause_ms_;
+void AskModel::seen(double now_ms) {
+	if (!is_seen())
+		accept_from_ = now_ms + pause_ms_;
+}
+
+void AskModel::show() {
+	unseen();
 	focus_ = 1;
+}
+
+double AskModel::input_time(uint32_t time_msec, double now_ms, bool settled) {
+	constexpr uint32_t kOldest = 60'000;  /* (older, or later than now: another clock's) */
+	double now = std::floor(now_ms);
+	/* (both wrap around at 32 bits) */
+	uint32_t ago = static_cast<uint32_t>(static_cast<uint64_t>(now)) - time_msec;
+	if (ago <= kOldest)
+		return now - ago;
+	return settled ? now_ms : -kNever;
 }
 
 AskModel::Answer AskModel::choose(Button b) {
@@ -138,7 +153,7 @@ AskModel::Answer AskModel::choose(Button b) {
 	return a;
 }
 
-AskModel::Answer AskModel::key(const std::string &name, double now_ms) {
+AskModel::Answer AskModel::key(const std::string &name, double at_ms) {
 	/* A provider's card: Up and Down move along its tools, Space unfolds
 	 * one; never an answer, so not held back by the pause. */
 	if (size_t n = q_.provider_card.tools.size(); q_.provider_card.given && n > 0) {
@@ -155,7 +170,7 @@ AskModel::Answer AskModel::key(const std::string &name, double now_ms) {
 			return {};
 		}
 	}
-	if (!accepting(now_ms))
+	if (!accepting(at_ms))
 		return {};
 	size_t n = buttons_.size();
 	if (name == "Escape")
@@ -174,8 +189,8 @@ AskModel::Answer AskModel::key(const std::string &name, double now_ms) {
 	return {};
 }
 
-AskModel::Answer AskModel::press(size_t button, double now_ms) {
-	if (!accepting(now_ms) || button >= buttons_.size())
+AskModel::Answer AskModel::press(size_t button, double at_ms) {
+	if (!accepting(at_ms) || button >= buttons_.size())
 		return {};
 	focus_ = button;
 	return choose(buttons_[button]);

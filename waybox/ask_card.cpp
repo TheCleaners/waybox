@@ -6,7 +6,10 @@
 #include <time.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <thread>
 
 #include "waybox/icon_loader.hpp"
 #include "waybox/render.hpp"
@@ -29,6 +32,17 @@ constexpr int kFadeStepMs = 35;      /* about 200 ms */
 constexpr const char *kSandboxedAdvice =
 		"Approve only an app you installed and trust: its tools can do what its sandbox lets it.";
 
+/* Tests only: WAYBOX_TEST_ASK_DRAW_MS makes drawing a card take that long,
+ * as very long arguments or a busy machine may. */
+void test_slow_draw() {
+	static const int ms = [] {
+		const char *v = getenv("WAYBOX_TEST_ASK_DRAW_MS");
+		return v != nullptr ? std::clamp(atoi(v), 0, 10'000) : 0;
+	}();
+	if (ms > 0)
+		std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+
 Color dimmed(Color c, double by) {
 	c.a = static_cast<uint8_t>(c.a * by);
 	return c;
@@ -46,24 +60,37 @@ AskCard::AskCard(struct wb_server *server, const SwitcherStyle &style, AskModel 
 	: server_(server), style_(style), model_(std::move(model)) {
 	int cx = static_cast<int>(server_->cursor->cursor->x);
 	int cy = static_cast<int>(server_->cursor->cursor->y);
-	struct wlr_output *output = wlr_output_layout_output_at(server_->output_layout, cx, cy);
-	if (output != nullptr) {
-		wlr_output_layout_get_box(server_->output_layout, output, &output_);
-		scale_ = output->scale > 0 ? output->scale : 1.0f;
+	monitor_ = wlr_output_layout_output_at(server_->output_layout, cx, cy);
+	if (monitor_ == nullptr)  /* (the pointer's monitor just went) */
+		monitor_ = wlr_output_layout_get_center_output(server_->output_layout);
+	if (monitor_ != nullptr) {
+		wlr_output_layout_get_box(server_->output_layout, monitor_, &output_);
+		scale_ = monitor_->scale > 0 ? monitor_->scale : 1.0f;
+		present_.connect(&monitor_->events.present, [this](void *data) {
+			on_present(static_cast<const struct wlr_output_event_present *>(data));
+		});
+		commit_.connect(&monitor_->events.commit, [this](void *) {
+			if (!monitor_->enabled)  /* (off: nobody sees it) */
+				unseen();
+		});
+		monitor_gone_.connect(&monitor_->events.destroy, [this](void *) {
+			present_.disconnect();
+			commit_.disconnect();
+			monitor_gone_.disconnect();
+			monitor_ = nullptr;
+			unseen();
+		});
 	}
 	tree_ = wlr_scene_tree_create(&server_->scene->tree);
 	wlr_scene_node_raise_to_top(&tree_->node);
 	session_lock_keep_on_top(server_);
-	layout();
-	/* Drawn again once the pause is over (the buttons undimmed). */
+	/* (armed once it's seen) */
 	pause_timer_ = wl_event_loop_add_timer(wl_display_get_event_loop(server_->wl_display),
 			[](void *data) {
-				auto *card = static_cast<AskCard *>(data);
-				card->render();
+				static_cast<AskCard *>(data)->on_pause_timer();
 				return 0;
 			}, this);
-	double wait = model_.accept_from() - ask_now_ms();
-	wl_event_source_timer_update(pause_timer_, std::max(1, static_cast<int>(wait) + 1));
+	layout();
 	if (!model_.question().reason.empty() && model_.question().confirm)
 		wlr_log(WLR_INFO, "wb-ask asked-by-program %u", model_.question().id);
 	wlr_log(WLR_INFO, "wb-ask open %u %s", model_.question().id,
@@ -84,6 +111,70 @@ AskCard::~AskCard() {
 		wlr_scene_node_destroy(&tree_->node);
 }
 
+void AskCard::unseen() {
+	model_.unseen();
+	shown_in_.reset();
+	pause_over_ = settled_ = false;
+	wl_event_source_timer_update(pause_timer_, 0);
+}
+
+void AskCard::on_frame(struct wlr_output *output) {
+	if (output == monitor_ && !model_.is_seen() && !shown_in_)
+		shown_in_ = output->commit_seq;
+}
+
+/* A frame reached the screen (or was dropped): the pause starts at the
+ * first with the card as it is. */
+void AskCard::on_present(const struct wlr_output_event_present *event) {
+	uint32_t seq = event->commit_seq;
+#if WLR_HAS_X11_BACKEND
+	/* (nested in X11, wlroots 0.20 gives the number before the commit's) */
+	if (wlr_output_is_x11(monitor_))
+		++seq;
+#endif
+	if (!shown_in_ || static_cast<int32_t>(seq - *shown_in_) < 0)
+		return;
+	shown_in_.reset();
+	if (!event->presented) {
+		if (!acknowledged())
+			render();  /* (another frame: nothing else may ask for one) */
+		return;
+	}
+	model_.seen(ask_now_ms());
+	wlr_log(WLR_INFO, "wb-ask seen %u", id());
+	on_pause_timer();
+}
+
+/* Drawn again once the pause is over (the buttons undimmed); then once more
+ * around the event loop: what comes after that was made after the pause. */
+void AskCard::on_pause_timer() {
+	double wait = model_.accept_from() - ask_now_ms();
+	if (wait > 0) {
+		wl_event_source_timer_update(pause_timer_, static_cast<int>(wait) + 1);
+	} else if (!pause_over_) {
+		pause_over_ = true;
+		if (!acknowledged())
+			render();
+		wl_event_source_timer_update(pause_timer_, 1);
+	} else {
+		settled_ = true;
+	}
+}
+
+double AskCard::input_time(uint32_t time_msec) const {
+	double at = AskModel::input_time(time_msec, ask_now_ms(), settled_);
+	if (!model_.accepting(at))
+		wlr_log(WLR_INFO, "wb-ask early %u", id());
+	return at;
+}
+
+bool AskCard::misplaced() const {
+	struct wlr_box box{};
+	if (monitor_ != nullptr)
+		wlr_output_layout_get_box(server_->output_layout, monitor_, &box);
+	return !wlr_box_equal(&box, &output_);
+}
+
 void AskCard::raise() {
 	wlr_scene_node_raise_to_top(&tree_->node);
 	session_lock_keep_on_top(server_);
@@ -92,6 +183,7 @@ void AskCard::raise() {
 void AskCard::set_waiting(size_t n) {
 	if (n != waiting_) {
 		waiting_ = n;
+		unseen();  /* (its buttons may have moved under the pointer) */
 		layout();
 	}
 }
@@ -599,21 +691,33 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 	return y;
 }
 
-std::vector<std::string> AskCard::well_rows(int w, size_t *more) const {
+const std::vector<std::string> &AskCard::wrapped(int w) {
+	if (rows_w_ == w && rows_expanded_ == model_.expanded())
+		return rows_;
 	FontSpec mono = style_.item_text.font;
 	mono.family = "monospace";
-	const AskQuestion &q = model_.question();
-	std::vector<std::string> all;
-	int inner = w - 20;  /* (the well's margins) */
-	if (model_.expanded()) {
-		for (const std::string &line : model_.argument_lines(static_cast<size_t>(-1)))
-			for (std::string &part : wrap_text(line, mono, inner))
-				all.push_back(std::move(part));
-	} else {
-		for (const std::string &line : q.summary)
-			for (std::string &part : wrap_text(AskModel::escaped(line, 400), mono, inner))
-				all.push_back(std::move(part));
-	}
+	std::string text;
+	auto add = [&text](const std::string &line) {
+		if (!text.empty())
+			text += '\n';
+		text += line;
+	};
+	if (model_.expanded())
+		std::ranges::for_each(model_.argument_lines(static_cast<size_t>(-1)), add);
+	else
+		for (const std::string &line : model_.question().summary)
+			add(AskModel::escaped(line, 400));
+	rows_.clear();
+	if (!text.empty())
+		rows_ = wrap_text(text, mono, w - 20);  /* (the well's margins) */
+	rows_w_ = w;
+	rows_expanded_ = model_.expanded();
+	wlr_log(WLR_INFO, "wb-ask wrapped %u rows=%zu", id(), rows_.size());
+	return rows_;
+}
+
+std::vector<std::string> AskCard::well_rows(int w, size_t *more) {
+	const std::vector<std::string> &all = wrapped(w);
 	size_t limit = model_.expanded() ? kExpandedRows : kSummaryRows;
 	size_t from = model_.expanded() ? std::min(model_.scroll(), all.empty() ? 0 : all.size() - 1) : 0;
 	std::vector<std::string> rows;
@@ -748,6 +852,7 @@ int AskCard::paint_head(cairo_t *cr, int w) const {
 void AskCard::render() {
 	if (canvas_ == nullptr)
 		return;
+	test_slow_draw();
 	cairo_t *cr = canvas_->cr();
 	paint_panel(cr, rect_.width, rect_.height, style_.panel);
 	const FontSpec &font = style_.item_text.font;
@@ -777,7 +882,7 @@ void AskCard::render() {
 		paint_rect(cr, kPad, well_y_, w, well_h_, dimmed(normal.fg, 0.08));
 		int ry = well_y_ + 8;
 		for (const std::string &r : rows) {
-			paint_text(cr, kPad + 10, ry, r, normal.fg, mono, w - 20);
+			paint_text(cr, kPad + 10, ry, r, normal.fg, mono);  /* (wrapped to fit: never cut) */
 			ry += mono_h + 1;
 		}
 		if (more > 0)
@@ -803,7 +908,7 @@ void AskCard::render() {
 		return;
 	}
 	/* The buttons: dimmed, and taking nothing, until the pause is over. */
-	bool live = model_.accepting(ask_now_ms());
+	bool live = pause_over_;
 	const auto &bs = model_.buttons();
 	for (size_t i = 0; i < bs.size(); ++i) {
 		const Rect &r = buttons_[i];
@@ -926,9 +1031,9 @@ int AskCard::button_at(double x, double y) const {
 	return -1;
 }
 
-AskModel::Answer AskCard::on_key(const std::string &name) {
+AskModel::Answer AskCard::on_key(const std::string &name, uint32_t time_msec) {
 	bool was_expanded = model_.expanded();
-	AskModel::Answer a = model_.key(name, ask_now_ms());
+	AskModel::Answer a = model_.key(name, input_time(time_msec));
 	if (!a.given) {
 		/* (a provider's rows: the selection kept in view, a row unfolded) */
 		if (model_.question().provider_card.given)
@@ -969,7 +1074,7 @@ bool AskCard::on_scroll(double x, double y, double delta) {
 	return true;
 }
 
-AskModel::Answer AskCard::on_press(double x, double y) {
+AskModel::Answer AskCard::on_press(double x, double y, uint32_t time_msec) {
 	/* A provider's card: its program and its tools unfold; its list
 	 * scrolls. None of it answers. */
 	if (model_.question().provider_card.given) {
@@ -996,7 +1101,7 @@ AskModel::Answer AskCard::on_press(double x, double y) {
 	if (b < 0)
 		return {};
 	bool was_expanded = model_.expanded();
-	AskModel::Answer a = model_.press(static_cast<size_t>(b), ask_now_ms());
+	AskModel::Answer a = model_.press(static_cast<size_t>(b), input_time(time_msec));
 	if (!a.given && model_.expanded() != was_expanded)
 		layout();
 	return a;

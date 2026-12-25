@@ -9,8 +9,11 @@
  *
  * - Deny is the default: focus starts on it, so Enter denies, and Escape
  *   always denies.
- * - Input counts only InputPause after the question appeared (or after it
- *   moved up the queue), so a click meant for something else can't land.
+ * - Input counts only InputPause after the question could be seen (the card
+ *   says when: a frame with it on the screen; again when it moved up the
+ *   queue or changed), by the time the key or button was pressed, not when
+ *   it's handled: what was typed before then never answers, however busy
+ *   Waybox was. Never seen, it takes no answer at all.
  * - Agent-supplied text (the claim, the summary, the arguments) is kept
  *   apart from the compositor's own words, escaped (no control or
  *   bidirectional characters) and bounded.
@@ -20,6 +23,7 @@
  * Pure; unit-tested.
  */
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -101,25 +105,40 @@ public:
 	 * is ("" if the card has none). */
 	std::string lasting_lead() const;
 
-	AskModel(AskQuestion q, double now_ms, double input_pause_ms);
+	/* Not seen yet: no input counts until seen(). */
+	AskModel(AskQuestion q, double input_pause_ms);
 
 	const AskQuestion &question() const { return q_; }
 	/* The buttons, in order (Show all first, then the answers). */
 	const std::vector<Button> &buttons() const { return buttons_; }
 	size_t focus() const { return focus_; }
 	bool expanded() const { return expanded_; }
-	/* Input counts from this time on. */
-	bool accepting(double now_ms) const { return now_ms >= accept_from_; }
+	/* On the screen since `now_ms`: the pause starts (once, until unseen()). */
+	void seen(double now_ms);
+	/* Not on the screen as it is now (it changed, waits again, its monitor
+	 * is off): no input counts until it's seen anew. The focus stays. */
+	void unseen() { accept_from_ = kNever; }
+	bool is_seen() const { return accept_from_ != kNever; }
+	/* Whether input made at `at_ms` counts. */
+	bool accepting(double at_ms) const { return at_ms >= accept_from_; }
 	double accept_from() const { return accept_from_; }
-	/* It became the shown question again (after another): the pause anew. */
-	void shown(double now_ms);
+	/* About to be shown (again, after another): unseen, Deny focused. */
+	void show();
+	/* When an input event was made, in the card's milliseconds, from its
+	 * own 32-bit time (of the same clock, CLOCK_MONOTONIC, from libinput
+	 * and nested backends). One that can't be (another clock's, as some
+	 * systems' drivers give) is taken as made now if `settled`: the event
+	 * loop has waited for input since the pause ended, so what it handles
+	 * was made after; else as made before anything. */
+	static double input_time(uint32_t time_msec, double now_ms, bool settled);
 
 	/* Keys (named, from the card: "Left", "Right", "Tab", "ISO_Left_Tab",
-	 * "Return", "space", "Escape", "Up", "Down"): an answer, if one was
-	 * given. Ignored before the pause is over (Escape too: one rule). */
-	Answer key(const std::string &name, double now_ms);
-	/* A button pressed (from a click). */
-	Answer press(size_t button, double now_ms);
+	 * "Return", "space", "Escape", "Up", "Down"), pressed at `at_ms`: an
+	 * answer, if one was given. Ignored before the pause is over (Escape
+	 * too: one rule). */
+	Answer key(const std::string &name, double at_ms);
+	/* A button pressed (from a click) at `at_ms`. */
+	Answer press(size_t button, double at_ms);
 	/* The full arguments' view: lines scrolled past. */
 	size_t scroll() const { return scroll_; }
 
@@ -160,7 +179,8 @@ private:
 	size_t tool_sel_ = 0;
 	std::vector<bool> tool_open_;
 	bool program_open_ = false;
-	double pause_ms_, accept_from_;
+	static constexpr double kNever = std::numeric_limits<double>::infinity();
+	double pause_ms_, accept_from_ = kNever;
 	Answer choose(Button b);
 };
 
