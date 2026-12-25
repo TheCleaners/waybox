@@ -32,6 +32,8 @@ public:
 
 	/* `command`, for the action the user knows as `action`. */
 	void run(const std::string &command, const std::string &action);
+	/* A notice of the compositor's own, shown and paced as a failure is. */
+	void notice(const std::string &title, const std::string &body);
 	/* SIGCHLD. */
 	void reap() { watch_.reap(); }
 

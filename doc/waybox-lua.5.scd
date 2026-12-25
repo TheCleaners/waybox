@@ -36,6 +36,8 @@ Scripts have the whole standard library (*io*, *os*, *require*, *debug*).
 Every call into a script has a time budget (*budget*, in milliseconds,
 default 10): a call that runs longer is stopped and logged, and a callback
 stopped three times in a row is turned off until the next Reconfigure.
+The stop ends the whole call: *pcall* and *xpcall* catch a script's own
+errors, not the stop.
 Errors are logged with their file and line, and skipped. The budget stops
 Lua code, not a call that waits: *os.execute*, *io.popen* reads, or reading
 a slow file hold Waybox up for as long as they take. To run a program, use

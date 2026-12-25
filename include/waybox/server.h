@@ -101,6 +101,11 @@ struct wb_server {
 	/* color-management-v1, when the renderer supports it (else null). */
 	struct wlr_color_manager_v1 *color_manager = nullptr;
 	struct wlr_scene *scene;
+	/* The session: everything on screen but the lock screen (windows, panels,
+	 * menus, cards). Disabled while locked, so nothing of it can be drawn
+	 * or pointed at, whatever happens to the outputs meanwhile: what the
+	 * lock screen doesn't cover is black. */
+	struct wlr_scene_tree *session_tree = nullptr;
 	/* Container for all xdg toplevels, kept at a fixed z between the lower
 	 * (background, bottom) and upper (top, overlay) layer-shell trees so panels
 	 * like Waybar correctly render above ordinary windows. */
@@ -312,6 +317,9 @@ void wb_spawn(const char *cmd);
 /* An action's command: wb_spawn, and when the user started the action
  * (server->user_action), a notice if it fails (command_feedback.hpp). */
 void wb_run_command(struct wb_server *server, const std::string &command);
+/* Something the user should know, as a notification (or on the screen,
+ * without a daemon for those). */
+void wb_tell_user(struct wb_server *server, const std::string &title, const std::string &body);
 /* The notification daemon's client; there's none without the GLib thread. */
 wb::Notifier *wb_notifier(struct wb_server *server);
 /* Tests only (WAYBOX_TEST_GPU_RESET=1): as if the GPU was reset. */

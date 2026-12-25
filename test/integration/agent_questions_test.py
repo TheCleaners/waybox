@@ -105,6 +105,18 @@ def main():
         r3 = a.answer(3)
         if r2 is None or r2.get("result", {}).get("isError") or "declined" not in result_text(r3):
             failures.append(f"once, then asked again: {r2} {r3}")
+        # 3b (long arguments cut at a character, wherever it falls: the question
+        # still asked, its text whole)
+        for i, pad in enumerate(("", "x", "xx")):
+            n = len(h.questions)
+            h.answers = ["deny"]
+            m = h.agent()
+            m.call(30, "harness__zap", {"window": pad + "\u65e5" * 80})
+            r30 = m.answer(30)
+            m.close()
+            line = (h.questions[n].get("summary") or [""])[0] if len(h.questions) > n else ""
+            if "declined" not in result_text(r30) or not line.endswith("\u65e5\u2026"):
+                failures.append(f"a long argument ({i}): {line!r}, {r30}")
         # 4
         n = len(h.questions)
         h.answers = ["session"]

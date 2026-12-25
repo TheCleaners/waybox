@@ -2,6 +2,7 @@
  * The hub's audit log (audit.hpp).
  */
 #include "waybox/unique_fd.hpp"
+#include "waybox/whole_chars.hpp"
 #include "audit.hpp"
 
 #include <chrono>
@@ -85,6 +86,14 @@ void Audit::open_file() {
 	if ((st.st_mode & 077) != 0)
 		fchmod(fd_.get(), 0600);
 	size_ = static_cast<size_t>(st.st_size);
+	/* (a hub that crashed, or a full disk, may have left half a line) */
+	torn_ = false;
+	if (size_ > 0) {
+		wb::UniqueFd in(open(path_.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+		char last = '\n';
+		if (in && pread(in.get(), &last, 1, st.st_size - 1) == 1)
+			torn_ = last != '\n';
+	}
 }
 
 /* audit.log → audit.log.1 → … (as many kept as AuditRotate says), and a new one. */
@@ -156,11 +165,18 @@ bool Audit::write(json::Object line, bool important) {
 		rotate();
 	if (!fd_)
 		return false;
+	if (torn_)
+		text.insert(0, "\n");
 	/* One line, one write: lines never interleave. */
 	if (!write_all(fd_.get(), text)) {
 		error_ = path_ + ": " + strerror(errno);
+		/* What was written of it taken back, or the next line would be read
+		 * as the rest of this one. */
+		if (ftruncate(fd_.get(), static_cast<off_t>(size_)) != 0)
+			torn_ = true;
 		return false;
 	}
+	torn_ = false;
 	size_ += text.size();
 	bool sync = t_.audit_sync == "all" || (t_.audit_sync == "important" && important);
 	if (sync && fdatasync(fd_.get()) != 0) {
@@ -229,11 +245,8 @@ json::Value Audit::audit_args(const json::Value &args, const std::unordered_set<
 	}
 	if (const std::string *s = args.string(); cut && s != nullptr && s->size() > t_.audit_cut) {
 		/* (cut at a character's start, never inside one) */
-		size_t at = t_.audit_cut;
-		while (at > 0 && (static_cast<unsigned char>((*s)[at]) & 0xc0) == 0x80)
-			--at;
 		return json::Object{{"cut", true}, {"length", static_cast<double>(s->size())},
-				{"start", s->substr(0, at)}};
+				{"start", std::string(wb::whole_chars(*s, t_.audit_cut))}};
 	}
 	return args;
 }

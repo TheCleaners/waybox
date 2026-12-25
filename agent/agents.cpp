@@ -37,6 +37,7 @@
 #include "waybox/platform.hpp"
 #include "waybox/contains.hpp"
 #include "waybox/unique_fd.hpp"
+#include "waybox/whole_chars.hpp"
 
 namespace wb::agent {
 
@@ -67,6 +68,7 @@ struct Conn {
 	std::unique_ptr<HubTools> tools;  /* (before the endpoint, which uses it) */
 	std::unique_ptr<McpServer> endpoint;
 	std::string profile = "safe";
+	LevelCaps caps;       /* what it asked to be held to ("lower") */
 	std::string binding;  /* its binding's id ("": none: the settings' default) */
 	std::string binding_label;  /* that binding's label, as confirmed */
 	std::string label;
@@ -172,7 +174,8 @@ json::Object gateway_result(const std::string &text, json::Value structured = nu
 class HubTools : public ToolSource {
 public:
 	explicit HubTools(Conn *c)
-		: conn_id_(c->id), profile_(c->profile), binding_(c->binding), bound_(!c->binding.empty()) {}
+		: conn_id_(c->id), profile_(c->profile), binding_(c->binding), bound_(!c->binding.empty()),
+		  caps_(c->caps) {}
 	json::Array list_tools() override {
 		std::vector<const OfferedTool *> tools = allowed_tools();
 		Listing l = listing(tools);
@@ -265,7 +268,7 @@ private:
 		/* What the agent says the call is for: its own words, bounded. */
 		std::string purpose;
 		if (auto p = meta.find("org.freedesktop.agent/purpose"); p != meta.end() && p->second.string())
-			purpose = p->second.string()->substr(0, 800);
+			purpose = wb::whole_chars(*p->second.string(), 800);
 		std::string call = calls_begin(who, *tool, args, std::move(sink), level(*tool), purpose);
 		/* (it may have ended already: refused) */
 		if (calls_.contains(key))
@@ -282,7 +285,7 @@ private:
 				return std::string();
 			if (it->second.string() == nullptr)
 				return std::nullopt;
-			return it->second.string()->substr(0, 200);
+			return std::string(wb::whole_chars(*it->second.string(), 200));
 		};
 		if (name == kSearchTool) {
 			auto query = text_arg("query");
@@ -381,16 +384,21 @@ private:
 	/* Offered at allow and at ask (asked when called); off isn't offered:
 	 * the model never sees what it's denied. While a window grant lasts
 	 * (the user asked about a window), the tools that read one window are
-	 * offered whatever their level (calls on other windows refused). */
+	 * offered whatever their level (calls on other windows refused),
+	 * unless the connection itself asked to be without them. */
 	bool allowed(const OfferedTool &t) const {
 		return level(t) != Level::Off ||
-				(window_grant_tool(t) && calls_has_window_grant(conn_id_, binding_));
+				(window_grant_tool(t) && !caps_.off(t) && calls_has_window_grant(conn_id_, binding_));
 	}
-	/* (a bound connection: its profile in place of the preset) */
-	Level level(const OfferedTool &t) const { return g_levels.level_for(t, bound_ ? profile_ : ""); }
+	/* (a bound connection: its profile in place of the preset; then its
+	 * own caps, which only lower) */
+	Level level(const OfferedTool &t) const {
+		return caps_.cap(t, g_levels.level_for(t, bound_ ? profile_ : ""));
+	}
 	unsigned conn_id_;
 	std::string profile_, binding_;
 	bool bound_ = false;
+	LevelCaps caps_;
 };
 
 /* What the agent is told: after the handshake, or MCP. */
@@ -500,6 +508,14 @@ void on_line(Conn *c, std::string_view line) {
 			c->deadline = 0;
 		}
 		Handshake hs = read_handshake(line);
+		/* (levels it asks to be held to: all of them, or no connection; one
+		 * passed over would leave it more than it was started with) */
+		if (hs.ok) {
+			auto caps = LevelCaps::read(hs.lower, providers_know_tool, &hs.error);
+			hs.ok = caps.has_value();
+			if (caps)
+				c->caps = std::move(*caps);
+		}
 		/* A token a binding has: its profile; none, or one no binding has:
 		 * the settings' default (an agent can't pick its own). */
 		std::optional<Binding> bound = hs.token ? bindings_lookup(*hs.token) : std::nullopt;
@@ -510,7 +526,7 @@ void on_line(Conn *c, std::string_view line) {
 		}
 		send(c, handshake_answer(hs, profile, "waybox-agent-hub " + g_agents->hub_version));
 		if (!hs.ok) {
-			say("{}: handshake refused: {}", c->who, hs.error);
+			say("{}: handshake refused: {}", c->who, display_name(hs.error, 400));
 			c->done_reading = true;  /* closed once the answer is out */
 			return;
 		}
@@ -530,12 +546,16 @@ void on_line(Conn *c, std::string_view line) {
 				agent["binding"] = bound->id;
 			if (!hs.label.empty())
 				agent["label"] = hs.label;
+			if (!hs.lower.empty())
+				agent["lower"] = hs.lower;
 			g_audit->write(json::Object{{"event", "connect"}, {"agent", std::move(agent)},
 					{"peer", c->peer}});
 		}
 		say("{}: profile {}{}", c->who, profile,
 				bound ? (" (bound: " + bound->id + ")").c_str()
 				: hs.token ? " (a token no binding has: the default)" : "");
+		if (!hs.lower.empty())
+			say("{}: held to {}", c->who, display_name(json::dump(hs.lower), 400));
 		/* An assistant started for a question: its ticket, once, for the
 		 * binding it was made for; the window grant is this connection's. */
 		if (!hs.ask.empty()) {

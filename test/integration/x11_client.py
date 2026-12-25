@@ -28,6 +28,10 @@ Reads commands on stdin, one per line:
   hang MS                           no events read for MS milliseconds
                                     (pings go unanswered); prints
                                     "hanging", then "back"
+  share                             a child that has the X connection too
+                                    (and does nothing); prints "shared PID"
+  handover                          the X connection left to a child, started
+                                    now (prints "handed PID"); this one ends
 
 Prints "mapped NAME" when a window is mapped, and "delete NAME" when the
 window manager asks it to close (WM_DELETE_WINDOW), after which the window
@@ -35,6 +39,7 @@ is destroyed.
 """
 import os
 import select
+import signal
 import sys
 import time
 
@@ -101,6 +106,17 @@ def main():
             out("hanging")
             time.sleep(int(parts[1]) / 1000)
             out("back")
+        elif parts[0] == "share":
+            pid = os.fork()
+            while pid == 0:
+                signal.pause()
+            out(f"shared {pid}")
+        elif parts[0] == "handover":
+            pid = os.fork()
+            while pid == 0:
+                signal.pause()
+            out(f"handed {pid}")
+            os._exit(0)
         elif parts[0] == "borderless":
             name, x, y, w, h, colour = parts[1], *map(int, parts[2:6]), parts[6]
             create(name, x, y, w, h, colour, borderless=True)

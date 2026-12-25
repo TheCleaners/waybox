@@ -234,6 +234,12 @@ struct State {
 	struct wl_event_source *layout_idle = nullptr;
 	double deadline = 0;
 	int budget_ms = 10;
+	/* The running call is past its budget: every coroutine's hook stops it at
+	 * each instruction till the outermost call has returned, so that nothing
+	 * that caught the stop (pcall, a coroutine, __close) goes on. */
+	bool stopped = false;
+	std::string stop_message;      /* where it was stopped, first */
+	size_t collecting_was = 0;     /* `collecting` as the outermost call began */
 	std::unordered_map<std::string, int> menu_providers;  /* menu id -> function */
 	std::unordered_map<std::string, std::string> menu_labels;  /* menu id -> label */
 	std::unordered_map<int, int> menu_callbacks;          /* entry id -> function */
@@ -268,10 +274,70 @@ void open_state(struct wb_server *server);
 
 /* ---- calling into Lua ---------------------------------------------- */
 
-void budget_hook(lua_State *L, lua_Debug *) {
-	if (g != nullptr && g->depth > 0 && wb::monotonic_ms() > g->deadline)
-		luaL_error(L, "%s (%d ms)", kTooLong, g->budget_ms);
+void budget_hook(lua_State *L, lua_Debug *);
+
+#if LUA_VERSION_NUM >= 504
+constexpr const char *kThreadsKey = "waybox.threads";
+#endif
+
+/* The hook, every `count` instructions, on every coroutine (LuaJIT has one
+ * hook for them all; in Lua 5.4 and 5.5 each has its own: `current`'s, the
+ * main one and those the scripts made, tracked below). */
+void set_hooks(lua_State *current, int count) {
+	lua_sethook(current, budget_hook, LUA_MASKCOUNT, count);
+#if LUA_VERSION_NUM >= 504
+	lua_sethook(g->L, budget_hook, LUA_MASKCOUNT, count);
+	luaL_checkstack(current, 4, nullptr);
+	lua_getfield(current, LUA_REGISTRYINDEX, kThreadsKey);
+	if (lua_istable(current, -1)) {
+		lua_pushnil(current);
+		while (lua_next(current, -2) != 0) {
+			if (lua_State *co = lua_tothread(current, -2))
+				lua_sethook(co, budget_hook, LUA_MASKCOUNT, count);
+			lua_pop(current, 1);
+		}
+	}
+	lua_pop(current, 1);
+#endif
 }
+
+void budget_hook(lua_State *L, lua_Debug *) {
+	if (g == nullptr || g->depth == 0 ||
+			(!g->stopped && wb::monotonic_ms() <= g->deadline))
+		return;
+	if (!g->stopped) {
+		g->stopped = true;
+		luaL_where(L, 0);
+		lua_pushfstring(L, "%s%s (%d ms)", lua_tostring(L, -1), kTooLong, g->budget_ms);
+		luaL_traceback(L, L, lua_tostring(L, -1), 0);
+		g->stop_message = lua_tostring(L, -1);
+		lua_pop(L, 3);
+		set_hooks(L, 1);
+	}
+	luaL_error(L, "%s", kTooLong);
+}
+
+/* A call into Lua while this lives; the outermost sets the deadline, and
+ * ends a stop. */
+struct Budget {
+	Budget() {
+		if (g->depth++ == 0) {
+			g->deadline = wb::monotonic_ms() + g->budget_ms;
+			g->collecting_was = g->collecting.size();
+		}
+	}
+	~Budget() {
+		if (--g->depth > 0 || !g->stopped)
+			return;
+		g->stopped = false;
+		set_hooks(g->L, kHookInstructions);
+		/* (a require that was stopped didn't get to finish) */
+		if (g->collecting.size() > g->collecting_was)
+			g->collecting.resize(g->collecting_was);
+	}
+	Budget(const Budget &) = delete;
+	Budget &operator=(const Budget &) = delete;
+};
 
 int traceback(lua_State *L) {
 	const char *msg = lua_tostring(L, 1);
@@ -279,89 +345,76 @@ int traceback(lua_State *L) {
 	return 1;
 }
 
+/* A function kept under `ref`, let go by what held it (once: the number is
+ * the next function's then). */
+void release(int ref) {
+	if (g == nullptr || g->L == nullptr || ref == LUA_NOREF)
+		return;
+	g->strikes.erase(ref);
+	luaL_unref(g->L, LUA_REGISTRYINDEX, ref);
+}
+
 void forget(int ref);
 
 void schedule_reload();
 
 /* Call the function under `ref` with what `push` pushes; false on an error
- * (logged). The time budget runs from the outermost call. */
-bool call(int ref, const std::function<int(lua_State *)> &push, const char *what) {
-	if (g == nullptr || g->L == nullptr || ref == LUA_NOREF || g->depth >= kMaxDepth)
-		return false;
-	lua_State *L = g->L;
-	wb::StallScope timing("script");
-	lua_pushcfunction(L, traceback);
-	int base = lua_gettop(L);
-	lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
-	int n = push ? push(L) : 0;
-	if (g->depth == 0)
-		g->deadline = wb::monotonic_ms() + g->budget_ms;
-	++g->depth;
-	int rc = lua_pcall(L, n, 0, base);
-	--g->depth;
-	bool ok = rc == 0;
-	if (!ok) {
-		const char *msg = lua_tostring(L, -1);
-		std::string m = msg ? msg : "(no message)";
-		wlr_log(WLR_ERROR, "wb-script error in %s: %s", what, m.c_str());
-		if (wb::contains(m, kTooLong) && ++g->strikes[ref] >= kStrikes) {
-			wlr_log(WLR_ERROR, "wb-script %s turned off: it kept running too long", what);
-			forget(ref);
-		}
-		lua_pop(L, 1);
-	} else {
-		g->strikes.erase(ref);
-	}
-	lua_settop(L, base - 1);
-	if (g->depth == 0 && g->reload_pending)
-		schedule_reload();
-	return ok;
-}
-
-/* As call(), with `nresults` results that `read` takes (before they go);
- * `deciding`: a policy, during which actions are refused (it decides, it
- * doesn't act). `error`, if given: the error's message, first line. */
+ * (logged). Its `nresults` results go to `read` (before they go). The time
+ * budget runs from the outermost call. `deciding`: a policy, during which
+ * actions are refused (it decides, it doesn't act). `error`, if given: the
+ * error's message, first line. */
 bool call_results(int ref, const std::function<int(lua_State *)> &push, int nresults,
 		const std::function<void(lua_State *)> &read, const char *what, bool deciding,
 		std::string *error = nullptr) {
-	if (g == nullptr || g->L == nullptr || ref == LUA_NOREF || g->depth >= kMaxDepth) {
+	if (g == nullptr || g->L == nullptr || ref == LUA_NOREF || g->depth >= kMaxDepth ||
+			g->stopped) {
 		if (error != nullptr)
 			*error = ref == LUA_NOREF ? "turned off" : "not now (scripts calling scripts too deep)";
 		return false;
 	}
 	lua_State *L = g->L;
 	wb::StallScope timing(deciding ? "script-policy" : "script");
+	lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+	int function = lua_gettop(L);
 	lua_pushcfunction(L, traceback);
 	int base = lua_gettop(L);
-	lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+	lua_pushvalue(L, function);
 	int n = push ? push(L) : 0;
-	if (g->depth == 0)
-		g->deadline = wb::monotonic_ms() + g->budget_ms;
-	++g->depth;
-	bool was = g->in_policy;
-	g->in_policy = was || deciding;
-	int rc = lua_pcall(L, n, nresults, base);
-	g->in_policy = was;
-	--g->depth;
-	bool ok = rc == 0;
-	if (!ok) {
-		const char *msg = lua_tostring(L, -1);
+	bool ok, stopped;
+	{
+		Budget budget;
+		bool was = g->in_policy;
+		g->in_policy = was || deciding;
+		ok = lua_pcall(L, n, nresults, base) == 0;
+		g->in_policy = was;
+		stopped = g->stopped;
+	}
+	if (ok && !stopped) {
+		g->strikes.erase(ref);
+		if (read)
+			read(L);
+	} else {
+		const char *msg = stopped ? g->stop_message.c_str() : lua_tostring(L, -1);
 		std::string m = msg ? msg : "(no message)";
 		wlr_log(WLR_ERROR, "wb-script error in %s: %s", what, m.c_str());
 		if (error != nullptr)
 			*error = m.substr(0, m.find('\n'));  /* (not the traceback) */
-		if (wb::contains(m, kTooLong) && ++g->strikes[ref] >= kStrikes) {
+		/* (not another function's strike, if this one was let go as it ran
+		 * and its number given to that) */
+		lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+		if (stopped && lua_rawequal(L, -1, function) && ++g->strikes[ref] >= kStrikes) {
 			wlr_log(WLR_ERROR, "wb-script %s turned off: it kept running too long", what);
 			forget(ref);
 		}
-	} else {
-		g->strikes.erase(ref);
-		read(L);
 	}
-	lua_settop(L, base - 1);
+	lua_settop(L, function - 1);
 	if (!deciding && g->depth == 0 && g->reload_pending)
 		schedule_reload();
-	return ok;
+	return ok && !stopped;
+}
+
+bool call(int ref, const std::function<int(lua_State *)> &push, const char *what) {
+	return call_results(ref, push, 0, nullptr, what, false);
 }
 
 bool call_policy(int ref, const std::function<int(lua_State *)> &push, int nresults,
@@ -369,35 +422,43 @@ bool call_policy(int ref, const std::function<int(lua_State *)> &push, int nresu
 	return call_results(ref, push, nresults, read, what, true);
 }
 
-/* A callback that's turned off: out of every list, and released. */
+/* A callback that's turned off: out of the list that holds it, and released.
+ * (In none: what called it holds it, and releases it.) */
 void forget(int ref) {
-	for (auto it = g->policies.begin(); it != g->policies.end();)
-		it = it->second == ref ? g->policies.erase(it) : std::next(it);
+	bool held = std::erase_if(g->policies, [ref](const auto &p) { return p.second == ref; }) > 0;
 	for (auto &[name, refs] : g->handlers)
-		std::erase(refs, ref);
+		held |= std::erase(refs, ref) > 0;
 	for (auto it = g->menu_providers.begin(); it != g->menu_providers.end();) {
 		if (it->second == ref) {
 			g->menu_labels.erase(it->first);
 			it = g->menu_providers.erase(it);
+			held = true;
 		} else {
 			++it;
 		}
 	}
-	for (auto it = g->menu_callbacks.begin(); it != g->menu_callbacks.end();)
-		it = it->second == ref ? g->menu_callbacks.erase(it) : std::next(it);
-	std::erase_if(g->bindings, [ref](const Binding &b) { return b.ref == ref; });
+	held |= std::erase_if(g->menu_callbacks, [ref](const auto &c) { return c.second == ref; }) > 0;
+	held |= std::erase_if(g->bindings, [ref](const Binding &b) { return b.ref == ref; }) > 0;
 	for (ToolScript &ts : g->tool_scripts)
 		for (ScriptTool &t : ts.tools)
-			if (t.run == ref)
+			if (t.run == ref) {
 				t.run = LUA_NOREF;  /* (listed still: its calls answered as turned off) */
+				held = true;
+			}
+	for (auto &[h, refs] : g->notes)
+		if (refs.on_action == ref) {
+			refs.on_action = LUA_NOREF;
+			held = true;
+		}
 	for (auto it = g->timers.begin(); it != g->timers.end(); ++it)
 		if ((*it)->ref == ref) {
 			wl_event_source_remove((*it)->source);
 			g->timers.erase(it);
+			held = true;
 			break;
 		}
-	g->strikes.erase(ref);
-	luaL_unref(g->L, LUA_REGISTRYINDEX, ref);
+	if (held)
+		release(ref);
 }
 
 /* ---- windows --------------------------------------------------------- */
@@ -760,7 +821,7 @@ int on_timer(void *data) {
 			wl_event_source_timer_update((*it)->source, (*it)->period_ms);
 		} else {
 			wl_event_source_remove((*it)->source);
-			luaL_unref(g->L, LUA_REGISTRYINDEX, (*it)->ref);
+			release((*it)->ref);
 			g->timers.erase(it);
 		}
 		break;
@@ -781,7 +842,7 @@ int add_timer(lua_State *L, bool repeat) {
 	timer->ref = luaL_ref(L, LUA_REGISTRYINDEX);
 	timer->source = wl_event_loop_add_timer(g->server->wl_event_loop, on_timer, timer.get());
 	if (timer->source == nullptr) {
-		luaL_unref(L, LUA_REGISTRYINDEX, timer->ref);
+		release(timer->ref);
 		return luaL_error(L, "no timer");
 	}
 	wl_event_source_timer_update(timer->source, ms > 0 ? static_cast<int>(ms) : 1);
@@ -798,7 +859,7 @@ int wb_cancel(lua_State *L) {
 	for (auto it = g->timers.begin(); it != g->timers.end(); ++it)
 		if ((*it)->id == id) {
 			wl_event_source_remove((*it)->source);
-			luaL_unref(L, LUA_REGISTRYINDEX, (*it)->ref);
+			release((*it)->ref);
 			g->timers.erase(it);
 			break;
 		}
@@ -832,8 +893,7 @@ void spawn_drop(Spawn *s) {
 	if (s->grace != nullptr)
 		wl_event_source_remove(s->grace);
 	s->fd.reset();
-	if (s->ref != LUA_NOREF && g != nullptr && g->L != nullptr)
-		luaL_unref(g->L, LUA_REGISTRYINDEX, s->ref);
+	release(s->ref);
 	if (g != nullptr)
 		std::erase_if(g->spawns, [s](const auto &p) { return p.get() == s; });
 }
@@ -854,8 +914,7 @@ void spawn_finish(Spawn *s) {
 			lua_pushboolean(L, truncated);
 			return 3;
 		}, "a spawn callback");
-		if (g != nullptr && g->L != nullptr)
-			luaL_unref(g->L, LUA_REGISTRYINDEX, ref);
+		release(ref);
 	}
 }
 
@@ -965,7 +1024,7 @@ int wb_policy(lua_State *L) {
 	if (name != "place" && name != "rules" && name != "layout" && name != "bell" && name != "mcp")
 		return luaL_error(L, "unknown policy: %s", name.c_str());
 	if (auto old = g->policies.find(name); old != g->policies.end()) {
-		luaL_unref(L, LUA_REGISTRYINDEX, old->second);
+		release(old->second);
 		g->policies.erase(old);
 	}
 	if (!lua_isnil(L, 2)) {
@@ -1094,7 +1153,7 @@ int wb_menu_provider(lua_State *L) {
 	if (!lua_isnil(L, 2) && lua_type(L, 3) == LUA_TSTRING)
 		g->menu_labels[id] = lua_tostring(L, 3);
 	if (auto old = g->menu_providers.find(id); old != g->menu_providers.end()) {
-		luaL_unref(L, LUA_REGISTRYINDEX, old->second);
+		release(old->second);
 		g->menu_providers.erase(old);
 	}
 	if (!lua_isnil(L, 2)) {
@@ -1251,14 +1310,6 @@ std::string caller_script(lua_State *L) {
 		if (lua_getinfo(L, "S", &ar) && ar.source != nullptr && ar.source[0] == '@')
 			return std::filesystem::path(ar.source + 1).filename().string();
 	return "a script";
-}
-
-/* A function a callback was kept in, let go. */
-void release(int ref) {
-	if (g == nullptr || ref == LUA_NOREF)
-		return;
-	g->strikes.erase(ref);
-	luaL_unref(g->L, LUA_REGISTRYINDEX, ref);
 }
 
 std::string opt_string(lua_State *L, int t, const char *key) {
@@ -1857,6 +1908,7 @@ void open_lib(lua_State *L, const char *name, lua_CFunction f) {
 void open_libraries(lua_State *L) {
 #if LUA_VERSION_NUM >= 502
 	open_lib(L, "_G", luaopen_base);
+	open_lib(L, LUA_COLIBNAME, luaopen_coroutine);  /* (in LuaJIT the base has it) */
 #else
 	open_lib(L, "", luaopen_base);
 #endif
@@ -2191,6 +2243,125 @@ require = function(name)
 end
 )LUA";
 
+/* What would run on past the budget's stop with the hook off: Lua calls an
+ * xpcall's message handler as the hook raises the error, and (5.4, 5.5) a
+ * __gc handler, with no hooks, and a coroutine the hook's error ended has
+ * none any more, for its __close handlers. And the coroutines tracked, for
+ * set_hooks(). (LuaJIT has no __close, and __gc only for newproxy's, which
+ * 5.4 and 5.5 don't have: taken out.) */
+int budget_stopped(lua_State *L) {
+	lua_pushboolean(L, g->stopped);
+	return 1;
+}
+
+#if LUA_VERSION_NUM >= 504
+int track_thread(lua_State *L) {
+	lua_getfield(L, LUA_REGISTRYINDEX, kThreadsKey);
+	lua_pushvalue(L, 1);
+	lua_pushboolean(L, 1);
+	lua_rawset(L, -3);
+	return 0;
+}
+
+/* A __gc handler (the upvalue), called by Lua's collector: in a coroutine
+ * of its own, which has the hook, under the budget. */
+int run_finalizer(lua_State *L) {
+	lua_settop(L, 1);
+	Budget budget;
+	lua_State *co = lua_newthread(L);
+	lua_pushcfunction(L, track_thread);
+	lua_pushvalue(L, -2);
+	lua_call(L, 1, 0);
+	lua_pushvalue(L, lua_upvalueindex(1));
+	lua_pushvalue(L, 1);
+	lua_xmove(L, co, 2);
+	bool before = g->stopped;
+	int results = 0, rc = lua_resume(co, L, 1, &results);
+	if (rc != LUA_OK && rc != LUA_YIELD && !before) {
+		const char *msg = g->stopped ? g->stop_message.c_str() : lua_tostring(co, -1);
+		wlr_log(WLR_ERROR, "wb-script error in a __gc handler: %s", msg ? msg : "(no message)");
+	}
+	return 0;
+}
+
+/* guard_gc(metatable): its __gc handler, if a Lua function, run as above. */
+int guard_gc(lua_State *L) {
+	raw_field(L, 1, "__gc");
+	if (lua_isfunction(L, -1) && !lua_iscfunction(L, -1)) {
+		lua_pushcclosure(L, run_finalizer, 1);
+		lua_pushstring(L, "__gc");
+		lua_insert(L, -2);
+		lua_rawset(L, 1);
+	}
+	return 0;
+}
+#endif
+
+constexpr const char *kGuards = R"LUA(
+local stopped, track, guard_gc = ...
+local xpcall_ = xpcall
+xpcall = function(f, handler, ...)
+  if type(handler) ~= "function" then return xpcall_(f, handler, ...) end
+  return xpcall_(f, function(e)
+    if stopped() then return e end
+    return handler(e)
+  end, ...)
+end
+newproxy = nil
+if not track then return end
+local create, resume, close = coroutine.create, coroutine.resume, coroutine.close
+coroutine.create = function(f)
+  local co = create(f)
+  track(co)
+  return co
+end
+-- (Lua's own closes the coroutine as it passes an error on: with the hook
+-- off, if that was the budget's)
+coroutine.wrap = function(f)
+  local co = coroutine.create(f)
+  return function(...)
+    local r = table.pack(resume(co, ...))
+    if r[1] then return table.unpack(r, 2, r.n) end
+    if coroutine.status(co) == "dead" then close(co) end
+    error(r[2], 2)
+  end
+end
+for _, lib in ipairs({_G, debug}) do
+  local set = lib.setmetatable
+  lib.setmetatable = function(value, mt)
+    if type(mt) == "table" then guard_gc(mt) end
+    return set(value, mt)
+  end
+end
+)LUA";
+
+void install_guards(lua_State *L) {
+#if LUA_VERSION_NUM >= 504
+	lua_newtable(L);
+	lua_newtable(L);
+	lua_pushstring(L, "k");
+	lua_setfield(L, -2, "__mode");
+	lua_setmetatable(L, -2);
+	lua_setfield(L, LUA_REGISTRYINDEX, kThreadsKey);
+#endif
+	if (luaL_loadbuffer(L, kGuards, std::strlen(kGuards), "=waybox guards") != 0) {
+		wlr_log(WLR_ERROR, "wb-script: its guards: %s", lua_tostring(L, -1));
+		lua_pop(L, 1);
+		return;
+	}
+	lua_pushcfunction(L, budget_stopped);
+	int n = 1;
+#if LUA_VERSION_NUM >= 504
+	lua_pushcfunction(L, track_thread);
+	lua_pushcfunction(L, guard_gc);
+	n = 3;
+#endif
+	if (lua_pcall(L, n, 0, 0) != 0) {
+		wlr_log(WLR_ERROR, "wb-script: its guards: %s", lua_tostring(L, -1));
+		lua_pop(L, 1);
+	}
+}
+
 void install_loaders(lua_State *L) {
 	if (luaL_loadbuffer(L, kLoaders, std::strlen(kLoaders), "=waybox loaders") != 0) {
 		wlr_log(WLR_ERROR, "wb-script: its loaders: %s", lua_tostring(L, -1));
@@ -2250,7 +2421,7 @@ void load_file(const std::string &path) {
 	int ref = luaL_ref(L, LUA_REGISTRYINDEX);
 	g->collecting.assign(1, {});
 	call(ref, nullptr, path.c_str());
-	luaL_unref(L, LUA_REGISTRYINDEX, ref);
+	release(ref);
 	g->tool_scripts.back().loads = std::move(g->collecting.front());
 	g->tool_scripts.back().loads.erase(path);  /* (its own file: ScriptDigest) */
 	if (!g->tool_scripts.back().tools.empty())
@@ -2313,6 +2484,7 @@ void open_state(struct wb_server *server) {
 	lua_pushinteger(L, 1);
 	lua_setfield(L, -2, "api_version");
 	lua_setglobal(L, "wb");
+	install_guards(L);
 	install_loaders(L);
 	lua_sethook(L, budget_hook, LUA_MASKCOUNT, kHookInstructions);
 	for (const std::string &p : paths)
@@ -2343,6 +2515,12 @@ void stop_spawned(pid_t pid) {
 void close_state() {
 	if (g == nullptr)
 		return;
+	/* The Lua state first: its __gc handlers may still start timers and
+	 * programs, which go with the rest below (no actions or cards by now). */
+	g->in_policy = true;
+	if (g->L != nullptr)
+		lua_close(g->L);
+	g->L = nullptr;
 	for (auto &t : g->timers)
 		wl_event_source_remove(t->source);
 	g->timers.clear();
@@ -2379,8 +2557,6 @@ void close_state() {
 	if (g->server->notifier != nullptr)
 		for (const auto &[h, refs] : g->notes)
 			g->server->notifier->forget(h);
-	if (g->L != nullptr)
-		lua_close(g->L);
 	delete g;
 	g = nullptr;
 }
@@ -2820,46 +2996,43 @@ void scripts_reap(struct wb_server *) {
 			++it;
 		}
 	}
-	for (auto it = unreaped.begin(); it != unreaped.end();) {
-		if (std::ranges::any_of(stopping, [&](const Stopping &st) { return st.pid == *it; })) {
-			++it;
-			continue;
-		}
+	/* Those that ended off the list first: their callbacks, below, may
+	 * start others (wb.spawn), which go on it. */
+	std::vector<std::pair<pid_t, int>> ended;
+	std::erase_if(unreaped, [&ended](pid_t pid) {
 		int status = 0;
-		if (waitpid(*it, &status, WNOHANG) != *it) {
-			++it;
-			continue;
-		}
-		pid_t pid = *it;
-		it = unreaped.erase(it);
+		if (std::ranges::any_of(stopping, [pid](const Stopping &st) { return st.pid == pid; }) ||
+				waitpid(pid, &status, WNOHANG) != pid)
+			return false;
+		ended.emplace_back(pid, status);
+		return true;
+	});
+	for (auto [pid, status] : ended) {
 		if (g == nullptr)
+			return;
+		auto s = std::ranges::find(g->spawns, pid, [](const auto &p) { return p->pid; });
+		if (s == g->spawns.end())
 			continue;
-		for (auto &s : g->spawns) {
-			if (s->pid != pid)
-				continue;
-			s->exited = true;
-			s->status = status;
-			if (s->eof) {
-				spawn_finish(s.get());
-			} else {
-				/* Its output is still open (a program it started holds
-				 * it): what came so far, after a moment. */
-				Spawn *raw = s.get();
-				raw->grace = wl_event_loop_add_timer(g->server->wl_event_loop,
-						[](void *d) {
-					auto *sp = static_cast<Spawn *>(d);
-					wl_event_source_remove(sp->grace);
-					sp->grace = nullptr;
-					spawn_finish(sp);
-					return 0;
-				}, raw);
-				if (raw->grace != nullptr)
-					wl_event_source_timer_update(raw->grace, 500);
-				else
-					spawn_finish(raw);
-			}
-			break;
+		Spawn *sp = s->get();
+		sp->exited = true;
+		sp->status = status;
+		if (sp->eof) {
+			spawn_finish(sp);
+			continue;
 		}
+		/* Its output is still open (a program it started holds it): what
+		 * came so far, after a moment. */
+		sp->grace = wl_event_loop_add_timer(g->server->wl_event_loop, [](void *d) {
+			auto *sp = static_cast<Spawn *>(d);
+			wl_event_source_remove(sp->grace);
+			sp->grace = nullptr;
+			spawn_finish(sp);
+			return 0;
+		}, sp);
+		if (sp->grace != nullptr)
+			wl_event_source_timer_update(sp->grace, 500);
+		else
+			spawn_finish(sp);
 	}
 }
 
@@ -3005,7 +3178,7 @@ void script_menu_reset(struct wb_server *) {
 	if (g == nullptr || g->L == nullptr)
 		return;
 	for (const auto &[id, ref] : g->menu_callbacks)
-		luaL_unref(g->L, LUA_REGISTRYINDEX, ref);
+		release(ref);
 	g->menu_callbacks.clear();
 }
 

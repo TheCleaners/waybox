@@ -7,7 +7,6 @@
 
 #include "waybox/render.hpp"
 #include "waybox/server.h"
-#include "waybox/session_lock.h"
 
 namespace wb {
 
@@ -50,9 +49,8 @@ ConfirmCard::ConfirmCard(struct wb_server *server, const SwitcherStyle &style, s
 	buttons_[1] = {rect_.width - kPad - bw, by, bw, bh};
 	buttons_[0] = {buttons_[1].x - kButtonGap - bw, by, bw, bh};
 
-	tree_ = wlr_scene_tree_create(&server_->scene->tree);
+	tree_ = wlr_scene_tree_create(server_->session_tree);
 	wlr_scene_node_raise_to_top(&tree_->node);
-	session_lock_keep_on_top(server_);
 	float scale = output != nullptr && output->scale > 0 ? output->scale : 1.0f;
 	canvas_ = std::make_unique<SceneCanvas>(tree_, rect_.width, rect_.height, scale);
 	canvas_->set_position(rect_.x, rect_.y);

@@ -32,7 +32,7 @@ struct Handshake {
 	bool ok = false;
 	std::string error;          /* why not, for the answer */
 	std::optional<std::string> token;  /* (never logged) */
-	json::Object lower;         /* narrowing asked for, as sent */
+	json::Object lower;         /* narrowing asked for, as sent (read_lower takes it) */
 	std::string label;          /* the user's name for this agent */
 	std::string ask;            /* a one-time ask ticket */
 };

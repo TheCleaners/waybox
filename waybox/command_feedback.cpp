@@ -94,7 +94,10 @@ void CommandFeedback::tell(const std::string &action, const std::string &program
 	const std::string what = valid_utf8(program) && !program.empty()
 			? "“" + program + "”" : std::string(_("Its command"));
 	const std::string name = valid_utf8(action) ? action : std::string(_("Command"));
-	const std::string body = what + ": " + reason(f);
+	notice(name, what + ": " + reason(f));
+}
+
+void CommandFeedback::notice(const std::string &name, const std::string &body) {
 	const std::string key = name + "\n" + body;
 	if (!pacer_.allow(key, FailurePacer::Clock::now())) {
 		wlr_log(WLR_INFO, "%s", "wb-command notice paced");
@@ -156,6 +159,12 @@ std::string mouse_action_name(uint32_t button, uint32_t modifiers) {
 }
 
 }  // namespace wb
+
+void wb_tell_user(struct wb_server *server, const std::string &title, const std::string &body) {
+	if (server->command_feedback == nullptr)
+		server->command_feedback = std::make_unique<wb::CommandFeedback>(server);
+	server->command_feedback->notice(title, body);
+}
 
 void wb_run_command(struct wb_server *server, const std::string &command) {
 	if (server->user_action.empty()) {

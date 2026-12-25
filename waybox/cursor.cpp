@@ -520,6 +520,8 @@ void wb_cursor::init_touch() {
 		if (surface != nullptr && wlr_surface_accepts_touch(surface, seat)) {
 			if (toplevel != nullptr && !session_locked(server))
 				focus_toplevel(toplevel);
+			else
+				layer_shell_clicked(server, surface);
 			touch_points[e->touch_id] = {lx - sx, ly - sy, false};
 			uint32_t serial = wlr_seat_touch_notify_down(seat, surface, e->time_msec, e->touch_id, sx, sy);
 			/* (a tap from a physical screen: the user's act there, as a click) */
@@ -850,24 +852,17 @@ void wb_cursor::button_event(struct wlr_pointer_button_event *event) {
 
 void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 	struct wlr_seat *seat = server->seat->seat;
-	/* A release owed to a program goes to it whatever Waybox does with it
-	 * below; a later notify of the same release is then skipped. */
-	bool owed = event->state == WL_POINTER_BUTTON_STATE_RELEASED &&
-			client_buttons.erase(event->button) > 0;
-	auto release_owed = [&]() {
-		if (owed) {
-			wlr_seat_pointer_notify_button(seat, event->time_msec, event->button,
-					WL_POINTER_BUTTON_STATE_RELEASED);
-			owed = false;
-		}
-	};
-
 	/* Count every press and release, whatever path handles it below. */
 	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
 		++buttons_down;
 	} else if (buttons_down > 0 && --buttons_down == 0) {
 		end_grab();
 	}
+	/* A release goes to the program that got the press, whatever Waybox
+	 * does with it below; and only then: one whose press went to Waybox (a
+	 * frame, a binding, a card) isn't the program's. */
+	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED && client_buttons.erase(event->button) > 0)
+		wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
 
 	/* Locked: no bindings, frames or menus. The button goes to the pointer
 	 * focus (only ever a lock surface), and a press on a lock surface gives it
@@ -876,17 +871,14 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 		double sx, sy;
 		struct wlr_surface *surface = session_lock_surface_at(server,
 				cursor->x, cursor->y, &sx, &sy);
-		if (surface != nullptr &&
-				event->state == WL_POINTER_BUTTON_STATE_PRESSED)
-			seat_focus_surface(server->seat.get(),
-					wlr_surface_get_root_surface(surface));
-		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
+		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+			if (surface != nullptr)
+				seat_focus_surface(server->seat.get(),
+						wlr_surface_get_root_surface(surface));
 			client_buttons.insert(event->button);
-		else if (!owed)
-			goto locked_done;  /* not ours to release */
-		wlr_seat_pointer_notify_button(seat, event->time_msec, event->button,
-				event->state);
-	locked_done:
+			wlr_seat_pointer_notify_button(seat, event->time_msec, event->button,
+					event->state);
+		}
 		idle_activity(server, seat);
 		return;
 	}
@@ -895,7 +887,6 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 	 * stopped asks whether to resume). */
 	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED && !ask_showing() &&
 			agent_compositor_indicator_press(server, cursor->x, cursor->y)) {
-		release_owed();
 		idle_activity(server, seat);
 		return;
 	}
@@ -908,8 +899,6 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 	 * the device's that sent it, as dispatch set it) */
 	if (ask_pointer(server, !server->input_virtual, event->state == WL_POINTER_BUTTON_STATE_PRESSED,
 			cursor->x, cursor->y)) {
-		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
-			release_owed();
 		idle_activity(server, seat);
 		return;
 	}
@@ -920,8 +909,6 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 	if (server->confirm == nullptr &&
 			script_card_pointer(server, event->state == WL_POINTER_BUTTON_STATE_PRESSED,
 					cursor->x, cursor->y)) {
-		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
-			release_owed();
 		idle_activity(server, seat);
 		return;
 	}
@@ -930,7 +917,6 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 	 * windows below get nothing meanwhile. */
 	if (server->confirm != nullptr) {
 		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-			release_owed();
 			wb::ConfirmCard::Answer a = server->confirm->on_press(cursor->x, cursor->y);
 			if (a != wb::ConfirmCard::Answer::None)
 				wb_confirm_answered(server, a == wb::ConfirmCard::Answer::Yes);
@@ -944,7 +930,6 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 	 * click that opened it). */
 	if (server->about_card != nullptr) {
 		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-			release_owed();
 			if (server->about_card->on_link(cursor->x, cursor->y))
 				wb_spawn(("xdg-open " + std::string(wb::kProjectUrl)).c_str());
 			server->about_card.reset();
@@ -958,7 +943,6 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 	if (server->switcher != nullptr &&
 			wb_switcher_click(server, cursor->x, cursor->y, event->button,
 					event->state == WL_POINTER_BUTTON_STATE_PRESSED)) {
-		release_owed();
 		idle_activity(server, seat);
 		return;
 	}
@@ -967,7 +951,6 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 	 * event. Selecting an entry dismisses the menu and yields its actions, run
 	 * only AFTER the widget is destroyed (no reentrancy). */
 	if (server->menu != nullptr) {
-		release_owed();
 		bool dismiss = server->menu->on_button(event->button,
 				event->state == WL_POINTER_BUTTON_STATE_PRESSED);
 		if (dismiss) {
@@ -986,8 +969,7 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 			cursor->x, cursor->y, &surface, &sx, &sy);
 
 	/* Agent UI just opened: a press on it is ignored for a moment (a click
-	 * meant for what was there before isn't an answer). Its release then
-	 * isn't owed. */
+	 * meant for what was there before isn't an answer). */
 	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED && agent_ui_paused(toplevel)) {
 		wlr_log(WLR_INFO, "wb-agent-ui input paused: a press ignored (%s)",
 				view_app_id(toplevel) ? view_app_id(toplevel) : "");
@@ -1001,7 +983,6 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 	/* (Only the button that pressed it: the left one.) */
 	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED &&
 			server->frame_pressed != nullptr && event->button == wb::MOUSE_BUTTON_LEFT) {
-		release_owed();
 		struct wb_toplevel *pressed = server->frame_pressed;
 		server->frame_pressed = nullptr;
 		if (pressed->frame)
@@ -1090,17 +1071,12 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 
 	}
 
-	/* A release whose press went to Waybox (a frame, a binding, a menu):
-	 * the program never saw the press, so it doesn't get the release
-	 * either; what follows (ending a move) still happens. */
-	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
+	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
 		client_buttons.insert(event->button);
-	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED || owed) {
 		uint32_t serial = wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
 		/* (a physical click, given to the client under the pointer: the
 		 * user's act there) */
-		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED && !server->input_virtual &&
-				seat->pointer_state.focused_client != nullptr)
+		if (!server->input_virtual && seat->pointer_state.focused_client != nullptr)
 			agent_compositor_physical_act(server, serial, seat->pointer_state.focused_client->client);
 	}
 	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED && this->buttons_down == 1 &&
@@ -1123,8 +1099,10 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 					static_cast<wb::TileZone>(server->pending_tile),
 					server->pending_tile_output);
 		reset_cursor_mode(server);
-	} else {
+	} else if (toplevel != nullptr) {
 		focus_toplevel(toplevel);
+	} else if (surface != nullptr) {
+		layer_shell_clicked(server, surface);
 	}
 	idle_activity(server, seat);
 }

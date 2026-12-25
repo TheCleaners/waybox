@@ -13,6 +13,9 @@
 
 #if WLR_HAS_XWAYLAND
 
+#include <poll.h>
+#include <xcb/xcbext.h>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <fcntl.h>
@@ -26,6 +29,7 @@
 #include "waybox/xdg_shell.h"
 #include "waybox/output.h"
 #include "waybox/proc_info.hpp"
+#include "waybox/socket_peer.hpp"
 #include "waybox/unique_fd.hpp"
 #include "config.h"
 #include "decoration.h"
@@ -508,6 +512,62 @@ bool x11_pinging(struct wb_toplevel *t) {
 	return t->xsurface != nullptr && t->xsurface->pinging;
 }
 
+/* The window's client cut off, and the X server's word that it did: false
+ * if it had none (its window gone already), or didn't answer in time (it
+ * may be waiting for Waybox: never for long). */
+static bool kill_client_answered(xcb_connection_t *c, xcb_window_t window) {
+	using clock = std::chrono::steady_clock;
+	xcb_void_cookie_t cut = xcb_kill_client_checked(c, window);
+	xcb_get_input_focus_cookie_t sync = xcb_get_input_focus(c);
+	xcb_flush(c);
+	const auto until = clock::now() + std::chrono::milliseconds(250);
+	void *reply = nullptr;
+	xcb_generic_error_t *err = nullptr;
+	while (xcb_poll_for_reply(c, sync.sequence, &reply, &err) == 0) {
+		auto left = std::chrono::ceil<std::chrono::milliseconds>(until - clock::now()).count();
+		if (left <= 0) {
+			xcb_discard_reply(c, sync.sequence);
+			xcb_discard_reply(c, cut.sequence);
+			return false;
+		}
+		struct pollfd p {.fd = xcb_get_file_descriptor(c), .events = POLLIN, .revents = 0};
+		poll(&p, 1, static_cast<int>(left));
+	}
+	bool answered = reply != nullptr;
+	free(reply);
+	free(err);
+	if (!answered)
+		return false;
+	err = xcb_request_check(c, cut);  /* (answered already: it doesn't wait) */
+	bool done = err == nullptr;
+	free(err);
+	return done;
+}
+
+/* Cut off where the X server names no process (FreeBSD's), a paused
+ * program ended all the same: its process is the one whose connection
+ * went (socket_peer.hpp), or nothing is signaled. (One held by a tracer
+ * ends when that lets it go or exits: FreeBSD keeps a SIGKILL until then.) */
+static void kill_unnamed_client(struct wb_toplevel *t, xcb_connection_t *c,
+		const wb::ServerConnections &before) {
+	if (!kill_client_answered(c, t->xsurface->window_id)) {
+		wlr_log(WLR_INFO, "%s", "wb-kill x11: its process isn't known (the X server didn't confirm)");
+		return;
+	}
+	wb::CutClient cut = wb::cut_client(before);
+	if (!cut.holder) {
+		wlr_log(WLR_INFO, "wb-kill x11: its process isn't known (%.*s)",
+				static_cast<int>(cut.why.size()), cut.why.data());
+		return;
+	}
+	pid_t pid = cut.holder->pid;
+	if (wb::cut_client_paused(*cut.holder, t->appeared) && kill(pid, SIGKILL) == 0)
+		wlr_log(WLR_INFO, "wb-kill x11 %d KILL (paused)", static_cast<int>(pid));
+	else
+		wlr_log(WLR_INFO, "wb-kill x11 %d: left alone (running, or not certainly its process)",
+				static_cast<int>(pid));
+}
+
 bool x11_kill_client(struct wb_toplevel *t) {
 	xcb_connection_t *c = t->xsurface != nullptr && t->server->xwayland != nullptr
 			? wlr_xwayland_get_xwm_connection(t->server->xwayland) : nullptr;
@@ -516,6 +576,11 @@ bool x11_kill_client(struct wb_toplevel *t) {
 	/* Its process, as the X server knows it (XRes: the connection's
 	 * credentials), read before it's cut off. */
 	pid_t pid = t->xsurface->pid;
+	if (pid <= 1)
+		if (auto before = wb::server_connections(xcb_get_file_descriptor(c))) {
+			kill_unnamed_client(t, c, *before);
+			return true;
+		}
 	xcb_kill_client(c, t->xsurface->window_id);
 	xcb_flush(c);
 	/* A paused program (stopped, or held by a tracer) can't end on losing
@@ -523,8 +588,7 @@ bool x11_kill_client(struct wb_toplevel *t) {
 	 * locks. The user's own, and paused: ended (a proxy, ssh -X's, isn't
 	 * paused while it serves). */
 	if (pid <= 1 || pid == getpid()) {
-		/* (the X server didn't say: FreeBSD's gives no process for a
-		 * connection) */
+		/* (the X server didn't say, nor could the system) */
 		wlr_log(WLR_INFO, "%s", "wb-kill x11: its process isn't known");
 	} else {
 		/* (its process held first, where the system can: the signal goes

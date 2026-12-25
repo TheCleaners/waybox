@@ -13,7 +13,8 @@
  * Patterns go by GLib's regular expressions (PCRE2: a match too costly is
  * refused, not let through), where it's built with GLib
  * (WB_SCHEMA_GREGEX: the hub is); a reference that can't be followed is
- * refused too. Keywords it doesn't check (format, a hint in JSON Schema
+ * refused too, and so is a check that takes more than a bounded amount of
+ * work (a schema that refers to itself over and over). Keywords it doesn't check (format, a hint in JSON Schema
  * itself; remote references; newer ones) are ignored, as JSON Schema
  * ignores keywords it doesn't know: schema_unchecked names them, for the
  * user reviewing the tool. Pure; unit-tested.

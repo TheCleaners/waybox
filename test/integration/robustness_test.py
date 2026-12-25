@@ -15,10 +15,13 @@
    doesn't abort waybox.
 7. An application rule with a negative size doesn't abort waybox when
    the window opens.
+8. A window hidden (a null buffer), then given a new title, or a new app
+   id: no use of the names it had, freed as it was hidden (under ASan).
 
 Skips (exit 77) without foot or wlrctl, or a headless display.
 
 Usage: robustness_test.py <waybox-binary> <layer_client> <nested_popup_client>
+                          <session_client>
 """
 import os
 import re
@@ -34,10 +37,10 @@ SKIP = 77
 
 
 def main():
-    if len(sys.argv) != 4:
+    if len(sys.argv) != 5:
         print(__doc__)
         sys.exit(2)
-    waybox, layer_client, nested_popup = sys.argv[1:]
+    waybox, layer_client, nested_popup, session_client = sys.argv[1:]
     for tool in ("foot", "wlrctl"):
         if shutil.which(tool) is None:
             print(f"SKIP: {tool} not found", file=sys.stderr)
@@ -82,9 +85,9 @@ def main():
         cenv = dict(env, WAYLAND_DISPLAY=sock)
         children = []
 
-        def spawn(*argv):
-            p = subprocess.Popen(list(argv), env=cenv, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL)
+        def spawn(*argv, **popen):
+            p = subprocess.Popen(list(argv), env=cenv, **{
+                "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, **popen})
             children.append(p)
             return p
 
@@ -217,6 +220,21 @@ def main():
         if not re.search(r"wb-geom mapped \S+ negsize", logtext()):
             failures.append("negative size: the window never mapped")
     session("negsize", negsize_rc, negative_size)
+
+    # 8. A hidden window named again: its other name was freed.
+    for name in ("title", "app-id"):
+        def renamed_while_hidden(spawn, wlrctl, logtext):
+            c = spawn(session_client, "hidden", "-", "launch", "add", "main",
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            for cmd in ("title before", "unmap", f"{name} after"):
+                c.stdin.write(cmd + "\n")
+                c.stdin.flush()
+                # (its output ends if it does: the commands went unheard)
+                if not any(line.strip() == "ok" for line in c.stdout):
+                    failures.append(f"a hidden window's new {name}: the client ended")
+                    return
+            time.sleep(0.2)
+        session(f"hidden-{name}", empty_rc, renamed_while_hidden)
 
     # 4. Startup failure (no usable runtime directory, so no socket): a
     # clean exit, not a double free of the backend and display.

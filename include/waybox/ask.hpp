@@ -20,6 +20,7 @@
  */
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include "waybox/ask_model.hpp"
 
@@ -36,6 +37,8 @@ void ask_close_all(struct wb_server *server, const char *why);
  * stop key: the hub cancels their calls itself); the compositor's own
  * (local) stay. */
 void ask_drop_hubs(struct wb_server *server, const char *why);
+/* The compositor's own of `kind`, closed the same way. */
+void ask_drop_local(struct wb_server *server, std::string_view kind, const char *why);
 /* What may have changed whether the user is busy (focus, fullscreen, a
  * window gone): the card shown or held back, Busy told to the hub. */
 void ask_update(struct wb_server *server);

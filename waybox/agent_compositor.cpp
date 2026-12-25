@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -20,6 +21,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -42,15 +44,19 @@ extern char **environ;
 #include "waybox/agent_tools_provider.hpp"
 #include "waybox/proc_info.hpp"
 #include "waybox/xdg_shell.h"
+#include "waybox/agent_settings_files.hpp"
 #include "waybox/ask.hpp"
+#include "waybox/atomic_file.hpp"
 #include "waybox/async.hpp"
 #include "waybox/glib_thread.hpp"
+#include "waybox/ini_doc.hpp"
 #include "waybox/threads.hpp"
 #include "waybox/agent_capture.hpp"
 #include "waybox/agent_indicator.hpp"
 #include "waybox/cycle_outline.hpp"
 #include "waybox/private_windows.hpp"
 #include "waybox/process_groups.hpp"
+#include "waybox/whole_chars.hpp"
 #include "waybox/xdg_shell.h"
 
 namespace {
@@ -205,8 +211,8 @@ std::string text_of(GVariant *dict, const char *key) {
 }
 
 /* A provider's fields (Confirm, kind provider), as the card lays them out:
- * at most 200 tools, 64 arguments each (the rest left to "lines"). Without
- * its tools, none: the card shows "lines" as before. */
+ * at most 200 tools, 200 arguments each (the rest counted, and in "lines").
+ * Without its tools, none: the card shows "lines" as before. */
 wb::ProviderFacts provider_facts(GVariant *c) {
 	wb::ProviderFacts f;
 	f.sandbox = text_of(c, "sandbox");
@@ -235,13 +241,21 @@ wb::ProviderFacts provider_facts(GVariant *c) {
 	gboolean known = FALSE;
 	g_variant_lookup(c, "arguments_known", "b", &known);
 	f.arguments_known = known;
-	for (size_t i = 0; i < g_variant_n_children(tools.get()) && f.tools.size() < 200; ++i) {
+	for (size_t i = 0; i < g_variant_n_children(tools.get()); ++i) {
 		wb::GVariantPtr t{g_variant_get_child_value(tools.get(), i)};
+		if (f.tools.size() >= 200) {
+			f.more_tools.push_back(text_of(t.get(), "sensitivity"));
+			continue;
+		}
 		wb::ProviderTool tool{text_of(t.get(), "name"), text_of(t.get(), "title"), text_of(t.get(), "sensitivity"),
-				text_of(t.get(), "reach"), text_of(t.get(), "description"), text_of(t.get(), "description_plain"), {},
+				text_of(t.get(), "reach"), text_of(t.get(), "description"), text_of(t.get(), "description_plain"), {}, 0,
 				text_of(t.get(), "unchecked")};
 		wb::GVariantPtr args{g_variant_lookup_value(t.get(), "arguments", G_VARIANT_TYPE("aa{sv}"))};
-		for (size_t j = 0; args && j < g_variant_n_children(args.get()) && tool.args.size() < 64; ++j) {
+		for (size_t j = 0; args && j < g_variant_n_children(args.get()); ++j) {
+			if (tool.args.size() >= 200) {
+				tool.args_more = g_variant_n_children(args.get()) - j;
+				break;
+			}
 			wb::GVariantPtr a{g_variant_get_child_value(args.get(), j)};
 			wb::ProviderArg arg{text_of(a.get(), "name"), text_of(a.get(), "type"),
 					text_of(a.get(), "description"), {}, 0, false};
@@ -494,9 +508,9 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 		if (g_variant_lookup(c, "digest", "&s", &digest) && digest != nullptr)
 			question.digest = digest;
 		for (std::string &line : strings(c, "lines")) {
-			question.arguments += (question.arguments.empty() ? "" : "\n") + line;
 			question.summary.push_back(std::move(line));
 		}
+		question.arguments = wb::AskModel::lines_text(question.summary);
 		if (question.kind == "provider")
 			question.provider_card = provider_facts(c);
 		if (question.kind == "portal")
@@ -552,7 +566,7 @@ void on_method(GDBusConnection *, const char *, const char *, const char *,
 			const char *id = nullptr, *label = nullptr;
 			while (asks.size() < 32 && g_variant_iter_next(it.get(), "(&s&s)", &id, &label))
 				if (*id != '\0' && *label != '\0')
-					asks.emplace_back(id, std::string(label).substr(0, 64));
+					asks.emplace_back(id, std::string(wb::whole_chars(label, 64)));
 		}
 		if (auto qu = snap->queue.lock())
 			qu->post([asks = std::move(asks)]() mutable {
@@ -804,24 +818,33 @@ void emit_changed(Snapshot *snap, const char *name, bool value) {
 
 namespace {
 
-/* Agent tools are on: Enabled=true in the spec's settings.ini, the first
- * one found (the user's, then the system's: file by file, as XDG has it). */
+/* The most of a settings file that's read (a regular file: a FIFO there
+ * would hold up the compositor). */
+constexpr size_t kMaxSettings = 1024 * 1024;
+
+/* Agent tools are on: Enabled= in the spec's settings.ini, the first file
+ * that sets it (the user's, then the system's: key by key, as every
+ * setting there). A file that can't be read: off, as nothing says
+ * otherwise for certain. */
 bool agent_tools_enabled() {
-	std::vector<std::string> dirs;
-	dirs.emplace_back(g_get_user_config_dir());
-	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
-		dirs.emplace_back(*d);
-	for (const std::string &dir : dirs) {
-		std::string path = dir + "/agents/tools/settings.ini";
+	const wb::AgentSettingsFiles files = wb::agent_settings_files();
+	if (!files.ignored.empty())  /* (said here too: the hub may not run) */
+		wlr_log(WLR_INFO, "agent tools: the user's settings.ini is ignored: %s", files.ignored.c_str());
+	for (const std::string &path : files.by_preference()) {
+		auto text = wb::read_regular_file(path, kMaxSettings);
+		std::error_code ec;
+		if (!text && !std::filesystem::exists(path, ec) && !ec)
+			continue;
 		wb::GKeyFilePtr kf(g_key_file_new());
 		wb::GErrorPtr err;
-		bool loaded = g_key_file_load_from_file(kf.get(), path.c_str(), G_KEY_FILE_NONE, wb::out_ptr(err));
-		bool missing = !loaded && g_error_matches(err.get(), G_FILE_ERROR, G_FILE_ERROR_NOENT);
-		if (!loaded && !missing)
-			wlr_log(WLR_ERROR, "agent tools: %s: %s", path.c_str(), err->message);
-		bool on = loaded && g_key_file_get_boolean(kf.get(), "Agent Tools", "Enabled", nullptr);
-		if (!missing)
-			return on;
+		if (!text || !g_key_file_load_from_data(kf.get(), text->data(), text->size(), G_KEY_FILE_NONE,
+				wb::out_ptr(err))) {
+			wlr_log(WLR_ERROR, "agent tools: %s: %s", path.c_str(),
+					err ? err->message : "no regular file, or it can't be read");
+			return false;
+		}
+		if (g_key_file_has_key(kf.get(), "Agent Tools", "Enabled", nullptr))
+			return g_key_file_get_boolean(kf.get(), "Agent Tools", "Enabled", nullptr);
 	}
 	return false;
 }
@@ -831,15 +854,11 @@ bool agent_tools_enabled() {
  * default, said in the log (never no stop key at all). */
 void read_stop_key(AgentCompositor *ac) {
 	std::string spec = "Super+Escape";
-	std::vector<std::string> dirs;
-	dirs.emplace_back(g_get_user_config_dir());
-	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
-		dirs.emplace_back(*d);
-	for (const std::string &dir : dirs) {
+	for (const std::string &path : wb::agent_settings_files().by_preference()) {
 		wb::GKeyFilePtr kf(g_key_file_new());
-		std::string path = dir + "/agents/tools/settings.ini";
 		wb::GCharPtr v;
-		if (g_key_file_load_from_file(kf.get(), path.c_str(), G_KEY_FILE_NONE, nullptr))
+		auto text = wb::read_regular_file(path, kMaxSettings);
+		if (text && g_key_file_load_from_data(kf.get(), text->data(), text->size(), G_KEY_FILE_NONE, nullptr))
 			v.reset(g_key_file_get_string(kf.get(), "Agent Tools", "StopKey", nullptr));
 		if (v) {
 			spec = v.get();
@@ -980,8 +999,11 @@ void end_conn(AgentCompositor *ac, bool wait) {
 	agent_tools_provider_stop(ac->tools);
 	ac->tools = nullptr;
 	agent_tools_hosted_close_all();
-	/* (its questions go with it: no one to answer to) */
+	/* (its questions go with it: no one to answer to; the compositor's own
+	 * cards too, so each may be shown again) */
 	ask_finish(ac->server);
+	ac->resume_asked = false;
+	ac->pending_private.reset();
 	if (!ac->conn)
 		return;
 	std::shared_ptr<Conn> c = std::move(ac->conn);
@@ -1271,7 +1293,7 @@ void ask_resume(AgentCompositor *ac, bool proposed) {
 	 * click: the card says so (the program may be the stopped assistant). */
 	if (proposed)
 		q.reason = "A program asked to show this. If you didn't ask, choose Stay Stopped.";
-	q.arguments = q.summary[0] + "\n" + q.summary[1];
+	q.arguments = wb::AskModel::lines_text(q.summary);
 	ask_enqueue(ac->server, std::move(q), 500);
 }
 
@@ -1294,6 +1316,7 @@ void agent_compositor_stop(struct wb_server *server) {
 	emit_changed(ac->snap.get(), "AssistantsStopped", true);
 	end_commands("stopped");
 	ask_drop_hubs(server, "stopped");
+	ask_drop_local(server, "ask_private", "stopped");  /* (its click went with the stop) */
 	emit_signal("Stopped", nullptr);
 	refresh_indicator(ac);
 }
@@ -1344,17 +1367,10 @@ void emit_ask_about(const std::string &window, const std::string &ask, const std
 /* The agent settings' files, the user's first: AskPrivate= is read from
  * the first that says it (app ids, ;-separated, or "any"). */
 std::string ask_private_setting() {
-	std::vector<std::string> dirs = {g_get_user_config_dir()};
-	for (const char *const *d = g_get_system_config_dirs(); *d != nullptr; ++d)
-		dirs.emplace_back(*d);
-	for (const std::string &dir : dirs) {
-		wb::GKeyFilePtr kf(g_key_file_new());
-		std::string path = dir + "/agents/tools/settings.ini";
-		if (!g_key_file_load_from_file(kf.get(), path.c_str(), G_KEY_FILE_NONE, nullptr))
-			continue;
-		if (wb::GCharPtr v{g_key_file_get_string(kf.get(), "Agent Tools", "AskPrivate", nullptr)})
-			return v.get();
-	}
+	for (const std::string &path : wb::agent_settings_files().by_preference())
+		if (auto text = wb::read_regular_file(path, kMaxSettings))
+			if (auto v = wb::ini::Document::parse(*text).get("Agent Tools", "AskPrivate"))
+				return *v;
 	return {};
 }
 
@@ -1368,30 +1384,60 @@ bool ask_private_allowed(const std::string &app_id) {
 	return false;
 }
 
-/* "Don't ask again": the user's file, its other keys, groups and comments
- * kept (an app id the window gave: only an id's characters). */
-void remember_ask_private(const std::string &what) {
+/* The user's settings with AskPrivate= set, the rest as it is (its other
+ * lines, one that means nothing here included). "" if done, else why not:
+ * a file that's there but can't be read isn't replaced, one that doesn't
+ * count isn't written. */
+std::string write_ask_private(const std::string &value) {
+	namespace fs = std::filesystem;
+	const wb::AgentSettingsFiles files = wb::agent_settings_files();
+	if (files.user.empty())
+		return "your settings are ignored here: " + files.ignored;
+	const fs::path path = files.user;
+	std::error_code ec;
+	fs::path target = path;
+	if (fs::is_symlink(path, ec)) {  /* (a link stays one: its file is written) */
+		target = fs::canonical(path, ec);
+		if (ec)
+			return path.string() + " is a link to nothing that exists";
+	}
+	auto text = wb::read_regular_file(target.string(), kMaxSettings);
+	if (!text && fs::status(target, ec).type() != fs::file_type::not_found)
+		return path.string() + " can't be read";
+	mode_t mode = 0600;
+	struct stat st;
+	if (text && stat(target.c_str(), &st) == 0)
+		mode = st.st_mode & 07777;
+	if (!text)
+		g_mkdir_with_parents(target.parent_path().c_str(), 0700);
+	auto doc = wb::ini::Document::parse(text.value_or(""));
+	doc.set("Agent Tools", "AskPrivate", value);
+	std::string error;
+	if (!wb::write_file_atomic(target.string(), doc.text(), &error, mode))
+		return path.string() + ": " + error;
+	return {};
+}
+
+/* "Don't ask again", kept in the user's settings (an app id the window
+ * gave: only an id's characters). */
+void remember_ask_private(struct wb_server *server, const std::string &what) {
 	if (what.empty() || what.find_first_not_of(
 			"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != std::string::npos)
 		return;
-	std::string dir = std::string(g_get_user_config_dir()) + "/agents/tools";
-	g_mkdir_with_parents(dir.c_str(), 0700);
-	std::string path = dir + "/settings.ini";
-	wb::GKeyFilePtr kf(g_key_file_new());
-	g_key_file_load_from_file(kf.get(), path.c_str(), G_KEY_FILE_KEEP_COMMENTS, nullptr);
-	std::string now;
-	if (wb::GCharPtr v{g_key_file_get_string(kf.get(), "Agent Tools", "AskPrivate", nullptr)})
-		now = v.get();
+	/* (added to those in force, the system's included: the user's key
+	 * stands in for it) */
+	std::string now = ask_private_setting();
 	if (what == "any")
 		now = "any";
-	else if (now != "any" && !ask_private_allowed(what))
+	else if (!ask_private_allowed(what))
 		now += (now.empty() ? "" : ";") + what;
-	g_key_file_set_string(kf.get(), "Agent Tools", "AskPrivate", now.c_str());
-	wb::GErrorPtr err;
-	if (!g_key_file_save_to_file(kf.get(), path.c_str(), wb::out_ptr(err)))
-		wlr_log(WLR_ERROR, "agent tools: %s: %s", path.c_str(), err->message);
-	else
-		wlr_log(WLR_INFO, "wb-ask-private remembered %s", what.c_str());
+	if (std::string why = write_ask_private(now); !why.empty()) {
+		wlr_log(WLR_ERROR, "agent tools: \"don't ask again\" not kept: %s", why.c_str());
+		wb_tell_user(server, "Waybox will ask again about private windows",
+				"The answer couldn't be kept: " + why);
+		return;
+	}
+	wlr_log(WLR_INFO, "wb-ask-private remembered %s", what.c_str());
 }
 
 }  // namespace
@@ -1430,8 +1476,12 @@ void agent_compositor_ask_about(struct wb_server *server, struct wb_toplevel *t,
 			: "The app asks to be kept from assistants (its desktop file).";
 	q.summary = {"Ask: " + label, "Window: " + (app_id.empty() ? std::string("(no app id)")
 			: "\"" + app_id + "\" (as the app calls itself)")};
-	q.arguments = q.summary[0] + "\n" + q.summary[1];
-	q.scopes = {"once", "session", "timed"};
+	q.arguments = wb::AskModel::lines_text(q.summary);
+	/* (not asking again is a setting of the user's: not offered where
+	 * theirs don't count; the card says so) */
+	q.scopes = {"once"};
+	if (wb::agent_settings_files().ignored.empty())
+		q.scopes.insert(q.scopes.end(), {"session", "timed"});
 	wlr_log(WLR_INFO, "wb-ask-private shown %s %s", window.c_str(), ask.c_str());
 	ask_enqueue(server, q, 500);
 }
@@ -1463,7 +1513,7 @@ void agent_compositor_outputs_changed(struct wb_server *) {
 		g_ac->indicator->relayout();
 }
 
-void agent_compositor_local_answer(struct wb_server *, const std::string &kind,
+void agent_compositor_local_answer(struct wb_server *server, const std::string &kind,
 		const std::string &answer) {
 	AgentCompositor *ac = g_ac;
 	if (ac == nullptr)
@@ -1474,9 +1524,9 @@ void agent_compositor_local_answer(struct wb_server *, const std::string &kind,
 		if (!pending || (answer != "once" && answer != "session" && answer != "timed"))
 			return;
 		if (answer == "session")
-			remember_ask_private(pending->app_id);
+			remember_ask_private(server, pending->app_id);
 		else if (answer == "timed")
-			remember_ask_private("any");
+			remember_ask_private(server, "any");
 		ac->shared_private.insert(pending->window);
 		emit_ask_about(pending->window, pending->ask, pending->app_id);
 		return;

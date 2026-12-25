@@ -1866,20 +1866,27 @@ void destroy_toplevel(struct wb_toplevel *toplevel) {
 	delete toplevel;
 }
 
+/* The handle's title and app id, both as they are now: wlroots compares and
+ * copies them all, and the other's string may be gone since it was last set
+ * (an unmapped xdg window's are freed). */
+static void update_foreign_state(struct wb_toplevel *toplevel) {
+	const struct wlr_ext_foreign_toplevel_handle_v1_state state = {
+		.title = view_title(toplevel),
+		.app_id = view_app_id(toplevel),
+	};
+	wlr_ext_foreign_toplevel_handle_v1_update_state(toplevel->foreign_toplevel_handle, &state);
+}
+
 void toplevel_app_id_changed(struct wb_toplevel *toplevel) {
 	toplevel_update_icon(toplevel);
-	toplevel->foreign_toplevel_state.app_id = view_app_id(toplevel);
-	wlr_ext_foreign_toplevel_handle_v1_update_state(
-			toplevel->foreign_toplevel_handle, &toplevel->foreign_toplevel_state);
+	update_foreign_state(toplevel);
 	if (toplevel->wlr_foreign_handle != nullptr)
 		wlr_foreign_toplevel_handle_v1_set_app_id(
 				toplevel->wlr_foreign_handle, view_app_id(toplevel));
 }
 
 void toplevel_title_changed(struct wb_toplevel *toplevel) {
-	toplevel->foreign_toplevel_state.title = view_title(toplevel);
-	wlr_ext_foreign_toplevel_handle_v1_update_state(
-			toplevel->foreign_toplevel_handle, &toplevel->foreign_toplevel_state);
+	update_foreign_state(toplevel);
 	if (toplevel->wlr_foreign_handle != nullptr)
 		wlr_foreign_toplevel_handle_v1_set_title(
 				toplevel->wlr_foreign_handle, view_title(toplevel));
@@ -2590,8 +2597,9 @@ bool register_toplevel(struct wb_toplevel *toplevel) {
 		wlr_log(WLR_ERROR, "%s", "a new window: no scene tree for it (out of memory?)");
 		return false;
 	}
+	const struct wlr_ext_foreign_toplevel_handle_v1_state unnamed = {};
 	toplevel->foreign_toplevel_handle = wlr_ext_foreign_toplevel_handle_v1_create(
-			server->foreign_toplevel_list, &toplevel->foreign_toplevel_state);
+			server->foreign_toplevel_list, &unnamed);
 	assign_scene_descriptor(&toplevel->scene_tree->node,
 			wb_scene_descriptor_type::Toplevel, toplevel);
 	toplevel->desktop = server->current_desktop;

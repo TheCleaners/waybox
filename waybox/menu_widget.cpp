@@ -27,7 +27,6 @@
 #include "waybox/icon_loader.hpp"
 #include "waybox/render.hpp"
 #include "waybox/server.h"
-#include "waybox/session_lock.h"
 
 namespace wb {
 
@@ -81,7 +80,7 @@ MenuWidget::MenuWidget(struct wb_server *server, const MenuFile &menus,
 	icon_size_ = menu_icon_size(style_);
 	icon_theme_ = icon_theme();
 
-	tree_ = wlr_scene_tree_create(&server_->scene->tree);
+	tree_ = wlr_scene_tree_create(server_->session_tree);
 	hover_timer_ = wl_event_loop_add_timer(server_->wl_event_loop, [](void *data) {
 		auto *self = static_cast<MenuWidget *>(data);
 		size_t depth = self->hover_depth_;
@@ -94,7 +93,6 @@ MenuWidget::MenuWidget(struct wb_server *server, const MenuFile &menus,
 		return 0;
 	}, this);
 	wlr_scene_node_raise_to_top(&tree_->node);
-	session_lock_keep_on_top(server_);
 
 	MenuItem loading;
 	loading.kind = MenuItem::Kind::Separator;

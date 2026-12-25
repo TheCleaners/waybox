@@ -31,7 +31,8 @@ public:
 	 * replay doesn't). */
 	bool from_hub(std::string_view line);
 
-	/* The hub went away: what the agent is owed now. */
+	/* The hub went away: what the agent is owed now (but for an
+	 * initialize not answered yet: the new hub answers that one). */
 	std::vector<std::string> lost();
 	/* The lines that pick up the session on a new hub (after the
 	 * handshake). */
@@ -42,6 +43,8 @@ public:
 	size_t unanswered() const { return pending_.size(); }
 
 private:
+	/* The agent still waits for its initialize's answer: the next hub's. */
+	bool initializing() const;
 	struct Pending {
 		std::string method;
 		std::string id_json;  /* the id, as sent */

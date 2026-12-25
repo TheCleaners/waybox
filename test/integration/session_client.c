@@ -12,7 +12,7 @@
  *   error                 (the connection ended with a protocol error)
  * Commands on stdin: "remove" (forget the session), "destroy" (stop updating
  * it), "remove-toplevel", "unmap" (a null buffer), "map" (mapped again, as
- * at first), "quit". Each is answered "ok".
+ * at first), "title TEXT", "app-id TEXT", "quit". Each is answered "ok".
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -205,6 +205,12 @@ int main(int argc, char **argv) {
 				pending_w = pending_h = 0;
 				xdg_toplevel_set_app_id(tl, app_id);
 				wl_surface_commit(surface);
+			} else if (strncmp(line, "title ", 6) == 0) {
+				line[strcspn(line, "\n")] = '\0';
+				xdg_toplevel_set_title(tl, line + 6);
+			} else if (strncmp(line, "app-id ", 7) == 0) {
+				line[strcspn(line, "\n")] = '\0';
+				xdg_toplevel_set_app_id(tl, line + 7);
 			} else if (strncmp(line, "quit", 4) == 0) {
 				break;
 			}
