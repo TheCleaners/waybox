@@ -1509,7 +1509,7 @@ void agent_compositor_outputs_changed(struct wb_server *) {
 		g_ac->indicator->relayout();
 }
 
-void agent_compositor_local_answer(struct wb_server *, const std::string &kind,
+void agent_compositor_local_answer(struct wb_server *server, const std::string &kind,
 		const std::string &answer) {
 	AgentCompositor *ac = g_ac;
 	if (ac == nullptr)

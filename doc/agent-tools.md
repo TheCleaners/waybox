@@ -141,14 +141,17 @@ claim first.
 - **Shims reconnect by themselves** and pick up where the agent was: a
   shim keeps the agent's `initialize` (older revisions) or its open
   `subscriptions/listen` requests (2026-07-28) and sends them again to the
-  new hub, then tells the agent its tools changed. Calls that were running end
+  new hub, then tells the agent its tools changed. An `initialize` the old
+  hub hadn't answered is answered by the new one. Calls that were running end
   as **outcome unknown** (see "Calls"): the shim answers each with "the
   desktop's hub restarted while this ran; it may or may not have taken
   effect: check before doing it again". Never "call again": a command, a
   close or a post may already have happened.
 - **The audit is append-only:** lines are only ever added to the current
   file, never rewritten; rotation renames the file and starts a new one.
-  One line is one write, so lines never interleave. Durability is a
+  One line is one write, so lines never interleave; one that can't be
+  written whole (a full disk) is taken back, and after a crash inside a
+  line the next starts on a line of its own. Durability is a
   tunable (`AuditSync`): by default the lines that matter as evidence
   (capture, input, exec, confirmations, grants, the stop key) are synced to
   disk as they're written (`fdatasync`); the rest may be lost in a crash or
@@ -1492,9 +1495,10 @@ who said so (the user's rule, or the app's own hint). The answers:
 
 The two "don't ask again" answers are kept in the settings
 (`AskPrivate=` in `[Agent Tools]`: app ids, or `any`) and shown there to
-undo; they only skip this confirmation when the user asks about a window,
-and make no app capturable otherwise (its `<private>` still holds for
-everything else).
+undo; the rest of the file stays as it is, and one that can't be read isn't
+replaced: the user is told the answer wasn't kept. They only skip this
+confirmation when the user asks about a window, and make no app capturable
+otherwise (its `<private>` still holds for everything else).
 
 Decided when a capture or a listing happens, from the window's app id and
 title then (a title changes; rules match on it). Waybox's rules carry it as
@@ -2247,12 +2251,13 @@ until the portal frontend does.
   (the question is the app's own, not a program's to mute).
 - **One socket per session at a time:** another `ConnectAgent` while one is
   open is refused; once it closes, the app may ask again.
-- **`Request.Close`** withdraws a Start: no `Response`, and the session
-  can't be started again.
+- **`Request.Close`** withdraws a Start: its card closes, with no
+  `Response`, and the session can't be started again. Closing the session,
+  or leaving the bus, closes the card too.
 - **`Response`:** 0 started (`profile`, and `restore_token` when
   remembered), 1 the user said no, 2 anything else (the question closed
-  with the screen locked, another app's restore token, a question up
-  already for the app, too many).
+  with the screen locked or by the stop key, another app's restore token, a
+  question up already for the app, too many).
 - **Snap:** the label's profile must be enforced (a devmode snap's is
   only complained about, so it could take another's); the app id is
   `snap.INSTANCE`, xdg-desktop-portal's form.
@@ -2738,7 +2743,8 @@ log; "state" means the hub's D-Bus state (`PropertiesChanged`).
 2. It ends all capture and input (closes the EIS connections it handed
    out), ends the commands it ran for agents (`run_command`: each in its
    own process group, which it signals, `SIGTERM` then `SIGKILL` after a
-   moment), closes its questions and confirmations, and shows that the
+   moment), closes its questions and confirmations (a private window's
+   too), and shows that the
    assistants are stopped.
 3. It sends `Stopped` (if the hub is there).
 4. The hub cancels running calls: to the providers, MCP's cancellation; to

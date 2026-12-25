@@ -19,7 +19,8 @@ through XTEST), a binding "laptop" at "safe" (capture off), two windows.
    the settings the system's alone (agent tools stay on);
 5. the stop key: the grant is gone; a private window's card up is closed
    by it, its answer not taken for the next one's;
-6. the hub dying with Waybox's resume card up: the stop key shows it again.
+6. the hub dying with one of Waybox's own cards up (a private window's,
+   the resume card): it's shown again when next asked for.
 
 Skips (exit 77) without Xvfb, python3-xlib, or a headless display.
 
@@ -354,6 +355,19 @@ def main():
             key("Return")
             return wait_for(lambda: text().count("wb-agents resumed") > n, 5)
 
+        def kill_hub():
+            hubs = re.findall(r"started the hub \((\d+)\)", text())
+            offers = text().count("wb-ask-offers 1")
+            if hubs and int(hubs[-1]) > 1:
+                try:
+                    os.kill(int(hubs[-1]), signal.SIGKILL)
+                except ProcessLookupError:
+                    failures.append("the hub had gone already")
+            if not wait_for(lambda: len(re.findall(r"started the hub \(", text())) > len(hubs), 15):
+                failures.append("the hub wasn't started again")
+            wait_for(lambda: text().count("wb-ask-offers 1") > offers, 15)
+            time.sleep(0.5)
+
         def private_card():
             n = text().count("wb-ask-private shown")
             choose_the_ask()
@@ -400,25 +414,23 @@ def main():
             failures.append("settings that can't be read were replaced, or nothing said")
         os.rmdir(settings)
         time.sleep(2.5)  # (its outcome shown, the settings settled)
+        # 6 (a private window's card)
+        if not private_card():
+            failures.append("no card before the hub died")
+        kill_hub()
         # 5b (stopped under a private window's card)
         if not private_card():
-            failures.append("no card before the stop")
+            failures.append("a private window's card wasn't shown again after the hub died under it")
         time.sleep(0.8)
         combo("Super_L", "Escape")
         if not wait_for(lambda: "wb-ask closed 0 (stopped)" in text(), 5):
             failures.append("a private window's card stayed after the stop key")
-        # 6
+        # 6 (the resume card)
         n = text().count("wb-ask open 0 confirm resume")
         combo("Super_L", "Escape")
         if not wait_for(lambda: text().count("wb-ask open 0 confirm resume") > n, 5):
             failures.append("no resume card")
-        hubs = re.findall(r"started the hub \((\d+)\)", text())
-        hub_pid = int(hubs[-1]) if hubs else 0
-        if hub_pid > 1:
-            os.kill(hub_pid, signal.SIGKILL)
-        if not wait_for(lambda: len(re.findall(r"started the hub \(", text())) > len(hubs), 15):
-            failures.append("the hub wasn't started again")
-        time.sleep(1.0)
+        kill_hub()
         if not resume():
             failures.append("the resume card wasn't shown again after the hub died under it")
     except StopIteration:

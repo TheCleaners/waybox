@@ -374,6 +374,21 @@ def main():
                 "org.example.UiA: OpenOutput failed" not in h.hub_log():
             failures.append(f"an output held by a provider that was refused: {json.dumps(ans)[:300]}, {got}")
         c_.p.send_signal(signal.SIGCONT)
+        # (the same while the compositor hasn't said it took its process)
+        approve("org.example.UiA")
+        start("org.example.UiA")
+        h.ui_silent = True
+        asked = len(h.ui_requests)
+        r = call(claims, "ui__output_open", {"title": "Held again"}, wait_answer=False)
+        if not wait(lambda: any(u[0] == "org.example.UiA" and u[2] for u in h.ui_requests[asked:])) or \
+                not h.ui_held:
+            failures.append(f"the compositor wasn't told of UiA's process again: {h.ui_requests[asked:]}")
+        h.ui_silent = False
+        conn.call_sync(NAME, PATH, IFACE, "RefuseProvider", GLib.Variant("(s)", ("org.example.UiA",)), None,
+                       Gio.DBusCallFlags.NONE, 3000, None)
+        ans = claims.answer(r, timeout=10) or {}
+        if not sc(ans).get("id") or b_.line("open out") is None:
+            failures.append(f"an output waiting on the compositor, its provider refused: {json.dumps(ans)[:300]}")
         r = call(claims, "ui__ask", {"prompt": "Q10b?"}, wait_answer=False)
         got = b_.line("call Ask ")
         said = json.loads(got.split(" ", 3)[3])[1].get("from", "") if got else ""

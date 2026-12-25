@@ -316,6 +316,8 @@ def main():
             failures.append("a withdrawn Start's card wasn't closed")
         if "not started" not in b.do(op="connect", session=x).get("error", ""):
             failures.append("a withdrawn Start's session was usable")
+        for z in (bs, x, y):
+            b.do(op="close", session=z)
         # (a session closed under its card: the card closed too)
         w = b.do(op="create").get("session", "")
         b.do(op="start", session=w, role="agent", wait=False)
@@ -341,7 +343,7 @@ def main():
         r = b.do(op="start", session=v, role="agent")
         if r.get("response") != 0 or len(portal_confirms()) != n + 5:
             failures.append(f"a Start after the stop: {r}")
-        for z in (bs, x, y, w, v):
+        for z in (w, v):
             b.do(op="close", session=z)
         # 6
         a.do(op="close", session=s)

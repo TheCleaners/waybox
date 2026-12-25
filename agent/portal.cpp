@@ -128,7 +128,7 @@ void respond(const std::string &request, const std::string &sender, guint32 resp
 /* A Start no longer awaiting its answer: its card, if it's up, closed. */
 void forget_question(const Pending &p) {
 	if (p.question == 0)
-		return;  /* (not given an id yet: closed when it is, in start()) */
+		return;  /* (no id yet: closed once it has one) */
 	g->by_question.erase(p.question);
 	compositor_close_question(p.question);
 }
