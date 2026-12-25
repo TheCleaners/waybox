@@ -136,7 +136,10 @@ output_rules_src = files('waybox/output_rules.cpp', 'waybox/numbers.cpp')
 startup_src = files('waybox/startup.cpp')
 
 # The build's version from git (see version.h.in): regenerated each build.
-wb_version_cmd = ['git', '-C', meson.project_source_root(), 'describe', '--tags',
+# (Its own repository only: a tarball unpacked inside another, a package's,
+# isn't that one's version. It has none: the project's version then.)
+wb_version_cmd = ['git', '--git-dir=' + meson.project_source_root() / '.git',
+  '--work-tree=' + meson.project_source_root(), 'describe', '--tags',
   '--dirty', '--always', '--abbrev=12']
 version_in = files('version.h.in')
 integrations_src = files('waybox/integrations.cpp', 'waybox/numbers.cpp')
@@ -191,7 +194,7 @@ if not tests_only
   libevdev = dependency('libevdev')
   libinput = dependency('libinput', version: '>=1.21.0', required: false)
   libxml2 = dependency('libxml-2.0')
-  wayland_protos = dependency('wayland-protocols', version: '>=1.39')
+  wayland_protos = dependency('wayland-protocols', version: '>=1.43')  # (xdg-toplevel-tag)
   wayland_server = dependency('wayland-server', version: '>=1.15')
   wlroots = dependency(wlroots_version, version: '>=0.17.0')
   xkbcommon = dependency('xkbcommon')
