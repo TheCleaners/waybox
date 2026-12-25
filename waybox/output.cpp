@@ -6,6 +6,7 @@
 #include <optional>
 #include <vector>
 
+#include "idle.h"
 #include "waybox/output_state.hpp"
 #include "waybox/stall.hpp"
 #include "waybox/wlroots.hpp"
@@ -719,6 +720,7 @@ void init_output(struct wb_server *server) {
 		windows_return_home(server);
 		arrange_toplevels(server);
 		desktops_outputs_changed(server);
+		idle_update_inhibited(server);
 	});
 
 	server->tearing_control = wlr_tearing_control_manager_v1_create(server->wl_display, 1);

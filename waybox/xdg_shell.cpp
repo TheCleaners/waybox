@@ -49,6 +49,25 @@ static void note_output(struct wb_toplevel *t) {
 	t->on_dy = t->geometry.y - box.y;
 }
 
+/* A taskbar told which monitors it's on (each it's partly on, whether it's
+ * shown there now or not; one off every monitor, the nearest). wlroots sends
+ * only what changed. */
+static void update_foreign_outputs(struct wb_toplevel *t) {
+	if (t->wlr_foreign_handle == nullptr)
+		return;
+	struct wlr_output *nearest = get_active_output(t);
+	struct wb_output *o;
+	wl_list_for_each(o, &t->server->outputs, link) {
+		struct wlr_box box, on;
+		wlr_output_layout_get_box(t->server->output_layout, o->wlr_output, &box);
+		if (!wlr_box_empty(&box) && (o->wlr_output == nearest ||
+				wlr_box_intersection(&on, &box, &t->geometry)))
+			wlr_foreign_toplevel_handle_v1_output_enter(t->wlr_foreign_handle, o->wlr_output);
+		else
+			wlr_foreign_toplevel_handle_v1_output_leave(t->wlr_foreign_handle, o->wlr_output);
+	}
+}
+
 void position_toplevel(struct wb_toplevel *toplevel) {
 	if (toplevel == nullptr || toplevel->scene_tree == nullptr)
 		return;
@@ -60,6 +79,7 @@ void position_toplevel(struct wb_toplevel *toplevel) {
 	wlr_scene_node_set_position(&toplevel->scene_tree->node,
 			toplevel->geometry.x - in.left, toplevel->geometry.y - in.top);
 	note_output(toplevel);
+	update_foreign_outputs(toplevel);
 	follow_monitor_desktop(toplevel);
 	view_moved(toplevel);
 }
@@ -96,8 +116,7 @@ static void create_foreign_handle(struct wb_toplevel *toplevel) {
 
 	wlr_foreign_toplevel_handle_v1_set_app_id(handle, view_app_id(toplevel));
 	wlr_foreign_toplevel_handle_v1_set_title(handle, view_title(toplevel));
-	if (struct wlr_output *output = get_active_output(toplevel))
-		wlr_foreign_toplevel_handle_v1_output_enter(handle, output);
+	update_foreign_outputs(toplevel);
 
 	/* While the screen is locked, a taskbar (any client outside a sandbox
 	 * may bind this) changes nothing behind the lock screen. */
@@ -125,7 +144,7 @@ static void create_foreign_handle(struct wb_toplevel *toplevel) {
 			return;
 		auto *e = static_cast<
 				struct wlr_foreign_toplevel_handle_v1_fullscreen_event *>(data);
-		set_toplevel_fullscreen(toplevel, e->fullscreen);
+		set_toplevel_fullscreen(toplevel, e->fullscreen, e->output);
 	});
 	toplevel->foreign_request_minimize.connect(&handle->events.request_minimize,
 			[toplevel](void *data) {
@@ -396,8 +415,6 @@ void lower_toplevel(struct wb_toplevel *toplevel) {
 	wl_list_insert(toplevel->server->toplevels.prev, &toplevel->link);
 }
 
-static void switch_desktop(struct wb_server *server, wb::DesktopIndex desktop, bool refocus);
-
 void toggle_show_desktop(struct wb_server *server, struct wb_output *only) {
 	auto here = [only](struct wb_toplevel *t) {
 		return only == nullptr || get_active_output(t) == only->wlr_output;
@@ -509,6 +526,8 @@ pid_t view_pid(struct wb_toplevel *t, uid_t *uid) {
 	return pid;
 }
 
+static void show_desktop_of(struct wb_toplevel *toplevel);
+
 void unfocus_toplevel(struct wb_toplevel *toplevel) {
 	struct wb_server *server = toplevel->server;
 	struct wlr_surface *s = view_surface(toplevel);
@@ -592,7 +611,7 @@ void focus_toplevel(struct wb_toplevel *toplevel) {
 	/* Focusing a window on another desktop (taskbar, activation request,
 	 * Alt+Tab) goes to that desktop, as in Openbox. */
 	if (toplevel->mapped && !toplevel_on_current_desktop(toplevel))
-		switch_desktop(toplevel->server, toplevel->desktop, false);
+		show_desktop_of(toplevel);
 
 	struct wlr_surface *surface = view_surface(toplevel);
 	wlr_log(WLR_INFO, "%s: %s", _("Keyboard focus is now on surface"),
@@ -791,6 +810,7 @@ static void update_desktop_visibility(struct wb_toplevel *toplevel) {
 	if (toplevel->scene_tree != nullptr)
 		wlr_scene_node_set_enabled(&toplevel->scene_tree->node,
 				toplevel_on_current_desktop(toplevel) && !toplevel->minimized);
+	idle_update_inhibited(toplevel->server);
 }
 
 void toplevel_update_visibility(struct wb_toplevel *toplevel) {
@@ -939,6 +959,14 @@ static void switch_desktop_on(struct wb_server *server, struct wb_output *on,
 	cursor_refresh_focus(server);
 }
 
+/* The window's desktop shown: on its own monitor (desktops per monitor). */
+static void show_desktop_of(struct wb_toplevel *toplevel) {
+	struct wb_server *server = toplevel->server;
+	struct wlr_output *out = get_active_output(toplevel);
+	switch_desktop_on(server, desktops_per_monitor(server) && out != nullptr
+			? static_cast<struct wb_output *>(out->data) : nullptr, toplevel->desktop, false);
+}
+
 void wb_go_to_desktop(struct wb_server *server, wb::DesktopIndex desktop) {
 	switch_desktop(server, desktop, true);
 }
@@ -974,9 +1002,7 @@ void wb_send_to_desktop(struct wb_toplevel *toplevel, wb::DesktopIndex desktop, 
 	wlr_log(WLR_INFO, "wb-desktop send %s to %d", view_app_id(toplevel),
 			desktop.number());
 	if (follow) {
-		struct wlr_output *out = get_active_output(toplevel);
-		switch_desktop_on(server, desktops_per_monitor(server) && out != nullptr
-				? static_cast<struct wb_output *>(out->data) : nullptr, desktop, false);
+		show_desktop_of(toplevel);
 		focus_toplevel(toplevel);
 	} else if (was_active && !toplevel_on_current_desktop(toplevel)) {
 		focus_current_desktop(server);
@@ -1006,17 +1032,42 @@ static void remember_runtime_desktops(struct wb_server *server, int count) {
 	server->runtime_desktops = count;
 }
 
+/* The desktop "current" means for adding and removing one: with desktops
+ * per monitor, the focused window's monitor's. */
+static int current_desktop_index(struct wb_server *server) {
+	wb::DesktopIndex current, last;
+	desktop_action_state(server, &current, &last);
+	return current.index;
+}
+
+/* Desktops per monitor, one added or removed: what each monitor shows (and
+ * showed last) renumbered, as its windows are. */
+template <typename Renumber>
+static void renumber_output_desktops(struct wb_server *server, Renumber renumber) {
+	if (!desktops_per_monitor(server))
+		return;
+	renumber(server->current_desktop.index);
+	struct wb_output *o;
+	wl_list_for_each(o, &server->outputs, link) {
+		renumber(o->desktop.index);
+		renumber(o->last_desktop.index);
+	}
+}
+
 void add_desktop(struct wb_server *server, bool after_current) {
 	if (server->config == nullptr || server->config->desktops.number >= wb::kMaxDesktops)
 		return;
 	/* (positions: the desktops from `at` on move one up) */
-	int at = after_current ? server->current_desktop.index + 1 : server->config->desktops.number;
+	int at = after_current ? current_desktop_index(server) + 1 : server->config->desktops.number;
+	auto renumber = [at](int &index) {
+		if (index >= at)
+			++index;
+	};
 	struct wb_toplevel *t;
 	wl_list_for_each(t, &server->toplevels, link)
-		if (t->desktop.index >= at)
-			++t->desktop.index;
-	if (server->last_desktop.index >= at)
-		++server->last_desktop.index;
+		renumber(t->desktop.index);
+	renumber(server->last_desktop.index);
+	renumber_output_desktops(server, renumber);
 	/* The names move with their desktops: the new one has none. */
 	auto &names = server->config->desktops.names;
 	if (static_cast<int>(names.size()) > at)
@@ -1034,17 +1085,21 @@ void remove_desktop(struct wb_server *server, bool current) {
 	if (server->config == nullptr || server->config->desktops.number <= 1)
 		return;
 	/* (positions: the desktops after `gone` move one down) */
-	int gone = current ? server->current_desktop.index : server->config->desktops.number - 1;
+	int gone = current ? current_desktop_index(server) : server->config->desktops.number - 1;
 	/* Its windows to the one before it (the first's to the next, which
 	 * then becomes the first). */
 	int to = gone > 0 ? gone - 1 : 0;
+	auto renumber = [gone, to](int &index) {
+		if (index == gone)
+			index = to;
+		else if (index > gone)
+			--index;
+	};
 	struct wb_toplevel *t;
-	wl_list_for_each(t, &server->toplevels, link) {
-		if (t->desktop.index == gone)
-			t->desktop.index = to;
-		else if (t->desktop.index > gone)
-			--t->desktop.index;
-	}
+	wl_list_for_each(t, &server->toplevels, link)
+		renumber(t->desktop.index);
+	/* (its monitors show the desktop its windows went to) */
+	renumber_output_desktops(server, renumber);
 	if (server->last_desktop.index > gone)
 		--server->last_desktop.index;
 	/* Its name goes with it; the others stay with their desktops. */
@@ -1052,10 +1107,8 @@ void remove_desktop(struct wb_server *server, bool current) {
 	if (static_cast<int>(names.size()) > gone)
 		names.erase(names.begin() + gone);
 	wb::DesktopIndex shown = server->current_desktop;
-	if (shown.index > gone)
-		--shown.index;
-	else if (shown.index == gone)
-		shown.index = to;
+	if (!desktops_per_monitor(server))
+		renumber(shown.index);
 	remember_runtime_desktops(server, server->config->desktops.number - 1);
 	--server->config->desktops.number;
 	wlr_log(WLR_INFO, "wb-desktop remove %d (of %d)", wb::DesktopIndex{gone}.number(),
@@ -1065,6 +1118,9 @@ void remove_desktop(struct wb_server *server, bool current) {
 	} else {
 		wl_list_for_each(t, &server->toplevels, link)
 			update_desktop_visibility(t);
+		/* (nothing was focused on it, maybe: a window shown there now is) */
+		if (desktops_per_monitor(server) && current)
+			focus_current_desktop_on(server, desktop_action_output(server));
 	}
 	desktops_reconfigured(server);
 	workspace_schedule_sync(server);
@@ -1137,6 +1193,16 @@ struct wlr_output *rule_output(struct wb_server *server, const std::string &spec
 		}
 	std::optional<size_t> i = wb::rule_monitor(places, spec);
 	return i ? outs[*i] : nullptr;
+}
+
+int output_number(struct wb_server *server, struct wlr_output *output) {
+	int n = 1;
+	while (struct wlr_output *o = rule_output(server, std::to_string(n))) {
+		if (o == output)
+			return n;
+		++n;
+	}
+	return 0;
 }
 
 /* Focus the most-recently-focused mapped toplevel other than `except`, e.g.
@@ -1593,16 +1659,19 @@ void map_toplevel(struct wb_toplevel *toplevel) {
 	 * players, games) was just placed like any window: apply fullscreen
 	 * again, on the monitor it was placed on, with that placement as the
 	 * size to return to. */
+	struct wlr_output *asked_on = toplevel->kind == wb_view_kind::Xdg &&
+			toplevel->xdg_toplevel != nullptr
+			? toplevel->xdg_toplevel->requested.fullscreen_output : nullptr;
 	if (toplevel->fullscreen) {
 		toplevel->fullscreen = false;
-		set_toplevel_fullscreen(toplevel, true);
+		set_toplevel_fullscreen(toplevel, true, asked_on);
 	}
 	/* Asked before the first commit (a game, a video player, a browser
 	 * starting maximized): those requests were ignored then (wlroots can't
 	 * take them yet), and clients don't ask again. */
 	if (toplevel->kind == wb_view_kind::Xdg && toplevel->xdg_toplevel != nullptr) {
 		if (toplevel->xdg_toplevel->requested.fullscreen && !toplevel->fullscreen)
-			set_toplevel_fullscreen(toplevel, true);
+			set_toplevel_fullscreen(toplevel, true, asked_on);
 		else if (toplevel->xdg_toplevel->requested.maximized &&
 				!(toplevel->max_horz && toplevel->max_vert))
 			set_toplevel_maximized(toplevel, wb::MaxAxes::both());
@@ -2189,25 +2258,30 @@ void drop_toplevel_maximized(struct wb_toplevel *toplevel) {
 	update_toplevel_decoration(toplevel);
 }
 
-void set_toplevel_fullscreen(struct wb_toplevel *toplevel, bool fullscreen) {
+void set_toplevel_fullscreen(struct wb_toplevel *toplevel, bool fullscreen,
+		struct wlr_output *on) {
 	if (!view_ready(toplevel))
 		return;
+	struct wlr_output *shown_on = get_active_output(toplevel);
+	if (on == nullptr || wlr_output_layout_get(toplevel->server->output_layout, on) == nullptr)
+		on = shown_on;
+	/* Fullscreen already, and asked for on another monitor: moved there. */
+	const bool other = fullscreen && toplevel->fullscreen && on != shown_on;
 	/* No-op if the state is already what was asked for. Clients (notably GTK)
 	 * send redundant unset_fullscreen requests while managing their state;
 	 * acting on them would corrupt geometry (restoring an unset restore rect)
 	 * or needlessly re-fullscreen. */
-	if (fullscreen == toplevel->fullscreen)
+	if (fullscreen == toplevel->fullscreen && !other)
 		return;
 	toplevel->fullscreen = fullscreen;
 	/* (the user may be busy now, or no longer: questions held or shown) */
 	ask_update(toplevel->server);
-	struct wlr_output *shown_on = get_active_output(toplevel);
 
 	if (fullscreen) {
-		toplevel->restore_fullscreen = toplevel->geometry;
-		struct wlr_output *wlr_output = get_active_output(toplevel);
+		if (!other)
+			toplevel->restore_fullscreen = toplevel->geometry;
 		struct wb_output *output = static_cast<struct wb_output *>(
-				wlr_output ? wlr_output->data : nullptr);
+				on != nullptr ? on->data : nullptr);
 		if (output != nullptr)
 			toplevel->geometry = output->geometry;  /* layout box: pos + size */
 	} else {
@@ -2246,8 +2320,8 @@ static void xdg_toplevel_request_fullscreen(
 	 * surface is initialized; the client can re-request. */
 	if (!toplevel->xdg_toplevel->base->initialized)
 		return;
-	set_toplevel_fullscreen(toplevel,
-			toplevel->xdg_toplevel->requested.fullscreen);
+	set_toplevel_fullscreen(toplevel, toplevel->xdg_toplevel->requested.fullscreen,
+			toplevel->xdg_toplevel->requested.fullscreen_output);
 }
 
 static void xdg_toplevel_request_maximize(struct wb_toplevel *toplevel, void *data) {
@@ -2388,6 +2462,7 @@ void set_toplevel_shaded(struct wb_toplevel *toplevel, bool shaded) {
 	 * down shows it exactly as it was. */
 	if (toplevel->surface_tree != nullptr)
 		wlr_scene_node_set_enabled(&toplevel->surface_tree->node, !shaded);
+	idle_update_inhibited(toplevel->server);
 	update_toplevel_decoration(toplevel);
 	log_geometry(toplevel, shaded ? "shade-on" : "shade-off");
 }

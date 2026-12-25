@@ -48,6 +48,9 @@ void init_layer_shell(struct wb_server *server);
 void arrange_layers(struct wb_output *output);
 /* Close the layer surfaces on an output that is being destroyed. */
 void layer_shell_output_destroy(struct wb_output *output);
+/* The surface a popup (of a popup...) belongs to, or `surface`'s own root;
+ * null for a popup without one. */
+struct wlr_surface *popup_owner(struct wlr_surface *surface);
 /* A press or a tap on `surface`, if it's a layer surface's: the keyboard to
  * it, if it may have it. */
 void layer_shell_clicked(struct wb_server *server, struct wlr_surface *surface);

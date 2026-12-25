@@ -265,7 +265,9 @@ void lower_toplevel(struct wb_toplevel *toplevel);
  * (arrange_toplevels) leaves the stacking alone. */
 void set_toplevel_maximized(struct wb_toplevel *toplevel, wb::MaxAxes axes,
 		bool raise = true);
-void set_toplevel_fullscreen(struct wb_toplevel *toplevel, bool fullscreen);
+/* `on`: the monitor asked for (null: the one it's on). */
+void set_toplevel_fullscreen(struct wb_toplevel *toplevel, bool fullscreen,
+		struct wlr_output *on = nullptr);
 /* A maximized or tiled window sized again for its monitor and frame as they
  * are now (nothing for any other, or while it's fullscreen). */
 void refit_toplevel(struct wb_toplevel *toplevel);
@@ -301,6 +303,9 @@ struct wb_toplevel *first_toplevel(struct wb_server *server);
  * the node is not (the root of) one of our toplevels. */
 struct wb_toplevel *toplevel_from_node(struct wlr_scene_node *node);
 struct wlr_output *get_active_output(struct wb_toplevel *toplevel);
+/* A monitor's number: from 1, left to right (as rule_output takes them); 0
+ * for one that isn't in the layout. */
+int output_number(struct wb_server *server, struct wlr_output *output);
 
 /* Edge tiling. tile_toplevel() tiles to `zone` on `output` (null: the
  * window's own); TileZone::Top maximizes. untile_toplevel() restores the

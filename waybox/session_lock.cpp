@@ -1,6 +1,7 @@
 /*
  * ext-session-lock-v1 (see include/waybox/session_lock.h for the behaviour).
  */
+#include "idle.h"
 #include "waybox/session_lock.h"
 #include "waybox/agent_compositor.hpp"
 
@@ -258,6 +259,7 @@ static void begin_lock(struct wb_session_lock_state *st) {
 	seat_recheck_keyboard(server);
 	wlr_scene_node_set_enabled(&st->tree->node, true);
 	wlr_scene_node_set_enabled(&server->session_tree->node, false);
+	idle_update_inhibited(server);
 	session_lock_arrange(server);
 }
 
@@ -271,6 +273,7 @@ static void end_lock(struct wb_session_lock_state *st) {
 	st->shown_locked.clear();
 	wlr_scene_node_set_enabled(&st->tree->node, false);
 	wlr_scene_node_set_enabled(&server->session_tree->node, true);
+	idle_update_inhibited(server);
 
 	if (server->seat->focused_layer != nullptr) {
 		seat_focus_surface(server->seat.get(),

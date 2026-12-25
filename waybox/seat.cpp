@@ -657,17 +657,7 @@ wb::WindowFacts window_facts(struct wb_server *server, struct wb_toplevel *t) {
 	f.decorated = t->frame != nullptr;
 	f.omnipresent = t->omnipresent;
 	f.desktop = t->desktop;
-	/* Monitors are numbered from 1, in the order IPC lists them. */
-	struct wlr_output *output = get_active_output(t);
-	int n = 0;
-	struct wb_output *o;
-	wl_list_for_each(o, &server->outputs, link) {
-		++n;
-		if (o->wlr_output == output) {
-			f.monitor = n;
-			break;
-		}
-	}
+	f.monitor = output_number(server, get_active_output(t));
 	return f;
 }
 

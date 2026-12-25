@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include "config.h"
+#include "idle.h"
 #include "waybox/frame_view.hpp"
 #include "waybox/render.hpp"
 #include "waybox/style.hpp"
@@ -81,6 +82,7 @@ void update_toplevel_decoration(struct wb_toplevel *toplevel) {
 			toplevel->shaded = false;
 			if (toplevel->surface_tree != nullptr)
 				wlr_scene_node_set_enabled(&toplevel->surface_tree->node, true);
+			idle_update_inhibited(server);
 		}
 		toplevel->frame.reset();
 		if (toplevel->surface_tree != nullptr)
