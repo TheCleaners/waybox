@@ -115,7 +115,8 @@ class Sandboxed:
 def sandbox_works(work):
     if shutil.which("bwrap") is None:
         return False
-    r = subprocess.run(["bwrap", "--ro-bind", "/", "/", "--tmpfs", "/tmp", "true"], capture_output=True,
+    r = subprocess.run(["bwrap", "--unshare-pid", "--ro-bind", "/", "/", "--proc", "/proc", "--tmpfs", "/tmp",
+                        "true"], capture_output=True,
                        timeout=10)
     return r.returncode == 0
 
