@@ -535,15 +535,15 @@ void open_next(std::shared_ptr<OpenTry> o) {
 	if (!o->flow.empty())
 		g_variant_builder_add(&b, "{sv}", "flow", g_variant_new_string(o->flow.c_str()));
 	std::string pid = p->id;
-	GVariant *params = g_variant_ref_sink(g_variant_new("(sa{sv})", o->title.c_str(), &b));
+	std::shared_ptr<GVariant> params(g_variant_ref_sink(g_variant_new("(sa{sv})", o->title.c_str(), &b)),
+			g_variant_unref);
 	hold(p, [o, pid, params](bool ok, const std::string &) {
-		wb::GVariantPtr held(params);
 		Prov *p = prov(pid);
 		if (!ok || p == nullptr) {
 			release(p);
 			return open_next(o);
 		}
-		plain_call(p, "OpenOutput", held.release(), G_VARIANT_TYPE("(s)"), [o, pid](GVariant *v, GError *err) {
+		plain_call(p, "OpenOutput", params.get(), G_VARIANT_TYPE("(s)"), [o, pid](GVariant *v, GError *err) {
 		if (v == nullptr) {
 			say("agent UI: {}: OpenOutput failed ({}): the next provider", pid, err ? err->message : "?");
 			release(prov(pid));
