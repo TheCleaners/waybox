@@ -19,6 +19,7 @@ Usage: lua_spawn_test.py <waybox>
 """
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -45,7 +46,12 @@ wb.log("first loaded")
 SECOND = """
 wb.timer(1000, function()
   local n = 0
-  while wb.spawn({"sleep", "303"}) do n = n + 1 end
+  while true do
+    local pid = wb.spawn({"sleep", "303"})
+    if not pid then break end
+    wb.log("spawned another " .. pid)
+    n = n + 1
+  end
   wb.log("second got " .. n)
 end)
 wb.log("second loaded")
@@ -195,8 +201,16 @@ def main():
     for name, pid in (("quiet", quiet), ("stubborn", stubborn), ("writer", writer)):
         if pid is not None and state(pid) not in ("",):
             failures.append(f"the script's {name} program outlived waybox")
-    subprocess.run(["pkill", "-KILL", "-f", "sleep 30[1-3]"], capture_output=True)
     t = open(log_path).read()
+    others = [int(p) for p in re.findall(r"spawned another (\d+)", t)]
+    left = [p for p in [quiet, stubborn, writer] + others if p is not None and state(p) != ""]
+    if any(p in others for p in left):
+        failures.append(f"the second script's programs outlived waybox: {left}")
+    for pid in left:  # (these alone: another test run has its own)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
     if any(s in t for s in ("Sanitizer", "runtime error")):
         failures.append("sanitizer output")
     if failures:
