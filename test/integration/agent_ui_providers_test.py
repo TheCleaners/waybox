@@ -38,6 +38,7 @@ import os
 import queue
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -166,13 +167,15 @@ def main():
 
     def start(pid):
         token = os.path.join(tokens, pid + ".token")
+        before = h.hub_log().count(f"agent UI: {pid} renders")  # (started before, maybe)
         s = Standin(uiprov, sock, pid, ui_xml, token if os.path.exists(token) else "-")
         standins.append(s)
         got = s.line("answer ")
         if got is None or json.loads(got.split(' ', 1)[1]).get('ok') is not True or \
                 json.loads(got.split(' ', 1)[1]).get('state') != "approved":
             failures.append(f"{pid} registering: {got}")
-        if s.line("ready") is None or not wait(lambda: f"agent UI: {pid} renders" in h.hub_log()):
+        if s.line("ready") is None or \
+                not wait(lambda: h.hub_log().count(f"agent UI: {pid} renders") > before):
             failures.append(f"{pid}: no D-Bus with the hub: {h.hub_log()[-600:]}")
         return s
 
@@ -352,6 +355,51 @@ def main():
         if not b_.none("call Ask ") or "no UI provider answered" not in json.dumps(r):
             failures.append(f"a provider whose process the compositor refused was sent it: {json.dumps(r)[:200]}")
         h.ui_refuse = False
+        # 10b: refused in the settings while it holds an OpenOutput (stopped):
+        # the call answered by the next one, at once; the name an agent gives
+        # itself is shown escaped and bounded
+        c_ = start("org.example.UiA")
+        claims = h.agent()
+        claims.send({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                     "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                                "clientInfo": {"name": "Bank\n\u202eevil" + "x" * 100, "version": "1"}}})
+        claims.answer(0)
+        c_.p.send_signal(signal.SIGSTOP)
+        t0 = time.time()
+        r = call(claims, "ui__output_open", {"title": "Held"}, wait_answer=False)
+        time.sleep(0.2)
+        conn.call_sync(NAME, PATH, IFACE, "RefuseProvider", GLib.Variant("(s)", ("org.example.UiA",)), None,
+                       Gio.DBusCallFlags.NONE, 3000, None)
+        ans = claims.answer(r, timeout=10) or {}
+        got = b_.line("open out")
+        if not sc(ans).get("id") or got is None or time.time() - t0 > 3 or \
+                "org.example.UiA: OpenOutput failed" not in h.hub_log():
+            failures.append(f"an output held by a provider that was refused: {json.dumps(ans)[:300]}, {got}")
+        c_.p.send_signal(signal.SIGCONT)
+        # (the same while the compositor hasn't said it took its process)
+        approve("org.example.UiA")
+        start("org.example.UiA")
+        h.ui_silent = True
+        asked = len(h.ui_requests)
+        r = call(claims, "ui__output_open", {"title": "Held again"}, wait_answer=False)
+        if not wait(lambda: any(u[0] == "org.example.UiA" and u[2] for u in h.ui_requests[asked:])) or \
+                not h.ui_held:
+            failures.append(f"the compositor wasn't told of UiA's process again: {h.ui_requests[asked:]}")
+        h.ui_silent = False
+        conn.call_sync(NAME, PATH, IFACE, "RefuseProvider", GLib.Variant("(s)", ("org.example.UiA",)), None,
+                       Gio.DBusCallFlags.NONE, 3000, None)
+        ans = claims.answer(r, timeout=10) or {}
+        if not sc(ans).get("id") or b_.line("open out") is None:
+            failures.append(f"an output waiting on the compositor, its provider refused: {json.dumps(ans)[:300]}")
+        r = call(claims, "ui__ask", {"prompt": "Q10b?"}, wait_answer=False)
+        got = b_.line("call Ask ")
+        said = json.loads(got.split(" ", 3)[3])[1].get("from", "") if got else ""
+        if "Bank\\x0a" not in said or "\u202e" in said or "\n" in said or len(said) > 130:
+            failures.append(f"an agent's claimed name on a UI provider: {said!r}")
+        if got:
+            b_.send(f"respond {token(got)} 1 {{}}")
+        claims.answer(r, timeout=10)
+        claims.close()
         # 11
         def builtin_text():
             try:

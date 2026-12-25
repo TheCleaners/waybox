@@ -22,6 +22,12 @@ namespace {
 /* Nesting past this isn't followed: a schema (or a value) that deep is
  * refused, not walked forever. */
 constexpr int kMaxDepth = 32;
+/* The work one check may take: a step for each value against each schema,
+ * and more where one takes longer (a long list of values, a pattern). A
+ * large call takes some thousands; a schema that refers to itself several
+ * times over doubles at each level, and has no end of its own. */
+constexpr size_t kMaxSteps = 200000;
+constexpr size_t kPatternSteps = 100;
 
 std::string at(const std::string &path) {
 	return path.empty() ? std::string("the arguments") : path;
@@ -116,29 +122,61 @@ const json::Value *resolve(const json::Value &root, const std::string &ref) {
 	return at;
 }
 
-std::optional<std::string> check(const json::Value &root, const json::Value &schema,
-		const json::Value &value, const std::string &path, int depth);
+class Checker {
+public:
+	explicit Checker(const json::Value &root) : root_(root) {}
+	std::optional<std::string> run(const json::Value &value) {
+		auto why = check(root_, value, "", 0);
+		return stopped_ ? stopped_ : why;
+	}
 
-/* (a value that fits: nothing said) */
-bool fits(const json::Value &root, const json::Value &schema, const json::Value &value,
+private:
+	const json::Value &root_;
+	size_t left_ = kMaxSteps;
+	/* It can't be told whether the value fits (too much work, too deep, a
+	 * pattern or a reference that can't be followed): refused whatever the
+	 * rest says, under "not" and in an "anyOf" too. */
+	std::optional<std::string> stopped_;
+
+	std::string stop(std::string why) {
+		if (!stopped_)
+			stopped_ = std::move(why);
+		return *stopped_;
+	}
+	/* `n` steps taken; false once there are none left. */
+	bool spend(size_t n, const std::string &path) {
+		if (n <= left_) {
+			left_ -= n;
+			return true;
+		}
+		left_ = 0;
+		stop(std::format("{}: takes more than {} steps to check against the tool's schema", at(path), kMaxSteps));
+		return false;
+	}
+	/* (a value that fits: nothing said) */
+	bool fits(const json::Value &schema, const json::Value &value, const std::string &path, int depth) {
+		return !check(schema, value, path, depth) && !stopped_;
+	}
+	std::optional<std::string> check(const json::Value &schema, const json::Value &value,
+			const std::string &path, int depth);
+};
+
+std::optional<std::string> Checker::check(const json::Value &schema, const json::Value &value,
 		const std::string &path, int depth) {
-	return !check(root, schema, value, path, depth);
-}
-
-std::optional<std::string> check(const json::Value &root, const json::Value &schema,
-		const json::Value &value, const std::string &path, int depth) {
+	if (stopped_ || !spend(1 + path.size() / 256, path))  /* (a long path costs too) */
+		return stopped_;
 	if (depth > kMaxDepth)
-		return at(path) + ": nested too deep to check";
+		return stop(at(path) + ": nested too deep to check");
 	if (const bool *b = schema.boolean())
 		return *b ? std::nullopt : std::optional<std::string>(at(path) + ": not allowed");
 	if (schema.object() == nullptr)
 		return std::nullopt;
 	if (const json::Value *r = schema.get("$ref"); r && r->string()) {
-		const json::Value *target = resolve(root, *r->string());
+		const json::Value *target = resolve(root_, *r->string());
 		/* (one that can't be followed: refused, not let through) */
 		if (target == nullptr)
-			return std::format("{}: its schema refers to {}, which isn't in it", at(path), *r->string());
-		if (auto why = check(root, *target, value, path, depth + 1))
+			return stop(std::format("{}: its schema refers to {}, which isn't in it", at(path), *r->string()));
+		if (auto why = check(*target, value, path, depth + 1))
 			return why;
 	}
 	if (const json::Value *t = schema.get("type")) {
@@ -158,9 +196,12 @@ std::optional<std::string> check(const json::Value &root, const json::Value &sch
 			return std::format("{}: {}, not {}", at(path), want, kind_of(value));
 		}
 	}
-	if (const json::Value *e = schema.get("enum"); e && e->array() &&
-			std::ranges::none_of(*e->array(), [&](const json::Value &x) { return x == value; }))
-		return at(path) + ": not one of the values it takes";
+	if (const json::Value *e = schema.get("enum"); e && e->array()) {
+		if (!spend(e->array()->size(), path))
+			return stopped_;
+		if (std::ranges::none_of(*e->array(), [&](const json::Value &x) { return x == value; }))
+			return at(path) + ": not one of the values it takes";
+	}
 	if (const json::Value *c = schema.get("const"); c && !(*c == value))
 		return at(path) + ": not the value it takes";
 	if (const double *n = value.number()) {
@@ -179,15 +220,19 @@ std::optional<std::string> check(const json::Value &root, const json::Value &sch
 		}
 	}
 	if (const std::string *s = value.string()) {
+		if (!spend(s->size() / 256, path))
+			return stopped_;
 		size_t len = code_points(*s);
 		if (auto m = num(schema, "minLength"); m && len < *m)
 			return std::format("{}: at least {} characters", at(path), *m);
 		if (auto m = num(schema, "maxLength"); m && len > *m)
 			return std::format("{}: at most {} characters", at(path), *m);
 		if (const json::Value *pat = schema.get("pattern"); pat && pat->string()) {
+			if (!spend(kPatternSteps, path))
+				return stopped_;
 			auto hit = matches(*pat->string(), *s);
 			if (!hit)
-				return std::format("{}: can't be checked against its pattern", at(path));
+				return stop(std::format("{}: can't be checked against its pattern", at(path)));
 			if (!*hit)
 				return std::format("{}: not in the form it takes ({})", at(path), *pat->string());
 		}
@@ -202,22 +247,26 @@ std::optional<std::string> check(const json::Value &root, const json::Value &sch
 		if (const json::Value *pre = schema.get("prefixItems"); pre && pre->array()) {
 			first = std::min(pre->array()->size(), a->size());
 			for (size_t i = 0; i < first; ++i)
-				if (auto why = check(root, (*pre->array())[i], (*a)[i], std::format("{}[{}]", at(path), i), depth + 1))
+				if (auto why = check((*pre->array())[i], (*a)[i], std::format("{}[{}]", at(path), i), depth + 1))
 					return why;
 		}
 		if (const json::Value *items = schema.get("items"))
 			for (size_t i = first; i < a->size(); ++i)
-				if (auto why = check(root, *items, (*a)[i], std::format("{}[{}]", at(path), i), depth + 1))
+				if (auto why = check(*items, (*a)[i], std::format("{}[{}]", at(path), i), depth + 1))
 					return why;
 		if (const json::Value *u = schema.get("uniqueItems"); u && u->boolean() && *u->boolean()) {
 			std::set<std::string> seen;
-			for (const json::Value &e : *a)
-				if (!seen.insert(json::dump(e)).second)
+			for (const json::Value &e : *a) {
+				std::string text = json::dump(e);
+				if (!spend(1 + text.size() / 256, path))
+					return stopped_;
+				if (!seen.insert(std::move(text)).second)
 					return std::format("{}: each item once", at(path));
+			}
 		}
 		if (const json::Value *c = schema.get("contains")) {
 			auto n = static_cast<double>(std::ranges::count_if(*a, [&](const json::Value &e) {
-				return fits(root, *c, e, path, depth + 1);
+				return fits(*c, e, path, depth + 1);
 			}));
 			double least = num(schema, "minContains").value_or(1);
 			if (n < least)
@@ -229,9 +278,12 @@ std::optional<std::string> check(const json::Value &root, const json::Value &sch
 	if (const json::Object *o = value.object()) {
 		const json::Value *props = schema.get("properties");
 		if (const json::Value *req = schema.get("required"); req && req->array())
-			for (const json::Value &r : *req->array())
+			for (const json::Value &r : *req->array()) {
+				if (!spend(1, path))
+					return stopped_;
 				if (r.string() && !o->contains(*r.string()))
 					return std::format("{}: {} is required", at(path), *r.string());
+			}
 		if (auto m = num(schema, "minProperties"); m && o->size() < *m)
 			return std::format("{}: at least {} arguments", at(path), *m);
 		if (auto m = num(schema, "maxProperties"); m && o->size() > *m)
@@ -248,52 +300,54 @@ std::optional<std::string> check(const json::Value &root, const json::Value &sch
 		for (const auto &[k, v] : *o) {
 			std::string sub = path.empty() ? k : path + "." + k;
 			if (names != nullptr)
-				if (auto why = check(root, *names, json::Value(k), sub, depth + 1))
+				if (auto why = check(*names, json::Value(k), sub, depth + 1))
 					return std::format("{}: not a name it takes", sub);
 			bool matched = false;
 			const json::Value *p = props != nullptr ? props->get(k) : nullptr;
 			if (p != nullptr) {
 				matched = true;
-				if (auto why = check(root, *p, v, sub, depth + 1))
+				if (auto why = check(*p, v, sub, depth + 1))
 					return why;
 			}
 			if (patterns != nullptr && patterns->object())
 				for (const auto &[pat, ps] : *patterns->object()) {
+					if (!spend(kPatternSteps, sub))
+						return stopped_;
 					auto hit = matches(pat, k);
 					if (!hit)
-						return std::format("{}: can't be checked against its pattern", sub);
+						return stop(std::format("{}: can't be checked against its pattern", sub));
 					if (!*hit)
 						continue;
 					matched = true;
-					if (auto why = check(root, ps, v, sub, depth + 1))
+					if (auto why = check(ps, v, sub, depth + 1))
 						return why;
 				}
 			if (!matched && extra != nullptr) {
 				if (extra->boolean() && !*extra->boolean())
 					return std::format("{}: not an argument it takes", sub);
-				if (auto why = check(root, *extra, v, sub, depth + 1))
+				if (auto why = check(*extra, v, sub, depth + 1))
 					return why;
 			}
 		}
 	}
 	if (const json::Value *all = schema.get("allOf"); all && all->array())
 		for (const json::Value &s : *all->array())
-			if (auto why = check(root, s, value, path, depth + 1))
+			if (auto why = check(s, value, path, depth + 1))
 				return why;
 	if (const json::Value *any = schema.get("anyOf"); any && any->array() && !any->array()->empty() &&
-			std::ranges::none_of(*any->array(), [&](const json::Value &s) { return fits(root, s, value, path, depth + 1); }))
+			std::ranges::none_of(*any->array(), [&](const json::Value &s) { return fits(s, value, path, depth + 1); }))
 		return at(path) + ": fits none of the forms it takes";
 	if (const json::Value *one = schema.get("oneOf"); one && one->array() && !one->array()->empty()) {
-		auto n = std::ranges::count_if(*one->array(), [&](const json::Value &s) { return fits(root, s, value, path, depth + 1); });
+		auto n = std::ranges::count_if(*one->array(), [&](const json::Value &s) { return fits(s, value, path, depth + 1); });
 		if (n != 1)
 			return at(path) + (n == 0 ? ": fits none of the forms it takes" : ": fits more than one of its forms");
 	}
-	if (const json::Value *no = schema.get("not"); no && fits(root, *no, value, path, depth + 1))
+	if (const json::Value *no = schema.get("not"); no && fits(*no, value, path, depth + 1))
 		return at(path) + ": a form it doesn't take";
 	if (const json::Value *cond = schema.get("if")) {
-		const json::Value *branch = fits(root, *cond, value, path, depth + 1) ? schema.get("then") : schema.get("else");
+		const json::Value *branch = fits(*cond, value, path, depth + 1) ? schema.get("then") : schema.get("else");
 		if (branch != nullptr)
-			if (auto why = check(root, *branch, value, path, depth + 1))
+			if (auto why = check(*branch, value, path, depth + 1))
 				return why;
 	}
 	return std::nullopt;
@@ -349,7 +403,7 @@ void unchecked(const json::Value &schema, std::set<std::string> &out, int depth)
 }  // namespace
 
 std::optional<std::string> schema_mismatch(const json::Value &schema, const json::Value &value) {
-	return check(schema, schema, value, "", 0);
+	return Checker(schema).run(value);
 }
 
 const json::Value *schema_resolve(const json::Value &root, const std::string &ref) {

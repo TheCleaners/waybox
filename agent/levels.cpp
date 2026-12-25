@@ -52,6 +52,37 @@ const char *level_name(Level l) {
 	return "off";
 }
 
+Level LevelCaps::cap(const OfferedTool &t, Level level) const {
+	if (auto it = sensitivity_.find(t.manifest.sensitivity); it != sensitivity_.end())
+		level = std::min(level, it->second);
+	if (auto it = tool_.find(t.name); it != tool_.end())
+		level = std::min(level, it->second);
+	return level;
+}
+
+std::optional<LevelCaps> LevelCaps::read(const json::Object &lower,
+		const std::function<bool(const std::string &name)> &known, std::string *why) {
+	LevelCaps c;
+	for (const auto &[k, v] : lower) {
+		auto level = v.string() != nullptr ? parse_level(*v.string()) : std::nullopt;
+		if (!level) {
+			*why = "\"lower\": " + k + "=" + (v.string() != nullptr ? *v.string() : json::dump(v)) +
+					": not a level (off, ask or allow)";
+			return std::nullopt;
+		}
+		if (known_sensitivity(k)) {
+			c.sensitivity_[k] = *level;
+		} else if (known(k)) {
+			c.tool_[k] = *level;
+		} else {
+			*why = "\"lower\": " + k + ": neither a sensitivity (read, content, act, destroy, exec, capture, "
+					"input, ui) nor the name of a tool here (as assistants see it: waybar__media_next)";
+			return std::nullopt;
+		}
+	}
+	return c;
+}
+
 LevelSettings::Flat LevelSettings::flat(std::string_view text, const char *where,
 		std::vector<std::string> &notes) {
 	auto doc = ini::Document::parse(text);

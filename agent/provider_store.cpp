@@ -45,8 +45,14 @@ std::string manifest_digest(const std::string &text) {
 
 namespace {
 
-/* The language of a translated line ("Name[de]=…": "de"), or "". */
+/* The language of a translated line ("Name[de]=…": "de"), or "". A line the
+ * manifest's reader takes as a group's header (" [Tool x=y]": blanks around
+ * it) is no translation, whatever it looks like. */
 std::string_view line_language(std::string_view line) {
+	constexpr std::string_view kBlank = " \t\r";
+	if (size_t from = line.find_first_not_of(kBlank); from != std::string_view::npos && line[from] == '[' &&
+			line[line.find_last_not_of(kBlank)] == ']')
+		return {};
 	size_t eq = line.find('=');
 	if (eq == std::string_view::npos || line.starts_with('#') || line.starts_with('['))
 		return {};
@@ -478,6 +484,45 @@ std::vector<std::string> argument_lines(const json::Value &input_schema, size_t 
 		out.push_back("  \u2026 " + std::to_string(more) + " more");
 	if (out.empty())
 		out.push_back("  (no arguments)");
+	return out;
+}
+
+namespace {
+
+/* `lead`: what comes before the value on its line; `tail`: after it. */
+void json_lines_of(const json::Value &v, int depth, const std::string &lead, const std::string &tail,
+		std::vector<std::string> &out) {
+	/* (deeper ones line up: the text stays within a few times its size) */
+	const std::string pad(static_cast<size_t>(2 * std::min(depth, 8)), ' ');
+	size_t n = v.object() != nullptr ? v.object()->size() : v.array() != nullptr ? v.array()->size() : 0;
+	/* (a list of plain values, short: on its line) */
+	bool plain = v.array() != nullptr && std::ranges::none_of(*v.array(), [](const json::Value &e) {
+		return e.object() != nullptr || e.array() != nullptr;
+	});
+	if (n == 0 || plain) {
+		std::string one = json::dump(v);
+		if (n == 0 || one.size() <= 100) {
+			out.push_back(pad + lead + one + tail);
+			return;
+		}
+	}
+	bool object = v.object() != nullptr;
+	out.push_back(pad + lead + (object ? "{" : "["));
+	size_t i = 0;
+	if (object)
+		for (const auto &[k, e] : *v.object())
+			json_lines_of(e, depth + 1, json::dump(json::Value(k)) + ": ", ++i < n ? "," : "", out);
+	else
+		for (const json::Value &e : *v.array())
+			json_lines_of(e, depth + 1, "", ++i < n ? "," : "", out);
+	out.push_back(pad + (object ? "}" : "]") + tail);
+}
+
+}  // namespace
+
+std::vector<std::string> json_lines(const json::Value &v) {
+	std::vector<std::string> out;
+	json_lines_of(v, 0, "", "", out);
 	return out;
 }
 

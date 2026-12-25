@@ -312,9 +312,38 @@ def main():
         h.confirm_answer(portal_confirms()[-1]["id"], True)
         if not b.do(op="await", request=rx, timeout=1).get("pending"):
             failures.append("a withdrawn request was answered")
+        if portal_confirms()[-1]["id"] not in h.closed:
+            failures.append("a withdrawn Start's card wasn't closed")
         if "not started" not in b.do(op="connect", session=x).get("error", ""):
             failures.append("a withdrawn Start's session was usable")
         for z in (bs, x, y):
+            b.do(op="close", session=z)
+        # (a session closed under its card: the card closed too)
+        w = b.do(op="create").get("session", "")
+        b.do(op="start", session=w, role="agent", wait=False)
+        if not wait(lambda: len(portal_confirms()) == n + 3):
+            failures.append("a Start after a withdrawn one wasn't asked")
+        b.do(op="close", session=w)
+        if not wait(lambda: portal_confirms()[-1]["id"] in h.closed):
+            failures.append("a closed session's card wasn't closed")
+        # (assistants stopped under a card: its request answered, and the app
+        # may ask again)
+        w = b.do(op="create").get("session", "")
+        rw = b.do(op="start", session=w, role="agent", wait=False).get("request", "")
+        if not wait(lambda: len(portal_confirms()) == n + 4):
+            failures.append("the Start to be stopped wasn't asked")
+        h.set_stopped(True)
+        r = b.do(op="await", request=rw, timeout=5)
+        if r.get("response") != 2:
+            failures.append(f"a Start when assistants were stopped: {r}")
+        h.set_stopped(False)
+        wait(lambda: "changed AssistantsStopped=false" in h.hub_log())
+        h.confirm_answers = [True]
+        v = b.do(op="create").get("session", "")
+        r = b.do(op="start", session=v, role="agent")
+        if r.get("response") != 0 or len(portal_confirms()) != n + 5:
+            failures.append(f"a Start after the stop: {r}")
+        for z in (w, v):
             b.do(op="close", session=z)
         # 6
         a.do(op="close", session=s)

@@ -7,6 +7,7 @@
 #include "desktop_tools.hpp"
 #include "ui_tools.hpp"
 #include "waybox/ini_doc.hpp"
+#include "waybox/whole_chars.hpp"
 
 namespace wb::agent {
 
@@ -206,12 +207,8 @@ std::vector<size_t> search_tools(const std::vector<const OfferedTool *> &allowed
 
 std::string short_description(const std::string &description) {
 	std::string s = description.substr(0, description.find('\n'));
-	if (s.size() > 200) {
-		size_t cut = 200;
-		while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80)
-			--cut;
-		s = s.substr(0, cut) + "…";
-	}
+	if (s.size() > 200)
+		s = std::string(wb::whole_chars(s, 200)) + "…";
 	return s;
 }
 

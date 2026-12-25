@@ -8,6 +8,9 @@ A headless Waybox with agent tools on runs the real hub:
    sender stalls; the hub's memory stays bounded; another agent (a shim)
    is still answered meanwhile; read at last, every answer arrives
    (paused, never dropped);
+1b. the same through the shim, by an agent that reads its answers but
+   sends a burst first: all answered (the shim goes on reading the hub
+   while the hub takes no more from it);
 2. MaxAgents connections owing their handshake: the next is refused at
    once; once they go, a shim connects again;
 3. a stateless agent done sending with a listen stream open: the
@@ -174,6 +177,36 @@ def main():
             failures.append(f"answers after the pause: {got[0]} of {target}")
         slow_f.close()  # (it holds the socket open too)
         slow.close()
+        # 1b
+        burst = 4000
+        p = subprocess.Popen([shim], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL)
+        wbtest.reap_on_exit(p)
+        answers = []
+        t = threading.Thread(target=lambda: answers.extend(p.stdout), daemon=True)
+        t.start()
+
+        def send_burst():
+            try:
+                for i in range(burst):
+                    p.stdin.write((json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/list",
+                                               "params": {"_meta": META}}) + "\n").encode())
+                p.stdin.close()
+            except OSError:
+                pass
+        w = threading.Thread(target=send_burst, daemon=True)
+        w.start()
+        t.join(timeout=40)
+        if len(answers) != burst:
+            failures.append(f"a burst through the shim: {len(answers)} of {burst} answered")
+        if p.poll() is None:
+            p.kill()
+        p.wait(timeout=10)
+        w.join(timeout=10)
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
         # 2
         # (wait for each to be counted, well within HandshakeWait, which
         # would close them: counted from what's there before)

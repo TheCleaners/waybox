@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <numeric>
 #include <thread>
 
 #include "waybox/icon_loader.hpp"
@@ -25,6 +26,7 @@ constexpr int kButtonGap = 10;
 constexpr int kWidth = 560;          /* the content's width, logical px */
 constexpr size_t kSummaryRows = 6;   /* argument lines shown folded */
 constexpr size_t kExpandedRows = 14; /* and unfolded (scrolled) */
+constexpr size_t kWrapAhead = 2000;  /* lines wrapped at once: past them, as scrolled to */
 constexpr int kFadeSteps = 6;        /* the fade after an answer, */
 constexpr int kFadeStepMs = 35;      /* about 200 ms */
 /* (a sandbox may be given much: not said to be safe) */
@@ -225,7 +227,7 @@ void AskCard::layout() {
 			std::max(kWidth, output_.width * 9 / 10 - 2 * kPad));
 
 	int y = 0;
-	bool provider = q.provider_card.given;
+	bool provider = model_.provider_rows();
 	if (provider) {
 		/* A provider's card: measured with the selected tool in view (the
 		 * list scrolled to it, as few rows as it takes). */
@@ -299,12 +301,18 @@ void AskCard::layout() {
 	}
 	lead_x_ = lx - measure_text(lead, small).width + measure_text(" \u00b7 ", small).width - 6;
 	lead_y_ = ly;
-	/* Show All: a link at the well's bottom-right (a provider's card has
-	 * none: its rows unfold instead). */
+	/* Show All: a link at the well's bottom-right; on a provider's rows,
+	 * above them at the right (they unfold; it shows every word). */
 	int lw = widths[0];
-	buttons_[0] = provider ? Rect{0, 0, 0, 0}
+	buttons_[0] = provider ? Rect{kPad + content_w - lw, count_y_, lw, small_h + 2}
 			: Rect{kPad + content_w - lw - 6, well_y_ + well_h_ - line_h - 4, lw, line_h};
 
+	if (q.provider_card.given)
+		wlr_log(WLR_INFO, "wb-ask %s %u at %d %d more %zu %zu", model_.expanded() ? "everything" : "rows", q.id,
+				buttons_[0].x + buttons_[0].width / 2, buttons_[0].y + buttons_[0].height / 2,
+				q.provider_card.more_tools.size(), std::accumulate(q.provider_card.tools.begin(),
+						q.provider_card.tools.end(), size_t{0},
+						[](size_t n, const ProviderTool &t) { return n + t.args_more; }));
 	canvas_ = std::make_unique<SceneCanvas>(tree_, rect_.width, rect_.height, scale_);
 	canvas_->set_position(rect_.x, rect_.y);
 	render();
@@ -503,9 +511,13 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 	y += kGap;
 
 	/* Its tools: how many, the riskiest; then a row each, in a well. */
-	std::string count = std::to_string(pf.tools.size()) + (pf.tools.size() == 1 ? " tool" : " tools");
+	size_t all = pf.tools.size() + pf.more_tools.size();
+	std::string count = std::to_string(all) + (all == 1 ? " tool" : " tools");
 	if (std::string h = pf.highest(); !h.empty())
 		count += " · up to " + h;
+	if (!pf.more_tools.empty())
+		count += " · the first " + std::to_string(pf.tools.size()) + " here, all under Show all";
+	count_y_ = y;
 	put_at(kPad, w, count, dimmed(normal.fg, 0.75), small);
 	int list_y = y + 2, list_max = std::max(4 * (line_h + 10), output_.height * 2 / 5);
 	/* The rows are laid out in the list's own coordinates and shown
@@ -629,7 +641,14 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 					if (!more.empty())
 						put_at(ax + 12, iw - (ax - ix) - 12, more, dimmed(normal.fg, 0.8), small);
 				}
+				if (t.args_more > 0)
+					put_at(ix, iw, "and " + std::to_string(t.args_more) + " more arguments", dimmed(normal.fg, 0.8), small);
 			}
+			/* (the rows leave out some of a definition's texts, and cut the
+			 * longest: said on each, whatever it has) */
+			if (pf.arguments_known)
+				put_at(ix, iw, "Every word assistants get of it, what it returns included: Show all.",
+						dimmed(normal.fg, 0.7), small);
 			y += 4;
 		}
 		row_spans_.push_back({row_y + scroll - list_y, y + scroll - list_y});
@@ -696,39 +715,59 @@ int AskCard::paint_provider(cairo_t *cr, int w) {
 	return y;
 }
 
-const std::vector<std::string> &AskCard::wrapped(int w) {
-	if (rows_w_ == w && rows_expanded_ == model_.expanded())
-		return rows_;
+/* Each line wrapped at its words, an indented one's rest indented alike. */
+void AskCard::wrap_full(int w, size_t rows) {
+	const bool anew = w != full_.w;
+	if (anew)
+		full_ = {w, model_.argument_lines(static_cast<size_t>(-1)), {}, 0};
 	FontSpec mono = style_.item_text.font;
 	mono.family = "monospace";
-	std::string text;
-	auto add = [&text](const std::string &line) {
-		if (!text.empty())
-			text += '\n';
-		text += line;
+	const auto &lines = full_.lines;
+	auto indent_of = [](const std::string &line) {
+		size_t in = std::min<size_t>(line.find_first_not_of(' '), 24);
+		return in < line.size() ? in : 0;
 	};
-	if (model_.expanded())
-		std::ranges::for_each(model_.argument_lines(static_cast<size_t>(-1)), add);
-	else
-		for (const std::string &line : model_.question().summary)
-			add(AskModel::escaped(line, 400));
-	rows_.clear();
-	if (!text.empty())
-		rows_ = wrap_text(text, mono, w - 20);  /* (the well's margins) */
-	rows_w_ = w;
-	rows_expanded_ = model_.expanded();
-	wlr_log(WLR_INFO, "wb-ask wrapped %u rows=%zu", id(), rows_.size());
-	return rows_;
+	while (full_.next < lines.size() && (full_.next < kWrapAhead || full_.rows.size() < rows)) {
+		/* Those of one indentation together: Pango is set up once for all. */
+		const size_t in = indent_of(lines[full_.next]);
+		std::string text = lines[full_.next++].substr(in);
+		while (full_.next < std::min(lines.size(), kWrapAhead) && indent_of(lines[full_.next]) == in)
+			text.append("\n").append(lines[full_.next++], in);
+		const std::string pad(in, ' ');
+		int pad_w = in > 0 ? measure_text(std::string(in, 'n'), mono).width : 0;
+		for (std::string &part : wrap_text(text, mono, w - pad_w))
+			full_.rows.push_back(pad + std::move(part));
+	}
+	if (anew)
+		wlr_log(WLR_INFO, "wb-ask wrapped %u rows=%zu", id(), full_.rows.size());
 }
 
 std::vector<std::string> AskCard::well_rows(int w, size_t *more) {
-	const std::vector<std::string> &all = wrapped(w);
-	size_t limit = model_.expanded() ? kExpandedRows : kSummaryRows;
-	size_t from = model_.expanded() ? std::min(model_.scroll(), all.empty() ? 0 : all.size() - 1) : 0;
-	std::vector<std::string> rows;
-	for (size_t i = from; i < all.size() && rows.size() < limit; ++i)
-		rows.push_back(all[i]);
-	*more = all.size() - from - rows.size();
+	FontSpec mono = style_.item_text.font;
+	mono.family = "monospace";
+	const AskQuestion &q = model_.question();
+	int inner = w - 20;  /* (the well's margins) */
+	if (model_.expanded()) {
+		wrap_full(inner, model_.scroll() + kExpandedRows + 1);
+		const auto &all = full_.rows;
+		size_t from = std::min(model_.scroll(), all.size() - std::min(all.size(), kExpandedRows));
+		model_.set_scroll(from);
+		size_t to = std::min(all.size(), from + kExpandedRows);
+		/* (a line not wrapped yet: at least a row) */
+		*more = all.size() - to + (full_.lines.size() - full_.next);
+		return {all.begin() + static_cast<std::ptrdiff_t>(from), all.begin() + static_cast<std::ptrdiff_t>(to)};
+	}
+	if (summary_.w != inner) {
+		summary_ = {inner, {}};
+		for (const std::string &line : q.summary)
+			for (std::string &part : wrap_text(AskModel::escaped(line, 400), mono, inner))
+				summary_.rows.push_back(std::move(part));
+		wlr_log(WLR_INFO, "wb-ask wrapped %u rows=%zu", id(), summary_.rows.size());
+	}
+	const auto &all = summary_.rows;
+	std::vector<std::string> rows(all.begin(), all.begin() +
+			static_cast<std::ptrdiff_t>(std::min(all.size(), kSummaryRows)));
+	*more = all.size() - rows.size();
 	return rows;
 }
 
@@ -759,6 +798,9 @@ int AskCard::paint_head(cairo_t *cr, int w) const {
 		put(AskModel::escaped(q.reason, 120), normal.fg, font);
 		put("Sharing lets this ask's assistant see it, for this ask only.",
 				dimmed(normal.fg, 0.8), small);
+		if (std::ranges::find(q.scopes, "session") == q.scopes.end())
+			put("The system manages the settings here: Waybox asks each time.",
+					dimmed(normal.fg, 0.8), small);
 	} else if (q.confirm) {
 		/* A confirmation: all of it the compositor's words, but the lines
 		 * (the settings' keys and values, in the well). */
@@ -779,6 +821,7 @@ int AskCard::paint_head(cairo_t *cr, int w) const {
 		} else if (provider) {
 			/* (its tools will be offered to assistants, at their levels) */
 			put(!q.provider_card.sandbox.empty() ? kSandboxedAdvice
+					: q.provider_card.hosted ? "Approve only a script you wrote or trust: Waybox runs it, as you."
 					: "Approve only a program you installed and trust: it runs as you.",
 					dimmed(normal.fg, 0.8), small);
 			put("Assistants may then use its tools, at their levels:", normal.fg, font);
@@ -874,7 +917,7 @@ void AskCard::render() {
 	int line_h = measure_text("Ag", font).height;
 	int mono_h = measure_text("Ag", mono).height;
 	int w = rect_.width - 2 * kPad;
-	if (q.provider_card.given) {
+	if (model_.provider_rows()) {
 		paint_provider(cr, w);
 	} else {
 		paint_head(cr, w);  /* (where layout() measured it: the well below) */
@@ -935,8 +978,6 @@ void AskCard::render() {
 			continue;
 		}
 		if (bs[i] == AskModel::Button::ShowAll) {
-			if (r.width == 0)
-				continue;  /* (none on this card) */
 			/* A link: underlined when focused or under the pointer. */
 			std::string label = model_.expanded() ? "Show less" : "Show all";
 			Color fg = dimmed(normal.fg, live ? 0.85 : 0.4);
@@ -1038,18 +1079,21 @@ int AskCard::button_at(double x, double y) const {
 
 AskModel::Answer AskCard::on_key(const std::string &name, uint32_t time_msec) {
 	bool was_expanded = model_.expanded();
+	size_t was_at = model_.scroll();
 	AskModel::Answer a = model_.key(name, input_time(time_msec));
 	if (!a.given) {
 		/* (a provider's rows: the selection kept in view, a row unfolded) */
-		if (model_.question().provider_card.given)
+		if (model_.provider_rows())
 			follow_selection_ = name == "Up" || name == "Down";
-		if (model_.question().provider_card.given && name == "space")
+		if (model_.provider_rows() && !was_expanded && name == "space")
 			wlr_log(WLR_INFO, "wb-ask tool %u %zu %s", id(), model_.tool_selected(),
 					model_.tool_open(model_.tool_selected()) ? "open" : "closed");
-		if (model_.expanded() != was_expanded || model_.question().provider_card.given)
+		if (model_.expanded() != was_expanded || model_.provider_rows())
 			layout();
 		else
 			render();
+		if (model_.scroll() != was_at)
+			wlr_log(WLR_INFO, "wb-ask scroll %u %zu", id(), model_.scroll());
 	}
 	return a;
 }
@@ -1072,8 +1116,17 @@ void AskCard::scroll_list(int by) {
 }
 
 bool AskCard::on_scroll(double x, double y, double delta) {
-	if (!model_.question().provider_card.given || !contains(x, y))
+	if (!contains(x, y) || !(model_.provider_rows() || model_.expanded()))
 		return false;
+	if (model_.expanded()) {
+		/* (three lines a notch, down to where the text ends) */
+		auto by = static_cast<std::ptrdiff_t>(std::lround(delta / 5));
+		auto from = static_cast<std::ptrdiff_t>(model_.scroll());
+		model_.set_scroll(static_cast<size_t>(std::max<std::ptrdiff_t>(0, from + by)));
+		render();
+		wlr_log(WLR_INFO, "wb-ask scroll %u %zu", id(), model_.scroll());
+		return true;
+	}
 	/* (a wheel notch is about 15: three lines' worth of the list) */
 	scroll_list(static_cast<int>(delta * 3));
 	return true;
@@ -1082,7 +1135,7 @@ bool AskCard::on_scroll(double x, double y, double delta) {
 AskModel::Answer AskCard::on_press(double x, double y, uint32_t time_msec) {
 	/* A provider's card: its program and its tools unfold; its list
 	 * scrolls. None of it answers. */
-	if (model_.question().provider_card.given) {
+	if (model_.provider_rows()) {
 		double lx = x - rect_.x, ly = y - rect_.y;
 		if (inside(above_hit_, lx, ly) || inside(below_hit_, lx, ly)) {
 			scroll_list((inside(above_hit_, lx, ly) ? -1 : 1) * std::max(list_h_ * 3 / 4, 20));
