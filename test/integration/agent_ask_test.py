@@ -146,7 +146,8 @@ def main():
     procs = []
 
     def text():
-        log.flush()
+        if not log.closed:
+            log.flush()
         with open(log_path, errors="replace") as f:
             return f.read()
 
