@@ -4,7 +4,7 @@ the user's too (settings.ini, dbus.ini, an assistant's own JSON), and its
 list of the assistants it set up.
 
 1. One that's there but can't be read (not allowed, a FIFO, too large) or
-   be written (its folder): left as it is, the reason in the status line,
+   be written (its folder): left as it is, the reason in the status lines,
    the switch or choice back to what's in force.
 2. A link stays a link: its file is changed, with its mode, and what else
    it says kept; the assistant's copy (.bak) is as private as the file.
@@ -102,15 +102,16 @@ def check(rig):
     def page(name, *more):
         """The page's dumps after: the switch, a window choice, an interface,
         an assistant added as `name`, and `more`."""
-        steps = ["dbus_scan", "x", "x", "enable=on", "dump", "ui=ask,off", "dump",
-                 "dbus_on=" + IFACE, "dump", f"add=org.example.JsonAgent,{name},safe", "x", "x",
+        steps = ["dbus_scan", "x", "x", "enable=on", "status", "dump", "ui=ask,off", "dump",
+                 "dbus_on=" + IFACE, "x", "status", "dump", f"add=org.example.JsonAgent,{name},safe", "x", "x",
                  "dump", *more]
-        lines = rig.run(["assistants:" + s for s in steps], DBUS_SESSION_BUS_ADDRESS=address,
+        lines = rig.run([s if s == "status" else "assistants:" + s for s in steps], DBUS_SESSION_BUS_ADDRESS=address,
                         XDG_CONFIG_HOME=rig.path("mine"), WAYBOX_DBUS_TOOLS=rig.path("bin", "dbus-tools"),
                         PATH=rig.path("bin") + ":" + os.environ.get("PATH", "/usr/bin:/bin"))
         dumps = [fields(d) for d in said(lines, "assistants-dump:")]
         if len(dumps) != steps.count("dump"):
             raise RuntimeError(f"{len(dumps)} dumps: {lines[-5:]}")
+        dumps[0]["window"], dumps[2]["window"] = said(lines, "status-dump:")
         for d in dumps:
             d["ask"] = d["ui"].split("ask:", 1)[1].split("/")[0]
             d["one"] = dict(i.rsplit(":", 1) for i in d["dbus"].split(";") if i).get(IFACE)
@@ -154,6 +155,7 @@ def check(rig):
             rig.check(path in d["status"] and why in d["status"], f"{name}, {what}: {d['status']}")
             rig.check(what == "assistant" or d["status"].startswith("Not saved: "),
                       f"{name}, {what}: {d['status']}")
+        rig.check(on["status"] in on["window"], f"{name}, in the window: {on['window']}")
         rig.check((on["tools"], ask["ask"], one["one"]) == ("off", "auto", "off"),
                   f"{name}, put back: {on['tools']} {ask['ask']} {one['one']}")
         rig.check(not os.path.exists(added), f"{name}: noted as set up: {read(added)}")
@@ -195,6 +197,8 @@ def check(rig):
     rig.check("whose folder isn't there" in on["status"] and on["tools"] == "off" and
               os.path.islink(settings) and not os.path.exists(rig.path("gone")),
               f"a lost link: {on['status']}")
+    rig.check(on["status"] in on["window"] and "Not saved" not in one["window"],
+              f"said until the next: {on['window']}; {one['window']}")
     rig.check(os.path.islink(dbus) and IFACE in (read(real[dbus]) or ""), f"a link to make: {one['status']}")
     rig.check("noted.token" in read(client) and "is set up as" in add["status"] and
               added + ": it isn't a regular file" in add["status"], f"not noted: {add['status']}")

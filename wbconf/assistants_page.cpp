@@ -134,6 +134,7 @@ struct Page {
 	 * entries writes ("": automatic, "off", a provider's Id). */
 	GtkWidget *ui_grid = nullptr;
 	/* Shown when the user's settings.ini doesn't count: that, and why. */
+	std::string warned;  /* the warning in the window's status line */
 	GtkWidget *managed = nullptr, *managed_why = nullptr;
 	GtkWidget *enabled_word = nullptr;  /* then: "On" or "Off" (a gray switch hardly shows it) */
 	std::unordered_map<std::string, GtkDropDown *> ui_drops;
@@ -236,8 +237,19 @@ bool tools_enabled() {
 	return false;
 }
 
+/* Said at the page's end, by Add; a warning in the window's status line
+ * too, until the next message, since what was clicked may be far above. */
 void set_status(Page *p, const std::string &text, bool warning = false) {
 	gtk_label_set_text(GTK_LABEL(p->status), text.c_str());
+	if (GtkLabel *window = p->ui->status; window != nullptr) {
+		if (warning) {
+			wbconf::set_status(p->ui, text);
+		} else if (!p->warned.empty() && p->warned == gtk_label_get_text(window)) {
+			wbconf::set_status(p->ui, "");
+			refresh_save_state(p->ui);
+		}
+		p->warned = warning ? text : "";
+	}
 	if (warning)
 		gtk_widget_add_css_class(p->status, "warning");
 	else
