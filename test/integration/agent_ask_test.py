@@ -8,6 +8,8 @@ reach it as a real keyboard's; a stand-in hub (agent_ask_standin.py) asks.
 1. Deny is the default: Enter denies; keys within InputPause do nothing;
 2. once, the session, a set time (with "until" about TimedGrant away);
 3. a virtual keyboard (wtype) can't answer; Escape denies;
+3b. a layer surface that takes the keyboard (exclusive, overlay) opened
+   meanwhile gets no key, and Enter still answers;
 4. a question withdrawn (CloseQuestion): gone, no answer;
 5. questions queue, one shown at a time;
 6. busy (a fullscreen window focused): questions wait (Busy true), and
@@ -29,6 +31,7 @@ reach it as a real keyboard's; a stand-in hub (agent_ask_standin.py) asks.
 Skips (exit 77) without Xvfb, python3-xlib or the Python GObject bindings.
 
 Usage: agent_ask_test.py <waybox> <lock_client> <dialog_client> <vpointer_client>
+                         <input_client>
 """
 import json
 import queue
@@ -71,7 +74,7 @@ def ipc(runtime, display, request):
 
 
 def main():
-    waybox, lock_client, dialog_client, vpointer_client = sys.argv[1:5]
+    waybox, lock_client, dialog_client, vpointer_client, input_client = sys.argv[1:6]
     if shutil.which("Xvfb") is None:
         print("SKIP: Xvfb not found", file=sys.stderr)
         return SKIP
@@ -281,6 +284,26 @@ def main():
         key("Escape")
         if answer_of(q)[0] != "deny":
             failures.append("Escape didn't deny")
+        # 3b
+        q = ask()
+        shown(q)
+        layer = subprocess.Popen([input_client], env=wenv, stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, text=True)
+        layer.stdin.write("layer over 3 1 200 100\n")
+        layer.stdin.flush()
+        opened = []
+        for line in layer.stdout:
+            opened.append(line.strip())
+            if line.strip() == "ok":
+                break
+        time.sleep(0.45)
+        key("a")
+        key("Return")
+        if answer_of(q)[0] != "deny":
+            failures.append(f"a layer surface over it, Enter: {answer_of(q)}")
+        got = opened + layer.communicate(timeout=5)[0].split("\n")
+        if "kenter over" not in got or any(" down" in l for l in got):
+            failures.append(f"a question up, the layer surface got: {got}")
         # 4
         q = ask()
         shown(q)

@@ -2054,6 +2054,10 @@ void seat_focus_surface(struct wb_seat *seat, struct wlr_surface *surface) {
 	if (session_locked(seat->server) &&
 			!session_lock_owns_surface(seat->server, surface))
 		return;
+	/* Nor, else, anything but the layer surface that has it to itself. */
+	if (!session_locked(seat->server) && seat->focused_layer != nullptr &&
+			surface != seat->focused_layer->surface)
+		return;
 
 	/* Always send enter, even with no keyboard attached yet (headless, or a
 	 * keyboard hot-plugged later): otherwise the surface never receives
@@ -2064,17 +2068,6 @@ void seat_focus_surface(struct wb_seat *seat, struct wlr_surface *surface) {
 			kb->num_keycodes, &kb->modifiers);
 	} else {
 		wlr_seat_keyboard_notify_enter(seat->seat, surface, nullptr, 0, nullptr);
-	}
-}
-
-void seat_set_focus_layer(struct wb_seat *seat, struct wlr_layer_surface_v1 *layer) {
-	if (!layer) {
-		seat->focused_layer = nullptr;
-		return;
-	}
-	seat_focus_surface(seat, layer->surface);
-	if (layer->current.layer > ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
-		seat->focused_layer = layer;
 	}
 }
 

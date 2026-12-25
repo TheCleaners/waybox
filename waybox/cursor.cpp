@@ -520,6 +520,8 @@ void wb_cursor::init_touch() {
 		if (surface != nullptr && wlr_surface_accepts_touch(surface, seat)) {
 			if (toplevel != nullptr && !session_locked(server))
 				focus_toplevel(toplevel);
+			else
+				layer_shell_clicked(server, surface);
 			touch_points[e->touch_id] = {lx - sx, ly - sy, false};
 			uint32_t serial = wlr_seat_touch_notify_down(seat, surface, e->time_msec, e->touch_id, sx, sy);
 			/* (a tap from a physical screen: the user's act there, as a click) */
@@ -1097,8 +1099,10 @@ void wb_cursor::handle_button(struct wlr_pointer_button_event *event) {
 					static_cast<wb::TileZone>(server->pending_tile),
 					server->pending_tile_output);
 		reset_cursor_mode(server);
-	} else {
+	} else if (toplevel != nullptr) {
 		focus_toplevel(toplevel);
+	} else if (surface != nullptr) {
+		layer_shell_clicked(server, surface);
 	}
 	idle_activity(server, seat);
 }
