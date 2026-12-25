@@ -2,7 +2,11 @@
 
 #include "waybox/toml_doc.hpp"
 
+#include <algorithm>
+#include <cstdio>
+#include <random>
 #include <string>
+#include <vector>
 
 using wb::toml::Document;
 using wb::toml::Path;
@@ -230,4 +234,267 @@ WB_TEST(toml_nested_key_in_array_element) {
 	WB_CHECK(d.ok());
 	WB_CHECK(d.text().find("[[bind]]\nkey = \"a\"\nmods.shift = 1\n") != std::string::npos);
 	WB_CHECK(d.text().find("[bind.mods]") == std::string::npos);
+}
+
+/* What TOML has no way to say here, or a table's place, is left alone. */
+WB_TEST(toml_a_failed_edit_changes_nothing) {
+	const std::string t = "a = 1\n\n[b]\nx = 1\n\n[[c]]\ny = 2\n\n[d.e]\nz = 3\n\n[f]\ng.h = 1\n";
+	auto d = Document::parse(t);
+	for (const Path &p : {Path{"b"}, Path{"c"}, Path{"d"}, Path{"d", "e"}, Path{"f", "g"},
+			Path{"c", "new"}, Path{"a", "b"}, Path{"c", size_t{1}, "y"}}) {
+		WB_CHECK(!d.set(p, integer(7)));
+		WB_CHECK(d.ok() && d.text() == t);
+	}
+	WB_CHECK(!d.remove({"b"}) && !d.remove({"f", "g"}) && d.text() == t);
+	WB_CHECK(d.set({"b", "x"}, integer(7)) && d.get({"b", "x"})->integer == 7);
+}
+
+/* As TOML has it: each thing once. */
+WB_TEST(toml_defined_twice) {
+	for (const char *t : {"a = 1\na = 2\n", "b = 1\n[b]\n", "[b]\n[b]\n", "[[b]]\n[b]\n",
+			"[b]\n[[b]]\n", "a.b = 1\n[a]\n", "a = {}\n[a.b]\n", "a = { b = 1, b = 2 }\n",
+			"[a.b]\n[a]\nb.c = 1\n", "a.b = 1\na.b.c = 2\n"})
+		WB_CHECK(!Document::parse(t).ok());
+	for (const char *t : {"[a.b]\n[a]\nc = 1\n", "a.b = 1\na.c = 2\n", "[a]\nb.c = 1\n[a.b.d]\n",
+			"[[a]]\nk = 1\n[[a]]\nk = 2\n", "[[a]]\n[a.b]\n[[a]]\n[a.b]\n"})
+		WB_CHECK(Document::parse(t).ok());
+	/* An array in an array's element counts its own. */
+	auto d = Document::parse("[[a]]\n[[a.b]]\nk = 1\n[a.b.c]\nm = 5\n[[a]]\n[[a.b]]\nk = 2\n");
+	WB_CHECK(d.ok() && d.get({"a", size_t{0}, "b", size_t{0}, "c", "m"})->integer == 5);
+	WB_CHECK(d.get({"a", size_t{1}, "b"})->items.size() == 1);
+	WB_CHECK(d.get({"a", size_t{1}, "b", size_t{0}, "k"})->integer == 2);
+}
+
+/* An inline table over several lines (TOML 1.1), with comments. */
+WB_TEST(toml_inline_table_comments) {
+	auto d = Document::parse("p = {\n  x = 4, # c\n}\n");
+	WB_CHECK(d.set({"p", "y"}, integer(5)));
+	WB_CHECK(d.text() == "p = {\n  x = 4, # c\n  y = 5,\n}\n");
+	WB_CHECK(d.remove({"p", "x"}) && d.text() == "p = {\n  y = 5,\n}\n");
+	auto e = Document::parse("p = { x = 4 # c\n}\n");
+	WB_CHECK(e.set({"p", "y"}, integer(5)) && e.get({"p", "y"})->integer == 5);
+	WB_CHECK(has(e.text(), "# c\n") && Document::parse(e.text()).ok());
+}
+
+WB_TEST(toml_list_comments_stay) {
+	auto list = [](std::initializer_list<const char *> names) {
+		Value v;
+		v.type = Value::Type::Array;
+		for (const char *n : names)
+			v.items.push_back(str(n));
+		return v;
+	};
+	const char *t = "m = [ # mine\n  \"a\", # first\n  # about b\n  \"b\",\n]\n";
+	auto d = Document::parse(t);
+	WB_CHECK(d.set({"m"}, list({"a", "c"})));
+	WB_CHECK(d.text() == "m = [ # mine\n  \"a\", # first\n  # about b\n  \"c\",\n]\n");
+	WB_CHECK(d.set({"m"}, list({"a", "c", "d"})));
+	WB_CHECK(has(d.text(), "  \"c\",\n  \"d\",\n]\n"));
+	WB_CHECK(d.set({"m"}, list({"c", "d"})));
+	WB_CHECK(d.text() == "m = [ # mine\n  # about b\n  \"c\",\n  \"d\",\n]\n");
+	/* A float stays one, here too. */
+	auto f = Document::parse("v = [1.0, 2.5]\n");
+	Value v;
+	v.type = Value::Type::Array;
+	v.items = {integer(1), integer(3)};
+	WB_CHECK(f.set({"v"}, v) && f.text() == "v = [1.0, 3.0]\n");
+}
+
+/* A file with Windows' line ends gets no others. */
+WB_TEST(toml_line_ends) {
+	auto d = Document::parse("a = [\r\n  1, # one\r\n]\r\n\r\n[t]\r\nb = 1\r\n");
+	Value v;
+	v.type = Value::Type::Array;
+	v.items = {integer(1), integer(2)};
+	WB_CHECK(d.set({"a"}, v) && d.set({"t", "c"}, integer(2)) && d.set({"u", "k"}, integer(3)));
+	WB_CHECK(d.text() == "a = [\r\n  1, # one\r\n  2,\r\n]\r\n\r\n[t]\r\nb = 1\r\nc = 2\r\n"
+			"\r\n[u]\r\nk = 3\r\n");
+}
+
+namespace {
+
+/* Random TOML with the value it holds. */
+struct Maker {
+	std::mt19937 rng{20261224};
+	int comments = 0, names = 0;
+
+	size_t pick(size_t n) { return rng() % n; }
+	bool chance(int percent) { return pick(100) < static_cast<size_t>(percent); }
+	std::string comment() { return "# c" + std::to_string(++comments) + " ], }"; }
+	std::string line_end() { return (chance(25) ? " " + comment() : "") + "\n"; }
+	std::string name() {
+		static const char *const odd[] = {"", " x", ".y", "#z"};
+		return "k" + std::to_string(++names) + odd[chance(20) ? 1 + pick(3) : 0];
+	}
+	/* Inside brackets. */
+	std::string gap() {
+		if (chance(60))
+			return chance(50) ? " " : "";
+		return (chance(50) ? " " + comment() : "") + "\n  ";
+	}
+	Value scalar() {
+		Value v;
+		switch (pick(4)) {
+		case 0:
+			v.type = Value::Type::Number;
+			v.number = static_cast<double>(pick(100)) + 0.5;
+			return v;
+		case 1:
+			v.type = Value::Type::Bool;
+			v.boolean = chance(50);
+			return v;
+		case 2: return str(chance(50) ? "a # \"b\", ]" : "plain");
+		default: return integer(static_cast<int>(pick(9)));
+		}
+	}
+	std::string value(Value &v, int depth) {
+		size_t kind = depth > 2 ? 9 : pick(10);
+		if (kind > 1) {
+			v = scalar();
+			return wb::toml::serialize(v);
+		}
+		v = Value{};
+		v.type = kind == 0 ? Value::Type::Array : Value::Type::Object;
+		std::string out = kind == 0 ? "[" : "{";
+		size_t n = pick(4);
+		for (size_t i = 0; i < n; ++i) {
+			Value item;
+			out += gap();
+			if (kind == 0) {
+				out += value(item, depth + 1);
+				v.items.push_back(item);
+			} else {
+				std::string k = name();
+				out += wb::toml::key_text(k) + " = " + value(item, depth + 1);
+				v.members.emplace_back(k, item);
+			}
+			out += gap();
+			if (i + 1 < n || chance(30))
+				out += ",";
+		}
+		return out + gap() + (kind == 0 ? "]" : "}");
+	}
+	std::string keys(Value &table) {
+		std::string out;
+		for (size_t n = pick(4); n > 0; --n) {
+			if (chance(20))
+				out += comment() + "\n";
+			std::string k = name();
+			out += wb::toml::key_text(k);
+			Value *at = &table;
+			if (chance(20)) {
+				Value sub;
+				sub.type = Value::Type::Object;
+				table.members.emplace_back(k, sub);
+				at = &table.members.back().second;
+				k = name();
+				out += "." + wb::toml::key_text(k);
+			}
+			Value v;
+			out += " = " + value(v, 0) + line_end();
+			at->members.emplace_back(k, v);
+		}
+		return out;
+	}
+	std::string make(Value &root) {
+		root = Value{};
+		root.type = Value::Type::Object;
+		std::string out = keys(root);
+		for (size_t n = pick(4); n > 0; --n) {
+			std::string k = name();
+			bool array = chance(30);
+			Value v;
+			v.type = array ? Value::Type::Array : Value::Type::Object;
+			for (size_t i = array ? 1 + pick(2) : 1; i > 0; --i) {
+				Value table;
+				table.type = Value::Type::Object;
+				out += (array ? "[[" : "[") + wb::toml::key_text(k) + (array ? "]]" : "]") + line_end() +
+						keys(table);
+				if (array)
+					v.items.push_back(table);
+				else
+					v = table;
+			}
+			root.members.emplace_back(k, v);
+		}
+		return out;
+	}
+};
+
+void places(const Value &v, const Path &at, std::vector<Path> &out) {
+	for (const auto &[k, m] : v.members) {
+		Path p = at;
+		p.emplace_back(k);
+		out.push_back(p);
+		places(m, p, out);
+	}
+	for (size_t i = 0; i < v.items.size(); ++i) {
+		Path p = at;
+		p.emplace_back(i);
+		places(v.items[i], p, out);
+	}
+}
+
+}  // namespace
+
+/* Any edit either does just what was asked, losing no comment, or changes
+ * nothing and says so. */
+WB_TEST(toml_random_edits) {
+	Maker m;
+	int done = 0, refused = 0;
+	for (int round = 0; round < 1500; ++round) {
+		m.comments = m.names = 0;
+		Value model;
+		std::string text = m.make(model);
+		auto d = Document::parse(text);
+		bool good = d.ok() && wb::jsonc::same(*d.get({}), model);
+		std::vector<Path> all;
+		places(model, {}, all);
+		Path path = all.empty() || m.chance(20) ? Path{} : all[m.pick(all.size())];
+		if (path.empty() || m.chance(30))
+			path.emplace_back(std::string("new"));
+		auto was = d.get(path);
+		bool made, table = was && was->type == Value::Type::Object;
+		bool array = was && was->type == Value::Type::Array;
+		if (was && m.chance(30)) {
+			made = d.remove(path);
+			good = good && (!made || !d.get(path));
+		} else {
+			Value v = m.scalar();
+			if (array) {
+				v = *was;
+				if (!v.items.empty() && m.chance(50))
+					v.items.erase(v.items.begin() + static_cast<long>(m.pick(v.items.size())));
+				if (m.chance(50))
+					v.items.push_back(m.scalar());
+			}
+			made = d.set(path, v);
+			auto want = wb::jsonc::with_change(model, path, &v);
+			good = good && (!made || (want && wb::jsonc::same(*d.get({}), *want)));
+			/* (All that's gone may have been in a table replaced, or an
+			 * item's own line.) */
+			if (made && !table && !array)
+				for (int i = 1; i <= m.comments; ++i)
+					good = good && has(d.text(), "# c" + std::to_string(i) + " ");
+			/* A key can always be changed (not an array's item, nor
+			 * [[header]]s, which are no key's value). */
+			const auto *name = std::get_if<std::string>(&path.back());
+			bool headers = array && name && has(text, "[[" + wb::toml::key_text(*name) + "]]");
+			bool in_array = std::ranges::any_of(path, [](const auto &part) {
+				return std::holds_alternative<size_t>(part);
+			});
+			good = good && (made || !was || table || in_array || headers);
+		}
+		auto again = Document::parse(d.text());
+		good = good && again.ok() && wb::jsonc::same(*again.get({}), *d.get({})) &&
+				(made || d.text() == text);
+		++(made ? done : refused);
+		WB_CHECK(good);
+		if (!good) {
+			fprintf(stderr, "round %d (%s):\n%s\n--- became (%d)\n%s\n", round, d.error().c_str(),
+					text.c_str(), made, d.text().c_str());
+			break;
+		}
+	}
+	WB_CHECK(done > 750 && refused > 50);
 }

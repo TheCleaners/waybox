@@ -320,6 +320,44 @@ WB_TEST(jsonc_a_failed_edit_changes_nothing) {
 	WB_CHECK(!n.set({"b"}, inf) && n.text() == "{\"a\": 1}");
 }
 
+/* A list on a line or a few keeps its comments too, and one of objects. */
+WB_TEST(jsonc_list_comments_stay) {
+	auto list = [](std::vector<Value> items) {
+		Value v;
+		v.type = Value::Type::Array;
+		v.items = std::move(items);
+		return v;
+	};
+	auto d = Document::parse("{\"m\": [\"a\", /* b's */ \"b\", \"c\" /* last */]}");
+	WB_CHECK(d.set({"m"}, list({str("a"), str("x"), str("c")})));
+	WB_CHECK(d.text() == "{\"m\": [\"a\", /* b's */ \"x\", \"c\" /* last */]}");
+	WB_CHECK(d.set({"m"}, list({str("a"), str("c"), str("d")})));
+	WB_CHECK(has(d.text(), "/* b's */") && has(d.text(), "/* last */"));
+	auto e = Document::parse("[1, 2, // two\n 3, 4]");
+	WB_CHECK(e.set({}, list({integer(1), integer(3), integer(4)})));
+	WB_CHECK(e.text() == "[1, // two\n 3, 4]");
+	auto o = Document::parse("[\n  { \"n\": 1 }, // one\n  { \"n\": 2 }\n]");
+	Value three;
+	three.type = Value::Type::Object;
+	three.members.emplace_back("n", integer(3));
+	Value was = *o.get({size_t{0}});
+	WB_CHECK(o.set({}, list({was, three})));
+	WB_CHECK(has(o.text(), "  { \"n\": 1 }, // one\n  {"));
+}
+
+WB_TEST(jsonc_line_ends) {
+	auto d = Document::parse("{\r\n    \"a\": 1,\r\n    \"l\": [\r\n        1\r\n    ]\r\n}\r\n");
+	Value o;
+	o.type = Value::Type::Object;
+	o.members.emplace_back("k", integer(1));
+	Value l;
+	l.type = Value::Type::Array;
+	l.items = {integer(1), integer(2), o};
+	WB_CHECK(d.set({"b"}, o) && d.set({"a"}, o) && d.set({"l"}, l) && d.set({"c", "d"}, integer(2)));
+	for (size_t at = d.text().find('\n'); at != std::string::npos; at = d.text().find('\n', at + 1))
+		WB_CHECK(at > 0 && d.text()[at - 1] == '\r');
+}
+
 namespace {
 
 /* Random JSONC (comments and commas wherever they may be) with the value
@@ -444,6 +482,7 @@ WB_TEST(jsonc_random_edits) {
 			}
 			done = d.set(path, v);
 		} else if (path.empty() || m.chance(50)) {
+			/* (An item that's gone takes the comment on its line along.) */
 			keeps_comments = !container;
 			*at = v;
 			done = d.set(path, v);

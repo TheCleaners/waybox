@@ -153,7 +153,7 @@ launch_options_src = files('waybox/launch_options.cpp')
 agent_clients_src = files('waybox/agent_clients.cpp', 'waybox/json.cpp', 'waybox/numbers.cpp')
 # wbconf's "Add assistant": an agent's configuration written (glib, jsonc_doc).
 assistant_setup_src = files('waybox/assistant_setup.cpp')
-jsonc_doc_src = files('waybox/jsonc_doc.cpp', 'waybox/numbers.cpp')
+jsonc_doc_src = files('waybox/jsonc_doc.cpp', 'waybox/list_edit.cpp', 'waybox/numbers.cpp')
 toml_doc_src = files('waybox/toml_doc.cpp', 'waybox/numbers.cpp')
 name_list_src = files('waybox/name_list.cpp')
 font_spec_src = files('waybox/font_spec.cpp', 'waybox/numbers.cpp')

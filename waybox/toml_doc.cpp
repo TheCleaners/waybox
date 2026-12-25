@@ -1,6 +1,7 @@
 #include "waybox/numbers.hpp"
 #include "waybox/toml_doc.hpp"
 #include "waybox/contains.hpp"
+#include "waybox/list_edit.hpp"
 
 #include <format>
 #include <cerrno>
@@ -8,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <map>
 
 namespace wb::toml {
 
@@ -59,6 +61,60 @@ struct Reader {
 	std::vector<Section> sections;
 	/* [[name]]: how many so far, by name. */
 	std::vector<std::pair<Path, size_t>> array_counts;
+	/* The items' places of the array read first (rewriting one). */
+	std::vector<lists::Span> *spans = nullptr;
+
+	/* What a path is, so far: TOML defines each once. */
+	enum class Is {
+		Value,
+		Table,     /* by its [header] */
+		Implicit,  /* only on the way to one */
+		Dotted,    /* made by dotted keys */
+		Array      /* [[header]]s */
+	};
+	std::map<Path, Is> defined;
+
+	bool twice(const Path &path) {
+		std::string name;
+		for (const auto &part : path)
+			if (const auto *k = std::get_if<std::string>(&part))
+				name += (name.empty() ? "" : ".") + key_text(*k);
+		return fail(name + " is there twice");
+	}
+
+	/* A [header]'s table, or a [[header]]'s next one. */
+	bool define_section(const Section &s) {
+		size_t own = s.path.size() - (s.array ? 1 : 0);
+		for (size_t n = 1; n < own; ++n) {
+			auto [it, fresh] = defined.try_emplace(Path(s.path.begin(),
+					s.path.begin() + static_cast<long>(n)), Is::Implicit);
+			if (!fresh && it->second == Is::Value)
+				return twice(it->first);
+		}
+		Path path(s.path.begin(), s.path.begin() + static_cast<long>(own));
+		auto [it, fresh] = defined.try_emplace(path, s.array ? Is::Array : Is::Table);
+		if (s.array) {
+			if (!fresh && it->second != Is::Array)
+				return twice(path);
+			defined.emplace(s.path, Is::Table);
+		} else if (!fresh) {
+			if (it->second != Is::Implicit)
+				return twice(path);
+			it->second = Is::Table;
+		}
+		return true;
+	}
+
+	/* A key of the table at path[:from]. */
+	bool define_key(const Path &path, size_t from) {
+		for (size_t n = from + 1; n < path.size(); ++n) {
+			auto [it, fresh] = defined.try_emplace(Path(path.begin(),
+					path.begin() + static_cast<long>(n)), Is::Dotted);
+			if (!fresh && it->second != Is::Dotted)
+				return twice(it->first);
+		}
+		return defined.try_emplace(path, Is::Value).second || twice(path);
+	}
 
 	bool fail(const std::string &what) {
 		if (error.empty()) {
@@ -340,8 +396,11 @@ struct Reader {
 				}
 				Value item;
 				bool f = false;
+				size_t start = p;
 				if (!value(item, f, {}, section))
 					return false;
+				if (spans != nullptr && depth == 1)
+					spans->push_back({start, p});
 				v.items.push_back(std::move(item));
 				blank();
 				if (p < t.size() && t[p] == ',') {
@@ -399,6 +458,8 @@ struct Reader {
 					for (auto &m : at->members)
 						if (m.first == name)
 							next = &m.second;
+					if (next && next->type != Type::Object)
+						return twice(k);
 					if (!next) {
 						Value o;
 						o.type = Type::Object;
@@ -407,6 +468,9 @@ struct Reader {
 					}
 					at = next;
 				}
+				if (std::ranges::find(at->members, std::get<std::string>(k.back()),
+						&Value::Member::first) != at->members.end())
+					return twice(k);
 				at->members.emplace_back(std::get<std::string>(k.back()), std::move(mv));
 				blank();
 				if (p < t.size() && t[p] == ',') {
@@ -443,31 +507,26 @@ struct Reader {
 				if (t.compare(p, s.array ? 2 : 1, s.array ? "]]" : "]") != 0)
 					return fail(s.array ? "']]' expected" : "']' expected");
 				p += s.array ? 2 : 1;
-				if (s.array) {
-					size_t n = 0;
-					bool found = false;
-					for (auto &[name, count] : array_counts)
-						if (name == k) {
-							n = count++;
-							found = true;
-						}
-					if (!found)
-						array_counts.emplace_back(k, 1);
-					/* Inside an earlier array's element: its latest. */
-					k.push_back(n);
-				}
-				/* [a.b] under [[a]]: a's latest element. */
+				/* [a.b] under [[a]]: a's latest element. A [[b]]'s own place
+				 * is counted in the element it's in. */
 				Path resolved;
+				auto count = [&] {
+					return std::ranges::find(array_counts, resolved, &std::pair<Path, size_t>::first);
+				};
 				for (size_t i = 0; i < k.size(); ++i) {
 					resolved.push_back(k[i]);
-					if (i + 1 < k.size() && std::holds_alternative<std::string>(k[i + 1]))
-						for (auto &[name, count] : array_counts)
-							if (name == resolved) {
-								resolved.push_back(count - 1);
-								break;
-							}
+					if (auto it = count(); i + 1 < k.size() && it != array_counts.end())
+						resolved.push_back(it->second - 1);
+				}
+				if (s.array) {
+					auto it = count();
+					if (it == array_counts.end())
+						it = array_counts.insert(it, {resolved, 0});
+					resolved.push_back(it->second++);
 				}
 				s.path = resolved;
+				if (!define_section(s))
+					return false;
 				if (!line_end())
 					return false;
 				s.header_end = p;
@@ -490,6 +549,8 @@ struct Reader {
 			spaces();
 			e.path = sections.back().path;
 			e.path.insert(e.path.end(), k.begin(), k.end());
+			if (!define_key(e.path, e.path.size() - k.size()))
+				return false;
 			e.value_start = p;
 			Value v;
 			bool f = false;
@@ -582,6 +643,22 @@ std::string quote(const std::string &s) {
 	return out + "\"";
 }
 
+/* Without the empty tables on the way to `path`. */
+void drop_empty(Value &root, const Path &path) {
+	for (size_t n = path.size(); n-- > 1;) {
+		Value *table = walk(root, Path(path.begin(), path.begin() + static_cast<long>(n)), false);
+		if (table == nullptr)
+			continue;
+		if (table->type != Type::Object || !table->members.empty())
+			return;
+		const auto *key = std::get_if<std::string>(&path[n - 1]);
+		if (key == nullptr)
+			return;
+		Value *up = walk(root, Path(path.begin(), path.begin() + static_cast<long>(n - 1)), false);
+		std::erase_if(up->members, [key](const auto &m) { return m.first == *key; });
+	}
+}
+
 bool holds_null(const Value &v) {
 	if (v.type == Type::Null)
 		return true;
@@ -653,7 +730,8 @@ void Document::reparse() {
 	entries_ = std::move(r.entries);
 	sections_ = std::move(r.sections);
 	for (const Section &s : sections_)
-		walk(tree_, s.path, true);
+		if (Value *at = walk(tree_, s.path, true); at != nullptr && at->type == Type::Null)
+			at->type = Type::Object;
 	/* Each key's value, from the text (an inline table's members are in
 	 * its own value). */
 	for (const Entry &e : entries_) {
@@ -681,9 +759,71 @@ std::optional<Value> Document::get(const Path &path) const {
 }
 
 bool Document::set(const Path &path, const Value &value) {
-	if (!ok() || path.empty() || holds_null(value) ||
-			!std::holds_alternative<std::string>(path.back()))
+	return checked(path, &value);
+}
+
+bool Document::remove(const Path &path) {
+	return checked(path, nullptr);
+}
+
+/* The edit made, and kept only if the text still parses and says just
+ * what was asked for: else it's as it was. */
+bool Document::checked(const Path &path, const Value *value) {
+	if (!ok())
 		return false;
+	std::optional<Value> want = jsonc::with_change(tree_, path, value);
+	if (!want)
+		return false;
+	/* (Tables emptied by taking the last key out may go, or stay.) */
+	if (value == nullptr)
+		drop_empty(*want, path);
+	std::string before = text_;
+	auto done = [&](bool made) {
+		if (made && ok()) {
+			Value now = tree_;
+			if (value == nullptr)
+				drop_empty(now, path);
+			if (jsonc::same(now, *want))
+				return true;
+		}
+		text_ = before;
+		reparse();
+		return false;
+	};
+	if (value == nullptr)
+		return done(take_out(path));
+	/* (An array item by item, or if that can't be, whole.) */
+	return done(write(path, *value, true)) || done(write(path, *value, false));
+}
+
+/* The text of the array or inline table `e` with other items. */
+std::string Document::rewritten(const Entry &e, const std::vector<lists::Span> &spans,
+		const std::vector<lists::Wanted> &wanted) const {
+	return lists::rewrite(text_, e.value_start, e.value_end - 1, spans, wanted,
+			{'#', lists::eol_of(text_), "    "});
+}
+
+/* The members written in the inline table `e` itself, in order. */
+std::vector<const Entry *> Document::members_of(const Entry &e) const {
+	std::vector<const Entry *> out;
+	for (const Entry &m : entries_) {
+		if (!m.inline_member || m.key_start <= e.value_start || m.key_start >= e.value_end)
+			continue;
+		bool nested = std::ranges::any_of(entries_, [&](const Entry &o) {
+			return o.inline_member && o.value_start > e.value_start && o.value_end < e.value_end &&
+					o.value_start < m.key_start && m.key_start < o.value_end;
+		});
+		if (!nested)
+			out.push_back(&m);
+	}
+	std::ranges::sort(out, {}, &Entry::key_start);
+	return out;
+}
+
+bool Document::write(const Path &path, const Value &value, bool by_item) {
+	if (path.empty() || holds_null(value) || !std::holds_alternative<std::string>(path.back()))
+		return false;
+	const std::string eol = lists::eol_of(text_);
 	/* 1. A key that's there: its value, in place. */
 	for (const Entry &e : entries_)
 		if (e.path == path) {
@@ -692,7 +832,31 @@ bool Document::set(const Path &path, const Value &value) {
 				v.type = Type::Number;  /* 12 into size = 11.0: 12.0 */
 				v.number = static_cast<double>(v.integer);
 			}
-			text_.replace(e.value_start, e.value_end - e.value_start, toml::serialize(v));
+			std::string text = toml::serialize(v);
+			if (by_item && e.type == Type::Array && v.type == Type::Array) {
+				std::vector<lists::Span> spans;
+				Reader r;
+				r.t = text_;
+				r.p = e.value_start;
+				r.spans = &spans;
+				Value was;
+				bool f = false;
+				if (!r.value(was, f, {}, 0))
+					return false;
+				bool floats = !was.items.empty() && std::ranges::all_of(was.items,
+						[](const Value &i) { return i.type == Type::Number; });
+				auto wanted = lists::match(was.items, v.items, jsonc::same);
+				for (size_t i = 0; i < wanted.size(); ++i) {
+					Value &item = v.items[i];
+					if (floats && item.type == Type::Integer) {
+						item.type = Type::Number;
+						item.number = static_cast<double>(item.integer);
+					}
+					wanted[i].text = toml::serialize(item);
+				}
+				text = rewritten(e, spans, wanted);
+			}
+			text_.replace(e.value_start, e.value_end - e.value_start, text);
 			reparse();
 			return ok();
 		}
@@ -714,17 +878,17 @@ bool Document::set(const Path &path, const Value &value) {
 		if (deeper)
 			continue;
 		std::string member = dotted(path, e.path.size()) + " = " + toml::serialize(value);
-		size_t close = e.value_end - 1;  /* '}' */
-		size_t content = close;
-		while (content > e.value_start + 1 && (text_[content - 1] == ' ' ||
-				text_[content - 1] == '\t' || text_[content - 1] == '\n'))
-			--content;
-		if (content == e.value_start + 1)
-			text_.replace(e.value_start, e.value_end - e.value_start, "{ " + member + " }");
-		else if (text_[content - 1] == ',')
-			text_.insert(content, " " + member);
-		else
-			text_.insert(content, ", " + member);
+		std::vector<lists::Span> spans;
+		std::vector<lists::Wanted> wanted;
+		for (const Entry *m : members_of(e)) {
+			spans.push_back({m->key_start, m->value_end});
+			wanted.push_back({wanted.size(), "", true});
+		}
+		wanted.push_back({std::nullopt, member, false});
+		std::string text = rewritten(e, spans, wanted);
+		if (spans.empty() && text == "{" + member + "}")
+			text = "{ " + member + " }";
+		text_.replace(e.value_start, e.value_end - e.value_start, text);
 		reparse();
 		return ok();
 	}
@@ -760,11 +924,11 @@ bool Document::set(const Path &path, const Value &value) {
 		std::string header = "[" + dotted(Path(path.begin(), path.end() - 1), 0) + "]";
 		std::string add;
 		if (!text_.empty() && text_.back() != '\n')
-			add += "\n";
+			add += eol;
 		if (!text_.empty())
-			add += "\n";
-		add += header + "\n" + key_text(std::get<std::string>(path.back())) + " = " +
-				toml::serialize(value) + "\n";
+			add += eol;
+		add += header + eol + key_text(std::get<std::string>(path.back())) + " = " +
+				toml::serialize(value) + eol;
 		text_ += add;
 		reparse();
 		return ok();
@@ -801,54 +965,43 @@ bool Document::set(const Path &path, const Value &value) {
 			}
 		}
 	}
-	std::string add = indent + line + "\n";
+	std::string add = indent + line + eol;
 	if (at > 0 && text_[at - 1] != '\n')
-		add = "\n" + add;
+		add.insert(0, eol);
 	text_.insert(at, add);
 	reparse();
 	return ok();
 }
 
-bool Document::remove(const Path &path) {
-	if (!ok())
-		return false;
+bool Document::take_out(const Path &path) {
 	for (const Entry &e : entries_) {
 		if (e.path != path)
 			continue;
 		if (!e.inline_member) {
 			text_.erase(e.line_start, e.line_end - e.line_start);
-		} else {
-			/* "k = v, " or ", k = v"; the only one: "{}" */
-			size_t s = e.key_start, end = e.value_end;
-			size_t open = s, close = end;
-			while (open > 0 && (text_[open - 1] == ' ' || text_[open - 1] == '\t'))
-				--open;
-			while (close < text_.size() && (text_[close] == ' ' || text_[close] == '\t'))
-				++close;
-			if (open > 0 && text_[open - 1] == '{' && close < text_.size() &&
-					text_[close] == '}') {
-				text_.erase(open, close - open);
-				reparse();
-				return ok();
-			}
-			size_t q = end;
-			while (q < text_.size() && (text_[q] == ' ' || text_[q] == '\t'))
-				++q;
-			if (q < text_.size() && text_[q] == ',') {
-				end = q + 1;
-				while (end < text_.size() && (text_[end] == ' ' || text_[end] == '\t'))
-					++end;
-			} else {
-				size_t b = s;
-				while (b > 0 && (text_[b - 1] == ' ' || text_[b - 1] == '\t'))
-					--b;
-				if (b > 0 && text_[b - 1] == ',')
-					s = b - 1;
-			}
-			text_.erase(s, end - s);
+			reparse();
+			return ok();
 		}
-		reparse();
-		return ok();
+		/* Out of the inline table it's written in. */
+		for (const Entry &table : entries_) {
+			if (!table.is_inline_table)
+				continue;
+			auto members = members_of(table);
+			auto it = std::ranges::find(members, &e);
+			if (it == members.end())
+				continue;
+			std::vector<lists::Span> spans;
+			std::vector<lists::Wanted> wanted;
+			for (const Entry *m : members) {
+				if (m != &e)
+					wanted.push_back({spans.size(), "", true});
+				spans.push_back({m->key_start, m->value_end});
+			}
+			std::string text = rewritten(table, spans, wanted);
+			text_.replace(table.value_start, table.value_end - table.value_start, text);
+			reparse();
+			return ok();
+		}
 	}
 	return false;
 }

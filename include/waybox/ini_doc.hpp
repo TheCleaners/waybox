@@ -8,8 +8,9 @@
  * section, a new section at the end of the file.
  *
  * Keys before any [section] are in the section "". A value is everything
- * after the first '=' (trimmed): no comments within a line, as in mako's,
- * foot's and fuzzel's files, where '#' starts colors. Sections may repeat
+ * after the first '=' (trimmed), since in many files '#' starts a color; a
+ * " # comment" there when the value is changed goes on a line of its own
+ * above. The line ends are the file's. Sections may repeat
  * (mako's criteria): a key's value is its last one; it's changed where it
  * last appears. Pure; unit-tested.
  */
@@ -49,9 +50,13 @@ private:
 		std::string section;   /* the section it's in (a header: its own name) */
 		std::string key, value;
 		size_t value_at = 0;   /* Entry: where the value starts in raw */
+		bool crlf = false;     /* how it ends */
 	};
 	std::vector<Line> lines_;
 	bool final_newline_ = true;
+	bool crlf_ = false, bom_ = false;
+
+	Line new_line() const;
 
 	int last_entry(std::string_view section, std::string_view key) const;
 	/* Its lines: [from, to) for each time it appears, from the comments

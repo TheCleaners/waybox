@@ -14,10 +14,44 @@ std::string_view trim(std::string_view s) {
 	return s.substr(b, e - b + 1);
 }
 
+/* The [section]'s name: a comment may follow its ']'. nullopt: no header. */
+std::optional<std::string_view> header_name(std::string_view t) {
+	if (t.empty() || t.front() != '[')
+		return std::nullopt;
+	for (size_t close = t.find(']'); close != std::string_view::npos; close = t.find(']', close + 1)) {
+		std::string_view rest = t.substr(close + 1);
+		std::string_view after = trim(rest);
+		if (!after.empty() && (after[0] == '#' || after[0] == ';') &&
+				(rest[0] == ' ' || rest[0] == '\t'))
+			return trim(t.substr(1, close - 1));
+	}
+	if (t.back() == ']')
+		return trim(t.substr(1, t.size() - 2));
+	return std::nullopt;
+}
+
+/* Where a value ends and " # a comment" looks to start; npos if nowhere.
+ * Whether it is one depends on the program: some have it in the value. */
+size_t comment_at(std::string_view raw, size_t from) {
+	for (size_t p = raw.find('#', from); p != std::string_view::npos; p = raw.find('#', p + 1))
+		if (p > from && (raw[p - 1] == ' ' || raw[p - 1] == '\t') && p + 1 < raw.size() &&
+				(raw[p + 1] == ' ' || raw[p + 1] == '\t'))
+			return p;
+	return std::string_view::npos;
+}
+
+constexpr std::string_view kBom = "\xEF\xBB\xBF";
+
 }  // namespace
 
 Document Document::parse(std::string_view text) {
 	Document d;
+	if (text.starts_with(kBom)) {
+		d.bom_ = true;
+		text.remove_prefix(kBom.size());
+	}
+	size_t first = text.find('\n');
+	d.crlf_ = first != std::string_view::npos && first > 0 && text[first - 1] == '\r';
 	d.final_newline_ = text.empty() || text.back() == '\n';
 	std::string section;
 	size_t start = 0;
@@ -27,15 +61,21 @@ Document Document::parse(std::string_view text) {
 				? std::string_view::npos : nl - start);
 		start = nl == std::string_view::npos ? text.size() : nl + 1;
 		Line l;
+		l.crlf = d.crlf_;
+		if (nl != std::string_view::npos) {
+			l.crlf = raw.ends_with('\r');
+			if (l.crlf)
+				raw.remove_suffix(1);
+		}
 		l.raw = std::string(raw);
 		std::string_view t = trim(raw);
 		if (t.empty()) {
 			l.kind = Kind::Blank;
 		} else if (t[0] == '#' || t[0] == ';') {
 			l.kind = Kind::Comment;
-		} else if (t.front() == '[' && t.back() == ']') {
+		} else if (auto name = header_name(t)) {
 			l.kind = Kind::Section;
-			section = std::string(trim(t.substr(1, t.size() - 2)));
+			section = std::string(*name);
 		} else if (size_t eq = raw.find('='); eq != std::string_view::npos &&
 				!trim(raw.substr(0, eq)).empty()) {
 			l.kind = Kind::Entry;
@@ -48,6 +88,12 @@ Document Document::parse(std::string_view text) {
 		d.lines_.push_back(std::move(l));
 	}
 	return d;
+}
+
+Document::Line Document::new_line() const {
+	Line l;
+	l.crlf = crlf_;
+	return l;
 }
 
 int Document::last_entry(std::string_view section, std::string_view key) const {
@@ -106,11 +152,26 @@ void Document::set(std::string_view section, std::string_view key, std::string_v
 	int i = last_entry(section, key);
 	if (i >= 0) {
 		Line &l = lines_[static_cast<size_t>(i)];
+		if (l.value == value)
+			return;
+		/* A comment after the old value: kept, on a line of its own above
+		 * (after the new value, a program without such comments would take
+		 * it as part of it). */
+		size_t hash = comment_at(l.raw, l.value_at);
+		Line comment = new_line();
+		if (hash != std::string::npos && comment_at(value, 0) == std::string::npos) {
+			comment.kind = Kind::Comment;
+			comment.section = l.section;
+			comment.raw = l.raw.substr(0, l.raw.find_first_not_of(" \t")) +
+					std::string(trim(std::string_view(l.raw).substr(hash)));
+		}
 		l.raw = l.raw.substr(0, l.value_at) + std::string(value);
 		l.value = std::string(value);
+		if (comment.kind == Kind::Comment)
+			lines_.insert(lines_.begin() + i, std::move(comment));
 		return;
 	}
-	Line entry;
+	Line entry = new_line();
 	entry.kind = Kind::Entry;
 	entry.section = std::string(section);
 	entry.key = std::string(key);
@@ -124,12 +185,12 @@ void Document::set(std::string_view section, std::string_view key, std::string_v
 	}
 	/* A new section at the end, a blank line before it. */
 	if (!lines_.empty() && lines_.back().kind != Kind::Blank) {
-		Line blank;
+		Line blank = new_line();
 		blank.kind = Kind::Blank;
 		blank.section = lines_.back().section;
 		lines_.push_back(std::move(blank));
 	}
-	Line head;
+	Line head = new_line();
 	head.kind = Kind::Section;
 	head.section = std::string(section);
 	head.raw = "[" + std::string(section) + "]";
@@ -200,7 +261,7 @@ bool Document::move_section_to_end(std::string_view section) {
 		/* Without its trailing blank lines; one goes before it. */
 		while (!part.empty() && part.back().kind == Kind::Blank)
 			part.pop_back();
-		Line blank;
+		Line blank = new_line();
 		blank.kind = Kind::Blank;
 		blank.section = std::string(section);
 		moved.push_back(blank);
@@ -245,11 +306,11 @@ std::vector<std::pair<std::string, std::string>> Document::entries(
 }
 
 std::string Document::text() const {
-	std::string out;
+	std::string out(bom_ ? kBom : "");
 	for (size_t i = 0; i < lines_.size(); ++i) {
 		out += lines_[i].raw;
 		if (i + 1 < lines_.size() || final_newline_)
-			out += "\n";
+			out += lines_[i].crlf ? "\r\n" : "\n";
 	}
 	return out;
 }

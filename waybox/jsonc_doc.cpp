@@ -1,6 +1,7 @@
 #include "waybox/numbers.hpp"
 #include "waybox/jsonc_doc.hpp"
 #include "waybox/contains.hpp"
+#include "waybox/list_edit.hpp"
 
 #include <format>
 #include <cerrno>
@@ -362,128 +363,31 @@ bool same_scalar(const Value &a, const Value &b) {
 	case Type::Null: return true;
 	case Type::Bool: return a.boolean == b.boolean;
 	case Type::Integer: return a.integer == b.integer;
-	case Type::Number: return a.number == b.number;
+	case Type::Number:
+		return a.number == b.number || (std::isnan(a.number) && std::isnan(b.number));
 	case Type::String: return a.string == b.string;
 	default: return false;
 	}
 }
 
-/* An array one item a line (or with comments in it), replaced by another
- * of scalars: line by line, so what's in it stays. An item kept keeps its
- * line (its comment after it too); comment lines go with the item below
- * them, or stay where they were when it's gone; a new item gets the
- * items' indentation. False (replace it whole): not laid out so. */
-bool rewrite_lines(const std::string &t, const Node &old, const Value &value,
-		std::string *out) {
-	if (old.type != Type::Array || value.type != Type::Array || old.items.empty())
-		return false;
-	if (!std::ranges::all_of(value.items, scalar))
-		return false;
-	std::string_view span(t.data() + old.start, old.end - old.start);
-	if (!wb::contains(span, '\n'))
-		return false;
-	auto own_line = [&t](const Node &it) {
-		return it.type != Type::Array && it.type != Type::Object && starts_line(t, it.start);
-	};
-	if (!std::ranges::all_of(old.items, own_line))
-		return false;
-	size_t close = old.end - 1;  /* ']' */
-	if (!starts_line(t, close))
-		return false;
-	auto line_start = [&t](size_t at) {
-		while (at > 0 && t[at - 1] != '\n')
-			--at;
-		return at;
-	};
-	auto after_line = [&t](size_t at) {  /* past the line's '\n' */
-		size_t nl = t.find('\n', at);
-		return nl == std::string::npos ? t.size() : nl + 1;
-	};
-	/* '[' and the rest of its line. */
-	size_t first_line = line_start(old.items[0].start);
-	size_t head_end = after_line(old.start);
-	if (head_end > first_line || quiet_line_end(t, old.start + 1) == std::string::npos)
-		return false;  /* an item, or a comment that goes on below, on the '[' line */
-	struct Item {
-		std::string lead;    /* comment and blank lines above it */
-		std::string indent, text, after;  /* its line: the value, then a comment */
-		Value value;
-		bool used = false;
-	};
-	std::vector<Item> items;
-	size_t prev = head_end;
-	bool trailing_comma = false;
-	for (size_t k = 0; k < old.items.size(); ++k) {
-		const Node &it = old.items[k];
-		Item item;
-		size_t ls = line_start(it.start);
-		item.lead = t.substr(prev, ls - prev);
-		item.indent = t.substr(ls, it.start - ls);
-		item.text = t.substr(it.start, it.end - it.start);
-		size_t rest = it.end;
-		size_t comma = comma_after(t, it.end);
-		size_t eol = t.find('\n', it.end);
-		if (eol == std::string::npos)
-			eol = t.size();
-		if (comma != std::string::npos) {
-			if (comma > eol)
-				return false;  /* the comma on a line further down */
-			item.text = t.substr(it.start, comma - it.start);  /* (a comment before it too) */
-			rest = comma + 1;
-			if (k + 1 == old.items.size())
-				trailing_comma = true;
-		}
-		item.after = t.substr(rest, eol - rest);
-		/* Another item, the ']', or a comment that goes on below, on its
-		 * line: not one a line. */
-		size_t quiet = quiet_line_end(t, rest);
-		if (quiet != eol && !(quiet != std::string::npos && quiet + 1 == eol && t[quiet] == '\r'))
-			return false;
-		item.value = to_value(it);
-		prev = after_line(it.end);
-		items.push_back(std::move(item));
-	}
-	std::string tail = t.substr(prev, line_start(close) - prev);
-	std::string closer = t.substr(line_start(close), old.end - line_start(close));
-	std::string indent = items[0].indent;
-	/* Each new item: an old one with its value (its line), or a new line. */
-	std::vector<int> from(value.items.size(), -1);
-	for (size_t j = 0; j < value.items.size(); ++j)
-		for (size_t k = 0; k < items.size(); ++k)
-			if (!items[k].used && same_scalar(items[k].value, value.items[j])) {
-				items[k].used = true;
-				from[j] = static_cast<int>(k);
-				break;
-			}
-	/* A gone item's comment lines: with the next one kept, else at the end. */
-	std::string pending;
-	for (Item &item : items) {
-		if (item.used) {
-			item.lead = pending + item.lead;
-			pending.clear();
-		} else {
-			pending += item.lead;
-		}
-	}
-	std::string s = t.substr(old.start, head_end - old.start);
-	for (size_t j = 0; j < value.items.size(); ++j) {
-		bool last = j + 1 == value.items.size();
-		std::string comma = !last || trailing_comma ? "," : "";
-		if (from[j] >= 0) {
-			const Item &item = items[static_cast<size_t>(from[j])];
-			s += item.lead + item.indent + item.text + comma + item.after + "\n";
-		} else {
-			s += indent + serialize(value.items[j]) + comma + "\n";
-		}
-	}
-	s += pending + tail + closer;
-	*out = s;
-	return true;
+/* An array given other items, the comments and layout around them kept. */
+std::string rewrite_items(const std::string &t, const Node &old, const Value &value,
+		const std::string &unit) {
+	std::vector<lists::Span> spans;
+	for (const Node &n : old.items)
+		spans.push_back({n.start, n.end});
+	std::string indent = line_indent(t, old.items.empty() ? old.start : old.items.back().start);
+	lists::Style style{'/', lists::eol_of(t), unit};
+	auto wanted = lists::match(to_value(old).items, value.items, same);
+	for (size_t i = 0; i < wanted.size(); ++i)
+		if (!wanted[i].kept)
+			wanted[i].text = lists::with_eol(serialize(value.items[i], indent, unit), style.eol);
+	return lists::rewrite(t, old.start, old.end - 1, spans, wanted, style);
 }
 
-/* `root` with the value at `path` set, or taken away (nullptr): what an
- * edit is to give. nullopt: there's no such place. */
-std::optional<Value> changed(Value root, const Path &path, const Value *value) {
+}  // namespace
+
+std::optional<Value> with_change(Value root, const Path &path, const Value *value) {
 	Value *at = &root;
 	for (size_t i = 0; i < path.size(); ++i) {
 		bool last = i + 1 == path.size();
@@ -525,8 +429,6 @@ std::optional<Value> changed(Value root, const Path &path, const Value *value) {
 	*at = *value;
 	return root;
 }
-
-}  // namespace
 
 bool same(const Value &a, const Value &b) {
 	auto number = [](const Value &v) {
@@ -655,7 +557,7 @@ std::optional<Value> Document::get(const Path &path) const {
 }
 
 void Document::edit(size_t at, size_t len, const std::string &with) {
-	text_.replace(at, len, with);
+	text_.replace(at, len, lists::with_eol(with, lists::eol_of(text_)));
 }
 
 std::string Document::indent_unit() const {
@@ -687,33 +589,38 @@ bool Document::checked(const Path &path, const Value *value) {
 		return false;
 	Value empty;
 	empty.type = Type::Object;
-	std::optional<Value> want = changed(root_ ? to_value(*root_) : std::move(empty), path, value);
+	std::optional<Value> want = with_change(root_ ? to_value(*root_) : std::move(empty), path, value);
 	if (!want)
 		return false;
 	std::string before = text_;
-	if ((value != nullptr ? write(path, *value) : take_out(path)) && root_ &&
-			same(to_value(*root_), *want))
-		return true;
-	text_ = std::move(before);
-	reparse();
-	return false;
+	auto done = [&](bool made) {
+		if (made && root_ && same(to_value(*root_), *want))
+			return true;
+		text_ = before;
+		reparse();
+		return false;
+	};
+	if (value == nullptr)
+		return done(take_out(path));
+	/* (An array item by item, or if that can't be, whole.) */
+	return done(write(path, *value, true)) || done(write(path, *value, false));
 }
 
-bool Document::write(const Path &path, const Value &value) {
+bool Document::write(const Path &path, const Value &value, bool by_item) {
 	std::string unit = indent_unit();
 	if (!root_) {
 		/* Nothing yet: an object, or the value itself; on a line of its
 		 * own (not inside a // comment the file ends with). */
 		if (!text_.empty() && text_.back() != '\n')
-			text_ += "\n";
+			edit(text_.size(), 0, "\n");
 		if (path.empty()) {
-			text_ += serialize(value, "", unit) + "\n";
+			edit(text_.size(), 0, serialize(value, "", unit) + "\n");
 			reparse();
 			return ok();
 		}
 		if (!std::holds_alternative<std::string>(path[0]))
 			return false;
-		text_ += "{}\n";
+		edit(text_.size(), 0, "{}\n");
 		reparse();
 	}
 	/* The deepest part of the path that's there. */
@@ -722,9 +629,8 @@ bool Document::write(const Path &path, const Value &value) {
 		--have;
 	if (have == path.size()) {
 		const Node *n = find(path);
-		std::string kept;
-		if (rewrite_lines(text_, *n, value, &kept))
-			edit(n->start, n->end - n->start, kept);
+		if (by_item && n->type == Type::Array && value.type == Type::Array)
+			text_.replace(n->start, n->end - n->start, rewrite_items(text_, *n, value, unit));
 		else
 			edit(n->start, n->end - n->start,
 					serialize(value, line_indent(text_, n->start), unit));
