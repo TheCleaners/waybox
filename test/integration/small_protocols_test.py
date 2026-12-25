@@ -18,8 +18,6 @@ import tempfile
 import time
 import wbtest
 
-SKIP = 77
-
 
 def main():
     if len(sys.argv) not in (3, 4):
@@ -40,21 +38,7 @@ def main():
     log = open(lp, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     failures = []
     out = subprocess.run([client], env=dict(env, WAYLAND_DISPLAY=sock), capture_output=True,
                          text=True, timeout=10).stdout.split("\n")

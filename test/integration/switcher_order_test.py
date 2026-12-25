@@ -7,7 +7,7 @@ Three foot windows, placed by application rules at x = 600, 100 and 300
 - mru: goes to the window opened before the focused one (x = 100);
 - spatial: goes to the next one by position, left to right (x = 600).
 
-Skips (exit 77) without foot or wtype, or a headless display.
+Skips (exit 77) without foot or wtype.
 
 Usage: switcher_order_test.py <waybox-binary>
 """
@@ -56,29 +56,13 @@ def run(waybox, workdir, order):
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        proc.kill()
-        log.close()
-        return None, open(log_path).read(), None
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     feet = []
     focused = None
     try:
         for app in ("w1", "w2", "w3"):
-            feet.append(subprocess.Popen(["foot", "-a", app], env=cenv,
-                                         stdout=subprocess.DEVNULL,
-                                         stderr=subprocess.DEVNULL))
-            time.sleep(1.0)
+            feet.append(wbtest.open_window(["foot", "-a", app], cenv, log_path))
         subprocess.run(["wtype", "-M", "alt", "-k", "Tab", "-m", "alt"], env=cenv,
                        capture_output=True)
         time.sleep(0.6)
@@ -114,10 +98,6 @@ def main():
     for order, want in (("mru", "w2"), ("spatial", "w1")):
         focused, log, status = run(waybox, workdir, order)
         logs += log
-        if status is None:
-            sys.stderr.write(log)
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            sys.exit(SKIP)
         if focused != want:
             failures.append(f"order={order}: Alt+Tab focused {focused}, expected {want}")
         if status not in (0, None):

@@ -5,12 +5,11 @@ A dummy daemon named kanshi (it only waits).
 1. Started outside Waybox, as an autostart script would: the Monitors
    page's notice offers to stop it for the session; its Stop
    (WBCONF_TEST_SET output-manager-stop=1) ends it, and not a kanshi of
-   another session (a decoy, and any of the user's own).
+   another session (a decoy).
 2. In Waybox's startup list: the notice offers to turn it off there
    instead (stopping it alone, Waybox would start it again); saved, the
    program is enabled="no" in rc.xml and Waybox has stopped it.
-Skips (exit 77) without wtype or wlr-randr (the monitors page), or a
-headless display.
+Skips (exit 77) without wtype or wlr-randr (the monitors page).
 
 Usage: wbconf_output_manager_test.py <waybox> <wbconf> <schema-dir> <fake_daemon>
 """
@@ -27,26 +26,15 @@ import wbtest
 SKIP = 77
 
 
-def kanshis():
-    """Every kanshi of ours, in any session."""
-    me = os.getuid()
-    out = subprocess.run(["ps", "-U", str(me), "-o", "pid=,comm="], capture_output=True,
-                         text=True).stdout
-    return [int(l.split()[0]) for l in out.splitlines() if l.split()[1:] == ["kanshi"]]
-
-
 def main():
     if len(sys.argv) != 5:
         print(__doc__)
         sys.exit(2)
     waybox, wbconf, schema, daemon = sys.argv[1:]
-    for tool in ("wtype", "wlr-randr", "ps"):
+    for tool in ("wtype", "wlr-randr"):
         if shutil.which(tool) is None:
             print(f"SKIP: {tool} not found", file=sys.stderr)
             sys.exit(SKIP)
-    # The user's own kanshi (another session) must be left alone: noted
-    # before, checked after.
-    theirs = set(kanshis())
     workdir = tempfile.mkdtemp(prefix="waybox-wbmgr-", dir="/tmp")
     bindir = os.path.join(workdir, "bin")
     os.makedirs(bindir)
@@ -76,29 +64,14 @@ def main():
         os.makedirs(runtime, 0o700)
         env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman", HOME=workdir,
                    XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-                   PATH=bindir + ":" + os.environ.get("PATH", ""), XDG_DATA_DIRS=share,
-                   ASAN_OPTIONS="detect_leaks=0")
+                   PATH=bindir + ":" + os.environ.get("PATH", ""), XDG_DATA_DIRS=share)
         env.pop("WAYLAND_DISPLAY", None)
         env.pop("DISPLAY", None)
         log_path = os.path.join(workdir, "waybox.log")
         log = open(log_path, "w")
         proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
         wbtest.reap_on_exit(proc)
-        sock = None
-        for _ in range(50):
-            time.sleep(0.1)
-            if proc.poll() is not None:
-                break
-            socks = [n for n in os.listdir(runtime)
-                     if n.startswith("wayland-") and not n.endswith(".lock")]
-            if socks:
-                sock = socks[0]
-                break
-        if sock is None:
-            log.close()
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            proc.kill()
-            sys.exit(SKIP)
+        sock = wbtest.wait_display(proc, runtime, log)
         cenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                     DBUS_SESSION_BUS_ADDRESS="disabled:", GSETTINGS_BACKEND="memory",
                     GIO_USE_VFS="local", NO_AT_BRIDGE="1", WBCONF_SCHEMA_DIR=schema,
@@ -193,9 +166,6 @@ def main():
     run('<startup><program name="kanshi">kanshi</program></startup>',
         "output-manager-stop=1", listed)
 
-    gone = theirs - set(kanshis())
-    if gone:
-        failures.append(f"a kanshi of another session was stopped: {sorted(gone)}")
     if failures:
         for f in failures:
             print(f"FAIL: {f}", file=sys.stderr)

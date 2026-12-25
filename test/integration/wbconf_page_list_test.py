@@ -19,20 +19,16 @@ is; on again, a monospace one is (families found with fc-list; that
 part skipped without both kinds).
 A program bound to a key (Kind=binding) has its page too: its change
 listed as not saved, and saved.
-Skips (exit 77) without a headless display.
 
 Usage: wbconf_page_list_test.py <waybox> <wbconf> <schema-dir> <wbconf-lua>
 """
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
-import time
 import wbtest
 
-SKIP = 77
 
 INTEGRATION = """[Integration]
 Name=Lists
@@ -157,27 +153,13 @@ def main():
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman", HOME=home,
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-               XDG_DATA_DIRS=share, ASAN_OPTIONS="detect_leaks=0")
+               XDG_DATA_DIRS=share)
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log = open(os.path.join(workdir, "waybox.log"), "w")
     proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     steps = ["luapage:lists", "luaset:lists.items=@down:0", "luaset:lists.items=@remove:2",
              "luaset:lists.items=@add:x", "luaset:lists.items=@add:a", "luaset:lists.items=@up:0",
              "luaset:lists.rules=@add:urgency=high", "luaset:lists.rules=@set:1:t=5",
@@ -215,20 +197,9 @@ def main():
                 DBUS_SESSION_BUS_ADDRESS="disabled:", GSETTINGS_BACKEND="memory",
                 GIO_USE_VFS="local", NO_AT_BRIDGE="1", WBCONF_SCHEMA_DIR=schema,
                 WBCONF_TEST_TRUSTED_OWNER=str(os.getuid()),  # the stand-in for root
-                WAYBOX_PID=str(proc.pid), WBCONF_LUA=runner,
-                WBCONF_TEST_TOC=";".join(steps))
+                WAYBOX_PID=str(proc.pid), WBCONF_LUA=runner)
     failures = []
-    app = subprocess.Popen([wbconf], env=wenv, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.PIPE, text=True)
-    wbtest.reap_on_exit(app)
-    time.sleep(0.8 * (len(steps) + 2) + 1.5)
-    if app.poll() is not None:
-        _, err = app.communicate()
-        failures.append(f"wbconf ended ({app.returncode}): {err[-800:]}")
-    else:
-        app.kill()
-        _, err = app.communicate()
-    lines = err.splitlines()
+    lines = wbtest.wbconf_steps(wbconf, wenv, steps)
     d = [l.split("|")[1:] for l in lines if l.startswith("luapage-dump:lists")]
     if mono_family and prop_family and len(d) == 5:
         # Searched with the toggle on: not found; off: picked.

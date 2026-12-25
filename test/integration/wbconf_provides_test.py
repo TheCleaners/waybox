@@ -7,7 +7,6 @@ bga and bgb both provide wallpaper; plain provides nothing.
 2. "Keep Both": both on, kept; the status a plain note, not a warning,
    remembered (wbconf-view); turning bga off forgets it.
 3. Both on in rc.xml, nothing asked yet: the status warns.
-Skips (exit 77) without a headless display.
 
 Usage: wbconf_provides_test.py <waybox> <wbconf> <schema-dir>
 """
@@ -16,10 +15,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import wbtest
 
-SKIP = 77
 
 INTEGRATION = """[Integration]
 Name={name}
@@ -58,8 +55,7 @@ def main():
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman", HOME=home,
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-               XDG_DATA_DIRS=share, ASAN_OPTIONS="detect_leaks=0",
-               PATH=bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin"))
+               XDG_DATA_DIRS=share, PATH=bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin"))
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     with open(rc, "w") as f:
@@ -67,36 +63,15 @@ def main():
     log = open(os.path.join(workdir, "waybox.log"), "w")
     proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                 DBUS_SESSION_BUS_ADDRESS="disabled:", GSETTINGS_BACKEND="memory",
                 GIO_USE_VFS="local", NO_AT_BRIDGE="1", WBCONF_SCHEMA_DIR=schema,
                 WAYBOX_PID=str(proc.pid))
 
     def run(steps, answer, extra=None):
-        e = dict(wenv, WBCONF_TEST_TOC=";".join(steps), WBCONF_TEST_COMPETING=answer,
-                 **(extra or {}))
-        a = subprocess.Popen([wbconf], env=e, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.PIPE, text=True)
-        wbtest.reap_on_exit(a)
-        time.sleep(0.8 * (len(steps) + 2) + 1.5)
-        a.kill()
-        _, err = a.communicate()
-        return [l for l in err.splitlines()
+        e = dict(wenv, WBCONF_TEST_COMPETING=answer, **(extra or {}))
+        return [l for l in wbtest.wbconf_steps(wbconf, e, steps)
                 if l.startswith(("competing-asked:", "progstatus:", "pagefold:"))]
 
     failures = []

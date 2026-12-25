@@ -23,7 +23,7 @@ filling the screen's top left corner.
 5. (With wbconf's path and schema: only this.) wbconf's Test, with the
    bell set to a border in wbconf and not saved: Waybox flashes a border,
    with the settings on screen, not rc.xml's.
-Skips (77) without grim, or a headless display.
+Skips (77) without grim.
 
 Usage: bell_styles_test.py <waybox> <bell_client> <waybox-msg> [<wbconf> <schema-dir>]
 """
@@ -114,25 +114,14 @@ def main():
         proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                                 stderr=subprocess.STDOUT)
         wbtest.reap_on_exit(proc)
-        for _ in range(50):
-            time.sleep(0.1)
-            if proc.poll() is not None:
-                break
-            socks = [n for n in os.listdir(runtime)
-                     if n.startswith("wayland-") and not n.endswith(".lock")]
-            if socks:
-                cenv = dict(env, WAYLAND_DISPLAY=socks[0])
-                client = subprocess.Popen([client_bin], env=cenv, text=True,
-                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-                wbtest.reap_on_exit(client)
-                lines = Lines(client)
-                if lines.wait_for("configured") is None:
-                    failures.append("the window never showed")
-                return proc, log, log_path, cenv, client, lines
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+        cenv = dict(env, WAYLAND_DISPLAY=wbtest.wait_display(proc, runtime, log))
+        client = subprocess.Popen([client_bin], env=cenv, text=True,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        wbtest.reap_on_exit(client)
+        lines = Lines(client)
+        if lines.wait_for("configured") is None:
+            failures.append("the window never showed")
+        return proc, log, log_path, cenv, client, lines
 
     def stop(proc, log, client):
         client.kill()
@@ -178,7 +167,8 @@ def main():
             app = subprocess.Popen([wbconf], env=wenv, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL)
             wbtest.reap_on_exit(app)
-            time.sleep(4)
+            wbtest.wait_for(lambda: "wb-bell flash border" in open(log_path).read())
+            time.sleep(1.0)  # (it goes on)
             alive = app.poll() is None
             if alive:
                 app.kill()

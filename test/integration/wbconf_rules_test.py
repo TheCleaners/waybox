@@ -9,7 +9,6 @@ list saying what rules are for.
 Then edited through the editor's widgets: settings set and cleared, a rule
 removed, one added, two moved; saved, rc.xml has exactly that in that
 order, comments and what Waybox doesn't read kept.
-Skips (exit 77) without a headless display.
 
 Usage: wbconf_rules_test.py <waybox> <wbconf> <schema-dir>
 """
@@ -19,10 +18,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import wbtest
 
-SKIP = 77
 
 RC = """<?xml version="1.0" encoding="UTF-8"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
@@ -100,43 +97,21 @@ def main():
     runtime = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
-               XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-               ASAN_OPTIONS="detect_leaks=0")
+               XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log_path = os.path.join(workdir, "waybox.log")
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                 DBUS_SESSION_BUS_ADDRESS="disabled:", GSETTINGS_BACKEND="memory",
                 GIO_USE_VFS="local", NO_AT_BRIDGE="1", WBCONF_SCHEMA_DIR=schema,
                 WAYBOX_PID=str(proc.pid))
 
-    def run(steps, wait=0.8 * 3 + 1.5, all_lines=False):
-        window_up = wbtest.focus_waiter(log_path)
-        app = subprocess.Popen([wbconf], env=dict(wenv, WBCONF_TEST_TOC=steps),
-                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        wbtest.reap_on_exit(app)
-        window_up(app)
-        time.sleep(wait)
-        app.kill()
-        lines = app.communicate()[1].splitlines()
+    def run(steps, all_lines=False):
+        lines = wbtest.wbconf_steps(wbconf, wenv, steps)
         return lines if all_lines else [l for l in lines if l.startswith("rule|")]
 
     failures = []
@@ -144,12 +119,8 @@ def main():
     # titled *scratch*) is the one for it; rule 5 (regex foot) matches it
     # too, but rule 2 comes first. (Skipped without foot.)
     if shutil.which("foot") is not None:
-        foot = subprocess.Popen(["foot", "-T", "scratch pad"], env=dict(env, WAYLAND_DISPLAY=sock),
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        wbtest.reap_on_exit(foot)
-        time.sleep(2.0)
-        lines = run("dump;rule-matches:2;rule-matches:5;rule-matches:1", all_lines=True,
-                    wait=0.8 * 4 + 1.5)  # (four steps)
+        foot = wbtest.open_window(["foot", "-T", "scratch pad"], dict(env, WAYLAND_DISPLAY=sock), log_path)
+        lines = run("dump;rule-matches:2;rule-matches:5;rule-matches:1", all_lines=True)
         got = [l[len("rule-matches:"):] for l in lines if l.startswith("rule-matches:")]
         want = ["foot (scratch pad)",
                 "foot (scratch pad), but rule 2 is used first",
@@ -165,7 +136,7 @@ def main():
     if got != WANT:
         failures.append("rules:\n  " + "\n  ".join(got) + "\nnot:\n  " + "\n  ".join(WANT))
     # Edited, then saved.
-    lines = run(EDITS, 0.8 * 16 + 2, all_lines=True)
+    lines = run(EDITS, all_lines=True)
     cut = next((i for i, l in enumerate(lines) if l.startswith("changes-dump:")), len(lines))
     before = [l for l in lines[:cut] if l.startswith("rule|")]
     after = [l for l in lines[cut:] if l.startswith("rule|")]

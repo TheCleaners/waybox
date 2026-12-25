@@ -58,7 +58,7 @@ def main():
         sys.exit(2)
     checker, runner, shipped = sys.argv[1:]
     work = tempfile.mkdtemp(prefix="waybox-checkpages-", dir="/tmp")
-    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
+    env = dict(os.environ)
     env.pop("WBCONF_LUA", None)
     failures = []
     for name, code in list(PAGES.items()) + [("missing", None)]:

@@ -9,14 +9,13 @@ sent as the monitors change mustn't reach the window either. Unlocked, the
 window is back, and typing reaches it. Several rounds, the last with the
 locker killed (blank then, and as strict).
 
-Skips (77) without foot, wtype, wlrctl or a headless display.
+Skips (77) without foot, wtype or wlrctl.
 
 Usage: session_lock_outputs_test.py <waybox> <lock_client> <screencopy_client>
 """
 import json
 import os
 import queue
-import re
 import shutil
 import signal
 import socket
@@ -127,18 +126,7 @@ def run(waybox, lock_client, screencopy, workdir):
             time.sleep(0.05)
         return False
 
-    def socket_name():
-        return next((n for n in os.listdir(runtime)
-                     if n.startswith("wayland-") and not n.endswith(".lock")
-                     and os.path.exists(os.path.join(runtime, f"waybox-{n}.sock"))), None)
-
-    if not wait_for(socket_name):
-        proc.kill()
-        proc.wait()
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        return SKIP
-    sock = socket_name()
+    sock = wbtest.wait_display(proc, runtime, log, ipc=True)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
 
     def ipc(**request):

@@ -134,12 +134,7 @@ class Waybox:
             return f.read()
 
     def up(self):
-        """The display and the hub's tools there; False if not (a SKIP)."""
-        if not wait_for(lambda: any(n.startswith("wayland-") and not n.endswith(".lock")
-                                    for n in os.listdir(self.run)), 5):
-            return False
-        self.display = next(n for n in os.listdir(self.run) if n.startswith("wayland-") and not n.endswith(".lock"))
-        return True
+        self.display = wbtest.wait_display(self.proc, self.run, self.log)
 
     def tools(self, count=1):
         return wait_for(lambda: self.text().count("org.waybox.Waybox: 19 tools") >= count)
@@ -206,9 +201,7 @@ def main():
 
     try:
         w = start("main", rc=original)
-        if not w.up():
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            return SKIP
+        w.up()
         if not w.tools():
             failures.append("the hub didn't take the compositor's 19 tools")
             return 1
@@ -332,7 +325,8 @@ def main():
         with open(foreign, "w") as f:
             f.write(original)
         e = start("env", rc=original, env_extra={"WB_RC_XML": foreign})
-        if not e.up() or not e.tools():
+        e.up()
+        if not e.tools():
             failures.append("the $WB_RC_XML Waybox didn't come up")
         else:
             r = e.call("waybox__write_config", {"rc_xml": changed})
@@ -349,7 +343,8 @@ def main():
         e.stop()
         # 7
         cf = start("cf", args=("--config-file", foreign))
-        if not cf.up() or not cf.tools():
+        cf.up()
+        if not cf.tools():
             failures.append("the --config-file Waybox didn't come up")
         else:
             r = cf.call("waybox__write_config", {"rc_xml": changed})

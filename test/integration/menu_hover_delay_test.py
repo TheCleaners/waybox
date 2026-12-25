@@ -11,7 +11,7 @@ The root menu has a submenu entry. With hoverDelay="800":
 
 With hoverDelay="0" it opens at once.
 
-Skips (exit 77) without wlrctl, or a headless display.
+Skips (exit 77) without wlrctl.
 
 Usage: menu_hover_delay_test.py <waybox-binary>
 """
@@ -83,26 +83,7 @@ def run(waybox, delay):
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
 
-    display = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        for name in os.listdir(runtime):
-            if name.startswith("wayland-") and not name.endswith(".lock"):
-                display = name
-                break
-        if display:
-            break
-    if display is None:
-        log.close()
-        sys.stderr.write(open(log_path).read())
-        proc.send_signal(signal.SIGTERM)
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        return "", {"skip": True, "status": None}
+    display = wbtest.wait_display(proc, runtime, log)
 
     cenv = dict(env, WAYLAND_DISPLAY=display)
 
@@ -182,9 +163,6 @@ def main():
     logs = ""
     text, ev = run(waybox, 800)
     logs += text
-    if ev.get("skip"):
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        sys.exit(SKIP)
     if ev["passed_over"] != 0:
         failures.append("passing over the entry quickly opened the submenu")
     if ev["early"] != 0:

@@ -5,7 +5,7 @@
 2. A key closes it, and goes no further: Super+F2 (bound to GoToDesktop 2)
    leaves desktop 1 shown.
 3. Opened again, a click closes it.
-Skips (exit 77) without wtype or wlrctl, or a headless display.
+Skips (exit 77) without wtype or wlrctl.
 
 Usage: about_card_test.py <waybox>
 """
@@ -59,21 +59,7 @@ def main():
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
 

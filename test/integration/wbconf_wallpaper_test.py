@@ -10,7 +10,7 @@ Two made-up wallpaper programs, in a home with a folder of wallpapers:
 Saved with Ctrl+S; rc.xml checked. A thumbnail that isn't in the grid
 can't be chosen: a file that isn't an image isn't offered. While wbconf is
 open, an image added in a subfolder and one removed: the grid follows.
-Skips (exit 77) without wtype, or a headless display.
+Skips (exit 77) without wtype.
 
 Usage: wbconf_wallpaper_test.py <waybox> <wbconf> <schema-dir>
 """
@@ -119,7 +119,7 @@ def main():
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman", HOME=home,
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="",
                XDG_DATA_HOME=os.path.join(home, ".local", "share"),
-               WB_MENU_XML="", ASAN_OPTIONS="detect_leaks=0")
+               WB_MENU_XML="")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log_path = os.path.join(workdir, "waybox.log")
@@ -127,21 +127,7 @@ def main():
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                 DBUS_SESSION_BUS_ADDRESS="disabled:",  # never the user's wbconf
                 GSETTINGS_BACKEND="memory", GIO_USE_VFS="local", NO_AT_BRIDGE="1",
@@ -166,10 +152,7 @@ def main():
                                stderr=err_file)
         wbtest.reap_on_exit(app)
         # The grid as opened; then the folder changed under it.
-        for _ in range(60):
-            time.sleep(0.1)
-            if "wallgrid:" in open(err_path).read():
-                break
+        wbtest.wait_for(lambda: "wallgrid:" in open(err_path).read())
         os.makedirs(os.path.join(walls, "more"))
         png(os.path.join(walls, "more", "c.png"), 64, 40, (90, 160, 90))
         os.remove(os.path.join(walls, "a.png"))
@@ -191,7 +174,7 @@ def main():
         for name, w in want.items():
             if command(name) != w:
                 failures.append(f"{name}'s command: {command(name)!r}, not {w!r}")
-        time.sleep(2.5)
+        wbtest.wait_for(lambda: open(err_path).read().count("wallgrid:fakebg|") > 1)
         grids = [l.split("|", 1)[1] for l in open(err_path).read().splitlines()
                  if l.startswith("wallgrid:fakebg|")]
         # (a* once its thumbnail is drawn: the first report may come before

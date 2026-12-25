@@ -19,7 +19,7 @@ the right (desktop_client background halves).
 7. A menu preview (IPC preview_menu, wbconf's menu editor): a menu from
    text not saved anywhere opens at the pointer, as Waybox draws it; its
    first entry, Exit, clicked: nothing runs (Waybox still there).
-Skips (77) without wlrctl, wtype or wlr-randr, or a headless display.
+Skips (77) without wlrctl, wtype or wlr-randr.
 
 Usage: color_pick_test.py <waybox> <waybox-msg> <desktop_client>
 """
@@ -89,21 +89,7 @@ def main():
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
     bg = subprocess.Popen([desktop, "background", "halves"], env=cenv,
@@ -174,10 +160,7 @@ def main():
             failures.append(f"a right click: {got!r}")
         # 6. A window pick.
         if shutil.which("foot") is not None:
-            foot = subprocess.Popen(["foot", "--app-id", "pickme"], env=cenv,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            wbtest.reap_on_exit(foot)
-            time.sleep(2.0)
+            foot = wbtest.open_window(["foot", "--app-id", "pickme"], cenv, log_path)
             wins = json.loads(subprocess.run([msg, "get_windows"], env=cenv, capture_output=True,
                                              text=True).stdout)["windows"]
             win = next((x for x in wins if x.get("app_id") == "pickme"), None)

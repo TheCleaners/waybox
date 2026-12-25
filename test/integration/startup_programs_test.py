@@ -29,8 +29,6 @@ import tempfile
 import time
 import wbtest
 
-SKIP = 77
-
 
 def alive(pid):
     try:
@@ -114,17 +112,8 @@ def main():
         proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                                 stderr=subprocess.STDOUT)
         wbtest.reap_on_exit(proc)
-        for _ in range(50):
-            time.sleep(0.1)
-            if proc.poll() is not None:
-                break
-            if any(n.startswith("wayland-") and not n.endswith(".lock")
-                   for n in os.listdir(runtime)):
-                return proc, log, lp
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+        wbtest.wait_display(proc, runtime, log)
+        return proc, log, lp
 
     def stop(proc, log):
         if proc.poll() is None:

@@ -14,8 +14,7 @@ Three headless outputs:
 4. ...and leaves an output a client (wlr-randr) configured since alone,
    until its own rule changes: the newest word wins.
 
-Skips (exit 77) without wlr-randr (with --json) or grim, or a headless
-display.
+Skips (exit 77) without wlr-randr (with --json) or grim.
 
 Waybox runs in a comma-decimal locale where the build made one
 (WB_COMMA_LOCPATH): the scale "1.25" still reads as 1.25.
@@ -81,22 +80,7 @@ def main():
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        sys.stderr.write(open(log_path).read())
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
 
     # (the test's own clients in the C locale: wlr-randr prints JSON)
     cenv = dict(env, WAYLAND_DISPLAY=sock, LC_ALL="C")

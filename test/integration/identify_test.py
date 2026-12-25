@@ -9,7 +9,7 @@ A headless Waybox with two outputs and the scripting socket:
 - without the socket, wbconf starts all the same (its button greyed).
 The popup is checked in the picture too: the middle of each output isn't
 the background any more.
-Skips (exit 77) without grim, or a headless display.
+Skips (exit 77) without grim.
 
 Usage: identify_test.py <waybox> <waybox-msg> <wbconf> <schema-dir>
 """
@@ -61,18 +61,8 @@ def main():
         log = open(log_path, "w")
         proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
         wbtest.reap_on_exit(proc)
-        for _ in range(50):
-            time.sleep(0.1)
-            if proc.poll() is not None:
-                break
-            socks = [n for n in os.listdir(runtime)
-                     if n.startswith("wayland-") and not n.endswith(".lock")]
-            if socks:
-                return proc, log, log_path, dict(env, WAYLAND_DISPLAY=socks[0])
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+        return proc, log, log_path, dict(
+            env, WAYLAND_DISPLAY=wbtest.wait_display(proc, runtime, log))
 
     def stop(proc, log):
         if proc.poll() is None:
@@ -144,7 +134,8 @@ def main():
         app = subprocess.Popen([wbconf], env=wenv, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
         wbtest.reap_on_exit(app)
-        time.sleep(4)
+        wbtest.wait_for(lambda: open(log_path).read().count("wb-identify ") > count)
+        time.sleep(1.0)  # (once, and it goes on)
         alive = app.poll() is None
         if alive:
             app.kill()
@@ -164,10 +155,13 @@ def main():
                     DBUS_SESSION_BUS_ADDRESS="disabled:", GSETTINGS_BACKEND="memory",
                     GIO_USE_VFS="local", NO_AT_BRIDGE="1", WBCONF_SCHEMA_DIR=schema,
                     WAYBOX_PID=str(proc.pid), WBCONF_TEST_SET="identify=1")
+        up = wbtest.focus_waiter(log_path)
         app = subprocess.Popen([wbconf], env=wenv, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
         wbtest.reap_on_exit(app)
-        time.sleep(3)
+        if not up(app):
+            failures.append("wbconf without the socket: no window")
+        time.sleep(1.0)
         if app.poll() is not None:
             failures.append(f"wbconf without the socket exited ({app.returncode})")
         else:

@@ -21,8 +21,6 @@ import tempfile
 import time
 import wbtest
 
-SKIP = 77
-
 
 def main():
     if len(sys.argv) != 2:

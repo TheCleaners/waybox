@@ -294,14 +294,15 @@ def main():
         a.answer(4)
         if not wait(lambda: started() >= 4 and echo_state().get("connected")):
             failures.append(f"an approved provider that ended wasn't started again: {started()}")
+        # (connected comes before its tools are listed: a call then is refused, and it wouldn't quit)
+        wait(lambda: "echo__echo" in fresh_tools(a))
         # 4b
         with open(variant, "w") as f:
             f.write("3\n")
         a.call(39, "echo__quit", {})
         a.answer(39)
-        wait(lambda: started() >= 5)
-        time.sleep(1.0)
-        if echo_state().get("state") != "approved" or "echo__echo" not in fresh_tools(a):
+        wait(lambda: started() >= 5 and echo_state().get("connected"))
+        if not wait(lambda: "echo__echo" in fresh_tools(a)) or echo_state().get("state") != "approved":
             failures.append(f"a changed live description withdrew the approval: {echo_state()}")
         with open(variant, "w") as f:
             f.write("2\n")

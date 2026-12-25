@@ -8,12 +8,24 @@ Every test imports it.
 reap_on_exit(proc): the Waybox (or other program) a test started goes when
 the test does, however it ends: normally, on an exception the test doesn't
 catch, or when meson stops it (SIGTERM on a timeout). Otherwise it would
-keep running, orphaned, after a failed or timed-out test.
+keep running, orphaned, after a failed or timed-out test. A Waybox that
+doesn't end when asked to, or ends badly, fails the test.
 
 A sanitizer's report from any program a test starts fails the test.
 
+The folders a test makes (tempfile.mkdtemp) go when it ends, failed too;
+WB_KEEP_WORK=1 keeps them.
+
+wait_display(proc, runtime, log): the name of a new Waybox's display. The
+test fails if there's none: that's never a reason to skip.
+
 focus_waiter(log_path): call it before starting a program; what it returns
 waits until Waybox's log says a window got the keyboard since then.
+
+open_window(argv, env, log_path): a program started, its window there.
+
+wbconf_steps(wbconf, env, steps): what wbconf printed on its way through
+WBCONF_TEST_TOC's steps, waited for rather than timed.
 
 Nor does a test's X server take a display a session may use: Waybox's
 Xwayland gets one from :10 up (test_preload.cpp, preloaded into what the
@@ -37,6 +49,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 # Run by hand inside a Waybox session too, a test's clients mustn't reach
@@ -56,9 +69,13 @@ os.environ["WAYBOX_AGENT_UI"] = ""
 os.environ["GIO_USE_VFS"] = "local"
 
 _procs = []
+_failures = []  # what the helpers below found: each fails the test
+_stopping = False  # meson's stopping the test: there's no time to wait
 
 
 def _on_sigterm(signum, frame):
+    global _stopping
+    _stopping = True
     sys.exit(128 + signum)  # unwinds: finally blocks, then atexit
 
 
@@ -87,11 +104,15 @@ def _sanitizer_reports():
             if re.search(r"(ERROR|WARNING): \w+Sanitizer|runtime error: ", text):
                 bad.append(text)
         shutil.rmtree(folder, ignore_errors=True)
-        if bad:
+        if bad or _failures:
             sys.stdout.flush()
             for text in bad[:5]:
                 print(text[:6000], file=sys.stderr)
-            print(f"FAIL: {len(bad)} sanitizer report(s) from what the test started", file=sys.stderr)
+            if bad:
+                print(f"FAIL: {len(bad)} sanitizer report(s) from what the test started",
+                      file=sys.stderr)
+            for what in _failures:
+                print(f"FAIL: {what}", file=sys.stderr)
             sys.stderr.flush()
             os._exit(1)  # (the exit status is settled by now otherwise)
     atexit.register(look)
@@ -112,6 +133,26 @@ def _runs(pid):
 
 # First: what's registered first runs last at exit.
 _sanitizer_reports()
+
+
+def _folders_go():
+    """What tempfile.mkdtemp makes from here on is removed when the test
+    ends, after the programs that use it."""
+    make, made, pid = tempfile.mkdtemp, [], os.getpid()
+
+    def mkdtemp(*args, **kwargs):
+        made.append(make(*args, **kwargs))
+        return made[-1]
+
+    def remove():
+        if os.getpid() == pid and not os.environ.get("WB_KEEP_WORK"):
+            for folder in made:
+                shutil.rmtree(folder, ignore_errors=True)
+    tempfile.mkdtemp = mkdtemp
+    atexit.register(remove)
+
+
+_folders_go()
 
 
 def _private_home():
@@ -172,13 +213,99 @@ def _reap():
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
+        if hasattr(proc, "wb_check_end"):
+            proc.wb_check_end()
+
+
+def _watch_end(proc):
+    """Waybox ends when asked to (SIGTERM), with status 0. One killed because
+    it didn't in the time the test gave it gets up to 30 s in all, then is
+    noted as hung; so is one that ended with a crash."""
+    asked, sent, seen = None, set(), False
+    send = proc.send_signal
+
+    def send_signal(sig):
+        nonlocal asked
+        if proc.poll() is not None:
+            return
+        if sig == signal.SIGKILL and asked is not None and not _stopping:
+            try:
+                proc.wait(timeout=max(0, asked + 30 - time.monotonic()))
+                return
+            except subprocess.TimeoutExpired:
+                _failures.append(f"Waybox ({proc.pid}) didn't end within 30 s of SIGTERM")
+        if sig == signal.SIGTERM and asked is None:
+            asked = time.monotonic()
+        sent.add(sig)
+        send(sig)
+
+    def check_end():
+        nonlocal seen
+        code = proc.poll()
+        if seen or code is None or -code in sent and -code != signal.SIGTERM:
+            return
+        seen = True
+        if code < 0 or asked is not None and code != 0:
+            _failures.append(f"Waybox ({proc.pid}) ended with status {code}")
+    proc.send_signal, proc.wb_check_end = send_signal, check_end
 
 
 def reap_on_exit(proc):
     if not _procs:
         atexit.register(_reap)
     _procs.append(proc)
+    program = proc.args if isinstance(proc.args, str) else proc.args[0]
+    if os.path.basename(program) == "waybox":
+        _watch_end(proc)
     return proc
+
+
+def wait_for(cond, timeout=30.0):
+    """The first true value `cond` gives within `timeout`, else its last."""
+    end = time.monotonic() + timeout
+    while not (got := cond()) and time.monotonic() < end:
+        time.sleep(0.05)
+    return got
+
+
+def wait_display(proc, runtime, log=None, ipc=False):
+    """The Wayland display of the Waybox just started with `runtime` as its
+    XDG_RUNTIME_DIR (`ipc`: once its control socket is there too). `log`: the
+    file its output goes to, shown if it ends or has none after 30 s, which
+    fails the test."""
+    def display():
+        for name in sorted(os.listdir(runtime)):
+            if name.startswith("wayland-") and not name.endswith(".lock") and (
+                    not ipc or os.path.exists(os.path.join(runtime, f"waybox-{name}.sock"))):
+                return name
+        return None
+    name = wait_for(lambda: display() or proc.poll() is not None)
+    if isinstance(name, str) and proc.poll() is None:
+        return name
+    if log is not None:
+        with open(getattr(log, "name", log), errors="replace") as f:
+            sys.stderr.write(f.read()[-4000:])
+    print("FAIL: Waybox " + ("has no display after 30 s" if proc.poll() is None else
+                             f"ended at its start ({proc.returncode})"), file=sys.stderr)
+    sys.exit(1)
+
+
+def pids_named(name, runtime):
+    """This test's processes of that name: not another test run's or the
+    user's, by the XDG_RUNTIME_DIR they were started with, where that can be
+    read (Linux). Elsewhere all count."""
+    def ours(pid):
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                return f"XDG_RUNTIME_DIR={runtime}".encode() in f.read().split(b"\0")
+        except FileNotFoundError:
+            return not os.path.exists("/proc/self/environ")
+        except OSError:
+            return False
+    out = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "comm="], capture_output=True,
+                         text=True).stdout
+    return {int(p) for p, _, c in (l.strip().partition(" ") for l in out.splitlines() if l.strip())
+            if c.strip() == name and ours(int(p))}
 
 
 def kept_by_wbconf(path, text, home=None):
@@ -204,16 +331,69 @@ def focus_waiter(log_path, timeout=30.0):
     before = times()
 
     def wait(app=None):
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            if times() > before:
-                time.sleep(0.3)  # (its first frame drawn, its idle work done)
-                return True
-            if app is not None and app.poll() is not None:
-                return False
-            time.sleep(0.05)
-        return False
+        wait_for(lambda: times() > before or app is not None and app.poll() is not None, timeout)
+        if times() <= before:
+            return False
+        time.sleep(0.3)  # (its first frame drawn, its idle work done)
+        return True
     return wait
+
+
+def open_window(argv, env, log_path, timeout=30.0):
+    """A program started, once Waybox (run with --debug) has mapped its
+    window: that takes seconds on a loaded machine."""
+    def mapped():
+        with open(log_path, errors="replace") as f:
+            return f.read().count("wb-geom mapped")
+    before = mapped()
+    proc = reap_on_exit(subprocess.Popen(argv, env=env, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL))
+    wait_for(lambda: mapped() > before or proc.poll() is not None, timeout)
+    if mapped() <= before:
+        raise RuntimeError(f"no window from {argv}" + (
+            "" if proc.poll() is None else f": it ended ({proc.returncode})"))
+    time.sleep(0.5)  # (focused, drawn)
+    return proc
+
+
+def wbconf_steps(wbconf, env, steps, outside=None, at_end=None):
+    """wbconf taken through `steps` (WBCONF_TEST_TOC: a list, or one string),
+    then killed: the lines it printed. The test fails if it doesn't get
+    through them. `outside`: called once wbconf is up, before the steps (a
+    file changed under it); `at_end`: after them, wbconf still running."""
+    steps = steps.split(";") if isinstance(steps, str) else list(steps)
+    if outside is not None:
+        steps = ["status"] * 5 + steps  # (time for it on a busy machine)
+    last = "shortcut-visible"  # (it only says something)
+    app = reap_on_exit(subprocess.Popen(
+        [wbconf], env=dict(env, WBCONF_TEST_TOC=";".join(steps + [last])),
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace"))
+    lines, done = [], threading.Event()
+
+    def read():
+        pending, left = outside, steps.count(last) + 1
+        for line in app.stderr:
+            if pending is not None and line.startswith("status-dump:"):
+                pending()
+                pending = None
+            left -= line.startswith(last + ":")
+            if left == 0:
+                done.set()
+            else:
+                lines.append(line.rstrip("\n"))
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    wait_for(lambda: done.is_set() or app.poll() is not None, 0.8 * len(steps) + 60)
+    if at_end is not None:
+        at_end()
+    code = app.poll()
+    app.kill()
+    app.wait()
+    reader.join(5)
+    if code is not None or not done.is_set():
+        _failures.append(("wbconf didn't get through its steps" if code is None else
+                          f"wbconf ended ({code})") + f": {steps}\n" + "\n".join(lines[-12:]))
+    return lines
 
 
 _BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"

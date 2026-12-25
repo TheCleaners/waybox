@@ -13,8 +13,6 @@ Runs seed 3 and a fresh one. A failure prints its seed;
 WB_LIFECYCLE_SEED=N (or N,M,...) replays that sequence instead
 (WB_LIFECYCLE_STEPS=N: how many steps; 80 by default).
 
-Skips (77) without a headless display.
-
 Usage: lifecycle_test.py <waybox> <session_client> <lock_client> <vpointer_client>
 """
 import json
@@ -32,7 +30,6 @@ import time
 
 import wbtest
 
-SKIP = 77
 RC = """<?xml version="1.0" encoding="UTF-8"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
   <desktops><number>2</number></desktops>
@@ -147,21 +144,7 @@ def run(waybox, session_bin, lock_bin, vpointer_bin, seed, steps, rng, workdir):
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        names = [n for n in os.listdir(runtime) if n.startswith("wayland-") and not n.endswith(".lock")]
-        if names and os.path.exists(os.path.join(runtime, f"waybox-{names[0]}.sock")):
-            sock = names[0]
-            break
-    if sock is None:
-        proc.kill()
-        proc.wait()
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        return SKIP
+    sock = wbtest.wait_display(proc, runtime, log, ipc=True)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
 
     windows = {}      # app_id -> [Client, mapped]

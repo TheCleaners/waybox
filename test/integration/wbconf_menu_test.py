@@ -11,7 +11,6 @@ earlier, the last change undone; a program added from the installed ones
 from the theme. Saved: menu.xml has exactly that, its comment kept.
 Then dragged: an entry dropped before another, into a submenu, after
 one; a submenu dropped into what it holds, refused.
-Skips (exit 77) without a headless display.
 
 Usage: wbconf_menu_test.py <waybox> <wbconf> <schema-dir>
 """
@@ -20,10 +19,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import wbtest
 
-SKIP = 77
 
 MENU = """<?xml version="1.0" encoding="UTF-8"?>
 <openbox_menu xmlns="http://openbox.org/3.4/menu">
@@ -120,38 +117,18 @@ def main():
     runtime = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
-               XDG_CONFIG_HOME=cfg, XDG_DATA_HOME=os.path.join(workdir, "data"), XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-               ASAN_OPTIONS="detect_leaks=0")
+               XDG_CONFIG_HOME=cfg, XDG_DATA_HOME=os.path.join(workdir, "data"), XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log = open(os.path.join(workdir, "waybox.log"), "w")
     proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                 DBUS_SESSION_BUS_ADDRESS="disabled:", GSETTINGS_BACKEND="memory",
                 GIO_USE_VFS="local", NO_AT_BRIDGE="1", WBCONF_SCHEMA_DIR=schema,
                 WAYBOX_PID=str(proc.pid))
-    app = subprocess.Popen([wbconf], env=dict(wenv, WBCONF_TEST_TOC=STEPS),
-                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    wbtest.reap_on_exit(app)
-    time.sleep(0.8 * 29 + 2)
-    app.kill()
-    lines = app.communicate()[1].splitlines()
+    lines = wbtest.wbconf_steps(wbconf, wenv, STEPS)
 
     def dumps():
         out = []
@@ -205,17 +182,13 @@ def main():
     if got != want:
         failures.append(f"menu.xml: {got}")
     # Dragged and dropped (as a drop does it), on the menu as saved.
-    app = subprocess.Popen([wbconf], env=dict(wenv, WBCONF_TEST_TOC=";".join([
+    lines = wbtest.wbconf_steps(wbconf, wenv, [
         "click:Menu",
         "menu-drop:8=1=before",    # Test Editor first
         "menu-drop:1=4=into",      # into Tools (4 before it's taken out of the way)
         "menu-drop:3=3.1=after",   # Tools into what it holds: refused
         "menu-drop:6=3=after",     # Exit after Tools
-        "menu"])), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    wbtest.reap_on_exit(app)
-    time.sleep(0.8 * 7 + 2)
-    app.kill()
-    lines = app.communicate()[1].splitlines()
+        "menu"])
     drops = [l[len("menu-drop:"):] for l in lines if l.startswith("menu-drop:")]
     if drops != ["moved", "moved", "refused", "moved"]:
         failures.append(f"drops: {drops}")

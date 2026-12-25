@@ -14,7 +14,7 @@ first named "web") on 2 headless outputs:
 5. A second client that connects now gets the current state.
 6. stop is answered with finished.
 
-Skips (exit 77) without wtype or a headless display.
+Skips (exit 77) without wtype.
 
 Usage: workspace_test.py <waybox-binary> <workspace_client-binary>
 """
@@ -109,22 +109,7 @@ def main():
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        sys.stderr.write(open(log_path).read())
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     time.sleep(0.3)  # both outputs up
 
     cenv = dict(env, WAYLAND_DISPLAY=sock)

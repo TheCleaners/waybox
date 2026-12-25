@@ -202,16 +202,7 @@ def run(waybox, work):
         return json.loads(buf)
 
     try:
-        display = None
-        for _ in range(100):
-            time.sleep(0.05)
-            s = [n for n in os.listdir(runtime) if n.startswith("wayland-") and not n.endswith(".lock")]
-            if s:
-                display = s[0]
-                break
-        if display is None:
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            return SKIP
+        display = wbtest.wait_display(proc, runtime, log)
         if "built without Lua" in logtext():
             print("SKIP: Waybox built without Lua", file=sys.stderr)
             return SKIP

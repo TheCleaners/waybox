@@ -821,7 +821,7 @@ RuleEdit *add_row(Ui *ui, std::shared_ptr<RuleEdit> e) {
 	gtk_box_append(GTK_BOX(line), e->number);
 	e->match_cell = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_widget_set_valign(e->match_cell, GTK_ALIGN_START);
-	gtk_size_group_add_widget(ui->rules_column, e->match_cell);
+	gtk_size_group_add_widget(ui->rules_column.get(), e->match_cell);
 	gtk_box_append(GTK_BOX(line), e->match_cell);
 	GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
 	gtk_widget_set_hexpand(right, TRUE);
@@ -949,9 +949,7 @@ void populate_rules(Ui *ui, const wb::RcDocument *doc) {
 	clear(ui->rules_box);
 	ui->rule_edits.clear();
 	ui->rules_script_note.clear();
-	if (ui->rules_column != nullptr)
-		g_object_unref(ui->rules_column);
-	ui->rules_column = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
+	ui->rules_column.reset(gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL));
 
 	ui->rules_empty = dim(_("No rules yet. A rule sets how a program's windows open: on which "
 			"desktop, where and how big, maximized or full screen, with or without a "

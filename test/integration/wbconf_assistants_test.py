@@ -16,8 +16,7 @@ gets the server, the other kept, the old one backed up; "Another
 assistant": the command shown to add by hand; Revoke fakeagent's: Revoke
 called, McpRemove= run.
 
-Skips (exit 77) without dbus-daemon, the Python GObject bindings, or a
-headless display.
+Skips (exit 77) without dbus-daemon or the Python GObject bindings.
 
 Usage: wbconf_assistants_test.py <waybox> <wbconf> <schema-dir>
 """
@@ -123,26 +122,16 @@ def main():
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
                XDG_STATE_HOME=os.path.join(home, ".local", "state"),
                XDG_DATA_HOME=os.path.join(home, ".local", "share"), XDG_CACHE_HOME=os.path.join(home, ".cache"),
-               ASAN_OPTIONS="detect_leaks=0", PATH=bindir + ":" + os.environ.get("PATH", ""))
+               PATH=bindir + ":" + os.environ.get("PATH", ""))
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log = open(os.path.join(workdir, "waybox.log"), "w")
     proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
     procs.append(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
+    sock = wbtest.wait_display(proc, runtime, log)
     failures = []
     try:
-        if sock is None:
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            return SKIP
         steps = ["assistants:dump",
                  "assistants:add=org.example.FakeAgent,laptop,trusted,shelloff", "x",
                  "assistants:dump",
@@ -199,17 +188,11 @@ def main():
                     DBUS_SESSION_BUS_ADDRESS=address, GSETTINGS_BACKEND="memory",
                     GIO_USE_VFS="local", WBCONF_SCHEMA_DIR=schema,
                     XDG_DATA_DIRS=share + ":" + wbtest.image_data_dir(workdir),
-                    WAYBOX_PID=str(proc.pid), WBCONF_TEST_TOC=";".join(steps), WAYBOX_DBUS_TOOLS=dbus_tools)
-        app = subprocess.Popen([wbconf], env=wenv, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.PIPE, text=True)
-        wbtest.reap_on_exit(app)
-        time.sleep(0.8 * len(steps) + 3)
-        app.kill()
-        err = app.communicate()[1]
-        dumps = [l[len("assistants-dump:"):] for l in err.splitlines()
-                 if l.startswith("assistants-dump:")]
+                    WAYBOX_PID=str(proc.pid), WAYBOX_DBUS_TOOLS=dbus_tools)
+        lines = wbtest.wbconf_steps(wbconf, wenv, steps)
+        dumps = [l[len("assistants-dump:"):] for l in lines if l.startswith("assistants-dump:")]
         if len(dumps) != 19:
-            raise RuntimeError(f"{len(dumps)} dumps: {err[-1500:]}")
+            raise RuntimeError(f"{len(dumps)} dumps: {lines[-15:]}")
 
         def field(dump, name):
             for part in dump.split("|"):

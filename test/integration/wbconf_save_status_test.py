@@ -13,8 +13,6 @@ Waybox (headless) gives wbconf a display; a stand-in scripting socket
 4. No socket: the signal, worded for what it can confirm ("asked Waybox
    to reload"), and Waybox reconfigures.
 
-Skips (exit 77) without a headless display.
-
 Usage: wbconf_save_status_test.py <waybox> <wbconf> <schema-dir>
 """
 import json
@@ -28,7 +26,6 @@ import threading
 import time
 import wbtest
 
-SKIP = 77
 
 RC = ('<?xml version="1.0" encoding="UTF-8"?>\n'
       '<openbox_config xmlns="http://openbox.org/3.4/rc"/>\n')
@@ -83,28 +80,14 @@ def main():
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="",
-               WB_MENU_XML="", ASAN_OPTIONS="detect_leaks=0")
+               WB_MENU_XML="")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log_path = os.path.join(workdir, "waybox.log")
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     stand_in = StandIn(os.path.join(workdir, "stand-in.sock"))
     failures = []
 
@@ -124,17 +107,9 @@ def main():
                     GSETTINGS_BACKEND="memory",            # never the user's settings
                     WBCONF_SCHEMA_DIR=schema, WAYBOX_PID=str(proc.pid),
                     WAYBOX_SOCK=sock_path,
-                    WBCONF_TEST_SET=f"desktops.number={number};gtk.scheme=prefer-dark",
-                    WBCONF_TEST_TOC="save;status")
-        window_up = wbtest.focus_waiter(log_path)
-        app = subprocess.Popen([wbconf], env=cenv, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.PIPE, text=True)
-        wbtest.reap_on_exit(app)
-        window_up(app)
-        time.sleep(5)
-        app.kill()
-        _, err = app.communicate()
-        dumps = [l[len("status-dump:"):] for l in err.splitlines()
+                    WBCONF_TEST_SET=f"desktops.number={number};gtk.scheme=prefer-dark")
+        dumps = [l[len("status-dump:"):] for l in
+                 wbtest.wbconf_steps(wbconf, cenv, ["save", "status"])
                  if l.startswith("status-dump:")]
         return dumps[-1] if dumps else None
 

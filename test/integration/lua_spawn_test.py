@@ -100,21 +100,11 @@ def main():
         log.flush()
         return open(log_path).read()
 
-    sock = None
-    for _ in range(80):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        if "first loaded" in text() or "Lua scripting isn't available" in text():
-            socks = [n for n in os.listdir(runtime)
-                     if n.startswith("wayland-") and not n.endswith(".lock")]
-            if socks and os.path.exists(os.path.join(runtime, f"waybox-{socks[0]}.sock")):
-                sock = socks[0]
-                break
+    sock = wbtest.wait_display(proc, runtime, log, ipc=True)
     if "first loaded" not in text():
         log.close()
         proc.kill()
-        print("SKIP: no Lua (or no headless display)", file=sys.stderr)
+        print("SKIP: no Lua", file=sys.stderr)
         sys.exit(SKIP)
     if sock is None:
         proc.kill()

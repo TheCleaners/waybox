@@ -18,7 +18,6 @@ Two undecorated windows (a rule), so a window's frame is its geometry.
 8. b minimized, sent to desktop 2: moved, still minimized. Unfocus leaves
    nothing focused; FocusFallback focuses a again. Kill on b ends its process (SIGTERM).
    (Decorate and the shading ones: window_layers_test, with foot's frame.)
-Skips (exit 77) without a headless display.
 
 Usage: geometry_actions_test.py <waybox> <activate_client>
 """
@@ -32,7 +31,6 @@ import tempfile
 import time
 import wbtest
 
-SKIP = 77
 
 RC = """<?xml version="1.0" encoding="UTF-8"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
@@ -63,21 +61,7 @@ def main():
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
     children = []

@@ -88,16 +88,7 @@ def main():
 
     client = None
     try:
-        sock = None
-        for _ in range(50):
-            time.sleep(0.1)
-            if proc.poll() is not None:
-                break
-            socks = [n for n in os.listdir(runtime)
-                     if n.startswith("wayland-") and not n.endswith(".lock")]
-            if socks:
-                sock = socks[0]
-                break
+        sock = wbtest.wait_display(proc, runtime, log)
         if sock is None:
             failures.append("waybox did not come up on the X11 backend")
             return report(failures, log, log_path, workdir)

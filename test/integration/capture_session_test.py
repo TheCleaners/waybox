@@ -25,7 +25,7 @@ recorders do. Then:
    shows in them.
 4. Waybox exits cleanly, no sanitizer report.
 
-Skips (exit 77) without a headless display, or wlroots 0.20 (which window
+Skips (exit 77) without wlroots 0.20 (which window
 capture needs).
 
 Usage: capture_session_test.py <waybox> <capture_session_client>
@@ -168,21 +168,7 @@ def run(workdir, waybox, capture_bin, window_bin, lock_bin):
     log = open(log_path, "w")
     proc = wbtest.reap_on_exit(subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                                                 stderr=subprocess.STDOUT))
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        proc.kill()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        return SKIP
+    sock = wbtest.wait_display(proc, runtime, log)
 
     def logtext():
         log.flush()

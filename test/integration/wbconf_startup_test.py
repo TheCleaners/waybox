@@ -11,7 +11,7 @@ Ctrl+S:
   folder saying NotShowIn=Waybox (the folder is every desktop's: the others
   still start it; the system file untouched), the user's entry in place.
 
-Skips (exit 77) without wtype, or a headless display.
+Skips (exit 77) without wtype.
 
 Usage: wbconf_startup_test.py <waybox> <wbconf> <schema-dir>
 """
@@ -75,7 +75,7 @@ def main():
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="",
-               WB_MENU_XML="", ASAN_OPTIONS="detect_leaks=0")
+               WB_MENU_XML="")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log_path = os.path.join(workdir, "waybox.log")
@@ -83,21 +83,7 @@ def main():
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland",
                 DBUS_SESSION_BUS_ADDRESS="disabled:",  # never the user's wbconf
                 WBCONF_SCHEMA_DIR=schema, WAYBOX_PID=str(proc.pid),

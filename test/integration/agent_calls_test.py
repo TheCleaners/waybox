@@ -193,16 +193,10 @@ def main():
             failures.append("a secret reached the audit")
     finally:
         h.stop()
-    if failures and os.environ.get("WB_KEEP_WORK"):
-        print(f"kept: {work}", file=sys.stderr)
-        for f in failures:
-            print("FAIL:", f, file=sys.stderr)
-        return 1
     if failures:
         for f in failures:
             print("FAIL:", f, file=sys.stderr)
         print(h.hub_log()[-3000:], file=sys.stderr)
-        shutil.rmtree(work, ignore_errors=True)
         return 1
     shutil.rmtree(work, ignore_errors=True)
     print("ok")

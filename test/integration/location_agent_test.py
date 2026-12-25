@@ -28,7 +28,7 @@ the card's display. Each card is answered as a file says
 11. The daemon without actions: the card instead.
 
 Skips (exit 77) without dbus-daemon, xdg-permission-store, the Python
-GObject bindings, or a headless display.
+GObject bindings.
 
 Usage: location_agent_test.py <waybox> <waybox-location-agent>
 """
@@ -91,25 +91,12 @@ def main():
     runtime = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
     wenv = dict(base, WLR_BACKENDS="headless", WLR_RENDERER="pixman", XDG_RUNTIME_DIR=runtime,
-                XDG_CONFIG_HOME=os.path.join(workdir, "config"), WB_RC_XML="", WB_MENU_XML="",
-                ASAN_OPTIONS="detect_leaks=0")
+                XDG_CONFIG_HOME=os.path.join(workdir, "config"), WB_RC_XML="", WB_MENU_XML="")
     log = open(os.path.join(workdir, "waybox.log"), "w")
     wb = subprocess.Popen([waybox], env=wenv, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(wb)
     procs.append(wb)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        for p in procs:
-            p.kill()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(wb, runtime, log)
     aenv = dict(wenv, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                 GSETTINGS_BACKEND="memory", WAYBOX_LOCATION_TEST_ANSWER="@" + answer_file,
                 WBCONF_GEO_DIR=os.path.join(HERE, "..", "..", "data", "geo"), TZ="Europe/Lisbon")

@@ -5,7 +5,7 @@ Opens several windows and checks the compositor's geometry log shows them at
 distinct positions (rather than stacked at the same origin), i.e. Smart
 placement / cascade is actually moving them.
 
-Skips (exit 77) when foot or a headless display are unavailable.
+Skips (exit 77) when foot is unavailable.
 
 Usage: placement_test.py <waybox-binary> <rc.xml>
 """
@@ -53,37 +53,14 @@ def main():
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
 
-    display = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        for name in os.listdir(runtime):
-            if name.startswith("wayland-") and not name.endswith(".lock"):
-                display = name
-                break
-        if display:
-            break
-    if display is None:
-        log.close()
-        sys.stderr.write(open(log_path).read())
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.send_signal(signal.SIGTERM)
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        sys.exit(SKIP)
+    display = wbtest.wait_display(proc, runtime, log)
 
     cenv = dict(env, WAYLAND_DISPLAY=display)
     clients = []
     rc = 0
     try:
         for _ in range(3):
-            clients.append(subprocess.Popen(["foot"], env=cenv,
-                                            stdout=subprocess.DEVNULL,
-                                            stderr=subprocess.DEVNULL))
-            time.sleep(1.8)
+            clients.append(wbtest.open_window(["foot"], cenv, log_path))
     finally:
         for c in clients:
             c.terminate()

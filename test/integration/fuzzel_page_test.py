@@ -90,7 +90,7 @@ def main():
     home = os.path.join(work, "home")
     conf = os.path.join(home, ".config", "fuzzel", "fuzzel.ini")
     os.makedirs(os.path.dirname(conf))
-    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
+    env = dict(os.environ)
     opened = {"open": {"script": os.path.join(integ, "fuzzel.lua"), "home": home,
                        "files": ["~/.config/fuzzel/fuzzel.ini"], "runs": []}}
     failures = []

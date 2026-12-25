@@ -2,16 +2,20 @@
 """Integration test: Openbox's window layers (always on top, normal, always
 on bottom).
 
-Two foot windows in the same place, red and blue; the screen's colour where
+Two foot windows in the same place, red and blue; the screen's color where
 they overlap says which is on top.
 1. <applications> puts red always on top: blue, opened after it (focused,
    raised), stays under it.
 2. SendToNormalLayer on red, then blue raised: blue on top.
 3. ToggleAlwaysOnBottom on blue, then blue raised: red still on top (blue
    raises only within its layer). get_windows says each one's layer.
-4. ShadeLower shades red, UnshadeRaise unshades it; Undecorate, and
-   ShadeLower can't (no titlebar); Decorate, and it can again.
-Skips (exit 77) without foot, grim or magick, or a headless display.
+4. RaiseLower: a window on top goes under, one under comes up.
+   ToggleAlwaysOnTop, SendToTopLayer and SendToBottomLayer: the same
+   colors and layers, with the other window raised after each.
+5. ShadeLower shades red, UnshadeRaise unshades it; Undecorate, and
+   ShadeLower can't (no titlebar); Decorate, and it can again. The same
+   with ToggleDecorations.
+Skips (exit 77) without foot, grim or magick.
 
 Usage: window_layers_test.py <waybox>
 """
@@ -73,21 +77,7 @@ def main():
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
     children = []
@@ -123,10 +113,7 @@ def main():
 
     try:
         for name in ("red", "blue"):
-            children.append(subprocess.Popen(["foot", "-c", inis[name], f"--app-id={name}"],
-                                             env=cenv, stdout=subprocess.DEVNULL,
-                                             stderr=subprocess.DEVNULL))
-            time.sleep(1.2)
+            children.append(wbtest.open_window(["foot", "-c", inis[name], f"--app-id={name}"], cenv, log_path))
         # 1. Red always on top (the rule), though blue opened after it.
         if overlap() != RED:
             failures.append(f"red (always on top) under blue: {overlap()}")
@@ -149,13 +136,33 @@ def main():
         if layers().get("blue") != "normal":
             failures.append(f"ToggleAlwaysOnBottom twice: {layers()}")
 
-        # 4. Shading, with and without a frame.
+        # 4. Each action, which one to raise after it, what's on top then,
+        # and both layers.
+        action("Raise", "red")
+        for name, app, then, top, red, blue in (
+                ("RaiseLower", "red", None, BLUE, "normal", "normal"),
+                ("RaiseLower", "red", None, RED, "normal", "normal"),
+                ("ToggleAlwaysOnTop", "blue", "red", BLUE, "normal", "above"),
+                ("ToggleAlwaysOnTop", "blue", "red", RED, "normal", "normal"),
+                ("SendToTopLayer", "red", "blue", RED, "above", "normal"),
+                ("SendToBottomLayer", "red", "red", BLUE, "below", "normal"),
+                ("SendToNormalLayer", "red", "red", RED, "normal", "normal")):
+            action(name, app)
+            if then:
+                action("Raise", then)
+            if (overlap(), layers()) != (top, {"red": red, "blue": blue}):
+                failures.append(f"{name} on {app}, {then} raised: {overlap()} on top, {layers()}")
+
+        # 5. Shading, with and without a frame.
         def shaded():
             return sorted(w["app_id"] for w in ipc({"request": "get_windows"})["windows"]
                           if w.get("shaded"))
         for name, want in (("ShadeLower", ["red"]), ("UnshadeRaise", []),
                            ("Undecorate", []), ("ShadeLower", []),
-                           ("Decorate", []), ("ShadeLower", ["red"])):
+                           ("Decorate", []), ("ShadeLower", ["red"]),
+                           ("UnshadeRaise", []), ("ToggleDecorations", []),
+                           ("ShadeLower", []), ("ToggleDecorations", []),
+                           ("ShadeLower", ["red"])):
             action(name, "red")
             if shaded() != want:
                 failures.append(f"{name}: shaded {shaded()}, not {want}")

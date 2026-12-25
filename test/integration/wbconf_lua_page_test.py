@@ -22,7 +22,6 @@ Integration files with Page=NAME.lua, two as a package installs them
 Then a runner gone wrong (a fake one): wbconf refuses its write outside
 Files= and its run outside Runs=; one that never answers: wbconf says
 so after 3 s and goes on; one whose page can't be drawn: said so.
-Skips (exit 77) without a headless display.
 
 Usage: wbconf_lua_page_test.py <waybox> <wbconf> <schema-dir> <wbconf-lua>
 """
@@ -35,7 +34,6 @@ import tempfile
 import time
 import wbtest
 
-SKIP = 77
 
 DEMO = """[Integration]
 Name=Demo
@@ -193,28 +191,13 @@ def main():
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman", HOME=home,
                XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-               XDG_DATA_DIRS=share + ":" + os.path.join(workdir, "localshare"),
-               ASAN_OPTIONS="detect_leaks=0")
+               XDG_DATA_DIRS=share + ":" + os.path.join(workdir, "localshare"))
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log = open(os.path.join(workdir, "waybox.log"), "w")
     proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     steps = ["luapage:demo", "luapage:broken", "luaset:demo.timeout=500", "luapage:demo",
              "changes", "luaset:demo.click=test", "save", "luapage:demo", "changes"]
     wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
@@ -222,21 +205,9 @@ def main():
                 GIO_USE_VFS="local", NO_AT_BRIDGE="1", WBCONF_SCHEMA_DIR=schema,
                 WAYBOX_PID=str(proc.pid), WBCONF_LUA=runner,
                 # The tests' stand-in for root: the packaged pages are ours.
-                WBCONF_TEST_TRUSTED_OWNER=str(os.getuid()),
-                WBCONF_TEST_TOC=";".join(steps))
+                WBCONF_TEST_TRUSTED_OWNER=str(os.getuid()))
     failures = []
-    app = subprocess.Popen([wbconf], env=wenv, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.PIPE, text=True)
-    wbtest.reap_on_exit(app)
-    time.sleep(0.8 * (len(steps) + 2) + 1.5)
-    if app.poll() is not None:
-        _, err = app.communicate()
-        failures.append(f"wbconf ended ({app.returncode}): {err[-800:]}")
-        err = ""
-    else:
-        app.kill()
-        _, err = app.communicate()
-    lines = err.splitlines()
+    lines = wbtest.wbconf_steps(wbconf, wenv, steps)
     dumps = [l.split("|")[1:] for l in lines if l.startswith("luapage-dump:demo")]
     broken = [l for l in lines if l.startswith("luapage-dump:broken")]
     changes = [l for l in lines if l.startswith("changes-dump:")]
@@ -266,14 +237,9 @@ def main():
         failures.append("saving replaced the link with a file (or moved it)")
     if not wbtest.kept_by_wbconf(target, original, wenv["HOME"]):
         failures.append("the file as it was isn't in the history (alone)")
-    a = subprocess.Popen([wbconf], env=dict(wenv, WBCONF_TEST_TOC="luapage:demo;history-open;"
-                                            "history-undo:0;luapage:demo"),
-                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    wbtest.reap_on_exit(a)
-    time.sleep(0.8 * 6 + 1.5)
-    a.kill()
-    _, e = a.communicate()
-    undone = [l.split("|")[1:] for l in e.splitlines() if l.startswith("luapage-dump:demo")]
+    lines = wbtest.wbconf_steps(wbconf, wenv, ["luapage:demo", "history-open", "history-undo:0",
+                                               "luapage:demo"])
+    undone = [l.split("|")[1:] for l in lines if l.startswith("luapage-dump:demo")]
     if len(undone) != 2 or "timeout=500" not in undone[0] or \
             "timeout=7000" not in undone[1] or open(target).read() != original or \
             not os.path.islink(conf):
@@ -283,26 +249,14 @@ def main():
     approvals = os.path.join(cfg, "waybox", "approved-pages")
 
     def mine_dumps(steps3):
-        e3 = dict(wenv, WBCONF_TEST_TOC=";".join(steps3))
-        a = subprocess.Popen([wbconf], env=e3, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.PIPE, text=True)
-        wbtest.reap_on_exit(a)
-        time.sleep(0.8 * (len(steps3) + 2) + 1.5)
-        a.kill()
-        _, e = a.communicate()
-        return [l.split("|")[1:] for l in e.splitlines() if l.startswith("luapage-dump:mine")]
+        return [l.split("|")[1:] for l in wbtest.wbconf_steps(wbconf, wenv, steps3)
+                if l.startswith("luapage-dump:mine")]
 
     # Not the system's (the "packaged" files someone else's, as far as
     # wbconf knows): even unwritable, demo is asked about.
-    other = dict(wenv, WBCONF_TEST_TRUSTED_OWNER=str(os.getuid() + 4242),
-                 WBCONF_TEST_TOC="luapage:demo")
-    a = subprocess.Popen([wbconf], env=other, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.PIPE, text=True)
-    wbtest.reap_on_exit(a)
-    time.sleep(0.8 * 3 + 1.5)
-    a.kill()
-    _, e = a.communicate()
-    demo_d = [l for l in e.splitlines() if l.startswith("luapage-dump:demo")]
+    other = dict(wenv, WBCONF_TEST_TRUSTED_OWNER=str(os.getuid() + 4242))
+    lines = wbtest.wbconf_steps(wbconf, other, ["luapage:demo"])
+    demo_d = [l for l in lines if l.startswith("luapage-dump:demo")]
     if not demo_d or "approval:waiting" not in demo_d[0]:
         failures.append(f"a page not owned by the system ran unasked: {demo_d}")
 
@@ -311,38 +265,26 @@ def main():
     with open(os.path.join(workdir, "tool"), "w") as f:
         f.write("#!/bin/sh\n")
     os.chmod(os.path.join(workdir, "tool"), 0o755)
-    e_all = dict(wenv, WBCONF_TEST_TOC="luapage:local;luapage:risky;luapage:exe;set:program.local=on;"
-                 "save;status")
-    a = subprocess.Popen([wbconf], env=e_all, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.PIPE, text=True)
-    wbtest.reap_on_exit(a)
-    time.sleep(0.8 * 8 + 1.5)
-    a.kill()
-    _, e = a.communicate()
-    exe_d = [l for l in e.splitlines() if l.startswith("luapage-dump:exe")]
+    lines = wbtest.wbconf_steps(wbconf, wenv, ["luapage:local", "luapage:risky", "luapage:exe",
+                                               "set:program.local=on", "save", "status"])
+    exe_d = [l for l in lines if l.startswith("luapage-dump:exe")]
     if exe_d != ["luapage-dump:exe|approval:waiting:full"]:
         failures.append(f"an executable file not said to run: {exe_d}")
-    local_d = [l for l in e.splitlines() if l.startswith("luapage-dump:local")]
-    risky_d = [l for l in e.splitlines() if l.startswith("luapage-dump:risky")]
+    local_d = [l for l in lines if l.startswith("luapage-dump:local")]
+    risky_d = [l for l in lines if l.startswith("luapage-dump:risky")]
     if local_d != ["luapage-dump:local|approval:waiting"]:
         failures.append(f"a page in a folder the user can write ran unasked: {local_d}")
     if risky_d != ["luapage-dump:risky|approval:waiting:full"]:
         failures.append(f"full access not said: {risky_d}")
-    status = [l for l in e.splitlines() if l.startswith("status-dump:")]
+    status = [l for l in lines if l.startswith("status-dump:")]
     if not status or "Local's settings page isn't allowed yet" not in status[-1] or \
             "Risky" in status[-1]:
         failures.append(f"saving while asking not said (or said for an unused one): {status}")
 
     # Folded: hidden while asking, open once allowed (just asked for).
     def folds(steps3):
-        e3 = dict(wenv, WBCONF_TEST_TOC=";".join(steps3))
-        a = subprocess.Popen([wbconf], env=e3, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.PIPE, text=True)
-        wbtest.reap_on_exit(a)
-        time.sleep(0.8 * (len(steps3) + 2) + 1.5)
-        a.kill()
-        _, e = a.communicate()
-        return [l.split("|")[1] for l in e.splitlines() if l.startswith("pagefold:")]
+        return [l.split("|")[1] for l in wbtest.wbconf_steps(wbconf, wenv, steps3)
+                if l.startswith("pagefold:")]
     f = folds(["pagefold:mine", "luaset:mine.approve=1", "pagefold:mine"])
     if f != ["hidden", "open"]:
         failures.append(f"asking, then allowed: {f}")
@@ -373,17 +315,12 @@ def main():
         f.write(MINE_LUA)
     if os.path.exists(approvals):
         os.remove(approvals)
-    steps4 = ["luapage:mine", "status", "status", "luaset:mine.approve=1", "luapage:mine"]
-    a = subprocess.Popen([wbconf], env=dict(wenv, WBCONF_TEST_TOC=";".join(steps4)),
-                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    wbtest.reap_on_exit(a)
-    time.sleep(0.8 * 2 + 0.4)  # the card up, Allow not clicked yet
-    with open(os.path.join(integ, "mine.lua"), "w") as f:
-        f.write('page { switch { "evil", label = "Evil", value = true } }\n')
-    time.sleep(0.8 * (len(steps4) - 2) + 2)
-    a.kill()
-    _, e = a.communicate()
-    d = [l.split("|")[1:] for l in e.splitlines() if l.startswith("luapage-dump:mine")]
+    def replace():
+        with open(os.path.join(integ, "mine.lua"), "w") as f:
+            f.write('page { switch { "evil", label = "Evil", value = true } }\n')
+    lines = wbtest.wbconf_steps(wbconf, wenv, ["luapage:mine", "luaset:mine.approve=1",
+                                               "luapage:mine"], outside=replace)
+    d = [l.split("|")[1:] for l in lines if l.startswith("luapage-dump:mine")]
     if len(d) != 2 or d[1] != ["on=on"]:
         failures.append(f"replaced while asked about, the other script ran: {d}")
     with open(os.path.join(integ, "mine.lua"), "w") as f:
@@ -402,44 +339,37 @@ def main():
         with open(fake + ".py", "w") as f:
             f.write(ROGUE.replace("OUTSIDE", outside))
         steps2 = ["luaset:demo.click=b", "luaset:demo.n=5", "save", "luapage:demo"]
-        e2 = dict(wenv, WBCONF_LUA=fake, WBCONF_TEST_TOC=";".join(steps2))
         t0 = time.time()
-        app = subprocess.Popen([wbconf], env=e2, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.PIPE, text=True)
-        wbtest.reap_on_exit(app)
-        # Stuck: each page that opens (three here) is given up on after 3 s
-        # first; room for a slower machine past that.
-        time.sleep(0.8 * (len(steps2) + 2) + (14 if name == "stuck" else 1.5))
-        alive = app.poll() is None
-        # Given up on, the stuck runner is stopped, not left sleeping (asked
-        # while wbconf still runs: killing wbconf would orphan it anyway).
-        if name == "stuck":
-            left = subprocess.run(["pgrep", "-f", fake + ".py"], capture_output=True,
-                                  text=True).stdout.split()
-            if left:
-                failures.append(f"stuck: its runner still runs ({left})")
-                for pid in left:
+
+        def runner_left():
+            # Given up on, the stuck runner is stopped, not left sleeping (asked
+            # while wbconf still runs: killing wbconf would orphan it anyway).
+            # Each page that opens (three here) is given up on after 3 s.
+            def left():
+                return subprocess.run(["pgrep", "-f", fake + ".py"], capture_output=True,
+                                      text=True).stdout.split()
+            if not wbtest.wait_for(lambda: not left()):
+                failures.append(f"stuck: its runner still runs ({left()})")
+                for pid in left():
                     try:
                         os.kill(int(pid), signal.SIGKILL)
                     except (ProcessLookupError, ValueError):
                         pass
-        app.kill()
-        _, err2 = app.communicate()
-        if not alive:
-            failures.append(f"{name}: wbconf ended")
+        lines = wbtest.wbconf_steps(wbconf, dict(wenv, WBCONF_LUA=fake), steps2,
+                                    at_end=runner_left if name == "stuck" else None)
         if any(os.path.exists(outside + x) for x in ("", ".run", ".click")):
             failures.append(f"{name}: wbconf did what the page wasn't allowed to")
-        dump = [l for l in err2.splitlines() if l.startswith("luapage-dump:demo")]
+        dump = [l for l in lines if l.startswith("luapage-dump:demo")]
         if name == "stuck" and (not dump or "didn't answer in time" not in dump[0]):
             failures.append(f"stuck: not said: {dump} after {time.time() - t0:.0f}s")
         # A page it can't draw: said, and nothing else goes wrong (the error
         # added while the replies were being read once corrupted them).
         if name == "undrawable" and (not dump or "can't be drawn" not in dump[0]
-                                     or "Sanitizer" in err2):
-            failures.append(f"undrawable: {dump} {err2[-600:] if 'Sanitizer' in err2 else ''}")
-        if name == "rogue" and "isn't allowed" not in err2 and "isn't in the integration" \
-                not in err2:
-            failures.append(f"rogue: not refused: {err2[-400:]}")
+                                     or any("Sanitizer" in l for l in lines)):
+            failures.append(f"undrawable: {dump} {lines[-8:]}")
+        if name == "rogue" and not any("isn't allowed" in l or
+                                          "isn't in the integration" in l for l in lines):
+            failures.append(f"rogue: not refused: {lines[-8:]}")
 
     proc.send_signal(signal.SIGTERM)
     try:

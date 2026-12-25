@@ -11,7 +11,6 @@ five lines, and more: twelve changes. Driven step by step
 - the tooltip: 8 changes, then "and 4 more", no line over ~125 characters;
 - the popover: opened, it stays within the window however long the values;
 - a line clicked: the popover closes and the page is at that setting.
-Skips (exit 77) without a headless display.
 
 Usage: wbconf_changes_test.py <waybox> <wbconf> <schema-dir>
 """
@@ -21,10 +20,8 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 import wbtest
 
-SKIP = 77
 ARROW = "→"
 
 
@@ -41,28 +38,13 @@ def main():
     runtime = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman", HOME=workdir,
-               XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-               ASAN_OPTIONS="detect_leaks=0")
+               XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log = open(os.path.join(workdir, "waybox.log"), "w")
     proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     base = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                 DBUS_SESSION_BUS_ADDRESS="disabled:", GSETTINGS_BACKEND="memory",
                 GIO_USE_VFS="local", NO_AT_BRIDGE="1", WBCONF_SCHEMA_DIR=schema,
@@ -70,20 +52,8 @@ def main():
     failures = []
 
     def run(sets, steps):
-        e = dict(base, WBCONF_TEST_TOC=";".join(steps))
-        if sets:
-            e["WBCONF_TEST_SET"] = ";".join(sets)
-        app = subprocess.Popen([wbconf], env=e, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.PIPE, text=True)
-        wbtest.reap_on_exit(app)
-        time.sleep(0.8 * (len(steps) + 2) + 1.5)
-        if app.poll() is not None:
-            _, err = app.communicate()
-            failures.append(f"wbconf ended ({app.returncode}): {err[-600:]}")
-            return []
-        app.kill()
-        _, err = app.communicate()
-        return err.splitlines()
+        e = dict(base, **({"WBCONF_TEST_SET": ";".join(sets)} if sets else {}))
+        return wbtest.wbconf_steps(wbconf, e, steps)
 
     # Nothing changed: no button, no list.
     out = run([], ["changes"])

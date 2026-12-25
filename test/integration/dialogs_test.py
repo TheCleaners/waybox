@@ -15,7 +15,7 @@ portal's file chooser does.
    titlebar double-click on the parent maximizes the parent, not the
    dialog; and with the parent fullscreen, the dialog is drawn above it.
 
-Skips (exit 77) without wlrctl, grim, magick or foot, or a headless display.
+Skips (exit 77) without wlrctl, grim, magick or foot.
 
 Usage: dialogs_test.py <waybox-binary> <dialog_client>
 """
@@ -78,21 +78,7 @@ def main():
         proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                                 stderr=subprocess.STDOUT)
         wbtest.reap_on_exit(proc)
-        sock = None
-        for _ in range(50):
-            time.sleep(0.1)
-            if proc.poll() is not None:
-                break
-            socks = [n for n in os.listdir(runtime)
-                     if n.startswith("wayland-") and not n.endswith(".lock")]
-            if socks:
-                sock = socks[0]
-                break
-        if sock is None:
-            log.close()
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            proc.kill()
-            sys.exit(SKIP)
+        sock = wbtest.wait_display(proc, runtime, log)
         cenv = dict(env, WAYLAND_DISPLAY=sock)
 
         def logtext():
@@ -117,11 +103,12 @@ def main():
             if not line.startswith("handle "):
                 raise RuntimeError(f"no handle from the exporting window: {line!r}")
             handle = line.split()[1]
-            time.sleep(0.8)
+            wbtest.wait_for(lambda: len(geometries()) == 1)
             dialog = subprocess.Popen([client, "import", "dialog", handle, mode], env=cenv,
                                       stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
             procs.append(dialog)
-            time.sleep(1.2)
+            wbtest.wait_for(lambda: len(geometries()) == 2)
+            time.sleep(0.5)  # (drawn)
             geos = geometries()
             if len(geos) < 2:
                 raise RuntimeError(f"windows not mapped: {geos}")
@@ -169,11 +156,8 @@ def main():
                 # 4a. Cover the parent with another window, then activate the
                 # parent as a taskbar does: the parent comes up as well.
                 # foot: a different colour from the (blue) parent.
-                cover = subprocess.Popen(["foot", "-a", "cover"], env=cenv,
-                                         stdout=subprocess.DEVNULL,
-                                         stderr=subprocess.DEVNULL)
+                cover = wbtest.open_window(["foot", "-a", "cover"], cenv, log_path)
                 procs.append(cover)
-                time.sleep(1.0)
                 wlrctl("toplevel", "focus", "app_id:parent")
                 time.sleep(0.5)
                 corner = pixel_at(px + 5, py + 5)

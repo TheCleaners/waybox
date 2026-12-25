@@ -23,8 +23,6 @@ import threading
 import time
 import wbtest
 
-SKIP = 77
-
 
 class Client:
     def __init__(self, argv, env, stdin=False):
@@ -93,16 +91,7 @@ def run(waybox, client_bin, workdir, bell_xml, vptr_bin=None):
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
+    sock = wbtest.wait_display(proc, runtime, log)
     if sock is None:
         log.close()
         proc.kill()
@@ -169,9 +158,6 @@ def main():
     marker = os.path.join(workdir, "rung")
 
     log, problem = run(waybox, client_bin, workdir, "")
-    if log is None:
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        sys.exit(SKIP)
     if problem:
         failures.append(f"default: {problem}")
     # The burst's first ring, then (after the pause) the one from no window,

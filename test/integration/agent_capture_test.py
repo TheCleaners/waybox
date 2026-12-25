@@ -22,8 +22,6 @@ hub; the distribution's settings set Preset=full, so calls run unasked.
    smaller, then refused as too large for the hub to return;
 7. at "safe": not offered.
 
-Skips (exit 77) without a headless display.
-
 Usage: agent_capture_test.py <waybox> <hub> <shim> <activate_client> <lock_client> <source root>
 """
 import base64
@@ -38,7 +36,6 @@ import time
 import zlib
 import wbtest
 
-SKIP = 77
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
 
@@ -130,13 +127,7 @@ def main():
                                input="".join(json.dumps(l) + "\n" for l in lines))
             return {m["id"]: m for m in map(json.loads, r.stdout.splitlines()) if "id" in m}
 
-        sock = None
-        for _ in range(100):
-            time.sleep(0.05)
-            s = [n for n in os.listdir(run) if n.startswith("wayland-") and not n.endswith(".lock")]
-            if s:
-                sock = s[0]
-                break
+        sock = wbtest.wait_display(proc, run, log)
         return env, sock, text, agent
 
     def wait_for(pred, timeout=10.0):
@@ -164,9 +155,6 @@ def main():
     procs = []
     try:
         env, sock, text, agent = session("full", "full")
-        if sock is None:
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            return SKIP
         wait_for(lambda: "org.waybox.Waybox: 19 tools" in text())
         win = subprocess.Popen([activate_client, "wb-capture"], env=dict(env, WAYLAND_DISPLAY=sock),
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)

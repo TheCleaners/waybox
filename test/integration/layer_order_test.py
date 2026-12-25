@@ -8,7 +8,6 @@ clear of panels (desktop_client ... avoid, as a dock or desktop widget):
 1. Bar first: the background surface is given 1280x690, not the whole
    output (arranged before the bar's reservation, it got 1280x720).
 2. Background surface first: when the bar comes, it's given 1280x690.
-Skips (exit 77) without a headless display.
 
 Usage: layer_order_test.py <waybox> <layer_client> <desktop_client>
 """
@@ -22,8 +21,6 @@ import tempfile
 import threading
 import time
 import wbtest
-
-SKIP = 77
 
 
 class Client:
@@ -68,27 +65,13 @@ def main():
     runtime = os.path.join(work, "run")
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman", HOME=work,
-               XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-               ASAN_OPTIONS="detect_leaks=0")
+               XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log = open(os.path.join(work, "waybox.log"), "w")
     proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        s = [n for n in os.listdir(runtime) if n.startswith("wayland-") and not n.endswith(".lock")]
-        if s:
-            sock = s[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
     try:

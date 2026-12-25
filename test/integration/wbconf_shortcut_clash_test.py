@@ -8,7 +8,6 @@ W-D removed ("Remove This One"); C-a moved, so the chain runs; a new
 binding on W-D takes it from W-d ("Replace It"). Saved: rc.xml has exactly
 that. Last, Reset to Defaults: the list becomes Waybox's defaults, as
 changes not saved; closing without saving leaves rc.xml alone.
-Skips (exit 77) without a headless display.
 
 Usage: wbconf_shortcut_clash_test.py <waybox> <wbconf> <schema-dir> <default-rc>
 """
@@ -17,11 +16,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import xml.etree.ElementTree as ET
 import wbtest
 
-SKIP = 77
 NS = "{http://openbox.org/3.4/rc}"
 
 RC = """<?xml version="1.0" encoding="UTF-8"?>
@@ -104,41 +101,18 @@ def main():
     with open(os.path.join(wbcfg, "waybox", "rc.xml"), "w") as f:
         f.write(RC)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
-               XDG_CONFIG_HOME=wbcfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-               ASAN_OPTIONS="detect_leaks=0")
+               XDG_CONFIG_HOME=wbcfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log = open(os.path.join(workdir, "waybox.log"), "w")
     proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                 XDG_CONFIG_HOME=cfg, DBUS_SESSION_BUS_ADDRESS="disabled:",
                 GSETTINGS_BACKEND="memory", GIO_USE_VFS="local", NO_AT_BRIDGE="1",
                 WBCONF_SCHEMA_DIR=schema, WBCONF_DEFAULT_RC=default_rc,
                 WAYBOX_PID=str(proc.pid))
-
-    def run(steps, wait):
-        app = subprocess.Popen([wbconf], env=dict(wenv, WBCONF_TEST_TOC=steps),
-                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        wbtest.reap_on_exit(app)
-        time.sleep(wait)
-        app.kill()
-        return app.communicate()[1].splitlines()
 
     def dumps(lines):
         """Each "shortcuts" step's key rows, in turn."""
@@ -151,7 +125,7 @@ def main():
         return out
 
     failures = []
-    lines = run(STEPS, 0.8 * 22 + 2)
+    lines = wbtest.wbconf_steps(wbconf, wenv, STEPS)
     d = dumps(lines)
     want_first = [
         "W-d|Show the desktop|Desktops",
@@ -226,7 +200,8 @@ def main():
 
     # Reset to Defaults, not saved.
     before = open(rc).read()
-    lines = run("click:Shortcuts;shortcut-reset:keys;shortcuts;changes", 0.8 * 5 + 2)
+    lines = wbtest.wbconf_steps(
+        wbconf, wenv, "click:Shortcuts;shortcut-reset:keys;shortcuts;changes")
     d = dumps(lines)
     defaults = keybinds(default_rc)
     shown = [r for r in (d[0] if d else []) if "|removed" not in r]

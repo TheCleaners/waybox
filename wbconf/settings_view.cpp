@@ -1404,10 +1404,20 @@ struct TocScript {
 	Ui *ui;
 	std::vector<std::string> steps;
 	size_t next = 0;
+	gulong frame = 0;  /* waiting for one to be drawn, then said (status-size) */
 };
+
+/* "status-size:LINES,WINDOW_HEIGHT,ROW_HEIGHT" */
+void say_status_size(Ui *ui) {
+	fprintf(stderr, "status-size:%d,%d,%d\n", pango_layout_get_line_count(
+			gtk_label_get_layout(ui->status)), gtk_widget_get_height(GTK_WIDGET(ui->window)),
+			gtk_widget_get_height(gtk_widget_get_parent(GTK_WIDGET(ui->status))));
+}
 
 gboolean toc_step(gpointer data) {
 	auto *s = static_cast<TocScript *>(data);
+	if (s->frame != 0)
+		return G_SOURCE_CONTINUE;
 	if (s->next >= s->steps.size()) {
 		delete s;
 		return G_SOURCE_REMOVE;
@@ -1641,10 +1651,17 @@ gboolean toc_step(gpointer data) {
 						gtk_widget_get_visible(p->options_note) ? "noted" : "", out.c_str());
 			}
 	} else if (step == "status-size") {
-		/* "status-size:LINES,WINDOW_HEIGHT,ROW_HEIGHT" */
-		fprintf(stderr, "status-size:%d,%d,%d\n", pango_layout_get_line_count(
-				gtk_label_get_layout(ui->status)), gtk_widget_get_height(GTK_WIDGET(ui->window)),
-				gtk_widget_get_height(gtk_widget_get_parent(GTK_WIDGET(ui->status))));
+		/* As it's next drawn: until then the label still has the size (and
+		 * wraps at the width) of the text before, and a busy compositor's
+		 * frame can take longer than a step. */
+		GdkFrameClock *clock = gtk_widget_get_frame_clock(GTK_WIDGET(ui->status));
+		s->frame = g_signal_connect(clock, "after-paint",
+				G_CALLBACK(+[](GdkFrameClock *clock, TocScript *s) {
+			g_signal_handler_disconnect(clock, std::exchange(s->frame, 0));
+			if (s->ui->window != nullptr)
+				say_status_size(s->ui);
+		}), s);
+		gdk_frame_clock_request_phase(clock, GDK_FRAME_CLOCK_PHASE_PAINT);
 	} else if (step.starts_with("say:")) {
 		set_status(ui, step.substr(4));
 	} else if (step == "save") {

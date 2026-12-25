@@ -15,7 +15,6 @@ gives taken (Paris); refused, the place left as it was and why said.
 The map: zoomed and moved (the buttons, the wheel around the pointer, a
 drag), within their limits.
 Turned on, its settings unfold, the first time only.
-Skips (exit 77) without a headless display.
 
 Usage: wbconf_geo_test.py <waybox> <wbconf> <schema-dir> <source-root>
 """
@@ -24,10 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import wbtest
-
-SKIP = 77
 
 
 def main():
@@ -52,56 +48,36 @@ def main():
     runtime = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
-               XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-               ASAN_OPTIONS="detect_leaks=0")
+               XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log = open(os.path.join(workdir, "waybox.log"), "w")
     proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     wenv = dict(env, WAYLAND_DISPLAY=sock, GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                 DBUS_SESSION_BUS_ADDRESS="disabled:", GSETTINGS_BACKEND="memory",
                 GIO_USE_VFS="local", NO_AT_BRIDGE="1", WBCONF_SCHEMA_DIR=schema,
                 WBCONF_GEO_DIR=os.path.join(root, "data", "geo"), TZ="Europe/Lisbon",
                 XDG_DATA_DIRS=os.path.join(workdir, "share"),
                 PATH=bindir + ":" + os.environ.get("PATH", ""),
-                WAYBOX_PID=str(proc.pid),
-                WBCONF_TEST_TOC=";".join(["dump", "geo:wlsunset=show",
-                                          "geo:wlsunset=click:0.5,0.5",
-                                          "geo:wlsunset=type:38,72",
-                                          "geo:wlsunset=find:lisbon",
-                                          "geo:wlsunset=click:0.75,0.5",
-                                          "geo:wlsunset=zoom:-1",
-                                          "geo:wlsunset=pan:0.5,0",
-                                          "geo:wlsunset=zoom:1@0.75,0.5",
-                                          "geo:wlsunset=zoom:-9",
-                                          "geo:wlsunset=zone",
-                                          # Turned on: its settings unfold, the first time only.
-                                          "pagefold:wlsunset",
-                                          "set:program.wlsunset=on", "pagefold:wlsunset",
-                                          "set:program.wlsunset=off", "pages-folded",
-                                          "set:program.wlsunset=on", "pagefold:wlsunset"]))
-    app = subprocess.Popen([wbconf], env=wenv, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.PIPE, text=True)
-    wbtest.reap_on_exit(app)
-    time.sleep(0.8 * 19 + 2)
-    app.kill()
-    out = app.communicate()[1].splitlines()
+                WAYBOX_PID=str(proc.pid))
+    steps = ["dump", "geo:wlsunset=show",
+             "geo:wlsunset=click:0.5,0.5",
+             "geo:wlsunset=type:38,72",
+             "geo:wlsunset=find:lisbon",
+             "geo:wlsunset=click:0.75,0.5",
+             "geo:wlsunset=zoom:-1",
+             "geo:wlsunset=pan:0.5,0",
+             "geo:wlsunset=zoom:1@0.75,0.5",
+             "geo:wlsunset=zoom:-9",
+             "geo:wlsunset=zone",
+             # Turned on: its settings unfold, the first time only.
+             "pagefold:wlsunset",
+             "set:program.wlsunset=on", "pagefold:wlsunset",
+             "set:program.wlsunset=off", "pages-folded",
+             "set:program.wlsunset=on", "pagefold:wlsunset"]
+    out = wbtest.wbconf_steps(wbconf, wenv, steps)
     lines = [l.split("|") for l in out if l.startswith("geo|")]
     folds = [l.split("|")[1] for l in out if l.startswith("pagefold:wlsunset|")]
 
@@ -162,14 +138,10 @@ def main():
                                         stdout=subprocess.PIPE, text=True)
                 wbtest.reap_on_exit(fake)
                 fake.stdout.readline()  # ready
-                app = subprocess.Popen([wbconf], env=dict(
-                    wenv, DBUS_SESSION_BUS_ADDRESS=address, WBCONF_GEOCLUE="0" if mode == "no-geoclue" else "1",
-                    WBCONF_TEST_TOC="dump;geo:wlsunset=locate;geo:wlsunset=show"),
-                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-                wbtest.reap_on_exit(app)
-                time.sleep(0.8 * 3 + 2)
-                app.kill()
-                err = app.communicate()[1].splitlines()
+                err = wbtest.wbconf_steps(wbconf, dict(
+                    wenv, DBUS_SESSION_BUS_ADDRESS=address,
+                    WBCONF_GEOCLUE="0" if mode == "no-geoclue" else "1"),
+                    ["dump", "geo:wlsunset=locate", "geo:wlsunset=show"])
                 fake.kill()
                 said = fake.communicate()[0]
             finally:

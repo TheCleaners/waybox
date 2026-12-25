@@ -18,7 +18,7 @@
 8. A window hidden (a null buffer), then given a new title, or a new app
    id: no use of the names it had, freed as it was hidden (under ASan).
 
-Skips (exit 77) without foot or wlrctl, or a headless display.
+Skips (exit 77) without foot or wlrctl.
 
 Usage: robustness_test.py <waybox-binary> <layer_client> <nested_popup_client>
                           <session_client>
@@ -67,21 +67,7 @@ def main():
         proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log,
                                 stderr=subprocess.STDOUT)
         wbtest.reap_on_exit(proc)
-        sock = None
-        for _ in range(50):
-            time.sleep(0.1)
-            if proc.poll() is not None:
-                break
-            socks = [n for n in os.listdir(runtime)
-                     if n.startswith("wayland-") and not n.endswith(".lock")]
-            if socks:
-                sock = socks[0]
-                break
-        if sock is None:
-            log.close()
-            print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-            proc.kill()
-            sys.exit(SKIP)
+        sock = wbtest.wait_display(proc, runtime, log)
         cenv = dict(env, WAYLAND_DISPLAY=sock)
         children = []
 
@@ -90,6 +76,10 @@ def main():
                 "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, **popen})
             children.append(p)
             return p
+
+        def window(app_id):
+            children.append(wbtest.open_window(["foot", "-a", app_id], cenv, log_path))
+        spawn.window = window
 
         def wlrctl(*args, timeout=5):
             try:
@@ -129,8 +119,7 @@ def main():
     # 1. Two maximized windows, then a panel.
     def maximized_then_panel(spawn, wlrctl, logtext):
         for app in ("one", "two"):
-            spawn("foot", "-a", app)
-            time.sleep(1.0)
+            spawn.window(app)
             wlrctl("toplevel", "maximize", f"app_id:{app}")
             time.sleep(0.3)
         spawn(layer_client)
@@ -163,8 +152,7 @@ def main():
 
     # 3. No settings: click a titlebar icon (the window menu).
     def icon_without_settings(spawn, wlrctl, logtext):
-        spawn("foot", "-a", "solo")
-        time.sleep(1.2)
+        spawn.window("solo")
         geo = re.findall(r"wb-geom mapped (\d+)x(\d+)\+(-?\d+)\+(-?\d+)", logtext())
         if not geo:
             failures.append("no settings: the window never mapped")
@@ -185,11 +173,10 @@ def main():
     os.mkfifo(fifo)
 
     def fifo_icon(spawn, wlrctl, logtext):
-        spawn("foot", "-a", fifo)
-        time.sleep(1.2)
-        spawn("foot", "-a", "after-fifo")
-        time.sleep(1.5)
-        if not re.search(r"wb-geom mapped \S+ after-fifo", logtext()):
+        spawn.window(fifo)
+        try:
+            spawn.window("after-fifo")
+        except RuntimeError:
             failures.append("fifo icon: waybox stopped responding (it opened the FIFO)")
     session("fifo", empty_rc, fifo_icon)
 
@@ -215,9 +202,9 @@ def main():
 """
 
     def negative_size(spawn, wlrctl, logtext):
-        spawn("foot", "-a", "negsize")
-        time.sleep(1.5)
-        if not re.search(r"wb-geom mapped \S+ negsize", logtext()):
+        try:
+            spawn.window("negsize")
+        except RuntimeError:
             failures.append("negative size: the window never mapped")
     session("negsize", negsize_rc, negative_size)
 

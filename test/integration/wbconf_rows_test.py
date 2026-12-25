@@ -17,14 +17,12 @@
    saved, nor kept in the history, whichever of rc.xml and menu.xml it is.
 7. A long status takes a second line; a short one moves nothing.
 
-Skips (exit 77) without a headless display.
-
 Usage: wbconf_rows_test.py <waybox> <wbconf> <schema-dir>
 """
 import os
 import sys
 import wbtest  # noqa: F401 (its environment)
-from wbconf_rig import Rig, SKIP, finish, read, said
+from wbconf_rig import Rig, finish, read, said
 
 RC = """<?xml version="1.0" encoding="UTF-8"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
@@ -70,10 +68,7 @@ def main():
         return (said(lines, "status-dump:") or [None])[-1]
 
     fresh()
-    if not rig.start():
-        rig.close()
-        print("SKIP: no headless display")
-        return SKIP
+    rig.start()
     try:
         check(rig, rc, fresh, status)
     except Exception as e:  # noqa: BLE001 (still cleaned up, and said)

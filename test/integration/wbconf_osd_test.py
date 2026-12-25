@@ -6,7 +6,7 @@ as if changed in the window), the display near the top, its background
 red, then Test: a red sample shows near the top of the screen, though
 nothing is saved (rc.xml unchanged). Then saved: rc.xml has
 <osd position="top" bg="#ff0000">.
-Skips (exit 77) without grim, or a headless display.
+Skips (exit 77) without grim.
 
 Usage: wbconf_osd_test.py <waybox> <wbconf> <schema-dir>
 """
@@ -44,28 +44,13 @@ def main():
     runtime = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman", HOME=workdir,
-               XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-               ASAN_OPTIONS="detect_leaks=0")
+               XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log = open(os.path.join(workdir, "waybox.log"), "w")
     proc = subprocess.Popen([waybox], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
 
@@ -96,11 +81,10 @@ def main():
     wbtest.reap_on_exit(app)
     try:
         ys, h = [], 1
-        for _ in range(40):
+        end = time.monotonic() + 30
+        while not ys and time.monotonic() < end:
             time.sleep(0.1)
             ys, h = reds_down_the_middle()
-            if ys:
-                break
         if not ys:
             failures.append("no red sample shown")
         elif max(ys) > h * 0.4:
@@ -109,12 +93,8 @@ def main():
             failures.append("Test saved something")
         if app.poll() is not None:
             raise RuntimeError(f"wbconf exited ({app.returncode})")
-        rc = rc_text
-        for _ in range(60):
-            time.sleep(0.1)
-            rc = open(rc_path).read()
-            if rc != rc_text:
-                break
+        wbtest.wait_for(lambda: open(rc_path).read() != rc_text)
+        rc = open(rc_path).read()
         if not re.search(r'<osd[^>]*position="top"', rc) or \
                 not re.search(r'<osd[^>]*bg="#ff0000"', rc):
             failures.append(f"not saved:\n{rc}")

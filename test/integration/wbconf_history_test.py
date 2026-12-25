@@ -19,8 +19,6 @@ application's launch options (a file made by it). Then:
 - monitor settings no one confirmed: putting them back is in the history;
 - the comparison with the defaults: a setting's, a file's.
 
-Skips (exit 77) without a headless display.
-
 Usage: wbconf_history_test.py <waybox> <wbconf> <schema-dir>
 """
 import os
@@ -71,9 +69,7 @@ def run_test(rig):
     rig.write(script, SCRIPT, 0o755)
     rig.write(gtk, "[Settings]\ngtk-cursor-theme-size=24\n")
     rig.write(rig.path("sys", "applications", "browser.desktop"), BROWSER)
-    if not rig.start():
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        return wbconf_rig.SKIP
+    rig.start()
     files = [rc, menu_file, script, gtk, launcher]
 
     def snapshot():

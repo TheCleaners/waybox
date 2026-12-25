@@ -6,7 +6,7 @@ Opens foot, confirms it shows up in the zwlr-foreign-toplevel-management list
 (`wlrctl toplevel close`) and checks the window actually exits -- exercising
 handle creation (title/app_id) and the request_close path.
 
-Skips (exit 77) when foot/wlrctl or a headless display are unavailable.
+Skips (exit 77) when foot/wlrctl are unavailable.
 
 Usage: foreign_toplevel_test.py <waybox-binary> <rc.xml>
 """
@@ -54,34 +54,12 @@ def main():
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
 
-    display = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        for name in os.listdir(runtime):
-            if name.startswith("wayland-") and not name.endswith(".lock"):
-                display = name
-                break
-        if display:
-            break
-    if display is None:
-        log.close()
-        sys.stderr.write(open(log_path).read())
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.send_signal(signal.SIGTERM)
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        sys.exit(SKIP)
+    display = wbtest.wait_display(proc, runtime, log)
 
     cenv = dict(env, WAYLAND_DISPLAY=display)
     rc = 0
     try:
-        foot = subprocess.Popen(["foot"], env=cenv, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
-        time.sleep(2.5)
+        foot = wbtest.open_window(["foot"], cenv, log_path)
 
         listing = subprocess.run(["wlrctl", "toplevel", "list"], env=cenv,
                                  capture_output=True, text=True)

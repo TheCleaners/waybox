@@ -32,6 +32,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include "waybox/glib_ptr.hpp"
 #include "waybox/binding_clash.hpp"
 #include "waybox/font_spec.hpp"
 #include "waybox/name_list.hpp"
@@ -484,8 +485,8 @@ struct Ui {
 	GtkWidget *shortcut_add = nullptr;
 	GtkWidget *shortcut_mouse_add = nullptr;
 	GtkWidget *shortcut_suggest = nullptr;  /* "Add a shortcut for ..." */
-	GtkSizeGroup *shortcut_column = nullptr;  /* the keys' column */
-	GtkSizeGroup *shortcut_mouse_column = nullptr;
+	wb::GObjectPtr<GtkSizeGroup> shortcut_column;  /* the keys' column */
+	wb::GObjectPtr<GtkSizeGroup> shortcut_mouse_column;
 	/* Each key binding as saved and as it is now (shared_ptr: the type is
 	 * the page's own). */
 	std::vector<std::shared_ptr<ShortcutEdit>> shortcut_edits;
@@ -493,7 +494,7 @@ struct Ui {
 	/* The window rules list: each rule as saved and as it is now, in the
 	 * list's order (shared_ptr: the type is the page's own). */
 	GtkWidget *rules_box = nullptr, *rules_empty = nullptr, *rules_foot = nullptr;
-	GtkSizeGroup *rules_column = nullptr;
+	wb::GObjectPtr<GtkSizeGroup> rules_column;
 	std::vector<std::shared_ptr<RuleEdit>> rule_edits;
 	std::string rules_script_note;
 	/* The Menu page's tree: menu.xml, and the changes made to it. */

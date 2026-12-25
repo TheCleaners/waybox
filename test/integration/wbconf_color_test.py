@@ -7,7 +7,7 @@ left half and blue on the right. wbconf's bell color's eyedropper
 a click on the left half answers it; saved with Ctrl+S, rc.xml has
 <bell color="#ff0000">. (wbconf waits for the click on another thread:
 its window keeps working meanwhile.)
-Skips (exit 77) without wtype or wlrctl, or a headless display.
+Skips (exit 77) without wtype or wlrctl.
 
 Usage: wbconf_color_test.py <waybox> <wbconf> <schema-dir> <desktop_client>
 """
@@ -46,29 +46,14 @@ def main():
     runtime = os.path.join(workdir, "run")
     os.makedirs(runtime, 0o700)
     env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman", HOME=workdir,
-               XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="",
-               ASAN_OPTIONS="detect_leaks=0")
+               XDG_CONFIG_HOME=cfg, XDG_RUNTIME_DIR=runtime, WB_RC_XML="", WB_MENU_XML="")
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DISPLAY", None)
     log_path = os.path.join(workdir, "waybox.log")
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.kill()
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     failures = []
     bg = subprocess.Popen([desktop, "background", "halves"], env=cenv,
@@ -84,11 +69,7 @@ def main():
         app = subprocess.Popen([wbconf], env=wenv, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
         wbtest.reap_on_exit(app)
-        for _ in range(60):
-            time.sleep(0.1)
-            if "wb-pick start" in open(log_path).read():
-                break
-        else:
+        if not wbtest.wait_for(lambda: "wb-pick start" in open(log_path).read()):
             raise RuntimeError("wbconf's eyedropper didn't start a pick")
         # The red half: well left of wbconf's window, which opens at the left
         # edge... so the bottom left corner, under no window.

@@ -12,7 +12,7 @@ placement.
    (too wide to fit side by side) but are sized 500x300 by a rule (which do
    fit) must not overlap.
 
-Skips (exit 77) without foot, wtype or a headless display.
+Skips (exit 77) without foot or wtype.
 
 Usage: input_focus_test.py <waybox-binary>
 """
@@ -90,27 +90,7 @@ def main():
                             stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
 
-    display = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        for name in os.listdir(runtime):
-            if name.startswith("wayland-") and not name.endswith(".lock"):
-                display = name
-                break
-        if display:
-            break
-    if display is None:
-        log.close()
-        sys.stderr.write(open(log_path).read())
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        proc.send_signal(signal.SIGTERM)
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        sys.exit(SKIP)
+    display = wbtest.wait_display(proc, runtime, log)
 
     cenv = dict(env, WAYLAND_DISPLAY=display)
     out = os.path.join(workdir, "typed")
@@ -120,10 +100,7 @@ def main():
 
     try:
         # 1. First window maps with no keyboard on the seat; type into it.
-        clients.append(subprocess.Popen(
-            ["foot", "--window-size-pixels=900x600", "sh", "-c", f'read x; echo "$x" > {out}; exec sleep 30'],
-            env=cenv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-        time.sleep(1.8)
+        clients.append(wbtest.open_window(["foot", "--window-size-pixels=900x600", "sh", "-c", f'read x; echo "$x" > {out}; exec sleep 30'], cenv, log_path))
         subprocess.run(["wtype", "hello"], env=cenv, capture_output=True)
         subprocess.run(["wtype", "-k", "Return"], env=cenv, capture_output=True)
         time.sleep(0.6)
@@ -140,10 +117,7 @@ def main():
         time.sleep(0.6)
 
         # 3. A second rule-sized window must be placed without overlap.
-        clients.append(subprocess.Popen(["foot", "--window-size-pixels=900x600"], env=cenv,
-                                        stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL))
-        time.sleep(1.8)
+        clients.append(wbtest.open_window(["foot", "--window-size-pixels=900x600"], cenv, log_path))
         rects = [(w["width"], w["height"], w["x"], w["y"]) for w in windows(runtime, display)]
     finally:
         for c in clients:

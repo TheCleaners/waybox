@@ -12,7 +12,7 @@ WAYBOX_TEST_FAIL=toplevel,capture makes each of those steps fail once:
    it captures the window, and so does grim (a capture that failed isn't
    kept failed).
 
-Skips (exit 77) without foot or grim with -T, a headless display, or
+Skips (exit 77) without foot or grim with -T or
 wlroots 0.20.
 
 Usage: setup_failure_test.py <waybox> <capture_session_client>
@@ -60,21 +60,7 @@ def main():
     log = open(log_path, "w")
     proc = subprocess.Popen([waybox, "--debug"], env=env, stdout=log, stderr=subprocess.STDOUT)
     wbtest.reap_on_exit(proc)
-    sock = None
-    for _ in range(50):
-        time.sleep(0.1)
-        if proc.poll() is not None:
-            break
-        socks = [n for n in os.listdir(runtime)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        if socks:
-            sock = socks[0]
-            break
-    if sock is None:
-        log.close()
-        proc.kill()
-        print("SKIP: headless backend did not bring up a display", file=sys.stderr)
-        sys.exit(SKIP)
+    sock = wbtest.wait_display(proc, runtime, log)
     cenv = dict(env, WAYLAND_DISPLAY=sock)
     cenv.pop("WAYBOX_TEST_FAIL", None)
     failures = []
