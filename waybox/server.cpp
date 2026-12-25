@@ -6,6 +6,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <libxml/parser.h>
+
 #include "waybox/icon_loader.hpp"
 #include "waybox/private_windows.hpp"
 #include "waybox/output_state.hpp"
@@ -592,6 +594,9 @@ bool wb_start_server(struct wb_server* server) {
 				static_cast<wb::MainQueue *>(data)->run();
 				return 0;
 			}, server->main_queue.get());
+	/* (librsvg reads icons with libxml2 on the workers: set up before them,
+	 * and never cleaned up, which isn't safe with other threads) */
+	xmlInitParser();
 	server->workers = std::make_unique<wb::Workers>();
 	server->worker_sched = std::make_unique<wb::WorkerScheduler>(*server->workers);
 	server->main_sched = std::make_unique<wb::MainScheduler>(server->main_queue);

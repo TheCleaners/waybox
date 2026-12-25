@@ -1040,8 +1040,6 @@ static struct wb_config *load_config_file(const fs::path &rc_file, std::string *
 	parse_activation(config.get(), ctxt);
 	parse_input_method(config.get(), ctxt);
 
-	xmlCleanupParser();
-
 	return config.release();  /* (the caller frees it: deinit_config) */
 }
 
