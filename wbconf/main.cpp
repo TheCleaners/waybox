@@ -515,9 +515,10 @@ void build_window(GtkApplication *app, Ui *ui) {
 	gtk_box_append(GTK_BOX(actions), build_changes_button(ui));
 	GtkWidget *status = gtk_label_new("");
 	gtk_widget_set_hexpand(status, TRUE);
-	gtk_widget_set_halign(status, GTK_ALIGN_START);
 	/* A long one takes a second line (the row has the room), and is cut
-	 * after that. */
+	 * after that. (Not halign start: GTK would give it the least width its
+	 * text fits the row's height in, a short one on two lines too where the
+	 * font is small enough.) */
 	gtk_label_set_xalign(GTK_LABEL(status), 0);
 	gtk_label_set_wrap(GTK_LABEL(status), TRUE);
 	gtk_label_set_wrap_mode(GTK_LABEL(status), PANGO_WRAP_WORD_CHAR);
