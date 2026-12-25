@@ -1509,6 +1509,7 @@ if python.found() and not get_option('tests_only')
     ['lua', 'lua_test.py', [touch_client, meson.project_source_root() / 'data' / 'scripts'], 60],
     ['lua_policy', 'lua_policy_test.py', [touch_client, meson.project_source_root() / 'data' / 'scripts'], 60],
     ['lua_spawn', 'lua_spawn_test.py', [], 60],
+    ['lua_budget', 'lua_budget_test.py', [touch_client], 60],
     ['lua_menu', 'lua_menu_test.py', [touch_client, meson.project_source_root() / 'data' / 'scripts'], 60],
     ['lua_ui', 'lua_ui_test.py', [touch_client, vpointer_client,
         meson.project_source_root() / 'data' / 'scripts'], 90],
