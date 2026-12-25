@@ -182,7 +182,7 @@ std::string show_bell(struct wb_server *server, struct wb_toplevel *t,
 	if (struct wlr_output *o = output_for(server, t)) {
 		struct wlr_box box;
 		wlr_output_layout_get_box(server->output_layout, o, &box);
-		flash(server, &server->scene->tree, box.x, box.y, box.width, box.height, style,
+		flash(server, server->session_tree, box.x, box.y, box.width, box.height, style,
 				false, blinks);
 		wlr_log(WLR_INFO, "%s", "wb-bell flash output");
 		return "screen";

@@ -10,7 +10,6 @@
 #include "waybox/render.hpp"
 #include "waybox/script_ui.hpp"
 #include "waybox/server.h"
-#include "waybox/session_lock.h"
 
 namespace wb {
 
@@ -162,9 +161,8 @@ ScriptCard::ScriptCard(struct wb_server *server, const SwitcherStyle &style, Spe
 		bx -= kButtonGap;
 	}
 
-	tree_ = wlr_scene_tree_create(&server_->scene->tree);
+	tree_ = wlr_scene_tree_create(server_->session_tree);
 	wlr_scene_node_raise_to_top(&tree_->node);
-	session_lock_keep_on_top(server_);
 	canvas_ = std::make_unique<SceneCanvas>(tree_, rect_.width, rect_.height, scale_);
 	canvas_->set_position(rect_.x, rect_.y);
 	render();
@@ -181,7 +179,6 @@ ScriptCard::~ScriptCard() {
 
 void ScriptCard::raise() {
 	wlr_scene_node_raise_to_top(&tree_->node);
-	session_lock_keep_on_top(server_);
 }
 
 bool ScriptCard::contains(double x, double y) const {

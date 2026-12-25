@@ -16,7 +16,7 @@ namespace wb {
 
 DesktopPopup::DesktopPopup(struct wb_server *server, const SwitcherStyle &style)
 	: server_(server), style_(style) {
-	tree_ = wlr_scene_tree_create(&server_->scene->tree);
+	tree_ = wlr_scene_tree_create(server_->session_tree);
 	timer_ = wl_event_loop_add_timer(server_->wl_event_loop, [](void *data) {
 		static_cast<DesktopPopup *>(data)->hide();
 		return 0;
@@ -68,7 +68,6 @@ void DesktopPopup::show_on_each(const std::vector<struct wlr_output *> &outputs,
 		return;
 	/* Above windows and panels; a lock screen stays above everything. */
 	wlr_scene_node_raise_to_top(&tree_->node);
-	session_lock_keep_on_top(server_);
 	wl_event_source_timer_update(timer_, duration_ms);
 	if (pager)
 		wlr_log(WLR_INFO, "wb-desktop-popup %s on %d pager %d/%d", label.c_str(), shown,
@@ -89,7 +88,6 @@ void DesktopPopup::show_level(const Level &l, int duration_ms) {
 	if (output == nullptr || !add_level_on(output, l))
 		return;
 	wlr_scene_node_raise_to_top(&tree_->node);
-	session_lock_keep_on_top(server_);
 	wl_event_source_timer_update(timer_, duration_ms);
 	if (l.level)
 		wlr_log(WLR_INFO, "wb-desktop-popup %s level %ld%%%s (%d px)", l.label.c_str(),

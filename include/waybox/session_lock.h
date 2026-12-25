@@ -4,12 +4,13 @@
 /*
  * ext-session-lock-v1: lets a locker such as swaylock lock the session.
  *
- * While locked, a scene tree above everything else (panels, menus, OSDs)
- * covers every output with an opaque rectangle and holds the locker's
- * surfaces. Keyboard focus can only go to a lock surface, pointer input only
- * reaches lock surfaces, and compositor key and mouse bindings are disabled
- * (VT switching still works). If the locker dies without unlocking, the
- * session stays locked (blank) until a new locker connects and unlocks it.
+ * While locked, the session's scene tree (windows, panels, menus, OSDs) is
+ * disabled, so nothing of it is ever drawn, and another covers every output
+ * with an opaque rectangle and holds the locker's surfaces. Keyboard focus
+ * can only go to a lock surface, pointer input only reaches lock surfaces,
+ * and compositor key and mouse bindings are disabled (VT switching still
+ * works). If the locker dies without unlocking, the session stays locked
+ * (blank) until a new locker connects and unlocks it.
  */
 
 #include "waybox/wlroots.hpp"
@@ -41,9 +42,6 @@ void session_lock_focus(struct wb_server *server);
 /* Outputs were added, removed or reconfigured: resize the blanking rects and
  * reconfigure the lock surfaces. */
 void session_lock_arrange(struct wb_server *server);
-
-/* Re-raise the lock tree after something else raised a tree to the top. */
-void session_lock_keep_on_top(struct wb_server *server);
 
 /* An output committed a frame; used to delay "locked" until every output has
  * actually shown the blanked scene, as the protocol requires. */

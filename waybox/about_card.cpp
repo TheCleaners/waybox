@@ -15,7 +15,6 @@
 #include "waybox/icon_loader.hpp"
 #include "waybox/render.hpp"
 #include "waybox/server.h"
-#include "waybox/session_lock.h"
 
 #ifndef WB_ICON_PATH
 #define WB_ICON_PATH ""
@@ -168,9 +167,8 @@ AboutCard::AboutCard(struct wb_server *server, const SwitcherStyle &style, About
 	rect_.x = b.x + (b.width - rect_.width) / 2;
 	rect_.y = b.y + (b.height - rect_.height) / 2;
 
-	tree_ = wlr_scene_tree_create(&server_->scene->tree);
+	tree_ = wlr_scene_tree_create(server_->session_tree);
 	wlr_scene_node_raise_to_top(&tree_->node);
-	session_lock_keep_on_top(server_);
 	float scale = output != nullptr && output->scale > 0 ? output->scale : 1.0f;
 	canvas_ = std::make_unique<SceneCanvas>(tree_, rect_.width, rect_.height, scale);
 	canvas_->set_position(rect_.x, rect_.y);
