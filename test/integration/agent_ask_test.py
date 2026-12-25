@@ -519,6 +519,8 @@ def main():
                      arguments_known=True, tools=many)
         if mq is None or not wait_for(lambda: re.search(rf"wb-ask rows {mq} at \d+ \d+ more 3 4\n", text())):
             failures.append(f"203 tools, one with 204 arguments: {re.findall(rf'wb-ask rows {mq} .*', text())[-1:]}")
+        if not shown(mq):  # (its rows are logged as it's laid out, well before it's open)
+            failures.append("the card of 203 tools wasn't shown")
         settle(0.45)
         key("Escape")
         if not wait_for(lambda: f"wb-ask done {mq}" in text(), 5):
