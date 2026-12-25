@@ -1087,7 +1087,7 @@ ShortcutEdit *key_row(Ui *ui, std::optional<wb::KeyBinding> was, std::optional<w
 	auto e = std::make_shared<ShortcutEdit>();
 	e->was = std::move(was);
 	e->now = std::move(now);
-	return add_row(ui, e, ui->shortcut_column);
+	return add_row(ui, e, ui->shortcut_column.get());
 }
 
 ShortcutEdit *mouse_row(Ui *ui, std::optional<wb::MouseBinding> was,
@@ -1096,7 +1096,7 @@ ShortcutEdit *mouse_row(Ui *ui, std::optional<wb::MouseBinding> was,
 	e->mouse = true;
 	e->mwas = std::move(was);
 	e->mnow = std::move(now);
-	return add_row(ui, e, ui->shortcut_mouse_column);
+	return add_row(ui, e, ui->shortcut_mouse_column.get());
 }
 
 /* A new row, open, just above its list's Add button. */
@@ -1497,9 +1497,7 @@ void populate_shortcuts(Ui *ui, const wb::RcDocument *doc) {
 	ui->script_keys = read_script_keys(doc);
 	if (ui->shortcut_keys != nullptr) {
 		clear(ui->shortcut_keys);
-		if (ui->shortcut_column != nullptr)
-			g_object_unref(ui->shortcut_column);
-		ui->shortcut_column = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
+		ui->shortcut_column.reset(gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL));
 		std::map<std::string, std::vector<ShortcutEdit *>> groups;
 		for (const wb::KeyBinding &k : doc->keybindings())
 			groups[category_of(k.actions)].push_back(key_row(ui, k, k));
@@ -1513,9 +1511,7 @@ void populate_shortcuts(Ui *ui, const wb::RcDocument *doc) {
 	}
 	if (ui->shortcut_mouse != nullptr) {
 		clear(ui->shortcut_mouse);
-		if (ui->shortcut_mouse_column != nullptr)
-			g_object_unref(ui->shortcut_mouse_column);
-		ui->shortcut_mouse_column = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
+		ui->shortcut_mouse_column.reset(gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL));
 		std::map<std::string, std::vector<ShortcutEdit *>> groups;
 		for (const wb::MouseBinding &m : doc->mousebindings())
 			groups[category_of(m.actions)].push_back(mouse_row(ui, m, m));
