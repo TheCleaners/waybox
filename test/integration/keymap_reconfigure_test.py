@@ -59,10 +59,6 @@ def main():
     xvfb, x_display = wbtest.start_xvfb(["-screen", "0", "1024x768x24", "-nolisten", "tcp",
                                          "-noreset"], stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL)
-    if x_display is None:
-        xvfb.kill()
-        print("SKIP: Xvfb did not start", file=sys.stderr)
-        sys.exit(SKIP)
 
     env = dict(os.environ, DISPLAY=x_display, WLR_BACKENDS="x11", WLR_RENDERER="pixman",
                XDG_RUNTIME_DIR=runtime, XDG_CONFIG_HOME=cfg, WB_RC_XML="",
@@ -95,7 +91,7 @@ def main():
             sys.stderr.write(open(log_path).read()[-2000:])
             print("SKIP: no keyboard on the X11 backend", file=sys.stderr)
             proc.kill()
-            xvfb.kill()
+            wbtest.stop_xvfb(xvfb)
             sys.exit(SKIP)
         if "English (US)" not in seen[-1]:
             failures.append(f"starting layout is {seen[-1]!r}, not US")
@@ -121,8 +117,7 @@ def main():
             except subprocess.TimeoutExpired:
                 proc.kill()
         log.close()
-        xvfb.kill()
-        xvfb.wait()
+        wbtest.stop_xvfb(xvfb)
 
     contents = open(log_path).read()
     if proc.returncode not in (0, None):

@@ -13,8 +13,12 @@ keep running, orphaned, after a failed or timed-out test.
 focus_waiter(log_path): call it before starting a program; what it returns
 waits until Waybox's log says a window got the keyboard since then.
 
-start_xvfb(args, **popen): an Xvfb on a display of its own (-displayfd):
-(the process, ":N"), or (the process, None) if it didn't start.
+Nor does a test's X server take a display a session may use: Waybox's
+Xwayland gets one from :10 up (x_display_floor.cpp, preloaded into what the
+test starts), start_xvfb's from :40 up.
+
+start_xvfb(args, **popen): an Xvfb on a display of its own: (the process,
+":N"). It raises if none starts. stop_xvfb(proc): ends it, its files gone.
 
 image_data_dir(workdir): data folders with only what gdk-pixbuf needs to
 read images (glycin's loaders, the MIME database), for a test that sets
@@ -26,6 +30,7 @@ import os
 import shutil
 import signal
 import site
+import socket
 import subprocess
 import sys
 import tempfile
@@ -36,6 +41,9 @@ import time
 # Waybox's where it needs them).
 os.environ.pop("WAYBOX_SOCK", None)
 os.environ.pop("WAYBOX_PID", None)
+# Nor its displays: a program started without its test's own would open there.
+os.environ.pop("DISPLAY", None)
+os.environ.pop("WAYLAND_DISPLAY", None)
 # Nor the session's D-Bus (a test's config errors would notify the user's
 # desktop): tests that need a bus start a private one.
 os.environ["DBUS_SESSION_BUS_ADDRESS"] = "disabled:"
@@ -67,6 +75,29 @@ def _private_home():
 
 
 _private_home()
+
+
+def _x_display_floor():
+    """Preloads x_display_floor.cpp's library into what this test starts.
+    Meson names it; run by hand, it's in the build of a program given. No
+    test runs without: its Waybox could take the :0 of the user's session,
+    and get the windows of the programs that still go there."""
+    name = "libwb_x_display_floor.so"
+    lib = os.environ.get("WB_TEST_X_FLOOR", "")
+    for arg in sys.argv[1:]:
+        folder = os.path.dirname(os.path.abspath(arg))
+        while not os.path.isfile(lib) and folder != "/":
+            lib = os.path.join(folder, "test", name)
+            folder = os.path.dirname(folder)
+    if not os.path.isfile(lib):
+        sys.exit(f"FAIL: {name} not found: run this through `meson test`, or set "
+                 "WB_TEST_X_FLOOR to the one in a build's test folder")
+    os.environ["WB_TEST_X_FLOOR"] = lib
+    others = [x for x in os.environ.get("LD_PRELOAD", "").split(":") if x and x != lib]
+    os.environ["LD_PRELOAD"] = ":".join([lib] + others)
+
+
+_x_display_floor()
 
 
 def _reap():
@@ -137,27 +168,54 @@ _BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Confi
 """
 
 
-def start_xvfb(args, **popen):
-    """Xvfb with `args`, on the display it picks (-displayfd). The number
-    is read up to its newline before the pipe closes: Xvfb writes the two
-    separately, and a newline written into a closed pipe is fatal to it
-    ("Cannot write display number"), after which another test's X server
-    can take the display this test then connects to."""
-    rfd, wfd = os.pipe()
-    proc = subprocess.Popen(["Xvfb", "-displayfd", str(wfd)] + list(args), pass_fds=[wfd],
-                            **popen)
-    os.close(wfd)
-    said = b""
+def _x_display_held(n):
+    """Whether display `n`'s lock file names a process that's there. One
+    killed leaves its lock file and socket: an Xvfb replaces those."""
     try:
-        while not said.endswith(b"\n"):
-            chunk = os.read(rfd, 64)
-            if not chunk:
-                break  # (it ended without saying)
-            said += chunk
-    finally:
-        os.close(rfd)
-    num = said.decode(errors="replace").strip()
-    return proc, (f":{num}" if said.endswith(b"\n") and num.isdigit() else None)
+        with open(f"/tmp/.X{n}-lock") as f:
+            os.kill(int(f.read().strip(" \n\0")), 0)
+        return True
+    except PermissionError:
+        return True  # (another user's)
+    except (OSError, ValueError, OverflowError):
+        return False
+
+
+def start_xvfb(args, **popen):
+    """Xvfb with `args`, on the first display free from :40 up: above those
+    wlroots tries, and never a session's (Xvfb's own -displayfd starts at :0,
+    and takes no lock file). Ready when the display's lock file names it and
+    its socket answers; it ends by itself when the display is another's."""
+    for n in range(40, 99):
+        if _x_display_held(n):
+            continue
+        proc = subprocess.Popen(["Xvfb", f":{n}"] + list(args), **popen)
+        end = time.monotonic() + 30
+        while proc.poll() is None and time.monotonic() < end:
+            try:
+                with open(f"/tmp/.X{n}-lock") as f:
+                    ours = f.read().strip() == str(proc.pid)
+                with socket.socket(socket.AF_UNIX) as s:
+                    s.connect(f"/tmp/.X11-unix/X{n}")
+                if ours:
+                    return proc, f":{n}"
+            except OSError:
+                pass  # (not there yet)
+            time.sleep(0.05)
+        if proc.poll() is None:
+            stop_xvfb(proc)
+            raise RuntimeError(f"Xvfb on :{n} doesn't answer")
+    raise RuntimeError("Xvfb started on no display from :40 to :98")
+
+
+def stop_xvfb(proc):
+    """Asked to end, so it takes its lock file and socket away with it."""
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
 
 
 def private_bus(workdir):
