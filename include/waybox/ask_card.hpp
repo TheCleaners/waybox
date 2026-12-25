@@ -135,6 +135,7 @@ private:
 	bool has_keys_ = true;
 	int lead_x_ = 0, lead_y_ = 0;  /* the lasting no's lead ("Keep denying:") */
 	size_t waiting_ = 0;
+	bool waiting_row_ = false;  /* it has a row for them (once there were any) */
 	AskModel::Outcome ack_;
 	std::function<void()> done_;
 	struct wl_event_source *ack_timer_ = nullptr;

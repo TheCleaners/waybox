@@ -1073,8 +1073,9 @@ literal text, visibly apart from the compositor's own words.
 **The dialog resists rushed or tricked answers:**
 - input is ignored for a moment after it appears (`InputPause`), so a click
   meant for something else can't land on "Allow". The moment starts when the
-  screen has shown the question, and again if it changes; what counts is
-  when a key or button was pressed, not when it's handled, and a question
+  screen has shown the question, and again if its buttons move, but not
+  because more questions come to wait behind it (or an agent that keeps
+  asking could hold off a "no"); what counts is when a key or button was pressed, not when it's handled, and a question
   that isn't on a screen that's on can't be allowed;
 - **Deny** is the default, so Enter never allows;
 - questions are rate-limited per agent;

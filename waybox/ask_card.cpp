@@ -178,11 +178,16 @@ void AskCard::raise() {
 }
 
 void AskCard::set_waiting(size_t n) {
-	if (n != waiting_) {
-		waiting_ = n;
-		unseen();  /* (its buttons may have moved under the pointer) */
-		layout();
-	}
+	if (n == waiting_)
+		return;
+	waiting_ = n;
+	/* The pause anew only if something moved under the pointer: else a
+	 * program that keeps asking would hold off every answer, a no too. */
+	const Rect card = rect_;
+	const std::vector<Rect> buttons = buttons_;
+	layout();
+	if (rect_ != card || buttons_ != buttons)
+		unseen();
 }
 
 /* Its size follows what it shows (folded or not). Top to bottom: the
@@ -250,7 +255,10 @@ void AskCard::layout() {
 		y += well_h_ + kGap;
 	}
 	footer_y_ = y;
-	if (waiting_ > 0)
+	/* (the row's room kept from then on: asking and withdrawing in turns
+	 * moves nothing either) */
+	waiting_row_ = waiting_row_ || waiting_ > 0;
+	if (waiting_row_)
 		y += line_h + 2;
 	int bh = line_h + 14;
 	y += kGap;

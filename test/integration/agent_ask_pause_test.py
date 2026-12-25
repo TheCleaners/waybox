@@ -12,13 +12,16 @@ A. Keys and clicks as a real keyboard's and mouse's (XTEST, Waybox on the
    2. pressed within the pause, handled after it (Waybox busy drawing): no
       answer, a key or a click;
    3. pressed as the card changes (another question waits behind it): no
-      answer; once it's been seen again and the pause is over, they count.
+      answer; once it's been seen again and the pause is over, they count,
+      with yet another question just come to wait (nothing moves then).
 B. Touches (WAYBOX_TEST_TOUCH) on headless monitors:
    1. one made within the pause, handled after it: no answer; one with a
       time that can't be this clock's: counts once the pause is over;
    2. the monitor off: never seen, no answer; on again: seen anew;
    3. the monitor unplugged: the card on another; with none left it waits,
-      and shows on the next one plugged in.
+      and shows on the next one plugged in;
+   4. questions that keep coming, or are asked and withdrawn in turns,
+      behind one: it can still be allowed, and denied.
 
 A is skipped without Xvfb or python3-xlib; all (exit 77) without the Python
 GObject bindings.
@@ -118,9 +121,12 @@ class Session:
     def confirm(self, pause, **over):
         return self.send({"confirm": dict(CHANGE, input_pause_ms=pause, **over)})
 
-    def close(self, qid):
+    def close(self, qid, shown=True):
+        """Withdrawn (one only waiting: nothing says when it's gone)."""
         with open(self.cmd, "a") as f:
             f.write(json.dumps({"close": qid}) + "\n")
+        if not shown:
+            return
         wait_for(lambda: f"wb-ask withdrawn {qid}\n" in self.text())
 
     def seen(self, qid):
@@ -279,10 +285,12 @@ def keys_and_clicks(waybox):
         time.sleep((300 + DRAW_MS + 200) / 1000)
         if s.answer(q):
             failures.append(f"keys pressed as the card changed answered {s.answer(q)}")
+        q3 = s.ask(300)
         key("Right", "Return")
         if s.answer(q, 5) != "once":
-            failures.append(f"keys after the pause: {s.answer(q)} (wanted once)")
+            failures.append(f"keys after the pause, a third question just asked: {s.answer(q)} (wanted once)")
         s.wait_seen(q2)
+        s.close(q3, shown=False)
         s.close(q2)
     finally:
         if s is not None:
@@ -293,13 +301,14 @@ def keys_and_clicks(waybox):
 def touches(waybox, power_client):
     s = Session(waybox, {"WLR_BACKENDS": "headless", "WAYBOX_TEST_TOUCH": "1", "WAYBOX_TEST_OUTPUTS": "1"})
     try:
-        def tap(qid, ago=0):
+        def tap(qid, ago=0, across=0):
             """The confirmation's Allow touched, `ago` ms ago."""
             outs = s.ipc({"request": "get_outputs"})["outputs"]
             left, top = min(o["x"] for o in outs), min(o["y"] for o in outs)
             width = max(o["x"] + o["width"] for o in outs) - left
             height = max(o["y"] + o["height"] for o in outs) - top
             x, y = s.yes_button(qid)
+            x -= across
             for event in ("down", "frame", "up", "frame"):
                 s.ipc({"request": "test_touch", "event": event, "id": 0, "ago": ago,
                        "x": (x - left) / width, "y": (y - top) / height})
@@ -377,6 +386,32 @@ def touches(waybox, power_client):
             time.sleep(0.5)
             tap(c)
             accepted("a touch on the monitor plugged in", c)
+
+        # 4
+        def crowd(turns):
+            behind = []
+            end = time.time() + 2
+            while time.time() < end:
+                behind.append(s.confirm(500))
+                time.sleep(0.05)
+                if turns:
+                    s.close(behind.pop(), shown=False)
+                time.sleep(0.05)
+            return behind
+        for turns in (False, True):
+            for want, across in (("yes", 0), ("deny", 85)):
+                c = s.confirm(500)
+                s.wait_seen(c)
+                rest = [] if turns else [s.confirm(500)]
+                rest += crowd(turns)
+                tap(c, across=across)
+                if s.answer(c, 0.3) != want:
+                    failures.append(f"questions {'asked and withdrawn' if turns else 'asked'} without end: "
+                                    f"a touch answered {s.answer(c)} (wanted {want})")
+                    s.close(c)
+                for r in rest:
+                    s.close(r, shown=False)
+                wait_for(lambda: f"wb-ask done {c}\n" in s.text())
     finally:
         s.end()
 
