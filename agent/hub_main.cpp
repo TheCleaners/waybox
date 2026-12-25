@@ -324,6 +324,9 @@ int main() {
 		wb::agent::providers_start_external(std::string(g_get_user_state_dir()) + "/agents/tools",
 				WB_HUB_VERSION, tunables);
 		wb::agent::providers_listen(dir + "/hub");
+		wb::agent::providers_on_approval_lost([](const std::string &id) {
+			wb::agent::calls_provider_changed(id);
+		});
 		wb::agent::providers_on_review([](const std::string &id, bool by_app) {
 			wb::agent::hub_state_review_provider(id, by_app);
 		});

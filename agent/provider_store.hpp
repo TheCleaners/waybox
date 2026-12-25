@@ -115,6 +115,9 @@ private:
  * Every text in them shown, nested properties indented; at most `max`
  * lines, the rest counted. */
 std::vector<std::string> argument_lines(const json::Value &input_schema, size_t max = 40);
+/* JSON to read, a member or an item a line, indented, nothing left out:
+ * how a definition is shown whole. */
+std::vector<std::string> json_lines(const json::Value &v);
 /* The same, as fields: {name, depth (nested properties: 1 deeper), type,
  * required, description?, values? (an enum's)}; at most `max`, the rest
  * counted in `more`. */

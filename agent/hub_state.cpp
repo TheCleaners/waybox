@@ -625,6 +625,10 @@ std::string hub_state_message(const std::string &outcome, const std::string &why
 			return "It couldn't be recorded before it ran.";
 		if (why == "away")
 			return "The user was away.";
+		if (why == "busy")
+			return "Its provider was busy with other calls for too long.";
+		if (why == "approval")
+			return "Its provider's approval changed.";
 		return "A rule refused it.";
 	}
 	return "It ended.";

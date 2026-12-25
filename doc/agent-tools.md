@@ -318,14 +318,24 @@ Description=Play or pause the current media player
   manifest's description), never a live one: a live schema that differs
   is ignored and logged, and a provider whose later list differs has its
   approval withdrawn: stopped, pending, its next confirmation saying its
-  tools changed. Arguments are checked against the tool's input schema
+  tools changed. A list that can't be shown as one thing is refused whole,
+  its approval withdrawn alike, the reason in the log and on its next
+  card: a tool named twice (which of the two would the yes be for?), more
+  than 1000 tools, or more than 2 MiB or 1000 pages in all.
+- **Nothing the model reads is left out of the card.** Its rows show each
+  tool's name, sensitivity, description and arguments, cut where they're
+  long; "Show all" shows every line, down to each tool's definition
+  exactly as assistants get it (what it returns, and the texts of its
+  schemas no row has, included), and the rows say so where they cut.
+- **Arguments are checked against the tool's input schema**
   before a call is dispatched (every provider's, the compositor's and the
   hub's own too), and a call that doesn't fit is refused (JSON-RPC's
   invalid params), never sent.
   - **What's checked:** JSON Schema's validation keywords (2020-12),
     `pattern` and local `$ref` (`#/$defs/…`) among them. A pattern match
-    too costly, or a reference that leads nowhere, is refused, not let
-    through.
+    too costly, a reference that leads nowhere, or a check that comes to
+    more than 200,000 steps (a schema that refers to itself over and over)
+    is refused, not let through, whatever the rest of the schema says.
   - **What isn't:** `format` (a hint in JSON Schema itself), remote
     references, and keywords newer than these. They're left to the
     program, and the tool's review says which, so a pinned schema doesn't
@@ -552,8 +562,14 @@ sends one line, and the hub answers one:
   gives nothing to present. No token, or a wrong one: "safe" (a wrong one
   is logged).
 - **`lower`** narrows levels, per sensitivity or per tool, for this
-  connection only; anything that would raise is ignored and logged. The
-  shim sends what its command line asks (`--lower exec=off`, repeated).
+  connection only: a sensitivity's name or a tool's as agents see it
+  (`waybar__media_next`), each `off`, `ask` or `allow`. It's a cap on
+  whatever level the connection would have, everywhere it counts (what's
+  listed, searched and called; a grant gives back nothing that's off), so
+  one above it changes nothing. A name or a value the hub doesn't know
+  refuses the connection, saying which: passed over, it would leave the
+  agent more than it was started with. The shim sends what its command
+  line asks (`--lower exec=off`, repeated).
 - **`label`** is the user's own name for this agent, shown beside its
   self-declared one (`--label`).
 - **What agents say of themselves** (a label, a claimed name) is shown
@@ -1090,6 +1106,12 @@ question.
 session" means while *that* agent stays connected; another agent started
 later with the same profile gets nothing.
 
+**And to the tool as it was approved.** When a provider's approval changes
+or goes (its manifest or its tools' definitions changed, it was refused or
+removed), its grants end, and so do the "keep denying" answers for its
+tools; its calls not sent yet are refused. Approved again, it's asked about
+again.
+
 **The scopes offered depend on the sensitivity:**
 - **`exec`:** "once" only, unless the settings allow more. Allowing
   `run_command` "for this session" means allowing *every* command.
@@ -1132,7 +1154,10 @@ audit and the state agree on.
 - **Deadlines:** `CallTimeout` ends a call nothing is heard of; each
   progress notification restarts it, but never past `CallDeadline`, an
   absolute limit from dispatch that progress doesn't extend. At most
-  `MaxInFlight` calls run at once per agent and per provider; more wait. A
+  `MaxInFlight` calls run at once per agent and per provider; more wait,
+  each only for its own agent and provider (one that's stuck holds up
+  nobody else's calls), and for `CallDeadline` at most: then it's refused,
+  never sent. The screen locking refuses those waiting, as new ones. A
   call counts until the provider is done with it (it answers, or goes
   away), even after its outcome was reported unknown: a provider that
   ignores cancellation is sent no more than that, whatever the deadlines.
@@ -2615,7 +2640,7 @@ interoperability, not taste.
 | Tunable | Suggested | Trades |
 |---|---|---|
 | `InputPause` | 500 ms | input ignored after a question or confirmation appears: shorter answers faster, but a click or keypress meant for something else can land on it |
-| `CallDeadline` | 10 min | an absolute limit from dispatch, which progress doesn't extend: longer suits slow tools, but a stuck or stalling provider holds a call that long |
+| `CallDeadline` | 10 min | an absolute limit from dispatch, which progress doesn't extend (and the most a call waits for a slot before it): longer suits slow tools, but a stuck or stalling provider holds a call that long |
 | `MaxInFlight` | 8 per agent, 8 per provider | calls running at once; more wait: higher suits busy agents, but lets one flood a provider |
 | `MaxShownArgs` | 64 KiB | what a question shows (arguments, or a replaced file's change) longer than this can't be shown, so such calls are refused rather than asked |
 | `CallTimeout` | 30 s, reset by each progress notification | how long a provider may take before the call fails: longer suits slow tools, but an agent waits that long on a stuck one |

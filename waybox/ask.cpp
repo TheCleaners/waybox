@@ -177,7 +177,7 @@ bool ask_key(struct wb_server *server, struct wlr_input_device *device, uint32_t
 	if (xkb_keysym_get_name(keysym, name, sizeof(name)) <= 0)
 		return false;
 	static constexpr std::string_view kCards[] = {"Escape", "Tab", "ISO_Left_Tab", "Left", "Right",
-			"Up", "Down", "Return", "KP_Enter", "space"};
+			"Up", "Down", "Page_Up", "Page_Down", "Prior", "Next", "Return", "KP_Enter", "space"};
 	if (std::ranges::find(kCards, std::string_view(name)) == std::end(kCards))
 		return false;
 	wb::AskModel::Answer a = s.card->on_key(name);

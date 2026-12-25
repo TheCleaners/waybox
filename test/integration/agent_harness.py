@@ -502,13 +502,13 @@ class Harness:
             pass
 
     # -- an agent, on the hub's socket ---------------------------------
-    def agent(self, token=None):
+    def agent(self, token=None, lower=None):
         path = os.path.join(self.run_dir, "agents", "tools", "agent")
         for _ in range(200):
             if os.path.exists(path):
                 break
             time.sleep(0.02)
-        return Agent(path, token)
+        return Agent(path, token, lower)
 
     def audit(self):
         path = os.path.join(self.state_dir, "agents", "tools", "audit.log")
@@ -551,13 +551,15 @@ def _png_1x1():
 class Agent:
     """A stateless agent speaking straight to the hub's socket."""
 
-    def __init__(self, path, token=None):
+    def __init__(self, path, token=None, lower=None):
         self.s = socket.socket(socket.AF_UNIX)
         self.s.connect(path)
         self.f = self.s.makefile("rb")
         hs = {"agent-tools": 1, "label": "harness-agent"}
         if token is not None:
             hs["token"] = token
+        if lower is not None:
+            hs["lower"] = lower
         self.s.sendall((json.dumps(hs) + "\n").encode())
         self.handshake = json.loads(self.f.readline())
         self.messages = []

@@ -149,13 +149,14 @@ def main():
         d.sync()
         time.sleep(0.1)
 
-    def agent(requests, token=True, ticket=None, tok=None):
+    def agent(requests, token=True, ticket=None, tok=None, lower=()):
         lines = [{"jsonrpc": "2.0", "id": i, "method": m, "params": dict(p, _meta=META)}
                  for i, (m, p) in enumerate(requests)]
         e = dict(wenv)
         if ticket:
             e["AGENT_TOOLS_ASK"] = ticket
-        r = subprocess.run([shim] + (["--token-file", tok or token_file] if token else []), env=e, timeout=20,
+        r = subprocess.run([shim] + (["--token-file", tok or token_file] if token else []) +
+                           [a for l in lower for a in ("--lower", l)], env=e, timeout=20,
                            capture_output=True, text=True, input="".join(json.dumps(l) + "\n" for l in lines))
         return {m["id"]: m for m in map(json.loads, r.stdout.splitlines()) if "id" in m}
 
@@ -241,6 +242,10 @@ def main():
         r = agent([("tools/call", {"name": "desktop__capture_window", "arguments": {"window": window}})])
         if not captured(r.get(0, {})):
             failures.append(f"shared: the binding couldn't capture the window: {str(r)[:300]}")
+        r = agent([("tools/call", {"name": "desktop__capture_window", "arguments": {"window": window}})],
+                  lower=["capture=off"])
+        if captured(r.get(0, {})):
+            failures.append("shared: a connection lowered to no capture captured the window")
         r = agent([("tools/call", {"name": "desktop__capture_window", "arguments": {"window": window}})],
                   token=False)
         if captured(r.get(0, {})):

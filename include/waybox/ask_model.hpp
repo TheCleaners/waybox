@@ -36,6 +36,7 @@ struct ProviderArg {
 struct ProviderTool {
 	std::string name, title, sensitivity, reach, description, description_plain;
 	std::vector<ProviderArg> args;
+	size_t args_more = 0;  /* past those: said, and in the lines */
 	/* Keywords of its input schema the hub doesn't check (", " between). */
 	std::string unchecked;
 };
@@ -49,6 +50,9 @@ struct ProviderFacts {
 	std::string sandbox;  /* "flatpak": a sandboxed app, `exec` its app id; "" for a program */
 	std::vector<std::string> loads;  /* a script's: the code it loaded (paths), pinned with it */
 	std::vector<ProviderTool> tools;
+	/* Tools past those laid out, by their sensitivities: counted, said, and
+	 * in the lines. */
+	std::vector<std::string> more_tools;
 	/* Its riskiest tool's sensitivity ("" without tools). */
 	std::string highest() const;
 };
@@ -120,8 +124,15 @@ public:
 	Answer key(const std::string &name, double now_ms);
 	/* A button pressed (from a click). */
 	Answer press(size_t button, double now_ms);
-	/* The full arguments' view: lines scrolled past. */
+	/* The full view (the arguments; a provider's lines, with everything
+	 * assistants get): lines scrolled past, by the keys (Up, Down, Page_Up,
+	 * Page_Down) or the wheel. The card, which knows how many rows there
+	 * are, keeps it within them. */
 	size_t scroll() const { return scroll_; }
+	void set_scroll(size_t to) { scroll_ = to; }
+	static constexpr size_t kPage = 12;
+	/* A provider's card as rows (its fields given, the full view not up). */
+	bool provider_rows() const { return q_.provider_card.given && !expanded_; }
 
 	/* A provider's card: its tools as rows, one selected (Up and Down),
 	 * any unfolded to their arguments (Space, or a click); its program's
