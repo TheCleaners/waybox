@@ -1460,8 +1460,10 @@ if python.found() and not get_option('tests_only')
     'input_client',
     [
       'integration' / 'input_client.c',
-      wayland_scanner_client.process(layer_shell_xml, xdg_shell_xml, xdg_decoration_xml),
-      wayland_scanner_code.process(layer_shell_xml, xdg_shell_xml, xdg_decoration_xml),
+      wayland_scanner_client.process(layer_shell_xml, xdg_shell_xml, xdg_decoration_xml,
+        idle_inhibit_xml, files('integration/foreign_toplevel.xml')),
+      wayland_scanner_code.process(layer_shell_xml, xdg_shell_xml, xdg_decoration_xml,
+        idle_inhibit_xml, files('integration/foreign_toplevel.xml')),
     ],
     dependencies: [dependency('wayland-client')],
     )
@@ -1545,6 +1547,7 @@ if python.found() and not get_option('tests_only')
     ['desktops_per_monitor', 'desktops_per_monitor_test.py', [waybox_msg, workspace_client], 90],
     ['protocol_inventory', 'protocol_inventory_test.py', [], 60],
     ['mouse_contexts', 'mouse_contexts_test.py', [], 60],
+    ['monitors', 'monitors_test.py', [input_client, vpointer_client, lock_client], 60],
     ['multi_output', 'multi_output_test.py', [layer_client], 60],
     ['output_hotplug', 'output_hotplug_test.py', [layer_client], 60],
     ['output_power', 'output_power_test.py', [power_client], 60],

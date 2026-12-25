@@ -2,7 +2,11 @@
  * Input and window-state test client: windows and layer surfaces by name,
  * and what each is told. Commands on stdin, each answered "ok":
  *   top NAME W H [ssd]         a window (app_id NAME); ssd: with Waybox's frame
- *   max|unmax|fs|unfs NAME     asks for that state
+ *   fsfirst NAME W H OUTPUT    a window that asks for fullscreen there before
+ *                              it opens
+ *   max|unmax|fs|unfs NAME     asks for that state (fs NAME OUTPUT: there)
+ *   inhibit NAME               makes an idle inhibitor on it
+ *   taskbar                    from now on says which monitors windows are on
  *   size NAME W H              draws itself at another size
  *   late NAME | answer NAME    configures left unanswered (it goes on drawing
  *                              as it was), then the last one answered
@@ -10,11 +14,12 @@
  *                              size it was made with
  *   deco NAME csd|ssd          asks for its own frame, or Waybox's
  *   sync                       just "ok" (what was sent before has come)
- *   layer NAME LAYER KB W H    a layer surface, centered (LAYER: 0 background,
+ *   layer NAME LAYER KB W H [OUTPUT]  a layer surface, centered (LAYER: 0 background,
  *                              1 bottom, 2 top, 3 overlay; KB, its keyboard
  *                              interactivity: 0 none, 1 exclusive, 2 on demand)
  *   kb NAME KB | setlayer NAME LAYER | destroy NAME
  * Prints "conf NAME WxH[ max][ fs]" (a window's configure), "kenter NAME", "kleave NAME", "key NAME CODE down|up",
+ * "enter APP_ID OUTPUT" and "leave APP_ID OUTPUT" (taskbar), "gone OUTPUT",
  * "btn NAME CODE down|up", "touch NAME" (if the seat has a touchscreen).
  */
 #define _GNU_SOURCE
@@ -27,6 +32,8 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "foreign_toplevel-client-protocol.h"
+#include "idle-inhibit-unstable-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
@@ -38,6 +45,11 @@ static struct wl_seat *seat;
 static struct xdg_wm_base *wm_base;
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct zxdg_decoration_manager_v1 *decorations;
+static struct zwp_idle_inhibit_manager_v1 *inhibit_manager;
+static struct wl_registry *registry;
+static uint32_t taskbar_global;
+static struct { struct wl_output *output; uint32_t global; char name[32]; } outputs[8];
+static int num_outputs;
 
 struct win {
 	char name[32];
@@ -183,6 +195,59 @@ static void s_capabilities(void *d, struct wl_seat *s, uint32_t caps) {
 }
 static const struct wl_seat_listener s_listener = {.capabilities = s_capabilities};
 
+static void o_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph,
+		int32_t sub, const char *make, const char *model, int32_t transform) {}
+static void o_mode(void *d, struct wl_output *o, uint32_t f, int32_t w, int32_t h, int32_t r) {}
+static void o_done(void *d, struct wl_output *o) {}
+static void o_scale(void *d, struct wl_output *o, int32_t s) {}
+static void o_name(void *d, struct wl_output *o, const char *name) {
+	snprintf(d, sizeof outputs[0].name, "%s", name);
+}
+static void o_description(void *d, struct wl_output *o, const char *s) {}
+static const struct wl_output_listener o_listener = {
+	o_geometry, o_mode, o_done, o_scale, o_name, o_description,
+};
+/* (the last by that name: switched off and on, a monitor is a new one) */
+static struct wl_output *output_by_name(const char *name) {
+	for (int i = num_outputs - 1; i >= 0; i--)
+		if (name[0] != '\0' && strcmp(outputs[i].name, name) == 0)
+			return outputs[i].output;
+	return NULL;
+}
+static const char *output_name(struct wl_output *o) {
+	for (int i = 0; i < num_outputs; i++)
+		if (outputs[i].output == o)
+			return outputs[i].name;
+	return "?";
+}
+
+/* The taskbar's: each window's app id kept as its handle's data. */
+static void f_title(void *d, struct zwlr_foreign_toplevel_handle_v1 *f, const char *s) {}
+static void f_app_id(void *d, struct zwlr_foreign_toplevel_handle_v1 *f, const char *s) {
+	snprintf(d, 32, "%s", s);
+}
+static void f_enter(void *d, struct zwlr_foreign_toplevel_handle_v1 *f, struct wl_output *o) {
+	printf("enter %s %s\n", (char *) d, output_name(o));
+}
+static void f_leave(void *d, struct zwlr_foreign_toplevel_handle_v1 *f, struct wl_output *o) {
+	printf("leave %s %s\n", (char *) d, output_name(o));
+}
+static void f_state(void *d, struct zwlr_foreign_toplevel_handle_v1 *f, struct wl_array *a) {}
+static void f_done(void *d, struct zwlr_foreign_toplevel_handle_v1 *f) {}
+static const struct zwlr_foreign_toplevel_handle_v1_listener f_listener = {
+	f_title, f_app_id, f_enter, f_leave, f_state, f_done, f_done,
+};
+static void fm_toplevel(void *d, struct zwlr_foreign_toplevel_manager_v1 *m,
+		struct zwlr_foreign_toplevel_handle_v1 *f) {
+	static char app_ids[64][32];
+	static int n;
+	zwlr_foreign_toplevel_handle_v1_add_listener(f, &f_listener, app_ids[n++ % 64]);
+}
+static void fm_finished(void *d, struct zwlr_foreign_toplevel_manager_v1 *m) {}
+static const struct zwlr_foreign_toplevel_manager_v1_listener fm_listener = {
+	fm_toplevel, fm_finished,
+};
+
 static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *iface,
 		uint32_t version) {
 	if (strcmp(iface, wl_compositor_interface.name) == 0) {
@@ -197,13 +262,26 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
 	} else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
 		wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
 		xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
+	} else if (strcmp(iface, wl_output_interface.name) == 0 && num_outputs < 8 && version >= 4) {
+		outputs[num_outputs].output = wl_registry_bind(r, name, &wl_output_interface, 4);
+		wl_output_add_listener(outputs[num_outputs].output, &o_listener, outputs[num_outputs].name);
+		outputs[num_outputs].global = name;
+		num_outputs++;
+	} else if (strcmp(iface, zwlr_foreign_toplevel_manager_v1_interface.name) == 0) {
+		taskbar_global = name;
+	} else if (strcmp(iface, zwp_idle_inhibit_manager_v1_interface.name) == 0) {
+		inhibit_manager = wl_registry_bind(r, name, &zwp_idle_inhibit_manager_v1_interface, 1);
 	} else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
 		decorations = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
 	} else if (strcmp(iface, zwlr_layer_shell_v1_interface.name) == 0) {
 		layer_shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, 4);
 	}
 }
-static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {}
+static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {
+	for (int i = 0; i < num_outputs; i++)
+		if (outputs[i].global == name)
+			printf("gone %s\n", outputs[i].name);
+}
 static const struct wl_registry_listener reg_listener = {
 	.global = reg_global, .global_remove = reg_remove,
 };
@@ -224,14 +302,23 @@ static void run(const char *line) {
 	int a = 0, b = 0, c = 0, e = 0;
 	int ssd = strstr(line, " ssd") != NULL;
 	sscanf(line, "%15s %31s %d %d %d %d", cmd, name, &a, &b, &c, &e);
+	char on[32] = "";
+	if (strcmp(cmd, "layer") == 0)
+		sscanf(line, "%*s %*s %*d %*d %*d %*d %31s", on);
+	else if (strcmp(cmd, "fs") == 0)
+		sscanf(line, "%*s %*s %31s", on);
+	else if (strcmp(cmd, "fsfirst") == 0)
+		sscanf(line, "%*s %*s %*d %*d %31s", on);
 	struct win *w = by_name(name);
-	if (strcmp(cmd, "top") == 0) {
+	if (strcmp(cmd, "top") == 0 || strcmp(cmd, "fsfirst") == 0) {
 		w = new_win(name, a, b);
 		w->xs = xdg_wm_base_get_xdg_surface(wm_base, w->surface);
 		xdg_surface_add_listener(w->xs, &xs_listener, w);
 		w->tl = xdg_surface_get_toplevel(w->xs);
 		xdg_toplevel_add_listener(w->tl, &tl_listener, w);
 		xdg_toplevel_set_app_id(w->tl, name);
+		if (on[0] != '\0')
+			xdg_toplevel_set_fullscreen(w->tl, output_by_name(on));
 		if (ssd) {
 			w->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(decorations, w->tl);
 			zxdg_toplevel_decoration_v1_set_mode(w->deco,
@@ -240,13 +327,16 @@ static void run(const char *line) {
 		wl_surface_commit(w->surface);
 	} else if (strcmp(cmd, "layer") == 0) {
 		w = new_win(name, c, e);
-		w->ls = zwlr_layer_shell_v1_get_layer_surface(layer_shell, w->surface, NULL,
+		w->ls = zwlr_layer_shell_v1_get_layer_surface(layer_shell, w->surface, output_by_name(on),
 				(uint32_t) a, name);
 		zwlr_layer_surface_v1_add_listener(w->ls, &ls_listener, w);
 		zwlr_layer_surface_v1_set_size(w->ls, (uint32_t) c, (uint32_t) e);
 		zwlr_layer_surface_v1_set_keyboard_interactivity(w->ls, (uint32_t) b);
 		wl_surface_commit(w->surface);
 	} else if (strcmp(cmd, "sync") == 0) {
+	} else if (strcmp(cmd, "taskbar") == 0) {
+		zwlr_foreign_toplevel_manager_v1_add_listener(wl_registry_bind(registry, taskbar_global,
+				&zwlr_foreign_toplevel_manager_v1_interface, 1), &fm_listener, NULL);
 	} else if (w == NULL) {
 		printf("no %s\n", name);
 	} else if (strcmp(cmd, "kb") == 0) {
@@ -260,7 +350,9 @@ static void run(const char *line) {
 	} else if (strcmp(cmd, "unmax") == 0) {
 		xdg_toplevel_unset_maximized(w->tl);
 	} else if (strcmp(cmd, "fs") == 0) {
-		xdg_toplevel_set_fullscreen(w->tl, NULL);
+		xdg_toplevel_set_fullscreen(w->tl, output_by_name(on));
+	} else if (strcmp(cmd, "inhibit") == 0) {
+		zwp_idle_inhibit_manager_v1_create_inhibitor(inhibit_manager, w->surface);
 	} else if (strcmp(cmd, "unfs") == 0) {
 		xdg_toplevel_unset_fullscreen(w->tl);
 	} else if (strcmp(cmd, "size") == 0) {
@@ -282,7 +374,10 @@ static void run(const char *line) {
 		w->hidden = 0;
 		w->w = w->own_w;
 		w->h = w->own_h;
-		xdg_toplevel_set_app_id(w->tl, name);  /* (hidden, it lost it) */
+		if (w->tl != NULL)
+			xdg_toplevel_set_app_id(w->tl, name);  /* (hidden, it lost it) */
+		else
+			zwlr_layer_surface_v1_set_size(w->ls, (uint32_t) w->w, (uint32_t) w->h);
 		wl_surface_commit(w->surface);  /* (its first again: no buffer yet) */
 	} else if (strcmp(cmd, "deco") == 0 && w->deco != NULL) {
 		zxdg_toplevel_decoration_v1_set_mode(w->deco, ssd ?
@@ -307,7 +402,8 @@ int main(void) {
 	display = wl_display_connect(NULL);
 	if (display == NULL)
 		return 1;
-	wl_registry_add_listener(wl_display_get_registry(display), &reg_listener, NULL);
+	registry = wl_display_get_registry(display);
+	wl_registry_add_listener(registry, &reg_listener, NULL);
 	wl_display_roundtrip(display);
 	wl_display_roundtrip(display);  /* (what the seat has) */
 	if (compositor == NULL || shm == NULL || seat == NULL || wm_base == NULL || layer_shell == NULL)

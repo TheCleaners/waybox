@@ -11,7 +11,7 @@ windows of the user's programs, and the test types into them.
 2. start_xvfb's is from :40 up, and answers. One killed leaves its display
    to the next; one ended with stop_xvfb leaves no file.
 3. Every integration test gets both from wbtest: each imports it (or
-   wbconf_rig, which does), and none
+   wbconf_rig or wbrig, which do), and none
    starts an X server itself.
 
 Usage: x_display_test.py <waybox-binary>
@@ -56,7 +56,7 @@ def main():
         with open(path) as f:
             text = f.read()
         name = os.path.basename(path)
-        if not re.search(r"^(import|from) (wbtest|wbconf_rig)\b", text, re.M):
+        if not re.search(r"^(import|from) (wbtest|wbconf_rig|wbrig)\b", text, re.M):
             failures.append(f"{name} doesn't import wbtest")
         if re.search(r"""\[\s*["'](Xvfb|Xwayland|Xephyr|Xorg|xvfb-run)["']""", text):
             failures.append(f"{name} starts an X server itself, not with wbtest.start_xvfb")

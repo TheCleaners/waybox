@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What input_client reads of zwlr_foreign_toplevel_management_v1, version 1. -->
+<protocol name="foreign_toplevel">
+  <interface name="zwlr_foreign_toplevel_manager_v1" version="1">
+    <event name="toplevel">
+      <arg name="toplevel" type="new_id" interface="zwlr_foreign_toplevel_handle_v1"/>
+    </event>
+    <request name="stop"/>
+    <event name="finished"/>
+  </interface>
+  <interface name="zwlr_foreign_toplevel_handle_v1" version="1">
+    <event name="title"><arg name="title" type="string"/></event>
+    <event name="app_id"><arg name="app_id" type="string"/></event>
+    <event name="output_enter"><arg name="output" type="object" interface="wl_output"/></event>
+    <event name="output_leave"><arg name="output" type="object" interface="wl_output"/></event>
+    <event name="state"><arg name="state" type="array"/></event>
+    <event name="done"/>
+    <event name="closed"/>
+  </interface>
+</protocol>
