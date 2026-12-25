@@ -318,6 +318,7 @@ GtkWidget *apps_button(Ui *ui) {
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 	GtkWidget *search = gtk_search_entry_new();
 	gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(search), _("Find a program"));
+	name_control(search, _("Find a program"));
 	gtk_box_append(GTK_BOX(box), search);
 	GtkWidget *scroll = gtk_scrolled_window_new();
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER,
@@ -406,6 +407,7 @@ GtkWidget *icon_picker(GtkWidget *target) {
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 	GtkWidget *search = gtk_search_entry_new();
 	gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(search), _("Find an icon"));
+	name_control(search, _("Find an icon"));
 	gtk_box_append(GTK_BOX(box), search);
 	GtkWidget *scroll = gtk_scrolled_window_new();
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER,
@@ -452,6 +454,7 @@ GtkWidget *field(GtkSizeGroup *labels, const char *label, GtkWidget *w) {
 	gtk_widget_set_hexpand(w, TRUE);
 	gtk_widget_set_halign(w, GTK_ALIGN_START);
 	gtk_box_append(GTK_BOX(row), w);
+	name_controls(w, l);
 	return row;
 }
 

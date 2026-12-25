@@ -156,6 +156,13 @@ void save(Ui *ui, const std::vector<OutsideChange> &accepted) {
 		set_lasting_status(ui, problem);
 		return;
 	}
+	/* Two programs of one name are one to Waybox. */
+	if (auto same = programs_of_one_name(ui); !same.empty()) {
+		set_lasting_status(ui, wb::printf_string(
+				_("Not saved: two programs are called “%s”; give one another name."),
+				same[0].second.c_str()));
+		return;
+	}
 	/* Before anything is written: is each file as it was read? (rc.xml is
 	 * read again and changed in place, so needs no asking.) */
 	std::vector<OutsideChange> outside = prepare_lua_pages(ui);
@@ -435,6 +442,7 @@ void build_window(GtkApplication *app, Ui *ui) {
 	GtkWidget *search = gtk_search_entry_new();
 	gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(search),
 			_("Search settings (@modified, @problems, @id:...)"));
+	name_control(search, _("Search settings"));
 	gtk_widget_set_size_request(search, 420, -1);
 	gtk_header_bar_set_title_widget(GTK_HEADER_BAR(header), search);
 	ui->search = GTK_SEARCH_ENTRY(search);
@@ -507,6 +515,12 @@ void build_window(GtkApplication *app, Ui *ui) {
 	GtkWidget *status = gtk_label_new("");
 	gtk_widget_set_hexpand(status, TRUE);
 	gtk_widget_set_halign(status, GTK_ALIGN_START);
+	/* A long one takes a second line (the row has the room), and is cut
+	 * after that. */
+	gtk_label_set_xalign(GTK_LABEL(status), 0);
+	gtk_label_set_wrap(GTK_LABEL(status), TRUE);
+	gtk_label_set_wrap_mode(GTK_LABEL(status), PANGO_WRAP_WORD_CHAR);
+	gtk_label_set_lines(GTK_LABEL(status), 2);
 	gtk_label_set_ellipsize(GTK_LABEL(status), PANGO_ELLIPSIZE_END);
 	ui->status = GTK_LABEL(status);
 	gtk_box_append(GTK_BOX(actions), status);

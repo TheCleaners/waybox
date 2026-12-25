@@ -138,6 +138,36 @@ std::string xdg_where(const wb::AutostartEntry &e) {
 	return s;
 }
 
+/* The name it's saved under. */
+std::string startup_name_of(const Ui::ProgramRow *row) {
+	std::string command = gtk_editable_get_text(GTK_EDITABLE(row->command));
+	if (row->name_entry != nullptr)
+		return wb::startup_name(gtk_editable_get_text(GTK_EDITABLE(row->name_entry)), command);
+	auto name = row->attrs.find("name");
+	return !row->listed ? row->in->id
+			: wb::startup_name(name != row->attrs.end() ? name->second : "", command);
+}
+
+/* In <startup>, or to be: on, or listed there and kept, off. */
+bool to_save(const Ui::ProgramRow *row) {
+	return !row->removed && (row->listed || gtk_switch_get_active(row->on)) &&
+			*gtk_editable_get_text(GTK_EDITABLE(row->command)) != '\0';
+}
+
+/* Another's name, that one coming first: Waybox knows programs by name. */
+bool name_taken(Ui *ui, const Ui::ProgramRow *row) {
+	if (!to_save(row))
+		return false;
+	std::string name = startup_name_of(row);
+	for (auto &o : ui->programs) {
+		if (o.get() == row)
+			return false;
+		if (to_save(o.get()) && startup_name_of(o.get()) == name)
+			return true;
+	}
+	return false;
+}
+
 void program_status(Ui *ui, Ui::ProgramRow *row) {
 	if (row->status == nullptr)
 		return;
@@ -150,6 +180,13 @@ void program_status(Ui *ui, Ui::ProgramRow *row) {
 	auto add = [&text](std::string_view part) {
 		text += std::string(text.empty() ? "" : " · ") + std::string(part);
 	};
+	const bool taken = name_taken(ui, row);
+	if (row->name_entry != nullptr) {
+		if (taken && *gtk_editable_get_text(GTK_EDITABLE(row->name_entry)) != '\0')
+			gtk_widget_add_css_class(GTK_WIDGET(row->name_entry), "error");
+		else
+			gtk_widget_remove_css_class(GTK_WIDGET(row->name_entry), "error");
+	}
 	if (st.not_installed)
 		add(_("Not installed"));
 	else if (st.running)
@@ -161,6 +198,9 @@ void program_status(Ui *ui, Ui::ProgramRow *row) {
 			add(text_v);
 		}
 	}
+	if (taken)
+		add(row->was_taken ? _("has the same name as a program above: Waybox starts only that one")
+				: _("has the same name as another program: give it one of its own to save it"));
 	if (st.twice)
 		add(_("also started by your autostart script: it would run twice"));
 	else if (st.from_script)
@@ -188,7 +228,7 @@ void program_status(Ui *ui, Ui::ProgramRow *row) {
 			add(t);
 			competing = competing || !chosen;
 		}
-	bool warn = st.twice || competing || xdg_twice;
+	bool warn = st.twice || competing || xdg_twice || taken;
 	gtk_label_set_text(row->status, text.c_str());
 	gtk_widget_set_visible(GTK_WIDGET(row->status), !text.empty());
 	if (warn)
@@ -732,10 +772,16 @@ GtkWidget *build_integration_page(Ui *ui, Ui::ProgramRow *row) {
 	return nullptr;
 }
 
+void on_command_changed(GtkEditable *, gpointer data);
+
 /* Options and the command line stay in step, both ways. */
 void on_option_changed(Ui::ProgramRow *row) {
 	if (row->syncing || row->in == nullptr)
 		return;
+	if (!wb::options_settable(*row->in, gtk_editable_get_text(GTK_EDITABLE(row->command)))) {
+		on_command_changed(nullptr, row);  /* as the command has them */
+		return;
+	}
 	std::map<std::string, std::string> values;
 	for (auto &[id, f] : row->options)
 		values[id] = option_field_value(*f);
@@ -751,7 +797,13 @@ void on_command_changed(GtkEditable *, gpointer data) {
 	auto *row = static_cast<Ui::ProgramRow *>(data);
 	if (row->syncing || row->in == nullptr)
 		return;
-	auto values = wb::read_options(*row->in, gtk_editable_get_text(GTK_EDITABLE(row->command)));
+	const char *command = gtk_editable_get_text(GTK_EDITABLE(row->command));
+	auto values = wb::read_options(*row->in, command);
+	if (row->options_box != nullptr) {
+		bool settable = wb::options_settable(*row->in, command);
+		gtk_widget_set_sensitive(row->options_box, settable);
+		gtk_widget_set_visible(row->options_note, !settable);
+	}
 	row->syncing = true;
 	for (auto &[id, f] : row->options)
 		set_option_field_value(*f, values.count(id) ? values[id] : "");
@@ -760,10 +812,22 @@ void on_command_changed(GtkEditable *, gpointer data) {
 		row->page_refresh();
 }
 
+void on_name_changed(GtkEditable *, gpointer data);
+
 void on_remove_program(GtkButton *, gpointer data) {
 	auto *row = static_cast<Ui::ProgramRow *>(data);
 	row->removed = true;
 	gtk_widget_set_visible(row->box, FALSE);
+	on_name_changed(nullptr, g_object_get_data(G_OBJECT(row->command), "wb-ui"));
+}
+
+void on_name_changed(GtkEditable *, gpointer data) {
+	auto *ui = static_cast<Ui *>(data);
+	if (!ui->ready)
+		return;  /* (all of them, once loaded) */
+	for (auto &row : ui->programs)
+		if (row->in == nullptr || row->listed)
+			program_status(ui, row.get());
 }
 
 /* One program's block: switch, name and status; its options; its command. */
@@ -788,6 +852,7 @@ Ui::ProgramRow *add_program_row(Ui *ui, GtkWidget *parent, const wb::Integration
 		GtkWidget *on = gtk_label_new(_("Start with the session"));
 		gtk_label_set_xalign(GTK_LABEL(on), 0);
 		gtk_box_append(GTK_BOX(head), on);
+		name_controls(GTK_WIDGET(row->on), on);
 	} else if (in != nullptr) {
 		GtkWidget *title = gtk_label_new(nullptr);
 		wb::GCharPtr markup(g_markup_printf_escaped("<b>%s</b>  <small>%s</small>",
@@ -797,9 +862,12 @@ Ui::ProgramRow *add_program_row(Ui *ui, GtkWidget *parent, const wb::Integration
 		gtk_label_set_xalign(GTK_LABEL(title), 0);
 		gtk_widget_set_hexpand(title, TRUE);
 		gtk_box_append(GTK_BOX(head), title);
+		name_controls(GTK_WIDGET(row->on), title);
 	} else {
+		name_control(GTK_WIDGET(row->on), _("Start with the session"));
 		row->name_entry = GTK_ENTRY(gtk_entry_new());
 		gtk_entry_set_placeholder_text(row->name_entry, _("Name"));
+		name_control(GTK_WIDGET(row->name_entry), _("Name"));
 		gtk_editable_set_text(GTK_EDITABLE(row->name_entry), name.c_str());
 		gtk_editable_set_width_chars(GTK_EDITABLE(row->name_entry), 12);
 		gtk_box_append(GTK_BOX(head), GTK_WIDGET(row->name_entry));
@@ -858,6 +926,7 @@ Ui::ProgramRow *add_program_row(Ui *ui, GtkWidget *parent, const wb::Integration
 			gtk_box_append(GTK_BOX(row->details), fold(options_parent));
 		}
 		GtkWidget *grid = section_grid(options_parent);
+		row->options_box = options_parent;
 		int r = 0;
 		for (const wb::IntegrationOption &o : in->options) {
 			grid_label(grid, r, (o.label + ":").c_str());
@@ -913,11 +982,28 @@ Ui::ProgramRow *add_program_row(Ui *ui, GtkWidget *parent, const wb::Integration
 	gtk_widget_set_hexpand(GTK_WIDGET(row->command), TRUE);
 	gtk_entry_set_placeholder_text(row->command, _("Command"));
 	gtk_widget_set_tooltip_text(GTK_WIDGET(row->command), _("The command Waybox runs"));
+	name_control(GTK_WIDGET(row->command), _("Command"));
+	if (row->options_box != nullptr) {
+		row->options_note = gtk_label_new(_("Its options can't be set here: which part of this "
+				"command is the program's isn't certain. Change them in the command."));
+		gtk_label_set_xalign(GTK_LABEL(row->options_note), 0);
+		gtk_label_set_wrap(GTK_LABEL(row->options_note), TRUE);
+		gtk_widget_add_css_class(row->options_note, "dim-label");
+		gtk_box_append(GTK_BOX(row->details), row->options_note);
+	}
 	gtk_box_append(GTK_BOX(row->details), GTK_WIDGET(row->command));
 	g_signal_connect(row->command, "changed", G_CALLBACK(on_command_changed), row.get());
 	on_command_changed(GTK_EDITABLE(row->command), row.get());  /* the options from it */
 	g_signal_connect(row->on, "notify::active", G_CALLBACK(on_program_toggled), row.get());
 	on_program_toggled(nullptr, nullptr, row.get());
+	/* A name is another's or not as either changes. */
+	g_object_set_data(G_OBJECT(row->command), "wb-ui", ui);
+	g_signal_connect(row->command, "changed", G_CALLBACK(on_name_changed), ui);
+	if (row->name_entry != nullptr)
+		g_signal_connect(row->name_entry, "changed", G_CALLBACK(on_name_changed), ui);
+	g_signal_connect(row->on, "notify::active", G_CALLBACK(+[](GObject *, GParamSpec *, gpointer d) {
+		on_name_changed(nullptr, d);
+	}), ui);
 	ui->programs.push_back(std::move(row));
 	return ui->programs.back().get();
 }
@@ -965,7 +1051,38 @@ void populate_programs(Ui *ui, const std::vector<wb::StartupSetting> &startup) {
 		gtk_switch_set_active(row->on, on);
 	}
 	for (auto &row : ui->programs)
+		row->was_taken = name_taken(ui, row.get());
+	for (auto &row : ui->programs)
 		program_status(ui, row.get());
+}
+
+std::vector<std::pair<const Ui::ProgramRow *, std::string>> programs_of_one_name(Ui *ui) {
+	std::vector<std::pair<const Ui::ProgramRow *, std::string>> out;
+	for (auto &row : ui->programs)
+		if (!row->was_taken && name_taken(ui, row.get()))
+			out.emplace_back(row.get(), startup_name_of(row.get()));
+	return out;
+}
+
+void other_programs_test(Ui *ui, const std::string &what) {
+	/* "add:COMMAND" as the button and typing would; "name:NAME": the last
+	 * one's; "command:..." too; "dump" -> "other-programs:NAME|COMMAND|STATUS" each. */
+	if (what.starts_with("add:"))
+		on_add_program(nullptr, ui);
+	Ui::ProgramRow *last = nullptr;
+	for (auto &row : ui->programs) {
+		if (row->name_entry == nullptr)
+			continue;
+		last = row.get();
+		if (what == "dump" && !row->removed)
+			fprintf(stderr, "other-programs:%s|%s|%s\n",
+					gtk_editable_get_text(GTK_EDITABLE(row->name_entry)),
+					gtk_editable_get_text(GTK_EDITABLE(row->command)), gtk_label_get_text(row->status));
+	}
+	size_t colon = what.find(':');
+	if (last != nullptr && colon != std::string::npos)
+		gtk_editable_set_text(GTK_EDITABLE(what.starts_with("name:") ? last->name_entry
+				: last->command), what.substr(colon + 1).c_str());
 }
 
 /* <startup> from the rows: those on, and those listed before (kept, off). */
@@ -1171,7 +1288,9 @@ GtkWidget *build_binding_block(Ui *ui, const std::string &id) {
 	gtk_widget_set_valign(GTK_WIDGET(b->on), GTK_ALIGN_CENTER);
 	g_object_set_data(G_OBJECT(b->on), "wb-ui", ui);
 	gtk_box_append(GTK_BOX(head), GTK_WIDGET(b->on));
-	gtk_box_append(GTK_BOX(head), gtk_label_new(_("Bind to a key")));
+	GtkWidget *bind_label = gtk_label_new(_("Bind to a key"));
+	gtk_box_append(GTK_BOX(head), bind_label);
+	name_controls(GTK_WIDGET(b->on), bind_label);
 	gtk_box_append(GTK_BOX(box), head);
 	b->status = GTK_LABEL(gtk_label_new(""));
 	gtk_label_set_xalign(b->status, 0);
@@ -1190,6 +1309,7 @@ GtkWidget *build_binding_block(Ui *ui, const std::string &id) {
 	b->command = GTK_ENTRY(gtk_entry_new());
 	gtk_widget_set_hexpand(GTK_WIDGET(b->command), TRUE);
 	gtk_entry_set_placeholder_text(b->command, _("Command"));
+	name_control(GTK_WIDGET(b->command), _("Command"));
 	gtk_box_append(GTK_BOX(b->details), GTK_WIDGET(b->command));
 	/* Its settings page, if it has one: shown while it's bound. */
 	if (!wb::lua_page_path(*in).empty()) {
@@ -1348,6 +1468,7 @@ GtkWidget *build_input_method_block(Ui *ui) {
 	ui->im.choice = GTK_DROP_DOWN(gtk_drop_down_new_from_strings(items.data()));
 	gtk_widget_set_halign(GTK_WIDGET(ui->im.choice), GTK_ALIGN_START);
 	g_signal_connect_swapped(ui->im.choice, "notify::selected", G_CALLBACK(on_im_choice), ui);
+	name_control(GTK_WIDGET(ui->im.choice), _("Input method"));
 	gtk_box_append(GTK_BOX(box), GTK_WIDGET(ui->im.choice));
 
 	ui->im.details = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
@@ -1360,6 +1481,7 @@ GtkWidget *build_input_method_block(Ui *ui) {
 	}
 	ui->im.command = GTK_ENTRY(gtk_entry_new());
 	gtk_entry_set_placeholder_text(ui->im.command, _("Command, e.g. fcitx5 --replace"));
+	name_control(GTK_WIDGET(ui->im.command), _("Command"));
 	gtk_widget_set_size_request(GTK_WIDGET(ui->im.command), 360, -1);
 	gtk_widget_set_halign(GTK_WIDGET(ui->im.command), GTK_ALIGN_START);
 	gtk_box_append(GTK_BOX(ui->im.details), GTK_WIDGET(ui->im.command));
@@ -1371,8 +1493,10 @@ GtkWidget *build_input_method_block(Ui *ui) {
 	GtkWidget *tv = gtk_text_view_new();
 	gtk_widget_set_size_request(tv, 360, 80);
 	gtk_text_view_set_monospace(GTK_TEXT_VIEW(tv), TRUE);
+	gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(tv), FALSE);
 	gtk_text_view_set_left_margin(GTK_TEXT_VIEW(tv), 6);
 	gtk_frame_set_child(GTK_FRAME(frame), tv);
+	name_controls(tv, label);  /* (a frame takes its child's away) */
 	gtk_widget_set_halign(frame, GTK_ALIGN_START);
 	ui->im.env = GTK_TEXT_VIEW(tv);
 	gtk_box_append(GTK_BOX(ui->im.details), frame);

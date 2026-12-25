@@ -441,6 +441,7 @@ GtkWidget *field(GtkSizeGroup *labels, const char *label, GtkWidget *w) {
 	gtk_widget_set_hexpand(w, TRUE);
 	gtk_widget_set_halign(w, GTK_ALIGN_START);
 	gtk_box_append(GTK_BOX(row), w);
+	name_controls(w, l);
 	return row;
 }
 

@@ -428,6 +428,10 @@ struct Ui {
 		GtkWidget *box = nullptr;
 		GtkWidget *details = nullptr;  /* options and command: shown when on */
 		GtkLabel *status = nullptr;
+		/* Its options, and why they can't be set (another program's in the
+		 * command too). */
+		GtkWidget *options_box = nullptr, *options_note = nullptr;
+		bool was_taken = false;  /* its name was another's when loaded */
 		GtkWidget *configure = nullptr;  /* Configure=: its settings tool */
 		/* Page=: wbconf's page for it (pages/), and how it's told the
 		 * options changed. */
@@ -665,7 +669,17 @@ GtkWidget *make_page();
 GtkWidget *section(GtkWidget *page, const char *title);
 GtkWidget *section_grid(GtkWidget *content);
 GtkWidget *grid_label(GtkWidget *grid, int row, const char *text);
+/* `w` in the row, named by the row's label. */
 GtkWidget *grid_control(GtkWidget *grid, int row, GtkWidget *w);
+/* The controls in `w` (itself, or within it) named by `label`'s text, with
+ * `of`'s before it (a group's title), for a screen reader. One that has a
+ * name keeps it. */
+void name_controls(GtkWidget *w, GtkWidget *label, GtkWidget *of = nullptr);
+/* The same, where no label is shown. */
+void name_control(GtkWidget *w, const char *name);
+/* Tests: the controls shown that have no name, "TYPE (hint)|...", and the
+ * text fields that keep the Tab key. Needs GTK_A11Y=test. */
+std::string unnamed_controls(GtkWidget *top);
 GtkSpinButton *add_spin(GtkWidget *grid, int row, const char *label,
 		int min, int max);
 GtkSwitch *add_switch(GtkWidget *grid, int row, const char *label);
@@ -795,6 +809,11 @@ Ui::ProgramRow *add_program_row(Ui *ui, GtkWidget *parent, const wb::Integration
 void on_add_program(GtkButton *, gpointer data);
 void populate_programs(Ui *ui, const std::vector<wb::StartupSetting> &startup);
 std::vector<wb::StartupSetting> collect_programs(Ui *ui);
+/* The programs that can't be saved: added or renamed here to a name another
+ * has. Each with the name. */
+std::vector<std::pair<const Ui::ProgramRow *, std::string>> programs_of_one_name(Ui *ui);
+/* Tests: "NAME|COMMAND|STATUS" of each of the other programs. */
+void other_programs_test(Ui *ui, const std::string &what);
 /* Saving: the running copies of programs moved from the autostart script
  * that the user chose to stop (before Waybox reloads and starts its own). */
 void stop_moved_programs(Ui *ui);

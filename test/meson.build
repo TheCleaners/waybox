@@ -1690,6 +1690,8 @@ if python.found() and not get_option('tests_only')
     integration_tests += [['wbconf_keeps_edits', 'wbconf_keeps_edits_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'] +
         (is_variable('wbconf_lua_exe') ? [wbconf_lua_exe] : []), 400]]
+    integration_tests += [['wbconf_rows', 'wbconf_rows_test.py',
+        [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 180]]
     integration_tests += [['wbconf_save_status', 'wbconf_save_status_test.py',
         [wbconf_exe, meson.project_source_root() / 'data' / 'wbconf'], 90]]
     integration_tests += [['location_agent', 'location_agent_test.py',
